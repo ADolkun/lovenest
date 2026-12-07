@@ -1,0 +1,96 @@
+name: Bot PR fixups
+
+# Renovate (hosted app) and Dependabot bump manifests but cannot refresh the
+# files that CI checks against them. This workflow regenerates those files on
+# the bot's own branch and pushes one fixup commit.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [lovenest]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bot-pr-fixups-${{ github.event.pull_request.head.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fixup:
+    name: Refresh generated files
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (startsWith(github.event.pull_request.head.ref, 'renovate/') ||
+      startsWith(github.event.pull_request.head.ref, 'dependabot/'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      BASE_REF: ${{ github.event.pull_request.base.ref }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          fetch-depth: 0
+
+      - name: Detect changed manifests
+        id: changes
+        run: |
+          changed=$(git diff --name-only "origin/${BASE_REF}...HEAD")
+          printf '%s\n' "$changed"
+          backend=false
+          frontend=false
+          if printf '%s\n' "$changed" | grep -qxE 'backend/pyproject\.toml|backend/uv\.lock'; then backend=true; fi
+          if printf '%s\n' "$changed" | grep -qx 'frontend/package.json'; then frontend=true; fi
+          echo "backend=$backend" >> "$GITHUB_OUTPUT"
+          echo "frontend=$frontend" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Python
+        if: steps.changes.outputs.backend == 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: backend/.python-version
+
+      - name: Set up uv
+        if: steps.changes.outputs.backend == 'true'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.13"
+          enable-cache: true
+          save-cache: false
+          cache-dependency-glob: |
+            backend/uv.lock
+            backend/pyproject.toml
+            backend/.python-version
+            tools/stack-intel/uv.lock
+
+      - name: Regenerate the library capture
+        if: steps.changes.outputs.backend == 'true'
+        run: |
+          (cd backend && uv sync --locked --group dev)
+          uv run --project tools/stack-intel --locked stack-intel capture
+
+      - name: Set up Node.js
+        if: steps.changes.outputs.frontend == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+
+      - name: Regenerate the frontend lockfile
+        if: steps.changes.outputs.frontend == 'true'
+        working-directory: frontend
+        run: npm install --package-lock-only --no-audit --no-fund
+
+      - name: Commit and push the fixup
+        run: |
+          git add .stack-intel/library-capture.json frontend/package-lock.json
+          if git diff --cached --quiet; then
+            echo "Nothing to fix up."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore: refresh generated files for bot update"
+          git push origin "HEAD:refs/heads/${HEAD_REF}"
