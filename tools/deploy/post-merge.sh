@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tracked deployment guard; native Git/prek dispatch stays local to each clone.
+# Tracked deployment guard; native Git or lefthook dispatch stays local to each clone.
 set -euo pipefail
 invoked_root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"

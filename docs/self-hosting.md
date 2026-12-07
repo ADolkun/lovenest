@@ -5,7 +5,7 @@ daemon (Engine 25.0 or newer) and Docker Compose 2.20.2 or newer. Startup-only
 health polling uses `start_interval`; deployment also requires `up --wait` and
 `--wait-timeout`. Docker Desktop, OrbStack, or Docker Engine with the Compose
 plugin can provide these.
-This flow builds from source; it does not require host Python, Node, uv or prek.
+This flow builds from source; it does not require host Python, Node, uv or lefthook.
 The upstream `install.sh` targets Securo rather than this fork.
 
 ## First install
@@ -111,11 +111,22 @@ tools/deploy/install-pull-hook.sh disable
 ```
 
 The installer stores the opt-in, branch and absolute checkout path in local Git
-config, and installs a small local dispatcher. It does not start a deployment or
-install developer dependencies. Existing prek hooks are preserved: Lovenest
-uses prek's `post-merge.legacy` chain. A later normal `prek install` also preserves
-a native Lovenest hook this way. Avoid `prek install --force`, which removes
-legacy hooks. `SKIP=sync-deps` independently skips developer dependency sync.
+config, and installs a small local dispatcher, a native Git hook. It does not
+start a deployment or install developer dependencies. A checkout that is also
+used for development, with its hooks installed through lefthook, gets no
+dispatcher: the `deploy-lovenest` job in `lefthook.yml` runs the tracked guard on
+every merge. A later `lefthook install` over the native hook moves it to
+`post-merge.old`, which lefthook does not run, and the same job takes over.
+`status` names the dispatcher, and fails when lefthook's hook cannot find lefthook
+(after it was uninstalled, or reinstalled under another Python), since that hook
+then does nothing.
+
+Lovenest's hooks no longer use prek. A host that had them installed must run
+`prek uninstall -t pre-commit -t post-checkout -t post-merge -t post-rewrite` once:
+the hooks' config is gone, so they print an error on every pull. On a deploy-only
+host that is all; it puts the native dispatcher back. Then check with
+`tools/deploy/install-pull-hook.sh status`. `LEFTHOOK_EXCLUDE=sync-deps` skips
+developer dependency sync on a lefthook checkout.
 
 Custom hooks, symlinks, or `core.hooksPath` are refused without being changed. For
 manual integration, keep your existing dispatcher and invoke the tracked

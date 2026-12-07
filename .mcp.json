@@ -1,11 +1,11 @@
 {
   "mcpServers": {
-    "code-intel": {
+    "stack-intel": {
       "command": "git",
       "args": [
         "-c",
-        "alias.code-intel-mcp=!exec uv run --no-project --python 3.14 --with-requirements .code-intel/requirements.txt code-intel mcp",
-        "code-intel-mcp"
+        "alias.stack-intel-mcp=!exec uv run --project tools/stack-intel --frozen stack-intel mcp",
+        "stack-intel-mcp"
       ]
     },
     "probe": {

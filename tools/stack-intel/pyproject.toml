@@ -1,0 +1,15 @@
+# The stack-intel pin shared by the MCP server, the Claude Code and git hooks, CI
+# and backend/scripts/lock.sh. Every caller runs
+# `uv run --project tools/stack-intel --frozen stack-intel <command>` from the
+# repository root. To bump it, change the commit here, run `uv lock --project
+# tools/stack-intel`, then `doc-sync` and `verify`.
+[project]
+name = "lovenest-stack-intel"
+version = "0"
+requires-python = ">=3.14"
+dependencies = [
+  "stack-intel @ git+https://github.com/ADolkun/stack-intel@e8e5a5c0cbcd783a3cd24f94cf4d63d098674859",
+]
+
+[tool.uv]
+package = false

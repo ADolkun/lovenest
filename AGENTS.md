@@ -72,7 +72,7 @@ A rule loads into every session that touches a matching file, so it holds only w
 
 - Name the function, file, setting or workflow that owns a fact instead of copying its value. Copied lists and limits go stale without failing a check.
 - How a component works belongs in `docs/` or a comment beside the code.
-- A change that makes a rule or doc wrong fixes it in the same PR. `doc_refs` (code-intel) lists the docs and rules that name a file, route or symbol you changed.
+- A change that makes a rule or doc wrong fixes it in the same PR. `doc_refs` (stack-intel) lists the docs and rules that name a file, route or symbol you changed.
 
 ## Development Commands
 
@@ -87,19 +87,22 @@ Run from the repository root. All Python goes through `uv run --no-sync` after a
 (cd backend && uv run --no-sync pyrefly check)         # type gate
 (cd frontend && npm run typecheck)
 (cd backend && uv run --no-sync python scripts/check_migration_chain.py)  # migration chain
-uv run --no-project --python 3.14 --with-requirements .code-intel/requirements.txt code-intel doc-check  # docs, links, agent files
-uv run --no-project --python 3.14 --with-requirements .code-intel/requirements.txt code-intel capture --if-stale  # the pre-commit hook and backend/scripts/lock.sh run this; starts the app only when the capture is stale (CI runs `capture --check`)
+uv run --project tools/stack-intel --frozen stack-intel doc-check  # docs, links, agent files
+uv run --project tools/stack-intel --frozen stack-intel capture --if-stale  # the pre-commit hook and backend/scripts/lock.sh run this; starts the app only when the capture is stale (CI runs `capture --check`)
 docker compose up -d                                # dev stack
 ```
 
-Keep each checkout's installs in step with its lockfiles after a branch switch, pull, rebase or `git worktree add`. Hooks are per clone (its worktrees share them), and nothing runs until they are installed. Install `prek` once, then the hooks from the repository root:
+Keep each checkout's installs in step with its lockfiles after a branch switch, pull, rebase or `git worktree add`. Hooks are per clone (its worktrees share them), and nothing runs until they are installed. `lefthook.yml` defines them. A clone that had the earlier prek hooks must remove them first: their config is gone, so they fail every commit. Then install lefthook once, and the hooks from the repository root:
 
 ```bash
-uv tool install prek
-prek install --config tools/dev/git-hooks.yaml -t pre-commit -t post-checkout -t post-merge -t post-rewrite
+prek uninstall -t pre-commit -t post-checkout -t post-merge -t post-rewrite  # only if prek's hooks were installed
+uv tool install lefthook
+lefthook install
 ```
 
-`tools/dev/sync-deps.sh` runs `uv sync --locked` in `backend/` and `extras/tax/`, and `npm ci` in `frontend/` when its manifest or lockfile changed. Run it by hand after a fresh clone, or skip it for one command with `SKIP=sync-deps git checkout <branch>`. The `code-intel-capture` pre-commit hook refreshes `.code-intel/library-capture.json` when a commit leaves it stale; it then fails the commit, so stage the file and commit again.
+Claude Code runs the hooks in `.claude/settings.json` and enables the `stack-intel` MCP server once you trust the folder.
+
+`tools/dev/sync-deps.sh` runs `uv sync --locked` in `backend/` and `extras/tax/`, `uv sync --frozen` in `tools/stack-intel/`, and `npm ci` in `frontend/` when its manifest or lockfile changed. Run it by hand after a fresh clone, or skip it for one command with `LEFTHOOK_EXCLUDE=sync-deps git checkout <branch>`. The `stack-intel-capture` pre-commit hook runs `stack-intel capture --if-stale`, which refreshes `.stack-intel/library-capture.json` when a commit leaves it stale; it then fails the commit, so stage the file and commit again. The pre-commit hook also runs `doc-impact`, which fails on a doc reference the staged change breaks, and the pre-push hook runs `doc-check`.
 
 `docker-compose.yml` and `docker-compose.prod.yml` both use the project name `securo`, the live stack. Do not bring a stack up from a worktree while the live one is running.
 
@@ -126,19 +129,24 @@ docker compose -f docker-compose.prod.yml config --quiet
 (cd frontend && npm run lint && npm run build)  # frontend checks
 ```
 
-## Code Search & Navigation
+<!-- stack-intel:begin agents -->
 
-Use the cheapest tool that answers exactly. Read `.claude/skills/code-intel-reference/SKILL.md` when a tool errors, returns empty, or you need its blind spots.
+## Which tool answers what
 
-- `rg` for a known identifier or literal, always with a path (without one it can wait on stdin). Construction sites: `rg 'ClassName\('`.
+- Which backend handler a frontend call hits, and orphaned routes: stack-intel `route_match`, `route_unmatched`.
+- Which guards a route has, and which routes a dependency guards: stack-intel `di_deps`, `di_reverse`.
+- Whether docs and agent files still match the code: `tools/stack-intel/.venv/bin/stack-intel doc-check`.
+- What a change touches in docs and agent files: `tools/stack-intel/.venv/bin/stack-intel doc-impact`.
+- Definitions, references and callers of a Python or TypeScript name in repository files: stack-intel `symbol_resolve`, `symbol_refs`. Rename impact, types of expressions, errors while editing, every other language and installed packages: LSP.
+- LSP needs the Claude Code code-intelligence plugins for Python and TypeScript; confirm a no-references answer with `rg`.
+- A known identifier or literal: `rg` with a path.
+
+<!-- stack-intel:end agents -->
+
+The block above is generated: `doc-sync` writes it, and `doc-check` fails when it is edited by hand. Read `.claude/skills/stack-intel-reference/SKILL.md` when a tool errors, returns empty, or you need its blind spots.
+
 - probe (`search_code`, `extract_code`) for a concept when you do not know the identifier. `path` must be absolute; keep it narrow; `exact: true` for identifiers.
-- LSP for callers of a method whose name is defined in several places, shadowed or re-exported symbols, and multi-hop callers.
-- code-intel MCP server (`mcp__code-intel__<tool>`):
-  - `di_deps` / `di_reverse`: FastAPI `Depends` chains and the routes a dependency guards.
-  - `route_match` / `route_unmatched`: a route's full URL and its frontend callers; orphaned routes.
-  - `jsx_usage` / `symbol_resolve`: JSX render sites; which same-name definition a name means.
-  - `doc_refs`: docs that mention a file, route or symbol.
-  - `status`: completeness and blind spots. Replies that lead with `ⓘ` or `⚠ INCOMPLETE` name what the answer may miss; confirm with `rg` or LSP.
+- Claude Code shows stack-intel's tools as `mcp__stack-intel__<tool>`; `jsx_usage` lists a component's render sites, `doc_refs` the docs that mention a file, route or symbol, and `status` the blind spots. Replies that lead with `ⓘ` or `⚠ INCOMPLETE` name what the answer may miss; confirm with `rg` or LSP.
 
 ### Using LSP
 
@@ -149,7 +157,7 @@ Use the cheapest tool that answers exactly. Read `.claude/skills/code-intel-refe
 
 ### Prerequisites
 
-Every checkout and worktree needs `backend/.venv` and `frontend/node_modules`; the sync hook above provides both, and without them LSP and the frontend tools quietly return less. code-intel provisions its own TypeScript on first use (cache shared by all checkouts), so its frontend tools answer `frontend_provisioning` for a few seconds once. Claude Code asks you to approve the project's `code-intel` and `probe` servers once.
+Every checkout and worktree needs `backend/.venv`, `frontend/node_modules` and `tools/stack-intel/.venv`; the sync hook above provides them, and without them LSP and the frontend tools quietly return less, and the Claude Code hooks stay silent. stack-intel provisions its own TypeScript on first use (cache shared by all checkouts), so its frontend tools answer `frontend_provisioning` for a few seconds once. Claude Code asks you to approve the project's `probe` server once.
 
 ### Before committing
 
@@ -157,7 +165,7 @@ Check callers and DI consumers of what you changed (`di_reverse` for a dependenc
 
 ### Briefing subagents
 
-A subagent does not necessarily see this file. Put the routing lines it needs in its brief: which tool answers which question, the absolute-path rule for probe, and "retry LSP once".
+A subagent does not necessarily see this file. In Claude Code, Explore and Plan get `.stack-intel/agent-card-subagent.json` from a hook. For any other subagent, put the routing lines it needs in its brief: which tool answers which question, the absolute-path rule for probe, and "retry LSP once".
 
 ## Safety
 

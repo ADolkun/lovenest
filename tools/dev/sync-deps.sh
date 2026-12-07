@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # Brings a checkout's installed dependencies in line with its lockfiles:
-# backend/.venv and extras/tax/.venv (uv) and frontend/node_modules (npm).
+# backend/.venv, extras/tax/.venv and tools/stack-intel/.venv (uv) and
+# frontend/node_modules (npm).
 #
-# The post-checkout, post-merge and post-rewrite hooks in tools/dev/git-hooks.yaml
-# run it, so switching branches, pulling, rebasing and `git worktree add` keep the
-# checkout in sync. Run it by hand after a fresh clone. Skip the hook for one git
-# command with SKIP=sync-deps. Tests: tools/dev/test_sync_deps.py.
+# Usage: tools/dev/sync-deps.sh [<git hook> [<its arguments>...]]
+#
+# The post-checkout, post-merge and post-rewrite hooks in lefthook.yml run it with
+# the hook's name and git's arguments, so switching branches, pulling, rebasing and
+# `git worktree add` keep the checkout in sync. Run it by hand, without arguments,
+# after a fresh clone. Skip the hook for one git command with
+# LEFTHOOK_EXCLUDE=sync-deps. Tests: tools/dev/test_sync_deps.py.
 #
 # npm ci deletes node_modules first, so it runs only when package.json or
 # package-lock.json changed since it last ran, or node_modules is missing (stamp in
@@ -17,9 +21,10 @@ set -u
 # A file checkout (`git checkout -- path`) doesn't switch commits, and
 # `git commit --amend` doesn't touch the working tree, so neither can leave the
 # installs out of step with it.
-if [ "${PRE_COMMIT_CHECKOUT_TYPE:-1}" = "0" ] || [ "${PRE_COMMIT_REWRITE_COMMAND:-}" = "amend" ]; then
-  exit 0
-fi
+case "${1:-}" in
+  post-checkout) [ "${4:-1}" != 0 ] || exit 0 ;;
+  post-rewrite) [ "${2:-}" != amend ] || exit 0 ;;
+esac
 
 root=$(git rev-parse --show-toplevel) || exit 1
 cd "$root" || exit 1
@@ -36,6 +41,7 @@ if command -v uv >/dev/null 2>&1; then
   for dir in backend extras/tax; do
     (cd "$dir" && uv sync --locked) || fail "cd $dir && uv sync --locked"
   done
+  uv sync --project tools/stack-intel --frozen || fail "uv sync --project tools/stack-intel --frozen"
 else
   fail "install uv (https://docs.astral.sh/uv/), then rerun tools/dev/sync-deps.sh"
 fi

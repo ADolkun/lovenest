@@ -81,13 +81,14 @@ jobs:
             extras/tax/uv.lock
             extras/tax/pyproject.toml
             extras/tax/.python-version
+            tools/stack-intel/uv.lock
 
       - name: Install dependencies
         run: uv sync --locked --group dev
 
       - name: Check the library capture
         working-directory: .
-        run: uv run --no-project --python 3.14 --with-requirements .code-intel/requirements.txt code-intel capture --check
+        run: uv run --project tools/stack-intel --locked stack-intel capture --check
 
       - name: Lint with Ruff
         run: uv run --no-sync ruff check .
@@ -274,20 +275,36 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # These stdlib-only tests read the production Compose and Dockerfile
-          # contracts too. Non-cone mode includes those files, not the full app.
+          # contracts and lefthook.yml too. Non-cone mode includes those files,
+          # not the full app.
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /tools/dev/
             /tools/deploy/
+            /lefthook.yml
             /.env.example
             /docker-compose.prod.yml
             /backend/Dockerfile
           persist-credentials: false
 
+      - name: Set up uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.9"
+          enable-cache: false
+
+      # The deploy tests' real-lefthook checks are skipped without it.
+      - name: Install lefthook
+        run: |
+          uv tool install lefthook==2.3.1
+          uv tool dir --bin >> "$GITHUB_PATH"
+
       - name: Test sync-deps.sh
         run: python3 -I tools/dev/test_sync_deps.py
 
       - name: Test self-hosting setup and pull deployment
+        env:
+          LOVENEST_TEST_LEFTHOOK: lefthook
         run: python3 -I tools/deploy/test_deploy.py
 
   docs-check:
@@ -296,8 +313,11 @@ jobs:
     timeout-minutes: 10
 
     steps:
+      # The full history: a removed-name proof, a rename fix and doc-impact's
+      # base read it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Set up uv
@@ -306,21 +326,32 @@ jobs:
           version: "0.13.9"
           enable-cache: true
           save-cache: ${{ github.ref == 'refs/heads/lovenest' }}
-          cache-dependency-glob: .code-intel/requirements.txt
+          cache-dependency-glob: tools/stack-intel/uv.lock
 
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "26"
 
-      - name: Set up code-intel
-        run: uv run --no-project --python 3.14 --with-requirements .code-intel/requirements.txt code-intel setup
+      - name: Set up stack-intel
+        run: uv run --project tools/stack-intel --locked stack-intel setup
 
       - name: Check docs against the code
-        run: uv run --no-project --python 3.14 --with-requirements .code-intel/requirements.txt code-intel doc-check
+        run: uv run --project tools/stack-intel --locked stack-intel doc-check
 
-  code-intel-verify:
-    name: Code-intel verify
+      # Advisory: lists the doc references the pull request touches, broken
+      # first. !cancelled() runs it after a failed check too, when the list
+      # matters most.
+      - name: Doc impact
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: uv run --project tools/stack-intel --locked stack-intel doc-impact --base "origin/$BASE_REF" --format markdown >> "$GITHUB_STEP_SUMMARY"
+
+  stack-intel-verify:
+    name: Stack-intel verify
     needs: changes
     if: needs.changes.outputs.backend != 'false' || needs.changes.outputs.frontend != 'false'
     runs-on: ubuntu-24.04-arm
@@ -338,7 +369,7 @@ jobs:
           enable-cache: true
           save-cache: ${{ github.ref == 'refs/heads/lovenest' }}
           cache-dependency-glob: |
-            .code-intel/requirements.txt
+            tools/stack-intel/uv.lock
             backend/uv.lock
 
       - name: Install backend dependencies
@@ -350,14 +381,14 @@ jobs:
         with:
           node-version: "26"
 
-      - name: Set up code-intel
-        run: uv run --no-project --python 3.14 --with-requirements .code-intel/requirements.txt code-intel setup
+      - name: Set up stack-intel
+        run: uv run --project tools/stack-intel --locked stack-intel setup
 
       - name: Verify the analyzers
-        run: uv run --no-project --python 3.14 --with-requirements .code-intel/requirements.txt code-intel verify
+        run: uv run --project tools/stack-intel --locked stack-intel verify
 
-  code-intel-summary:
-    name: Code-intel summary
+  stack-intel-summary:
+    name: Stack-intel summary
     needs: changes
     if: needs.changes.outputs.backend != 'false' || needs.changes.outputs.frontend != 'false'
     runs-on: ubuntu-24.04-arm
@@ -375,7 +406,7 @@ jobs:
           enable-cache: true
           save-cache: ${{ github.ref == 'refs/heads/lovenest' }}
           cache-dependency-glob: |
-            .code-intel/requirements.txt
+            tools/stack-intel/uv.lock
             backend/uv.lock
 
       - name: Install backend dependencies
@@ -387,11 +418,11 @@ jobs:
         with:
           node-version: "26"
 
-      - name: Set up code-intel
-        run: uv run --no-project --python 3.14 --with-requirements .code-intel/requirements.txt code-intel setup
+      - name: Set up stack-intel
+        run: uv run --project tools/stack-intel --locked stack-intel setup
 
       - name: Summarize the analysis
-        run: uv run --no-project --python 3.14 --with-requirements .code-intel/requirements.txt code-intel summary >> "$GITHUB_STEP_SUMMARY"
+        run: uv run --project tools/stack-intel --locked stack-intel summary >> "$GITHUB_STEP_SUMMARY"
 
   helm:
     name: Helm (lint + kubeconform)
@@ -468,8 +499,8 @@ jobs:
       - frontend-tests
       - dev-scripts
       - docs-check
-      - code-intel-verify
-      - code-intel-summary
+      - stack-intel-verify
+      - stack-intel-summary
       - helm
       - workflow-audit
     runs-on: ubuntu-latest
