@@ -1,0 +1,6 @@
+{
+  "hookSpecificOutput": {
+    "hookEventName": "SubagentStart",
+    "additionalContext": "Use stack-intel:\n- Frontend call to handler, orphan routes: `route_match`, `route_unmatched`.\n- Route guards, routes a guard covers: `di_deps`, `di_reverse`.\n- Docs and agent files vs code: `tools/stack-intel/.venv/bin/stack-intel doc-check`.\n- Docs a change touches: `tools/stack-intel/.venv/bin/stack-intel doc-impact`.\n- Definitions, references, callers (Python or TypeScript): `symbol_resolve`, `symbol_refs`.\n- Else: LSP (other languages, installed packages); known names or strings: `rg`."
+  }
+}
