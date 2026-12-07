@@ -113,13 +113,24 @@ tools/deploy/setup.sh
 ```
 
 For development, install the Python/Node tools and dependencies described below.
-Dependency-sync and capture hooks are separate from optional pull deployment:
+The git hooks in `lefthook.yml` keep dependencies in sync after a checkout, merge or
+rebase, refresh the stack-intel library capture and check the docs on commit and
+push:
 
 ```bash
-uv tool install prek
-prek install --config tools/dev/git-hooks.yaml -t pre-commit -t post-checkout -t post-merge -t post-rewrite
+uv tool install lefthook
+lefthook install
 tools/dev/sync-deps.sh
 ```
+
+A clone that had the earlier prek hooks removes them first, once:
+
+```bash
+prek uninstall -t pre-commit -t post-checkout -t post-merge -t post-rewrite
+```
+
+In Claude Code, trust the folder once: that enables the `stack-intel` MCP server and
+the hooks in `.claude/settings.json`.
 
 If you have [mise](https://mise.jdx.dev/) installed, it can set up and drive both sides for you:
 
@@ -132,10 +143,11 @@ mise frontend:lint    # frontend lint
 mise frontend:build   # frontend type check + build
 ```
 
-The hooks are per clone and shared by worktrees. A normal `prek install` preserves
-an enabled Lovenest pull hook through legacy chaining; `--force` removes legacy
-hooks. Pull deployment is off until explicitly enabled and never runs from a
-linked worktree. Both Compose files name the live `securo` stack, so do not start
+The hooks are per clone and shared by worktrees. An enabled Lovenest pull
+deployment keeps working under lefthook: `lefthook install` moves the native pull
+hook aside, and the `deploy-lovenest` job in `lefthook.yml` runs the same guard.
+Pull deployment is off until explicitly enabled and never runs from a linked
+worktree. Both Compose files name the live `securo` stack, so do not start
 one from a worktree while that stack is running.
 
 An existing install that ran PostgreSQL 16 needs a one-time data migration first: run

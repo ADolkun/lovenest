@@ -112,10 +112,16 @@ tools/deploy/install-pull-hook.sh disable
 
 The installer stores the opt-in, branch and absolute checkout path in local Git
 config, and installs a small local dispatcher. It does not start a deployment or
-install developer dependencies. Existing prek hooks are preserved: Lovenest
-uses prek's `post-merge.legacy` chain. A later normal `prek install` also preserves
-a native Lovenest hook this way. Avoid `prek install --force`, which removes
-legacy hooks. `SKIP=sync-deps` independently skips developer dependency sync.
+install developer dependencies. With the developer hooks installed through
+lefthook, it installs no dispatcher: the `deploy-lovenest` job in `lefthook.yml`
+runs the tracked guard on every merge, so keep lefthook installed. A later
+`lefthook install` over a native Lovenest hook moves it to `post-merge.old`, which
+lefthook does not run, and the same job takes over; `status` reports which one
+dispatches. Existing prek hooks are preserved through prek's `post-merge.legacy`
+chain; avoid `prek install --force`, which removes legacy hooks. To move a host
+from prek to lefthook, run `prek uninstall -t pre-commit -t post-checkout -t
+post-merge -t post-rewrite` (it puts the native hook back), then `lefthook install`,
+then `tools/deploy/install-pull-hook.sh status`. `LEFTHOOK_EXCLUDE=sync-deps` independently skips developer dependency sync.
 
 Custom hooks, symlinks, or `core.hooksPath` are refused without being changed. For
 manual integration, keep your existing dispatcher and invoke the tracked

@@ -2,7 +2,8 @@
 
 Run with `python3 -I tools/deploy/test_deploy.py`. No network or Docker daemon is
 used. Optional real-prek chaining checks run when prek is available on PATH (or
-LOVENEST_TEST_PREK names it). Set LOVENEST_TEST_BASH to exercise e.g. /bin/bash.
+LOVENEST_TEST_PREK names it), and real-lefthook checks when lefthook is (or
+LOVENEST_TEST_LEFTHOOK names it). Set LOVENEST_TEST_BASH to exercise e.g. /bin/bash.
 """
 from __future__ import annotations
 
@@ -34,6 +35,8 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 PREK = os.environ.get("LOVENEST_TEST_PREK") or shutil.which("prek")
+LEFTHOOK = os.environ.get("LOVENEST_TEST_LEFTHOOK") or shutil.which("lefthook")
+FAKE_LEFTHOOK_HOOK = "#!/bin/sh\ncall_lefthook()\n{\n  lefthook \"$@\"\n}\ncall_lefthook run post-merge \"$@\"\n"
 
 FAKE_DOCKER = r'''
 import json, os, pathlib, sys, time
@@ -444,6 +447,7 @@ class DeployTests(unittest.TestCase):
             "FAKE_DOCKER_STATE": str(self.state_file), "GIT_CONFIG_GLOBAL": str(config),
             "GIT_CONFIG_NOSYSTEM": "1", "PREK_HOME": str(self.base / "prek-cache"),
         }
+        self.env.pop("LEFTHOOK", None)
         for key in list(self.env):
             if key in {"SKIP", "COMPOSE_PROFILES", "COMPOSE_PROJECT_NAME", "FRONTEND_PORT", "FRONTEND_URL", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"}:
                 self.env.pop(key)
@@ -462,6 +466,12 @@ class DeployTests(unittest.TestCase):
             "        stages: [post-merge]\n"
         )
         (dev / "sync.sh").write_text('printf "sync\\n" >> "$(git rev-parse --git-common-dir)/sync-fixture.log"\n')
+        deploy_job = [line for line in (ROOT / "lefthook.yml").read_text().splitlines() if "tools/deploy/post-merge.sh" in line]
+        self.assertEqual(len(deploy_job), 1, "lefthook.yml must run tools/deploy/post-merge.sh once")
+        (self.origin / "lefthook.yml").write_text(
+            "post-merge:\n  jobs:\n    - name: sync-deps\n      run: sh tools/dev/sync.sh\n"
+            f"    - name: deploy-lovenest\n{deploy_job[0]}\n"
+        )
         self.git("add", ".", cwd=self.origin)
         self.git("commit", "-qm", "fixture", cwd=self.origin)
         self.git("clone", "-q", str(self.origin), str(self.repo), cwd=self.base)
@@ -711,6 +721,23 @@ class DeployTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("core.hooksPath", result.stderr)
                 self.assertEqual(legacy.read_bytes(), before)
+
+    def test_lefthook_hook_is_preserved_and_status_reads_lefthook_yml(self):
+        hook = self.repo / ".git/hooks/post-merge"
+        hook.write_text(FAKE_LEFTHOOK_HOOK)
+        hook.chmod(0o755)
+        self.script("install-pull-hook.sh", "enable")
+        self.assertEqual(hook.read_text(), FAKE_LEFTHOOK_HOOK)
+        self.assertEqual(self.git("config", "--get", "lovenest.deployOnPull").stdout.strip(), "true")
+        self.assertIn("lefthook", self.script("install-pull-hook.sh", "status").stdout)
+        (self.repo / "lefthook.yml").write_text("post-merge:\n  jobs:\n    - run: true\n")
+        result = self.script("install-pull-hook.sh", "status", expected=None)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing", result.stdout)
+        result = self.script("install-pull-hook.sh", "enable", expected=None)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("lefthook.yml", result.stderr)
+        self.assertEqual(hook.read_text(), FAKE_LEFTHOOK_HOOK)
 
     def test_enabled_status_reports_empty_or_nonempty_hooks_path_override(self):
         self.script("install-pull-hook.sh", "enable")
@@ -1083,6 +1110,36 @@ class DeployTests(unittest.TestCase):
         result = self.script("install-pull-hook.sh", "status", expected=None)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("missing", result.stdout)
+
+    @unittest.skipUnless(LEFTHOOK, "optional real-lefthook check: install lefthook or set LOVENEST_TEST_LEFTHOOK")
+    def test_real_lefthook_install_over_native_hook_keeps_deploying(self):
+        self.env_file()
+        self.script("install-pull-hook.sh", "enable")
+        self.run_command(LEFTHOOK, "install")
+        self.assertTrue((self.repo / ".git/hooks/post-merge.old").exists())
+        self.script("install-pull-hook.sh", "status")
+        self.advance_origin()
+        self.git("pull", "--ff-only")
+        self.assertEqual(len(self.calls("up")), 1)
+        self.assertEqual((self.repo / ".git/sync-fixture.log").read_text().splitlines(), ["sync"])
+        self.clear_calls()
+        (self.origin / "tracked").write_text("updated again\n")
+        self.git("commit", "-qam", "update again", cwd=self.origin)
+        self.git("pull", "--ff-only", extra_env={"LEFTHOOK_EXCLUDE": "deploy-lovenest"})
+        self.assertEqual(self.calls("up"), [])
+
+    @unittest.skipUnless(LEFTHOOK, "optional real-lefthook check: install lefthook or set LOVENEST_TEST_LEFTHOOK")
+    def test_enable_under_real_lefthook_installs_no_dispatcher(self):
+        self.env_file()
+        self.run_command(LEFTHOOK, "install")
+        hook = self.repo / ".git/hooks/post-merge"
+        before = hook.read_bytes()
+        self.script("install-pull-hook.sh", "enable")
+        self.assertEqual(hook.read_bytes(), before)
+        self.assertFalse((self.repo / ".git/hooks/post-merge.old").exists())
+        self.advance_origin()
+        self.git("pull", "--ff-only")
+        self.assertEqual(len(self.calls("up")), 1)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,49 @@
+# lovenest's own git hooks. The root .pre-commit-config.yaml tracks upstream and
+# runs by hand. Hooks are per clone (its worktrees share them); once per clone:
+#
+#   uv tool install lefthook
+#   lefthook install
+#
+# Skip a job for one git command with LEFTHOOK_EXCLUDE=<name>, every hook with
+# LEFTHOOK=0. Jobs print only when they fail, except doc-impact, which also
+# shows the doc references a commit changes.
+output: [failure, execution_out]
+glob_matcher: doublestar
+
+post-checkout:
+  jobs:
+    - name: sync-deps
+      run: out=$(tools/dev/sync-deps.sh post-checkout {0} 2>&1) || { printf '%s\n' "$out"; exit 1; }
+
+post-merge:
+  jobs:
+    - name: sync-deps
+      run: out=$(tools/dev/sync-deps.sh post-merge {0} 2>&1) || { printf '%s\n' "$out"; exit 1; }
+    # Does nothing unless tools/deploy/install-pull-hook.sh enabled pull
+    # deployment in this checkout; see docs/self-hosting.md.
+    - name: deploy-lovenest
+      run: tools/deploy/post-merge.sh {0}
+
+post-rewrite:
+  jobs:
+    - name: sync-deps
+      run: out=$(tools/dev/sync-deps.sh post-rewrite {0} 2>&1) || { printf '%s\n' "$out"; exit 1; }
+
+pre-commit:
+  jobs:
+    # Checks statically and starts the app only when the capture is stale. A
+    # capture the commit would not hold (rewritten here, or left unstaged) fails
+    # the commit: stage the file and commit again. CI's `capture --check` still
+    # covers what static checks cannot see.
+    - name: stack-intel-capture
+      glob: [backend/uv.lock, "backend/app/**/*.py", ".stack-intel/**"]
+      run: |
+        out=$(uv run --project tools/stack-intel --frozen stack-intel capture --if-stale 2>&1) || { printf '%s\n' "$out"; exit 1; }
+        git diff --quiet -- .stack-intel/library-capture.json || { printf '%s\n' "$out" "Stage .stack-intel/library-capture.json and commit again."; exit 1; }
+    - name: stack-intel-doc-impact
+      run: uv run --project tools/stack-intel --frozen stack-intel doc-impact --staged --fail-on-broken
+
+pre-push:
+  jobs:
+    - name: stack-intel-doc-check
+      run: out=$(uv run --project tools/stack-intel --frozen stack-intel doc-check 2>&1) || { printf '%s\n' "$out"; exit 1; }

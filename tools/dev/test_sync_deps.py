@@ -64,9 +64,10 @@ GITCONFIG = """\
 
 SYNC_BACKEND = "uv sync --locked @backend"
 SYNC_TAX = "uv sync --locked @tax"
+SYNC_TOOLS = "uv sync --project tools/stack-intel --frozen @repo"
 NPM = "npm ci --no-audit --no-fund @frontend"
-EVERYTHING = [SYNC_BACKEND, SYNC_TAX, NPM]
-UV_ONLY = [SYNC_BACKEND, SYNC_TAX]
+EVERYTHING = [SYNC_BACKEND, SYNC_TAX, SYNC_TOOLS, NPM]
+UV_ONLY = [SYNC_BACKEND, SYNC_TAX, SYNC_TOOLS]
 
 Expect = Callable[[str, object, object], None]
 
@@ -140,6 +141,7 @@ class Sandbox:
         self.write(".gitignore", "node_modules/\n")
         self.write("backend/pyproject.toml", "")
         self.write("extras/tax/pyproject.toml", "")
+        self.write("tools/stack-intel/pyproject.toml", "")
         self.write("frontend/package.json", '{"name": "x"}\n')
         self.write("frontend/package-lock.json", '{"lockfileVersion": 3}\n')
         (self.root / "tools/dev").mkdir(parents=True)
@@ -182,15 +184,17 @@ class Sandbox:
 
     def run(
         self,
+        *hook: str,
         cwd: Path | None = None,
         extra: dict[str, str] | None = None,
         missing: Iterable[str] = (),
         script: Path | None = None,
     ) -> Result:
-        """Run the copied script the way a git hook does: the file itself, via its shebang."""
+        """Run the copied script the way lefthook.yml does: the file itself, via its
+        shebang, with the git hook's name and arguments (none when run by hand)."""
         self.log.write_text("")
         done = subprocess.run(
-            [str(script or self.root / "tools/dev/sync-deps.sh")],
+            [str(script or self.root / "tools/dev/sync-deps.sh"), *hook],
             cwd=cwd or self.root,
             env=self.env(missing, extra),
             capture_output=True,
@@ -201,7 +205,7 @@ class Sandbox:
 
 
 def test_file_checkout_skips(sb: Sandbox, expect: Expect) -> None:
-    result = sb.run(extra={"PRE_COMMIT_CHECKOUT_TYPE": "0"})
+    result = sb.run("post-checkout", "a" * 40, "a" * 40, "0")
     expect("exit", result.code, 0)
     expect("calls", result.calls, [])
     expect("output", (result.out, result.err), ("", ""))
@@ -209,14 +213,15 @@ def test_file_checkout_skips(sb: Sandbox, expect: Expect) -> None:
 
 
 def test_amend_skips(sb: Sandbox, expect: Expect) -> None:
-    result = sb.run(extra={"PRE_COMMIT_REWRITE_COMMAND": "amend"})
+    result = sb.run("post-rewrite", "amend")
     expect("exit", result.code, 0)
     expect("calls", result.calls, [])
 
 
-def test_rebase_and_branch_checkout_do_not_skip(sb: Sandbox, expect: Expect) -> None:
-    expect("rebase calls", sb.run(extra={"PRE_COMMIT_REWRITE_COMMAND": "rebase"}).calls, EVERYTHING)
-    expect("branch checkout calls", sb.run(extra={"PRE_COMMIT_CHECKOUT_TYPE": "1"}).calls, UV_ONLY)
+def test_rebase_merge_and_branch_checkout_do_not_skip(sb: Sandbox, expect: Expect) -> None:
+    expect("rebase calls", sb.run("post-rewrite", "rebase").calls, EVERYTHING)
+    expect("branch checkout calls", sb.run("post-checkout", "a" * 40, "b" * 40, "1").calls, UV_ONLY)
+    expect("merge calls", sb.run("post-merge", "0").calls, UV_ONLY)
 
 
 def test_first_run_installs_everything(sb: Sandbox, expect: Expect) -> None:
@@ -287,7 +292,7 @@ def test_npm_failure_is_reported_and_retried(sb: Sandbox, expect: Expect) -> Non
 
 
 def test_independent_failures_are_all_reported(sb: Sandbox, expect: Expect) -> None:
-    result = sb.run(extra={"FAKE_UV_FAIL": "backend tax", "FAKE_NPM_FAIL": "1"})
+    result = sb.run(extra={"FAKE_UV_FAIL": "backend tax repo", "FAKE_NPM_FAIL": "1"})
     expect("exit", result.code, 1)
     expect("everything attempted", result.calls, EVERYTHING)
     expect(
@@ -296,6 +301,7 @@ def test_independent_failures_are_all_reported(sb: Sandbox, expect: Expect) -> N
         [
             "sync-deps: failed, run by hand: cd backend && uv sync --locked",
             "sync-deps: failed, run by hand: cd extras/tax && uv sync --locked",
+            "sync-deps: failed, run by hand: uv sync --project tools/stack-intel --frozen",
             "sync-deps: failed, run by hand: cd frontend && npm ci",
         ],
     )
@@ -347,7 +353,8 @@ def test_missing_uv_and_npm_report_both(sb: Sandbox, expect: Expect) -> None:
 
 def test_stamps_are_per_worktree(sb: Sandbox, expect: Expect) -> None:
     expect("main installs", sb.run().calls, EVERYTHING)
-    worktree = sb.tmp / "wt"
+    # Named like the main checkout, so the fakes log the same `@repo` directory.
+    worktree = sb.tmp / "worktree" / "repo"
     sb.git("worktree", "add", "-q", "-b", "other", str(worktree))
     script = worktree / "tools/dev/sync-deps.sh"
     expect("worktree installs", sb.run(cwd=worktree, script=script).calls, EVERYTHING)
@@ -362,7 +369,7 @@ def test_stamps_are_per_worktree(sb: Sandbox, expect: Expect) -> None:
 TESTS: list[Callable[[Sandbox, Expect], None]] = [
     test_file_checkout_skips,
     test_amend_skips,
-    test_rebase_and_branch_checkout_do_not_skip,
+    test_rebase_merge_and_branch_checkout_do_not_skip,
     test_first_run_installs_everything,
     test_second_run_only_syncs_uv,
     test_runs_from_a_subdirectory,

@@ -274,11 +274,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # These stdlib-only tests read the production Compose and Dockerfile
-          # contracts too. Non-cone mode includes those files, not the full app.
+          # contracts and lefthook.yml too. Non-cone mode includes those files,
+          # not the full app.
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /tools/dev/
             /tools/deploy/
+            /lefthook.yml
             /.env.example
             /docker-compose.prod.yml
             /backend/Dockerfile
