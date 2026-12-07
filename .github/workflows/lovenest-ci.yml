@@ -71,7 +71,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
-          version: "0.13.9"
+          version: "0.13.13"
           enable-cache: true
           save-cache: ${{ github.ref == 'refs/heads/lovenest' }}
           cache-dependency-glob: |
@@ -154,7 +154,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
-          version: "0.13.9"
+          version: "0.13.13"
           enable-cache: true
           save-cache: ${{ github.ref == 'refs/heads/lovenest' }}
           cache-dependency-glob: |
@@ -290,7 +290,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
-          version: "0.13.9"
+          version: "0.13.13"
           enable-cache: false
 
       # The deploy tests' real-lefthook checks are skipped without it.
@@ -323,7 +323,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
-          version: "0.13.9"
+          version: "0.13.13"
           enable-cache: true
           save-cache: ${{ github.ref == 'refs/heads/lovenest' }}
           cache-dependency-glob: tools/stack-intel/uv.lock
@@ -365,7 +365,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
-          version: "0.13.9"
+          version: "0.13.13"
           enable-cache: true
           save-cache: ${{ github.ref == 'refs/heads/lovenest' }}
           cache-dependency-glob: |
@@ -402,7 +402,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
-          version: "0.13.9"
+          version: "0.13.13"
           enable-cache: true
           save-cache: ${{ github.ref == 'refs/heads/lovenest' }}
           cache-dependency-glob: |
@@ -476,7 +476,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
-          version: "0.13.9"
+          version: "0.13.13"
           enable-cache: false
 
       # The token enables the online audits (impostor commits, known-vulnerable actions).
