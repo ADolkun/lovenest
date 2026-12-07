@@ -53,13 +53,7 @@ paths = ["docs/automatic-bank-sync.md", "docs/rfc-235-investment-ledger.md"]
 checks = ["links"]
 reason = "Upstream-owned docs: fixing their code references would edit upstream files on every sync."
 
-[[docs.ignore]]
-file = "AGENTS.md"
-kind = "path"
-text = "alembic/versions/NNN_name.py"
-reason = "Upstream's migration naming pattern in its verbatim contributor guide, not a file."
-
 [agents]
-rules_dir = ".claude/rules"
-skills_dir = ".claude/skills"
+strict = true
+launcher = "uv run --project tools/stack-intel --frozen stack-intel"
 instruction_map = { file = "AGENTS.md", heading = "Scoped instruction map" }
