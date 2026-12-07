@@ -55,5 +55,5 @@ reason = "Upstream-owned docs: fixing their code references would edit upstream 
 
 [agents]
 strict = true
-launcher = "uv run --project tools/stack-intel --frozen stack-intel"
+launcher = "tools/stack-intel/.venv/bin/stack-intel"
 instruction_map = { file = "AGENTS.md", heading = "Scoped instruction map" }

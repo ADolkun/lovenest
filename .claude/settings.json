@@ -1,0 +1,51 @@
+{
+  "enabledMcpjsonServers": ["stack-intel"],
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "b=\"$CLAUDE_PROJECT_DIR/tools/stack-intel/.venv/bin/stack-intel\"; [ -x \"$b\" ] && \"$b\" hook session-start; exit 0",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "matcher": "Explore|Plan",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cat \"$CLAUDE_PROJECT_DIR/.stack-intel/agent-card-subagent.json\" 2>/dev/null; exit 0",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "b=\"$CLAUDE_PROJECT_DIR/tools/stack-intel/.venv/bin/stack-intel\"; [ -x \"$b\" ] && \"$b\" hook post-edit; exit 0",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "b=\"$CLAUDE_PROJECT_DIR/tools/stack-intel/.venv/bin/stack-intel\"; [ -x \"$b\" ] && \"$b\" hook stop; exit 0",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

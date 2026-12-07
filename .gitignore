@@ -40,11 +40,12 @@ scripts/*
 patches/
 holdings-template.csv
 
-# Agent rules, skills and MCP servers are shared through the repository.
+# Agent rules, skills, hooks and MCP servers are shared through the repository.
 !/.claude/
 /.claude/*
 !/.claude/rules/
 !/.claude/skills/
+!/.claude/settings.json
 !/.mcp.json
 
 # Default location of STORAGE_LOCAL_PATH ("./data/attachments"), resolved
