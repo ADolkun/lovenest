@@ -117,16 +117,15 @@ The git hooks in `lefthook.yml` keep dependencies in sync after a checkout, merg
 rebase, refresh the stack-intel library capture and check the docs on commit and
 push:
 
+A clone that had the earlier prek hooks must remove them first, before
+`lefthook install`: their config is gone, so they fail every commit and print an
+error on every pull.
+
 ```bash
+prek uninstall -t pre-commit -t post-checkout -t post-merge -t post-rewrite  # only if prek's hooks were installed
 uv tool install lefthook
 lefthook install
 tools/dev/sync-deps.sh
-```
-
-A clone that had the earlier prek hooks removes them first, once:
-
-```bash
-prek uninstall -t pre-commit -t post-checkout -t post-merge -t post-rewrite
 ```
 
 In Claude Code, trust the folder once: that enables the `stack-intel` MCP server and

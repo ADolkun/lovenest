@@ -81,13 +81,14 @@ jobs:
             extras/tax/uv.lock
             extras/tax/pyproject.toml
             extras/tax/.python-version
+            tools/stack-intel/uv.lock
 
       - name: Install dependencies
         run: uv sync --locked --group dev
 
       - name: Check the library capture
         working-directory: .
-        run: uv run --project tools/stack-intel --frozen stack-intel capture --check
+        run: uv run --project tools/stack-intel --locked stack-intel capture --check
 
       - name: Lint with Ruff
         run: uv run --no-sync ruff check .
@@ -286,10 +287,24 @@ jobs:
             /backend/Dockerfile
           persist-credentials: false
 
+      - name: Set up uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.9"
+          enable-cache: false
+
+      # The deploy tests' real-lefthook checks are skipped without it.
+      - name: Install lefthook
+        run: |
+          uv tool install lefthook==2.3.1
+          uv tool dir --bin >> "$GITHUB_PATH"
+
       - name: Test sync-deps.sh
         run: python3 -I tools/dev/test_sync_deps.py
 
       - name: Test self-hosting setup and pull deployment
+        env:
+          LOVENEST_TEST_LEFTHOOK: lefthook
         run: python3 -I tools/deploy/test_deploy.py
 
   docs-check:
@@ -319,10 +334,10 @@ jobs:
           node-version: "26"
 
       - name: Set up stack-intel
-        run: uv run --project tools/stack-intel --frozen stack-intel setup
+        run: uv run --project tools/stack-intel --locked stack-intel setup
 
       - name: Check docs against the code
-        run: uv run --project tools/stack-intel --frozen stack-intel doc-check
+        run: uv run --project tools/stack-intel --locked stack-intel doc-check
 
       # Advisory: lists the doc references the pull request touches, broken
       # first. !cancelled() runs it after a failed check too, when the list
@@ -333,7 +348,7 @@ jobs:
         timeout-minutes: 2
         env:
           BASE_REF: ${{ github.base_ref }}
-        run: uv run --project tools/stack-intel --frozen stack-intel doc-impact --base "origin/$BASE_REF" --format markdown >> "$GITHUB_STEP_SUMMARY"
+        run: uv run --project tools/stack-intel --locked stack-intel doc-impact --base "origin/$BASE_REF" --format markdown >> "$GITHUB_STEP_SUMMARY"
 
   stack-intel-verify:
     name: Stack-intel verify
@@ -367,10 +382,10 @@ jobs:
           node-version: "26"
 
       - name: Set up stack-intel
-        run: uv run --project tools/stack-intel --frozen stack-intel setup
+        run: uv run --project tools/stack-intel --locked stack-intel setup
 
       - name: Verify the analyzers
-        run: uv run --project tools/stack-intel --frozen stack-intel verify
+        run: uv run --project tools/stack-intel --locked stack-intel verify
 
   stack-intel-summary:
     name: Stack-intel summary
@@ -404,10 +419,10 @@ jobs:
           node-version: "26"
 
       - name: Set up stack-intel
-        run: uv run --project tools/stack-intel --frozen stack-intel setup
+        run: uv run --project tools/stack-intel --locked stack-intel setup
 
       - name: Summarize the analysis
-        run: uv run --project tools/stack-intel --frozen stack-intel summary >> "$GITHUB_STEP_SUMMARY"
+        run: uv run --project tools/stack-intel --locked stack-intel summary >> "$GITHUB_STEP_SUMMARY"
 
   helm:
     name: Helm (lint + kubeconform)

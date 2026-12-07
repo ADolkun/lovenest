@@ -92,14 +92,15 @@ uv run --project tools/stack-intel --frozen stack-intel capture --if-stale  # th
 docker compose up -d                                # dev stack
 ```
 
-Keep each checkout's installs in step with its lockfiles after a branch switch, pull, rebase or `git worktree add`. Hooks are per clone (its worktrees share them), and nothing runs until they are installed. `lefthook.yml` defines them. Install lefthook once, then the hooks from the repository root:
+Keep each checkout's installs in step with its lockfiles after a branch switch, pull, rebase or `git worktree add`. Hooks are per clone (its worktrees share them), and nothing runs until they are installed. `lefthook.yml` defines them. A clone that had the earlier prek hooks must remove them first: their config is gone, so they fail every commit. Then install lefthook once, and the hooks from the repository root:
 
 ```bash
+prek uninstall -t pre-commit -t post-checkout -t post-merge -t post-rewrite  # only if prek's hooks were installed
 uv tool install lefthook
 lefthook install
 ```
 
-A clone that had the earlier prek hooks removes them first, once: `prek uninstall -t pre-commit -t post-checkout -t post-merge -t post-rewrite`. Claude Code runs the hooks in `.claude/settings.json` and enables the `stack-intel` MCP server once you trust the folder.
+Claude Code runs the hooks in `.claude/settings.json` and enables the `stack-intel` MCP server once you trust the folder.
 
 `tools/dev/sync-deps.sh` runs `uv sync --locked` in `backend/` and `extras/tax/`, `uv sync --frozen` in `tools/stack-intel/`, and `npm ci` in `frontend/` when its manifest or lockfile changed. Run it by hand after a fresh clone, or skip it for one command with `LEFTHOOK_EXCLUDE=sync-deps git checkout <branch>`. The `stack-intel-capture` pre-commit hook runs `stack-intel capture --if-stale`, which refreshes `.stack-intel/library-capture.json` when a commit leaves it stale; it then fails the commit, so stage the file and commit again. The pre-commit hook also runs `doc-impact`, which fails on a doc reference the staged change breaks, and the pre-push hook runs `doc-check`.
 

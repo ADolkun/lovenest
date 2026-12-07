@@ -36,7 +36,7 @@ pre-commit:
     # the commit: stage the file and commit again. CI's `capture --check` still
     # covers what static checks cannot see.
     - name: stack-intel-capture
-      glob: [backend/uv.lock, "backend/app/**/*.py", ".stack-intel/**"]
+      glob: [backend/uv.lock, backend/pyproject.toml, "backend/app/**/*.py", ".stack-intel/**"]
       run: |
         out=$(uv run --project tools/stack-intel --frozen stack-intel capture --if-stale 2>&1) || { printf '%s\n' "$out"; exit 1; }
         git diff --quiet -- .stack-intel/library-capture.json || { printf '%s\n' "$out" "Stage .stack-intel/library-capture.json and commit again."; exit 1; }
