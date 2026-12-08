@@ -264,7 +264,7 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "stack-intel", git = "https://github.com/ADolkun/stack-intel?rev=e8e5a5c0cbcd783a3cd24f94cf4d63d098674859" }]
+requires-dist = [{ name = "stack-intel", git = "https://github.com/ADolkun/stack-intel?rev=8db6bfbf0e718dc37432452e0638c3b0fb7f910d" }]
 
 [[package]]
 name = "markdown-it-py"
@@ -608,7 +608,7 @@ wheels = [
 [[package]]
 name = "stack-intel"
 version = "0.3.0.dev0"
-source = { git = "https://github.com/ADolkun/stack-intel?rev=e8e5a5c0cbcd783a3cd24f94cf4d63d098674859#e8e5a5c0cbcd783a3cd24f94cf4d63d098674859" }
+source = { git = "https://github.com/ADolkun/stack-intel?rev=8db6bfbf0e718dc37432452e0638c3b0fb7f910d#8db6bfbf0e718dc37432452e0638c3b0fb7f910d" }
 dependencies = [
     { name = "markdown-it-py" },
     { name = "mcp" },
