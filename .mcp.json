@@ -7,10 +7,6 @@
         "alias.stack-intel-mcp=!exec uv run --project tools/stack-intel --frozen stack-intel mcp",
         "stack-intel-mcp"
       ]
-    },
-    "probe": {
-      "command": "npx",
-      "args": ["-y", "@probelabs/probe@0.6.0-rc344", "mcp"]
     }
   }
 }

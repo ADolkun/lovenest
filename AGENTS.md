@@ -157,7 +157,7 @@ The block above is generated: `doc-sync` writes it, and `doc-check` fails when i
 
 ### Prerequisites
 
-Every checkout and worktree needs `backend/.venv`, `frontend/node_modules` and `tools/stack-intel/.venv`; the sync hook above provides them, and without them LSP and the frontend tools quietly return less, and the Claude Code hooks stay silent. stack-intel provisions its own TypeScript on first use (cache shared by all checkouts), so its frontend tools answer `frontend_provisioning` for a few seconds once. Claude Code asks you to approve the project's `probe` server once.
+Every checkout and worktree needs `backend/.venv`, `frontend/node_modules` and `tools/stack-intel/.venv`; the sync hook above provides them, and without them LSP and the frontend tools quietly return less, and the Claude Code hooks stay silent. stack-intel provisions its own TypeScript on first use (cache shared by all checkouts), so its frontend tools answer `frontend_provisioning` for a few seconds once. probe comes from your user-level MCP config, not from this repo.
 
 ### Before committing
 
