@@ -8,7 +8,7 @@ name = "lovenest-stack-intel"
 version = "0"
 requires-python = ">=3.14"
 dependencies = [
-  "stack-intel==0.3.0rc2",
+  "stack-intel==0.3.0rc3",
 ]
 
 [tool.uv]
