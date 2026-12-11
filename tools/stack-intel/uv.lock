@@ -264,7 +264,7 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "stack-intel", specifier = "==0.3.0rc4" }]
+requires-dist = [{ name = "stack-intel", specifier = "==0.3.0rc5" }]
 
 [[package]]
 name = "markdown-it-py"
@@ -607,7 +607,7 @@ wheels = [
 
 [[package]]
 name = "stack-intel"
-version = "0.3.0rc4"
+version = "0.3.0rc5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "annotated-types" },
@@ -616,9 +616,9 @@ dependencies = [
     { name = "pyyaml" },
     { name = "ty" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b5/3b/af692668025cdf438325829891415c9ebb8fa064c00e1440ff9ba1e887cc/stack_intel-0.3.0rc4.tar.gz", hash = "sha256:0f3af45085e3a56dbe03190510eb5de65eac6897c1647e64480f401ada08f69d", size = 954942, upload-time = "2026-12-09T21:41:39.206Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/53/01/409e519bc8c716b61961f0dcb3810da63aa272d3dfe45605941c9dcc086e/stack_intel-0.3.0rc5.tar.gz", hash = "sha256:291bc6148591b0b27d8b6a7a6758b96434d11ae43436431f4fa7f6ea3678532e", size = 973435, upload-time = "2026-12-10T04:45:17.668Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e9/f7/257f8f52a36ea18a5ba3dadd1b674ccd8fc6d2f2e905a556f26c4e279de6/stack_intel-0.3.0rc4-py3-none-any.whl", hash = "sha256:3a26c9d2734c54f0ba5bbae9d5809ba13e507bf20861b35e1e18dc6de08d656f", size = 1016509, upload-time = "2026-12-09T21:41:37.62Z" },
+    { url = "https://files.pythonhosted.org/packages/cf/ea/1c561bd5cac3bf7db165862b55f01c5d3a5d0a526cc3521877d554e60bd2/stack_intel-0.3.0rc5-py3-none-any.whl", hash = "sha256:bc5092ded548404843a979451da7eb7ff904f715bd4baffc8109c49a3edb4700", size = 1035296, upload-time = "2026-12-10T04:45:16.359Z" },
 ]
 
 [[package]]
