@@ -5,7 +5,7 @@ FROM node:26-slim AS assets
 WORKDIR /assets
 RUN npm install --ignore-scripts --no-audit --no-fund alpinejs@3.17.5
 
-FROM python:3.14-slim
+FROM python:3.15-slim
 
 WORKDIR /app
 
