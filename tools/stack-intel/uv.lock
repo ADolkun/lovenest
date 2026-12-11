@@ -264,7 +264,7 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "stack-intel", git = "https://github.com/ADolkun/stack-intel?rev=e8e5a5c0cbcd783a3cd24f94cf4d63d098674859" }]
+requires-dist = [{ name = "stack-intel", specifier = "==0.3.0rc4" }]
 
 [[package]]
 name = "markdown-it-py"
@@ -607,13 +607,18 @@ wheels = [
 
 [[package]]
 name = "stack-intel"
-version = "0.3.0.dev0"
-source = { git = "https://github.com/ADolkun/stack-intel?rev=e8e5a5c0cbcd783a3cd24f94cf4d63d098674859#e8e5a5c0cbcd783a3cd24f94cf4d63d098674859" }
+version = "0.3.0rc4"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
+    { name = "annotated-types" },
     { name = "markdown-it-py" },
     { name = "mcp" },
     { name = "pyyaml" },
     { name = "ty" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/b5/3b/af692668025cdf438325829891415c9ebb8fa064c00e1440ff9ba1e887cc/stack_intel-0.3.0rc4.tar.gz", hash = "sha256:0f3af45085e3a56dbe03190510eb5de65eac6897c1647e64480f401ada08f69d", size = 954942, upload-time = "2026-12-09T21:41:39.206Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e9/f7/257f8f52a36ea18a5ba3dadd1b674ccd8fc6d2f2e905a556f26c4e279de6/stack_intel-0.3.0rc4-py3-none-any.whl", hash = "sha256:3a26c9d2734c54f0ba5bbae9d5809ba13e507bf20861b35e1e18dc6de08d656f", size = 1016509, upload-time = "2026-12-09T21:41:37.62Z" },
 ]
 
 [[package]]

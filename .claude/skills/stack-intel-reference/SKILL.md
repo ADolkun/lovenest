@@ -96,7 +96,7 @@ Both read the checkout's own installs, so a worktree needs `backend/.venv` and `
 
 ## probe
 
-Pinned in `.mcp.json` (no registry query at session start); bump it deliberately.
+Registered per user, not by this repo; see Troubleshooting to add it.
 
 - `search_code` needs `path` to be an **absolute** directory. Use the narrowest directory that answers: a query scoped to all of `backend/app` returns a large block.
 - Use `exact: true` for identifiers and single words; the default stemmed mode misses or floods them.
@@ -108,7 +108,7 @@ Pinned in `.mcp.json` (no registry query at session start); bump it deliberately
 | Symptom | Likely cause | Fix |
 |---------|--------------|-----|
 | Server `stack-intel` is missing, or the hooks stay silent | The folder is not trusted yet, or `tools/stack-intel/.venv` is missing | Trust the folder in Claude Code; run `tools/dev/sync-deps.sh` |
-| Server `probe` is missing, or "needs approval" | Claude Code asks you to approve project MCP servers once per user | Approve it when prompted, or run `/mcp` |
+| Server `probe` is missing | probe is registered per user, not by this repo | `claude mcp add -s user probe -- npx -y @probelabs/probe@latest mcp` |
 | `uv` or `npx` refuses to start in a worktree ("not trusted") | mise does not trust the directory, which happens for worktree roots outside the main checkout | `mise trust` in the worktree, or add the root to `trusted_config_paths` |
 | `frontend_provisioning` | First use on this machine: the MCP server is installing TypeScript (about 5 s) | Retry in a few seconds; the CLI provisions synchronously instead |
 | `frontend_unavailable` | No Node, or provisioning failed | Run the `setup` command above to see the error, then `status` |
