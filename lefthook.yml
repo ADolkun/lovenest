@@ -38,12 +38,8 @@ pre-commit:
     - name: stack-intel-capture
       glob: [backend/uv.lock, backend/pyproject.toml, "backend/app/**/*.py", ".stack-intel/**"]
       run: |
-        out=$(uv run --project tools/stack-intel --frozen stack-intel capture --if-stale 2>&1) || { printf '%s\n' "$out"; exit 1; }
+        out=$(uvx -p 3.14 'stack-intel[locked]@latest' capture --if-stale 2>&1) || { printf '%s\n' "$out"; exit 1; }
         git diff --quiet -- .stack-intel/library-capture.json || { printf '%s\n' "$out" "Stage .stack-intel/library-capture.json and commit again."; exit 1; }
-    - name: stack-intel-doc-impact
-      run: uv run --project tools/stack-intel --frozen stack-intel doc-impact --staged --fail-on-broken
 
-pre-push:
-  jobs:
-    - name: stack-intel-doc-check
-      run: out=$(uv run --project tools/stack-intel --frozen stack-intel doc-check 2>&1) || { printf '%s\n' "$out"; exit 1; }
+extends:
+  - .stack-intel/lefthook.yml

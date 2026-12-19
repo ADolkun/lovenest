@@ -64,10 +64,9 @@ GITCONFIG = """\
 
 SYNC_BACKEND = "uv sync --locked @backend"
 SYNC_TAX = "uv sync --locked @tax"
-SYNC_TOOLS = "uv sync --project tools/stack-intel --frozen @repo"
 NPM = "npm ci --no-audit --no-fund @frontend"
-EVERYTHING = [SYNC_BACKEND, SYNC_TAX, SYNC_TOOLS, NPM]
-UV_ONLY = [SYNC_BACKEND, SYNC_TAX, SYNC_TOOLS]
+EVERYTHING = [SYNC_BACKEND, SYNC_TAX, NPM]
+UV_ONLY = [SYNC_BACKEND, SYNC_TAX]
 
 Expect = Callable[[str, object, object], None]
 
@@ -141,7 +140,6 @@ class Sandbox:
         self.write(".gitignore", "node_modules/\n")
         self.write("backend/pyproject.toml", "")
         self.write("extras/tax/pyproject.toml", "")
-        self.write("tools/stack-intel/pyproject.toml", "")
         self.write("frontend/package.json", '{"name": "x"}\n')
         self.write("frontend/package-lock.json", '{"lockfileVersion": 3}\n')
         (self.root / "tools/dev").mkdir(parents=True)
@@ -292,7 +290,7 @@ def test_npm_failure_is_reported_and_retried(sb: Sandbox, expect: Expect) -> Non
 
 
 def test_independent_failures_are_all_reported(sb: Sandbox, expect: Expect) -> None:
-    result = sb.run(extra={"FAKE_UV_FAIL": "backend tax repo", "FAKE_NPM_FAIL": "1"})
+    result = sb.run(extra={"FAKE_UV_FAIL": "backend tax", "FAKE_NPM_FAIL": "1"})
     expect("exit", result.code, 1)
     expect("everything attempted", result.calls, EVERYTHING)
     expect(
@@ -301,7 +299,6 @@ def test_independent_failures_are_all_reported(sb: Sandbox, expect: Expect) -> N
         [
             "sync-deps: failed, run by hand: cd backend && uv sync --locked",
             "sync-deps: failed, run by hand: cd extras/tax && uv sync --locked",
-            "sync-deps: failed, run by hand: uv sync --project tools/stack-intel --frozen",
             "sync-deps: failed, run by hand: cd frontend && npm ci",
         ],
     )

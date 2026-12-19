@@ -55,5 +55,5 @@ reason = "Upstream-owned docs: fixing their code references would edit upstream 
 
 [agents]
 strict = true
-launcher = "tools/stack-intel/.venv/bin/stack-intel"
+launcher = "uvx -p 3.14 'stack-intel[locked]@latest'"
 instruction_map = { file = "AGENTS.md", heading = "Scoped instruction map" }

@@ -22,8 +22,8 @@ refresh=1
 for arg in "$@"; do
   case "$arg" in --check | --locked | --dry-run) refresh=0 ;; esac
 done
-if [[ $refresh == 1 && -f ../tools/stack-intel/pyproject.toml ]]; then
+if [[ $refresh == 1 ]]; then
   uv sync --locked --group dev || { echo "lock.sh: 'uv sync --locked --group dev' failed" >&2; exit 1; }
-  (cd .. && uv run --project tools/stack-intel --frozen stack-intel capture --if-stale) \
+  (cd .. && uvx -p 3.14 'stack-intel[locked]@latest' capture --if-stale) \
     || { echo "lock.sh: 'stack-intel capture --if-stale' failed" >&2; exit 1; }
 fi

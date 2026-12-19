@@ -87,8 +87,8 @@ Run from the repository root. All Python goes through `uv run --no-sync` after a
 (cd backend && uv run --no-sync pyrefly check)         # type gate
 (cd frontend && npm run typecheck)
 (cd backend && uv run --no-sync python scripts/check_migration_chain.py)  # migration chain
-uv run --project tools/stack-intel --frozen stack-intel doc-check  # docs, links, agent files
-uv run --project tools/stack-intel --frozen stack-intel capture --if-stale  # the pre-commit hook and backend/scripts/lock.sh run this; starts the app only when the capture is stale (CI runs `capture --check`)
+uvx -p 3.14 'stack-intel[locked]@latest' doc-check  # docs, links, agent files
+uvx -p 3.14 'stack-intel[locked]@latest' capture --if-stale  # backend/scripts/lock.sh runs this; starts the app only when the capture is stale (CI runs `capture --check`)
 docker compose up -d                                # dev stack
 ```
 
@@ -102,7 +102,7 @@ lefthook install
 
 Claude Code runs the hooks in `.claude/settings.json` and enables the `stack-intel` MCP server once you trust the folder.
 
-`tools/dev/sync-deps.sh` runs `uv sync --locked` in `backend/` and `extras/tax/`, `uv sync --frozen` in `tools/stack-intel/`, and `npm ci` in `frontend/` when its manifest or lockfile changed. Run it by hand after a fresh clone, or skip it for one command with `LEFTHOOK_EXCLUDE=sync-deps git checkout <branch>`. The `stack-intel-capture` pre-commit hook runs `stack-intel capture --if-stale`, which refreshes `.stack-intel/library-capture.json` when a commit leaves it stale; it then fails the commit, so stage the file and commit again. The pre-commit hook also runs `doc-impact`, which fails on a doc reference the staged change breaks, and the pre-push hook runs `doc-check`.
+`tools/dev/sync-deps.sh` runs `uv sync --locked` in `backend/` and `extras/tax/`, and `npm ci` in `frontend/` when its manifest or lockfile changed. Run it by hand after a fresh clone, or skip it for one command with `LEFTHOOK_EXCLUDE=sync-deps git checkout <branch>`. `lefthook.yml` extends `.stack-intel/lefthook.yml`, which `stack-intel init` writes: its pre-commit hook runs `doc-impact`, which fails on a doc reference the staged change breaks, and its pre-push hook runs `doc-check`. `backend/scripts/lock.sh` refreshes `.stack-intel/library-capture.json` after a re-lock; run `capture --if-stale` by hand after a change to a library `include_router(...)` or a captured binding.
 
 `docker-compose.yml` and `docker-compose.prod.yml` both use the project name `securo`, the live stack. Do not bring a stack up from a worktree while the live one is running.
 
@@ -135,10 +135,12 @@ docker compose -f docker-compose.prod.yml config --quiet
 
 - Which backend handler a frontend call hits, and orphaned routes: stack-intel `route_match`, `route_unmatched`.
 - Which guards a route has, and which routes a dependency guards: stack-intel `di_deps`, `di_reverse`.
-- Whether docs and agent files still match the code: `tools/stack-intel/.venv/bin/stack-intel doc-check`.
-- What a change touches in docs and agent files: `tools/stack-intel/.venv/bin/stack-intel doc-impact`.
+- Which classes implement a Python Protocol, and the near misses: stack-intel `protocol_implementers`.
+- Whether docs and agent files still match the code: `uvx -p 3.14 'stack-intel[locked]@latest' doc-check`.
+- What a change touches in docs and agent files: `uvx -p 3.14 'stack-intel[locked]@latest' doc-impact`.
 - Definitions, references and callers of a Python or TypeScript name in repository files: stack-intel `symbol_resolve`, `symbol_refs`. Rename impact, types of expressions, errors while editing, every other language and installed packages: LSP.
 - LSP needs the Claude Code code-intelligence plugins for Python and TypeScript; confirm a no-references answer with `rg`.
+- If uv finds no solution for `stack-intel[locked]`, use `uvx -p 3.14 stack-intel@latest`.
 - A known identifier or literal: `rg` with a path.
 
 <!-- stack-intel:end agents -->
@@ -157,7 +159,7 @@ The block above is generated: `doc-sync` writes it, and `doc-check` fails when i
 
 ### Prerequisites
 
-Every checkout and worktree needs `backend/.venv`, `frontend/node_modules` and `tools/stack-intel/.venv`; the sync hook above provides them, and without them LSP and the frontend tools quietly return less, and the Claude Code hooks stay silent. stack-intel provisions its own TypeScript on first use (cache shared by all checkouts), so its frontend tools answer `frontend_provisioning` for a few seconds once. probe comes from your user-level MCP config, not from this repo.
+Every checkout and worktree needs `backend/.venv` and `frontend/node_modules`; the sync hook above provides them, and without them LSP and the frontend tools quietly return less. stack-intel provisions its own TypeScript on first use (cache shared by all checkouts), so its frontend tools answer `frontend_provisioning` for a few seconds once. probe comes from your user-level MCP config, not from this repo.
 
 ### Before committing
 
