@@ -114,8 +114,7 @@ tools/deploy/setup.sh
 
 For development, install the Python/Node tools and dependencies described below.
 The git hooks in `lefthook.yml` keep dependencies in sync after a checkout, merge or
-rebase, refresh the stack-intel library capture and check the docs on commit and
-push:
+rebase and check the docs on commit and push:
 
 A clone that had the earlier prek hooks must remove them first, before
 `lefthook install`: their config is gone, so they fail every commit and print an

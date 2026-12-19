@@ -1,0 +1,50 @@
+# Written by stack-intel init: run uvx stack-intel@latest init to update it.
+name: stack-intel
+
+on:
+  push:
+    branches: [lovenest]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Docs check
+        run: |
+          command -v uv >/dev/null 2>&1 || { echo "::error::stack-intel: uv is not on PATH"; exit 1; }
+          v=$(printf '%s\n' stack-intel | uv --directory / pip compile --no-cache --no-deps --no-header --no-annotate --no-emit-index-url --no-emit-find-links --no-generate-hashes --resolution highest -q --python-version 3.14 - | sed -n 's/^stack-intel==\([0-9A-Za-z.+!-]*\).*/\1/p') && case $v in ''|*[!0-9A-Za-z.+!-]*) false;; esac || { echo "::error::stack-intel: could not learn the newest version from the index"; exit 1; }
+          if e=$(uvx -p 3.14 'stack-intel[locked]=='"$v" --version 2>&1 >/dev/null) || { case $e in *"network was disabled"*) false;; *"no version of stack-intel"*|*"no versions of stack-intel"*) e=$(uvx -p 3.14 --refresh-package stack-intel 'stack-intel[locked]=='"$v" --version 2>&1 >/dev/null);; *) false;; esac; }; then
+            uvx -p 3.14 'stack-intel[locked]=='"$v" doc-check
+          else
+            [ -z "$e" ] || printf '%s\n' "$e" >&2
+            case $e in *"network was disabled"*) exit 1;; *"No solution found"*) ;; *) exit 1;; esac
+            echo "::warning::stack-intel $v: its locked dependencies could not be installed; running it unlocked"
+            uvx -p 3.14 stack-intel=="$v" doc-check
+          fi
+      - name: Doc impact
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          command -v uv >/dev/null 2>&1 || { echo "::error::stack-intel: uv is not on PATH"; exit 1; }
+          v=$(printf '%s\n' stack-intel | uv --directory / pip compile --no-cache --no-deps --no-header --no-annotate --no-emit-index-url --no-emit-find-links --no-generate-hashes --resolution highest -q --python-version 3.14 - | sed -n 's/^stack-intel==\([0-9A-Za-z.+!-]*\).*/\1/p') && case $v in ''|*[!0-9A-Za-z.+!-]*) false;; esac || { echo "::error::stack-intel: could not learn the newest version from the index"; exit 1; }
+          if e=$(uvx -p 3.14 'stack-intel[locked]=='"$v" --version 2>&1 >/dev/null) || { case $e in *"network was disabled"*) false;; *"no version of stack-intel"*|*"no versions of stack-intel"*) e=$(uvx -p 3.14 --refresh-package stack-intel 'stack-intel[locked]=='"$v" --version 2>&1 >/dev/null);; *) false;; esac; }; then
+            uvx -p 3.14 'stack-intel[locked]=='"$v" doc-impact --base "origin/$BASE_REF" --format markdown >> "$GITHUB_STEP_SUMMARY"
+          else
+            [ -z "$e" ] || printf '%s\n' "$e" >&2
+            case $e in *"network was disabled"*) exit 1;; *"No solution found"*) ;; *) exit 1;; esac
+            echo "::warning::stack-intel $v: its locked dependencies could not be installed; running it unlocked"
+            uvx -p 3.14 stack-intel=="$v" doc-impact --base "origin/$BASE_REF" --format markdown >> "$GITHUB_STEP_SUMMARY"
+          fi
