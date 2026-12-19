@@ -306,6 +306,78 @@ jobs:
           LOVENEST_TEST_LEFTHOOK: lefthook
         run: python3 -I tools/deploy/test_deploy.py
 
+  stack-intel-verify:
+    name: Stack-intel verify
+    needs: changes
+    if: needs.changes.outputs.backend != 'false' || needs.changes.outputs.frontend != 'false'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+          enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/lovenest' }}
+          cache-dependency-glob: |
+            backend/uv.lock
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: uv sync --locked
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+
+      - name: Set up stack-intel
+        run: uvx -p 3.14 'stack-intel[locked]@latest' setup
+
+      - name: Verify the analyzers
+        run: uvx -p 3.14 'stack-intel[locked]@latest' verify
+
+  stack-intel-summary:
+    name: Stack-intel summary
+    needs: changes
+    if: needs.changes.outputs.backend != 'false' || needs.changes.outputs.frontend != 'false'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+          enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/lovenest' }}
+          cache-dependency-glob: |
+            backend/uv.lock
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: uv sync --locked
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+
+      - name: Set up stack-intel
+        run: uvx -p 3.14 'stack-intel[locked]@latest' setup
+
+      - name: Summarize the analysis
+        run: uvx -p 3.14 'stack-intel[locked]@latest' summary >> "$GITHUB_STEP_SUMMARY"
+
   helm:
     name: Helm (lint + kubeconform)
     needs: changes
@@ -380,6 +452,8 @@ jobs:
       - frontend-static
       - frontend-tests
       - dev-scripts
+      - stack-intel-verify
+      - stack-intel-summary
       - helm
       - workflow-audit
     runs-on: ubuntu-latest
