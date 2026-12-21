@@ -1,4 +1,4 @@
-# Written by stack-intel init, which rewrites it: run uvx stack-intel@latest init to update it.
+# Written by stack-intel init, which rewrites it on every run, so edits here are lost: run uvx stack-intel@latest init to update it.
 pre-commit:
   commands:
     stack-intel-doc-impact:
