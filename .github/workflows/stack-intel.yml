@@ -1,4 +1,4 @@
-# Written by stack-intel init: run uvx stack-intel@latest init to update it.
+# Written by stack-intel init: run uvx stack-intel@latest init to update it. Once edited, init keeps your edits and updates only its stack-intel commands.
 name: stack-intel
 
 on:
@@ -8,6 +8,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   docs:
