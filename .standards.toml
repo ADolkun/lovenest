@@ -36,13 +36,6 @@ paths = ["backend/tests/test_reimbursement_links.py"]
 reason = "Upstream has reimbursements from v0.28, so the update to it rewrites this file: not typed before that."
 
 [[off]]
-rules = ["C901", "PLR0912"]
-paths = [
-  "backend/tests/test_evm_history.py",
-]
-reason = "Temporary, the types cleanup: a changed line counts as new until it lands, and these rules are a later step."
-
-[[off]]
 rules = ["FAST002"]
 paths = ["**"]
 reason = "Upstream writes `= Depends(...)` in its routes, and two forms in one app help nobody."
