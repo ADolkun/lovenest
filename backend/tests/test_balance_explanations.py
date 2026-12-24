@@ -23,7 +23,6 @@ from app.providers.coinbase import CoinbaseProvider
 from app.providers.onchain import OnChainProvider
 from app.providers.simplefin import SimpleFinProvider
 from app.schemas.account import AccountCreate
-from app.schemas.investment_evidence import EvidenceObservationInput
 from app.services import account_service, asset_group_service
 from app.services.connection_service import (
     _record_balance_observation,
@@ -587,7 +586,7 @@ async def test_unproved_non_ticker_source_clock_stays_unknown(
     session: AsyncSession,
     test_user: User,
     test_workspace: Workspace,
-    observation: EvidenceObservationInput,
+    observation: dict[str, str] | None,
 ) -> None:
     _, group, _, holdings = await _portfolio(session, test_user, test_workspace)
     holdings[1].external_metadata = {"valuation_observation": observation}

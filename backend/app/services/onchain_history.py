@@ -585,7 +585,9 @@ async def owned_context(
         )
     )
     if account is None:
-        raise history_error(409, "history_account_unavailable", "Sync the connection to establish its account mapping first")
+        raise history_error(
+            409, "history_account_unavailable", "Sync the connection to establish its account mapping first"
+        )
 
     group = await session.scalar(
         select(AssetGroup)

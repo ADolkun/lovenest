@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-from httpx._models import Response
+from httpx import Response
 
 from app.providers import onchain, onchain_reads
 from app.providers.onchain_transport import JsonValue

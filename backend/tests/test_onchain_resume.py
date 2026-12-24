@@ -146,7 +146,7 @@ async def test_deadline_materializes_a_successful_sibling_and_leaves_no_task_ali
 
 
 async def test_root_throttle_after_signature_read_retains_checkpoint_even_without_edges() -> None:
-    async def rpc(chain: str, method: str, params: list[Any], **kwargs: object) -> list[dict[str, Any]]:
+    async def rpc(chain: onchain.Chain, method: str, params: list[Any], **kwargs: object) -> list[dict[str, Any]]:
         if method == "getSignaturesForAddress":
             return [_sig("pending-only", JAN23)]
         raise onchain.OnchainRateLimited("synthetic throttle", 5)

@@ -31,7 +31,7 @@ paths = [
 reason = "Migrations up to 140 have run, so they are history and are not edited."
 
 [[off]]
-rules = ["ANN001", "ANN002", "ANN003", "ANN202", "implicit-any-empty-container", "implicit-any-parameter", "implicit-any-type-argument"]
+rules = ["ANN001", "ANN002", "ANN003", "ANN202", "B905", "PERF401", "implicit-any-empty-container", "implicit-any-parameter", "implicit-any-type-argument"]
 paths = ["backend/tests/test_reimbursement_links.py"]
 reason = "Upstream has reimbursements from v0.28, so the update to it rewrites this file: not typed before that."
 
@@ -66,6 +66,45 @@ reason = "Scripts that print for the person who runs them."
 rules = ["S105", "S106"]
 paths = ["backend/tests/**", "extras/tax/test_*.py", "tools/**/test_*.py"]
 reason = "Tests pass invented values."
+
+[[off]]
+rules = ["TRY301"]
+paths = [
+  "backend/app/api/onchain.py",
+  "backend/app/providers/evm_history.py",
+  "backend/app/providers/solana_history.py",
+  "backend/app/services/investment_source_review_service.py",
+  "backend/app/services/onchain_history.py",
+  "backend/app/services/onchain_investigation.py",
+  "backend/app/services/owned_transfer_service.py",
+  "backend/app/services/recovery_evidence_service.py",
+  "extras/tax/app.py",
+]
+reason = "The try that raises is the one that answers: it rolls back, records a gap or gives one translated error."
+
+[[off]]
+rules = ["BLE001"]
+paths = [
+  "backend/app/providers/bitcoin_history.py",
+  "backend/app/providers/evm_history.py",
+  "backend/app/providers/onchain.py",
+  "backend/app/providers/solana_history.py",
+  "backend/app/services/onchain_trace.py",
+]
+reason = "Reading a chain or replaying an archive records any failure as a gap instead of failing the collection."
+
+[[off]]
+rules = ["SLF001"]
+paths = [
+  "extras/tax/test_app_feed.py",
+  "extras/tax/test_app_ledger.py",
+]
+reason = "The tests reach into the module they test."
+
+[[off]]
+rules = ["PLC0414"]
+paths = ["backend/tests/**"]
+reason = "`x as x` marks a fixture a test module re-exports for pytest."
 
 # Old lines are judged too, in files upstream does not have. These rules they may still miss; [] is the goal.
 [old_lines]

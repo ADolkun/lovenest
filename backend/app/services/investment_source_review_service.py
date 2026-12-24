@@ -378,8 +378,8 @@ def _replacement(
     price = amount if field == "unit_price" else amount / item.quantity
     fee = Decimal(0) if inclusive else cast("Decimal", item.fee)
     if (
-        evidence.asset_import_service._to_ledger_scale(item.quantity) != item.quantity
-        or evidence.asset_import_service._to_ledger_scale(price) != price
+        evidence.asset_import_service._to_ledger_scale(item.quantity) != item.quantity  # noqa: SLF001 -- upstream's helper, renaming it would edit its file
+        or evidence.asset_import_service._to_ledger_scale(price) != price  # noqa: SLF001 -- upstream's helper, renaming it would edit its file
         or fee != fee.quantize(Decimal("0.01"))
         or fee >= Decimal("1e13")
         or (field != "unit_price" and evidence.product_exact(price, cast("Decimal", item.quantity)) != amount)
@@ -415,7 +415,7 @@ def _financial_effects(
             **{key: Decimal(after[key]) for key in ("quantity", "price", "fee")},
         }
     )
-    position = ledger._recompute([*others, edited], asset_type=asset.type)
+    position = ledger._recompute([*others, edited], asset_type=asset.type)  # noqa: SLF001 -- upstream's helper, renaming it would edit its file
     provider = asset.connection_id is not None
     comparable = not provider or (asset.units is not None and position["units"] == asset.units)
     cache = {

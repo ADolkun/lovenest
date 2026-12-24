@@ -234,7 +234,7 @@ async def test_only_qualified_rpc_throttles_retry(
 async def test_expired_deadline_starts_no_request(clocked_rpc: tuple[FakeClock, FakeCoordination]) -> None:
     attempts = []
     with pytest.raises(onchain.OnchainDeadlineExceeded):
-        await _balance(lambda request: attempts.append(request), deadline=0)
+        await _balance(attempts.append, deadline=0)
     assert attempts == []
 
 
@@ -318,7 +318,7 @@ async def test_coordination_outage_does_not_bypass_the_budget_or_expose_its_url(
 
     monkeypatch.setattr(coordinator, "eval", unavailable)
     with pytest.raises(RuntimeError) as error:
-        await _balance(lambda request: calls.append(request))
+        await _balance(calls.append)
     assert calls == []
     assert "sentinel" not in str(error.value)
     assert "unavailable" in str(error.value)
@@ -340,7 +340,7 @@ async def test_waiting_for_a_full_endpoint_cannot_start_a_request_after_deadline
 
     monkeypatch.setattr(coordinator, "eval", busy)
     with pytest.raises(onchain.OnchainDeadlineExceeded):
-        await _balance(lambda request: calls.append(request), deadline=0.1)
+        await _balance(calls.append, deadline=0.1)
     assert clock.now == 0.1
     assert calls == []
 
@@ -391,7 +391,7 @@ def _coordination_worker() -> None:
     group = "other" if mode == "other" else "shared"
 
     def emit(event: str, **values: object) -> None:
-        print(json.dumps({"event": event, "at": time.monotonic(), "mode": mode, "group": group, **values}), flush=True)
+        print(json.dumps({"event": event, "at": time.monotonic(), "mode": mode, "group": group, **values}), flush=True)  # noqa: T201 -- the parent process reads these lines
 
     async def handler(request: httpx.Request) -> httpx.Response:
         nonlocal throttled

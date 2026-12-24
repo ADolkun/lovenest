@@ -11,8 +11,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 import redis.asyncio as redis
-from httpx import AsyncClient
-from httpx._models import Response
+from httpx import AsyncClient, Response
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 

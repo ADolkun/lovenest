@@ -321,7 +321,7 @@ def movement_reasons(state: dict[str, Any], leg_id: UUID) -> list[str]:  # noqa:
         ):
             reasons.append("source_version_conflict")
         if other.payload.get("settlement_status") in {"failed", "pending"}:
-            from app.services.investment_evidence_service import observation_input, _status_progression  # noqa: PLC0415 -- investment_evidence_service imports this module
+            from app.services.investment_evidence_service import _status_progression, observation_input  # noqa: PLC0415 -- investment_evidence_service imports this module
 
             if other.identity_key != observation.identity_key or not _status_progression(
                 observation_input(other), observation_input(observation)

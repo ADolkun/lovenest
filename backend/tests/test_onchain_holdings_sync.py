@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-from httpx._models import Request, Response
+from httpx import Request, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 

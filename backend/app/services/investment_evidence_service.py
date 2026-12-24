@@ -751,8 +751,8 @@ async def preview_evidence(
             recovery_only = (
                 identities.get(observation.reference) in recovery_identities
                 or item.classification == "recovery"
-                or asset_import_service._classify_kind(
-                    asset_import_service._normalize_header(observation.source_fields.get("classification") or "")
+                or asset_import_service._classify_kind(  # noqa: SLF001 -- upstream's helper, renaming it would edit its file
+                    asset_import_service._normalize_header(observation.source_fields.get("classification") or "")  # noqa: SLF001 -- upstream's helper, renaming it would edit its file
                 )
                 == "recovery"
             )
@@ -799,8 +799,8 @@ async def preview_evidence(
                 applicable
                 and price is not None
                 and (
-                    asset_import_service._to_ledger_scale(price) != price
-                    or asset_import_service._to_ledger_scale(item.quantity) != item.quantity
+                    asset_import_service._to_ledger_scale(price) != price  # noqa: SLF001 -- upstream's helper, renaming it would edit its file
+                    or asset_import_service._to_ledger_scale(item.quantity) != item.quantity  # noqa: SLF001 -- upstream's helper, renaming it would edit its file
                     or (
                         item.fee is not None
                         and item.fee != item.fee.quantize(Decimal("0.01"), context=Context(prec=512))
@@ -1513,7 +1513,7 @@ async def _apply(
     price = _price(observation, item, opening_boundary, asset)
     if price is None or observation.event_date is None:
         raise HTTPException(422, "Supported value and acquisition date are required")
-    price, quantity = asset_import_service._to_ledger_scale(price), asset_import_service._to_ledger_scale(item.quantity)
+    price, quantity = asset_import_service._to_ledger_scale(price), asset_import_service._to_ledger_scale(item.quantity)  # noqa: SLF001 -- upstream's helper, renaming it would edit its file
     if price is None or quantity is None or quantity <= 0:
         raise HTTPException(422, "Amount cannot be represented by the ledger")
     kind = "sell" if item.classification == "sell" else "buy"
@@ -1538,7 +1538,7 @@ async def _apply(
                 raise HTTPException(422, "Unknown ticker; explicitly allow an unpriced holding")
         if quote and quote.currency != item.execution_currency:
             raise HTTPException(422, "Quote currency conflicts with reported acquisition value")
-        asset = asset_import_service._new_holding(user_id, workspace_id, group.id, order, quote)
+        asset = asset_import_service._new_holding(user_id, workspace_id, group.id, order, quote)  # noqa: SLF001 -- upstream's helper, renaming it would edit its file
         asset.external_metadata = {
             "investment_evidence_created": True,
             "evidence_asset_identity": {
@@ -1585,7 +1585,7 @@ async def _apply(
             )
         ).all()
     )
-    asset_transaction_service._raise_if_oversell(existing, asset_type=asset.type)
+    asset_transaction_service._raise_if_oversell(existing, asset_type=asset.type)  # noqa: SLF001 -- upstream's helper, renaming it would edit its file
     own.asset_id, own.asset_transaction_id, own.applied_at = asset.id, tx.id, datetime.now(UTC)
     if opening_boundary:
         event = await session.get_one(InvestmentEvent, own.event_id)
@@ -1849,10 +1849,10 @@ async def undo_evidence_import(session: AsyncSession, workspace_id: uuid.UUID, l
         # would disagree with it needs an explicit later correction.
         if (
             asset.connection_id
-            and asset_transaction_service._recompute(remaining, asset_type=asset.type)["units"] != asset.units
+            and asset_transaction_service._recompute(remaining, asset_type=asset.type)["units"] != asset.units  # noqa: SLF001 -- upstream's helper, renaming it would edit its file
         ):
             raise HTTPException(409, "Undo would invalidate the provider balance; review dependent activity first")
-        asset_transaction_service._raise_if_oversell(remaining, asset_type=asset.type)
+        asset_transaction_service._raise_if_oversell(remaining, asset_type=asset.type)  # noqa: SLF001 -- upstream's helper, renaming it would edit its file
     for tx, leg in removable:
         if leg:
             leg.asset_transaction_id = None
