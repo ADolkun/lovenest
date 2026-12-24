@@ -3,11 +3,11 @@
 import hashlib
 import json
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from datetime import UTC, date, datetime
 from decimal import Context, Decimal, localcontext
 from fractions import Fraction
-from typing import Any, cast
+from typing import Any, Concatenate, cast
 
 from fastapi import HTTPException
 from sqlalchemy import Select, select
@@ -1695,21 +1695,20 @@ async def _import_evidence(
     )
 
 
-async def import_evidence(
-    session: AsyncSession,
-    workspace_id: uuid.UUID,
-    user_id: uuid.UUID,
-    group_id: uuid.UUID,
-    observations: Sequence[EvidenceObservationInput],
-    **kwargs: object,
-) -> EvidenceResult:
-    try:
-        return await _import_evidence(
-            session, workspace_id, user_id, group_id, observations, **cast("dict[str, Any]", kwargs)
-        )
-    except Exception:
-        await session.rollback()
-        raise
+def _rolling_back[**P, R](
+    action: Callable[Concatenate[AsyncSession, P], Awaitable[R]],
+) -> Callable[Concatenate[AsyncSession, P], Awaitable[R]]:
+    async def run(session: AsyncSession, *args: P.args, **kwargs: P.kwargs) -> R:
+        try:
+            return await action(session, *args, **kwargs)
+        except Exception:
+            await session.rollback()
+            raise
+
+    return run
+
+
+import_evidence = _rolling_back(_import_evidence)
 
 
 async def confirm_evidence(
@@ -1790,7 +1789,7 @@ async def undo_evidence_import(session: AsyncSession, workspace_id: uuid.UUID, l
     from app.services.owned_transfer_service import guard_asset_mutation
 
     await guard_asset_mutation(session, workspace_id, set(assets), transaction_ids={tx.id for tx in transactions})
-    for group_id in sorted({asset.group_id for asset in assets.values() if asset and asset.group_id}, key=str):
+    for group_id in sorted({asset.group_id for asset in assets.values() if asset.group_id}, key=str):
         await _scope(session, workspace_id, group_id, lock=True)
     removable: list[tuple[AssetTransaction, InvestmentLeg | None]] = []
     for tx in transactions:
@@ -1935,7 +1934,9 @@ async def sync_evidence(
                 group_id = group.id
         if group_id is not None:
             grouped.setdefault(group_id, []).append(observation)
-    trade_by_key = {(trade.holding_external_id, trade.external_id): trade for trade in trades}
+    trade_by_key: dict[tuple[str | None, str | None], TradeData] = {
+        (trade.holding_external_id, trade.external_id): trade for trade in trades
+    }
     for group_id in sorted(grouped, key=str):
         await _scope(session, connection.workspace_id, group_id, connection.id, lock=True)
         rows, _ = await _retain(session, connection.workspace_id, group_id, connection.id, grouped[group_id])
@@ -1956,7 +1957,7 @@ async def sync_evidence(
             if asset is None:
                 continue
             for item in observation.legs:
-                trade = trade_by_key.get(cast("tuple[str, str]", (observation.holding_external_id, item.execution_id)))
+                trade = trade_by_key.get((observation.holding_external_id, item.execution_id))
                 if trade is None:
                     continue
                 own = cast(

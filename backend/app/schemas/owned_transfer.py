@@ -48,7 +48,7 @@ class LotSelection(Contract):
 
     @field_validator("quantity", mode="before")
     @classmethod
-    def parse_exact(cls, value: object) -> object:
+    def exact(cls, value: object) -> object:
         return EvidenceLegInput.exact_decimal(value)
 
     @field_validator("quantity")

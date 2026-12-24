@@ -402,7 +402,7 @@ def research_events(
                         if relation not in event.mechanics:
                             event.mechanics.append(relation)
                 for part in version.get("legs", []):
-                    leg, asset = timeline._archive_leg(part, source, cast("str", archive.get("owner")), state)
+                    leg, asset = timeline._archive_leg(part, source, archive.get("owner"), state)
                     # Source owners remain observed metadata; none are asserted to belong to this workspace.
                     identity = timeline._archive_leg_identity(version, part, source)
                     leg.leg_id = "research-leg:" + _digest([event_id, identity])
@@ -1143,21 +1143,7 @@ def _root_bridge_reasons(archive: dict[str, Any], leg: TimelineLeg) -> list[str]
     return reasons
 
 
-def _bridge_endpoint_facts(
-    event: TimelineEvent, leg: TimelineLeg
-) -> tuple[
-    str,
-    Decimal | None,
-    str | None,
-    str | None,
-    str | None,
-    str | None,
-    str | None,
-    str,
-    str | None,
-    tuple[tuple[str, str | None], ...],
-    frozenset[tuple[Any, Decimal, Any]] | None,
-]:
+def _bridge_endpoint_facts(event: TimelineEvent, leg: TimelineLeg) -> tuple[object, ...]:
     fees = _bridge_fees(event, leg)
     return (
         leg.canonical_asset_key,

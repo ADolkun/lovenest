@@ -3,7 +3,7 @@
 import json
 import uuid
 from datetime import UTC, datetime
-from typing import Any, Protocol, cast
+from typing import Any, Protocol
 from urllib.parse import quote, urlencode
 from uuid import UUID
 
@@ -365,7 +365,7 @@ def _archive_source(
         f"archive:{row.id}:{evidence._digest(transaction.get('signature'))}:{version.get('version_id', 'unavailable')}"
     )
     digest = version.get("payload_digest")
-    payload = cast("dict[str, Any] | None", archive.get("payloads", {}).get(digest))
+    payload: dict[str, Any] | None = archive.get("payloads", {}).get(digest)
     when = history._instant(version.get("block_time"))
     current = transaction.get("canonical_version") == version.get("version_id") and bool(version.get("version_id"))
     source = _source(

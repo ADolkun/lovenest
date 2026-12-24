@@ -31,12 +31,9 @@ paths = [
 reason = "Migrations up to 140 have run, so they are history and are not edited."
 
 [[off]]
-rules = ["A002", "ARG001", "ARG002", "B008", "C901", "FAST002", "FBT001", "FBT002", "PLR0911", "PLR0912", "PLR0915", "SLF001", "missing-override-decorator"]
+rules = ["C901", "PLR0911", "PLR0912", "PLR0915"]
 paths = [
-  "backend/app/api/onchain.py",
-  "backend/app/api/recovery_evidence.py",
   "backend/app/providers/bitcoin_history.py",
-  "backend/app/providers/coinbase.py",
   "backend/app/providers/evm_history.py",
   "backend/app/providers/onchain.py",
   "backend/app/providers/solana_history.py",
@@ -52,6 +49,38 @@ paths = [
   "backend/app/services/reimbursement_service.py",
   "backend/app/services/tax_lots.py",
   "extras/tax/tax_engine.py",
+]
+reason = "Temporary, the types cleanup: a changed line counts as new until it lands, and these rules are a later step."
+
+[[off]]
+rules = ["B008", "FAST002"]
+paths = [
+  "backend/app/api/onchain.py",
+  "backend/app/api/recovery_evidence.py",
+]
+reason = "Temporary, the types cleanup: a changed line counts as new until it lands, and these rules are a later step."
+
+[[off]]
+rules = ["FBT001", "FBT002"]
+paths = [
+  "backend/app/providers/bitcoin_history.py",
+  "backend/app/providers/evm_history.py",
+  "backend/app/services/owned_transfer_service.py",
+  "backend/app/services/tax_lots.py",
+  "extras/tax/tax_engine.py",
+]
+reason = "Temporary, the types cleanup: a changed line counts as new until it lands, and these rules are a later step."
+
+[[off]]
+rules = ["A002", "ARG001", "ARG002", "SLF001", "missing-override-decorator"]
+paths = [
+  "backend/app/providers/coinbase.py",
+  "backend/app/providers/onchain.py",
+  "backend/app/services/investment_evidence_service.py",
+  "backend/app/services/investment_source_review_service.py",
+  "backend/app/services/investment_timeline_service.py",
+  "backend/app/services/onchain_history.py",
+  "backend/app/services/recovery_evidence_service.py",
 ]
 reason = "Temporary, the types cleanup: a changed line counts as new until it lands, and these rules are a later step."
 

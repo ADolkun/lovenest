@@ -510,7 +510,7 @@ def decode_evm_transaction(
 
     logs = receipt.get("logs")
     if not isinstance(logs, list):
-        logs = cast("list[Any]", [])
+        logs = list[Any]()
         gaps.append("receipt_logs_unavailable")
     retained = {}
     for log in logs:
@@ -913,14 +913,14 @@ async def collect_evm_history(
     )
     if any(archive.get(key) != value for key, value in binding.items()):
         raise ValueError("History source, configuration, decoder, owner or bounds changed; restart collection")
-    archive["gaps"] = cast("list[str]", [])
+    archive["gaps"] = list[str]()
     if reobserve:
-        archive["streams"] = cast("dict[str, Any]", {})  # Re-read indexed execution facts as well as receipts.
+        archive["streams"] = dict[str, Any]()  # Re-read indexed execution facts as well as receipts.
     archive["interpretation_policy"] = {
         key: copy.deepcopy(policy.get(key, default))
         for key, default in (
-            ("operator_fee_forks", cast("list[Any]", [])),
-            ("standard_tokens", cast("dict[str, Any]", {})),
+            ("operator_fee_forks", list[Any]()),
+            ("standard_tokens", dict[str, Any]()),
         )
     }
     archive["limits"] = {
@@ -1001,8 +1001,8 @@ async def collect_evm_history(
         if key not in pending:
             pending.append(key)
 
-    async def rpc(client: httpx.AsyncClient, method: str, params: list[Any], **kwargs: object) -> tuple[JsonValue, str]:
-        return await reads.read(client, endpoint, method, params, **cast("dict[str, Any]", kwargs))
+    async def rpc(client: httpx.AsyncClient, method: str, params: list[Any]) -> tuple[JsonValue, str]:
+        return await reads.read(client, endpoint, method, params)
 
     async def optional(
         client: httpx.AsyncClient, method: str, params: list[Any], gaps: list[str], refs: list[str]
@@ -1146,7 +1146,7 @@ async def collect_evm_history(
         if key in processed or (transaction["versions"] and not reobserve and not transaction.get("retrieval_gap")):
             return
         reference = transaction["signature"]
-        gaps, refs = cast("list[str]", []), list(transaction["discovery_refs"])
+        gaps, refs = list[str](), list(transaction["discovery_refs"])
         tx = await optional(client, "eth_getTransactionByHash", [reference], gaps, refs)
         receipt = await optional(client, "eth_getTransactionReceipt", [reference], gaps, refs)
         if not isinstance(tx, dict) or not isinstance(receipt, dict):
@@ -1225,7 +1225,7 @@ async def collect_evm_history(
     timeout = asyncio.timeout(max(0, deadline - time.monotonic()))
     try:
         async with timeout, onchain.session() as client:
-            head_gaps, head_refs = cast("list[str]", []), cast("list[str]", [])
+            head_gaps, head_refs = list[str](), list[str]()
             if archive["anchor"] is None or reobserve:
                 latest = await optional(client, "eth_getBlockByNumber", ["latest", False], head_gaps, head_refs)
                 finalized = await optional(client, "eth_getBlockByNumber", ["finalized", False], head_gaps, head_refs)
@@ -1240,12 +1240,12 @@ async def collect_evm_history(
                 finalized_number = _uint(_mapping(finalized).get("number"))
                 if finalized_number is None or not _hex(_mapping(finalized).get("hash"), 32):
                     head_gaps.append("finalized_anchor_unavailable")
-                    finalized = cast("dict[str, Any]", {})
+                    finalized = dict[str, Any]()
                 elif finalized_number > latest_number or (
                     finalized_number == latest_number and _mapping(finalized)["hash"] != latest["hash"]
                 ):
                     head_gaps.append("finalized_anchor_conflict")
-                    finalized = cast("dict[str, Any]", {})
+                    finalized = dict[str, Any]()
                 anchor: dict[str, Any] = {
                     "number": latest_number,
                     "hash": latest["hash"],
@@ -1318,7 +1318,7 @@ async def collect_evm_history(
             for kind, stream in archive["streams"].items():
                 if stream["exhausted"]:
                     continue
-                stream["stop_reason"], stream["gaps"] = None, cast("list[str]", [])
+                stream["stop_reason"], stream["gaps"] = None, list[str]()
                 try:
                     for _ in range(MAX_HISTORY_PAGES):
                         if kind.startswith("logs"):
@@ -1528,7 +1528,7 @@ async def collect_evm_history(
     }
     archive["reconciliation"] = reconcile_evm_history(archive)
     if len(json.dumps(archive).encode()) > total_bytes:
-        archive["reconciliation"] = cast("list[dict[str, Any]]", [])
+        archive["reconciliation"] = list[dict[str, Any]]()
         archive["gaps"].append("reconciliation_byte_limit")
         archive["coverage"]["interpretation"] = "partial"
     return archive

@@ -15,7 +15,7 @@ import json
 import time
 from asyncio import CancelledError
 from datetime import UTC, datetime
-from typing import Any, cast
+from typing import Any
 from urllib.parse import quote
 
 import httpx
@@ -204,7 +204,7 @@ def decode_bitcoin_transaction(
     inventory: dict[str, Any] | None = None,
     anchor: dict[str, Any] | None = None,
     block_status: dict[str, Any] | None = None,
-    prevouts: dict[str, Any] | None = None,
+    prevouts: dict[str | None, Any] | None = None,
 ) -> dict[str, Any]:
     """Pure replay; raw outpoints and scripts stay inspectable without owners."""
     inventory = inventory if inventory is not None else _inventory(owner, [])
@@ -332,7 +332,7 @@ def decode_bitcoin_transaction(
         )
         resolved = original.get("prevout")
         resolved = resolved if isinstance(resolved, dict) else {}
-        lookup = prevouts.get(cast("str", outpoint), {})
+        lookup = prevouts.get(outpoint, {})
         if lookup:
             candidate = lookup.get("output", {})
             for field in ("value", "scriptpubkey", "scriptpubkey_address"):
@@ -836,7 +836,7 @@ class _BitcoinCollection:
         client: httpx.AsyncClient,
         txid: str,
         *,
-        payload: object | None = None,
+        payload: object = None,
         digest: str | None = None,
         payload_path: str | None = None,
         discovery: dict[str, Any] | None = None,
@@ -877,7 +877,7 @@ class _BitcoinCollection:
         # Retain the transaction/page before optional prevout/status reads so a
         # deadline can never throw away a successful sibling or page tail.
         transaction["pending_payload"] = {"payload_digest": digest, "path": payload_path}
-        prevouts = {}
+        prevouts: dict[str | None, Any] = {}
         for item in payload.get("vin", []) if isinstance(payload.get("vin"), list) else []:
             if not isinstance(item, dict) or item.get("is_coinbase") is True:
                 continue

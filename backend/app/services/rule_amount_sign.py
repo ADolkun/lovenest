@@ -38,7 +38,7 @@ rewrite never settles; a debit-only `x < 0` reads back as the magnitude
 import copy
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
-from typing import Any, Literal, TypeGuard, cast
+from typing import Any, Literal, TypeGuard
 
 from app.services.rule_engine import _normalize
 
@@ -136,7 +136,7 @@ def _negated(value: float | str, number: Decimal) -> float | str:
         return value
     if isinstance(value, (int, float)):
         return -value
-    text = str(cast("object", value)).strip()
+    text = value.strip()
     if text.startswith("-"):
         return text[1:]
     return "-" + text.removeprefix("+")

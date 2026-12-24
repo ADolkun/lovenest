@@ -179,7 +179,7 @@ def summarise(
 
     for row in rows:
         amount = _d(row.amount)
-        year = per_year[int(cast("int | str", row.tax_year))]
+        year = per_year[row.tax_year]
         if row.kind == "distribution":
             distributions += amount
             year["distributions"] += amount

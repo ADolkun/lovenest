@@ -1,5 +1,5 @@
 import uuid
-from typing import cast
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,12 +23,9 @@ async def list_reimbursements(
     transaction_id: uuid.UUID,
     ctx: WorkspaceContext = Depends(current_workspace),
     session: AsyncSession = Depends(get_async_session),
-) -> list[ReimbursementLinkRead]:
+) -> list[dict[str, Any]]:
     try:
-        return cast(
-            "list[ReimbursementLinkRead]",
-            await reimbursement_service.get_reimbursements(session, ctx.workspace.id, transaction_id),
-        )
+        return await reimbursement_service.get_reimbursements(session, ctx.workspace.id, transaction_id)
     except LookupError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 
@@ -39,16 +36,13 @@ async def replace_reimbursements(
     data: ReimbursementAllocationsUpdate,
     ctx: WorkspaceContext = Depends(current_writable_workspace),
     session: AsyncSession = Depends(get_async_session),
-) -> list[ReimbursementLinkRead]:
+) -> list[dict[str, Any]]:
     try:
-        return cast(
-            "list[ReimbursementLinkRead]",
-            await reimbursement_service.replace_reimbursements(
-                session,
-                ctx.workspace.id,
-                transaction_id,
-                [(a.expense_id, a.amount) for a in data.allocations],
-            ),
+        return await reimbursement_service.replace_reimbursements(
+            session,
+            ctx.workspace.id,
+            transaction_id,
+            [(a.expense_id, a.amount) for a in data.allocations],
         )
     except LookupError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))

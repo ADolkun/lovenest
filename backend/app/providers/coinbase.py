@@ -38,7 +38,7 @@ import time
 from collections import Counter
 from datetime import UTC, date, datetime
 from decimal import Decimal, DivisionByZero, InvalidOperation
-from typing import Any, Never, cast
+from typing import Any, Never
 from urllib.parse import urlsplit
 
 import httpx
@@ -936,7 +936,7 @@ class CoinbaseProvider(BankProvider):
                 observation.legs[0].execution_currency = "USD"
                 native = row.get("native_amount")
                 if not isinstance(native, dict):
-                    native = cast("dict[str, Any]", {})
+                    native = dict[str, Any]()
                 observation.legs[0].unit_price_origin = (
                     "derived_execution"
                     if _iso_currency(native.get("currency")) == "USD"
@@ -987,7 +987,7 @@ class CoinbaseProvider(BankProvider):
         native = raw.get("native_amount") if isinstance(raw.get("native_amount"), dict) else {}
         network = raw.get("network") if isinstance(raw.get("network"), dict) else {}
         currency = account.get("currency") if isinstance(account.get("currency"), dict) else {}
-        detail: dict[str, Any] = cast("dict[str, Any]", raw.get(tx_type)) if isinstance(raw.get(tx_type), dict) else {}
+        detail: dict[str, Any] = raw[tx_type] if isinstance(raw.get(tx_type), dict) else {}
         quantity = _to_decimal(amount.get("amount"))
         time_fields, reasons = evidence_time(raw.get("created_at"))
         fields = {

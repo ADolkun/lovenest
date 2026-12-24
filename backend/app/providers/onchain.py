@@ -1588,7 +1588,7 @@ async def _blockscout_history(
             coverage.gap("invalid_page")
             coverage.finish(None)
             return rows, verdict, True
-        payload = cast("dict[str, Any]", payload)
+        body = cast("dict[str, Any]", payload)
         coverage.pages_read += 1
         coverage.rows_read += len(items)
         page: list[dict[str, Any]] = []
@@ -1620,11 +1620,11 @@ async def _blockscout_history(
             coverage.gap("high_activity")
             coverage.finish(False)
             return rows, verdict, False
-        if "next_page_params" not in payload:
+        if "next_page_params" not in body:
             coverage.gap("invalid_page")
             coverage.finish(None)
             return rows, verdict, True
-        following = payload["next_page_params"]
+        following = body["next_page_params"]
         if following is None:
             coverage.finish(True)
             return rows, verdict, False
