@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from typing import Never
+from typing import Any, Never
 
 import pytest
 from fastapi import HTTPException
@@ -22,7 +22,7 @@ from app.models.asset import Asset
 from app.models.asset_value import AssetValue
 from app.models.user import User
 from app.models.workspace import Workspace
-from app.schemas.asset import AssetCreate, AssetUpdate, AssetValueCreate
+from app.schemas.asset import AssetCreate, AssetRead, AssetUpdate, AssetValueCreate
 from app.services import asset_service
 from app.services.asset_service import refresh_all_market_prices
 from tests.test_market_price_assets import FakeMarketProvider, _quote
@@ -34,7 +34,7 @@ def _knows_usa() -> FakeMarketProvider:
     return FakeMarketProvider({"USA": _quote("USA", 6.5)})
 
 
-async def _claim(session: AsyncSession, workspace: Workspace, user: User, **kwargs):
+async def _claim(session: AsyncSession, workspace: Workspace, user: User, **kwargs: Any) -> AssetRead:
     """A holding with no market anyone quotes."""
     provider = kwargs.pop("provider", None) or FakeMarketProvider({})
     data = AssetCreate(

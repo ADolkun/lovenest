@@ -4,6 +4,7 @@ import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -28,13 +29,15 @@ from app.schemas.investment_evidence import (
     EvidenceLegInput,
     EvidenceObservationInput,
     EvidenceOpeningBoundary,
+    EvidencePreview,
+    EvidenceResult,
 )
 from app.services import investment_evidence_service as service
 from app.services.connection_service import _sync_holdings, _sync_trades
 
 
 @pytest_asyncio.fixture
-async def wallet(session: AsyncSession, test_workspace: Workspace, test_user: User):
+async def wallet(session: AsyncSession, test_workspace: Workspace, test_user: User) -> AssetGroup:
     group = AssetGroup(workspace_id=test_workspace.id, user_id=test_user.id, name="Synthetic wallet")
     session.add(group)
     await session.commit()
@@ -42,7 +45,13 @@ async def wallet(session: AsyncSession, test_workspace: Workspace, test_user: Us
 
 
 def observation(
-    ref="csv-row-Q", *, source: str = "csv", quantity: str = "12", price="7", execution="execution-Q", **kwargs
+    ref: str = "csv-row-Q",
+    *,
+    source: str = "csv",
+    quantity: str = "12",
+    price: str = "7",
+    execution: str | None = "execution-Q",
+    **kwargs: Any,
 ) -> EvidenceObservationInput:
     return EvidenceObservationInput(
         reference=ref,
@@ -82,7 +91,13 @@ def observation(
     )
 
 
-async def save(session: AsyncSession, workspace: Workspace, user: User, wallet, observations):
+async def save(
+    session: AsyncSession,
+    workspace: Workspace,
+    user: User,
+    wallet: AssetGroup,
+    observations: list[EvidenceObservationInput],
+) -> EvidenceResult:
     preview = await service.preview_evidence(session, workspace.id, wallet.id, observations)
     return await service.import_evidence(
         session,
@@ -94,7 +109,14 @@ async def save(session: AsyncSession, workspace: Workspace, user: User, wallet, 
     )
 
 
-async def apply(session: AsyncSession, workspace: Workspace, user: User, wallet, preview, reference=None):
+async def apply(
+    session: AsyncSession,
+    workspace: Workspace,
+    user: User,
+    wallet: AssetGroup,
+    preview: EvidencePreview,
+    reference: str | None = None,
+) -> EvidenceResult:
     ref = reference or preview.observations[0].reference
     decision = EvidenceDecision(observation_ref=ref, leg_key="amount", action="apply")
     return await service.confirm_evidence(
@@ -328,7 +350,7 @@ async def test_full_holdings_and_api_sync_is_safe_in_either_order(
     session: AsyncSession,
     test_workspace: Workspace,
     test_user: User,
-    wallet,
+    wallet: AssetGroup,
     monkeypatch: pytest.MonkeyPatch,
     csv_first: bool,
 ) -> None:
