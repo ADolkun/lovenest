@@ -6,7 +6,7 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from httpx import AsyncClient
+from httpx import AsyncClient, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account
@@ -33,7 +33,9 @@ def _provider(accounts: list[AccountData]) -> AsyncMock:
     return provider
 
 
-async def _list_accounts(client: AsyncClient, headers: dict[str, Any], connection_id, provider):
+async def _list_accounts(
+    client: AsyncClient, headers: dict[str, Any], connection_id: uuid.UUID, provider: AsyncMock
+) -> Response:
     with patch("app.services.connection_service.get_provider", return_value=provider):
         return await client.get(f"/api/connections/{connection_id}/provider-accounts", headers=headers)
 

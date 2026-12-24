@@ -1,6 +1,7 @@
 """Synthetic producer -> persisted observation -> account/wallet API contracts."""
 
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
@@ -33,7 +34,14 @@ from app.services.connection_service import (
 T0 = datetime(2024, 2, 3, 12, tzinfo=UTC)
 
 
-async def _portfolio(session: AsyncSession, user: User, workspace: Workspace, *, balance="120", values=("70", "20")):
+async def _portfolio(
+    session: AsyncSession,
+    user: User,
+    workspace: Workspace,
+    *,
+    balance: str | None = "120",
+    values: Sequence[str | None] = ("70", "20"),
+) -> tuple[Account, AssetGroup, BankConnection, list[Asset]]:
     raw = {
         "id": "synthetic-account",
         "name": "Synthetic investment",
@@ -298,10 +306,11 @@ async def test_retained_onchain_value_keeps_original_collection_time(
     data = AccountData(
         external_id=account.external_id, name="Synthetic", type="investment", balance=account.balance, currency="BRL"
     )
+    reasons: list[str] = []
     provider.holdings_observation = provider.account_holdings_observation = {
         "observed_at": T0.isoformat(),
         "complete": True,
-        "reasons": [],
+        "reasons": reasons,
         "unreadable_count": 0,
     }
     _record_balance_observation(connection, [data], provider, persisted_account_ids={data.external_id})
@@ -520,7 +529,7 @@ async def test_coinbase_all_unpriced_reports_omitted_values_not_known_zero(monke
 
 
 @pytest.mark.parametrize("timestamp", [None, True, "invalid", 0, -1, 10**100])
-def test_missing_or_invalid_source_epoch_is_unknown(timestamp) -> None:
+def test_missing_or_invalid_source_epoch_is_unknown(timestamp: int | str | None) -> None:
     _, [account] = SimpleFinProvider._parse_accounts(
         {
             "accounts": [
