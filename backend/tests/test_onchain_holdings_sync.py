@@ -8,6 +8,7 @@ own. These tests pin the boundary between the two.
 
 from __future__ import annotations
 
+import json
 import uuid
 from decimal import Decimal
 from unittest.mock import patch
@@ -197,8 +198,13 @@ def _two_chain_handler(*, mints: dict[str, tuple[str, str, bool]], evm_up: bool)
             return solana(request)
         if not evm_up:
             return httpx.Response(503)
-        if "blockscout" in host:
-            return httpx.Response(200, json=[])
+        if host == "tokens.coingecko.com":
+            listed = [{"chainId": 8453, "address": "0x" + "cd" * 20, "symbol": "NONE", "decimals": 6}]
+            return httpx.Response(200, json={"tokens": listed})
+        if json.loads(request.content)["method"] == "eth_call":
+            # One answered call, balance zero.
+            words = (32, 1, 32, 1, 64, 32, 0)
+            return httpx.Response(200, json={"result": "0x" + "".join(f"{n:064x}" for n in words), "id": 1})
         return httpx.Response(200, json={"result": "0xde0b6b3a7640000", "id": 1})
 
     return handler

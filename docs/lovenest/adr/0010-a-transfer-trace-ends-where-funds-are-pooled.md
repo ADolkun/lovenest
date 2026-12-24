@@ -1,5 +1,9 @@
 # A Transfer Trace ends where funds are pooled
 
+> Amended by [Lovenest ADR 0013](0013-a-wallet-is-read-from-the-chain.md): balances
+> no longer come from Blockscout, unpriced tokens are listed, and a balance read
+> falls back to other nodes.
+
 Ticket #127 asked for watch-only crypto wallets and the ability to trace an
 address's funds through the chain.
 

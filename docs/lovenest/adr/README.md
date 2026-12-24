@@ -24,3 +24,4 @@ Decisions this fork made about how Lovenest differs from upstream Securo: invest
 - [0010 A transfer trace ends where funds are pooled](0010-a-transfer-trace-ends-where-funds-are-pooled.md)
 - [0011 A credit's category decides whether it is income](0011-a-credits-category-decides-whether-it-is-income.md)
 - [0012 A reimbursement is booked against the expense it repays](0012-a-reimbursement-is-booked-against-the-expense-it-repays.md)
+- [0013 A wallet's balances are read from the chain](0013-a-wallet-is-read-from-the-chain.md)
