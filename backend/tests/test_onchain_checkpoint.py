@@ -5,6 +5,7 @@ import os
 import uuid
 from collections import Counter
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -39,10 +40,12 @@ pytestmark = pytest.mark.asyncio
 
 class MemoryRedis:
     def __init__(self) -> None:
-        self.data = {}
-        self.order = {}
+        self.data: dict[str, str] = {}
+        self.order: dict[str, list[str]] = {}
 
-    async def eval(self, script, numkeys, key, index, raw, ttl, now, count, index_ttl) -> int:
+    async def eval(
+        self, script: str, numkeys: int, key: str, index: str, raw: str, ttl: str, now: str, count: str, index_ttl: str
+    ) -> int:
         self.data[key] = raw
         order = self.order.setdefault(index, [])
         order.append(key)
@@ -50,7 +53,7 @@ class MemoryRedis:
             self.data.pop(order.pop(0), None)
         return 1
 
-    async def get(self, key):
+    async def get(self, key: str) -> str | None:
         return self.data.get(key)
 
 
@@ -61,7 +64,7 @@ def checkpoint_store(monkeypatch: pytest.MonkeyPatch) -> MemoryRedis:
     return store
 
 
-def snapshot(workspace_id="synthetic-workspace"):
+def snapshot(workspace_id: str = "synthetic-workspace") -> dict[str, Any]:
     started = datetime.now(UTC)
     return {
         "version": checkpoints.VERSION,
@@ -146,10 +149,10 @@ async def test_real_redis_same_expiry_keeps_newest_and_bounds_retention(monkeypa
 )
 async def test_api_continue_reuses_reads_preserves_branches_and_observation_times(
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     checkpoint_store: MemoryRedis,
-    settings,
-    canonical_settings,
+    settings: dict[str, str | None],
+    canonical_settings: dict[str, str],
 ) -> None:
     recovered = False
     calls = []
@@ -243,7 +246,7 @@ async def test_api_continue_reuses_reads_preserves_branches_and_observation_time
 @pytest.mark.parametrize("movement", [True, False])
 async def test_api_failed_internal_stream_keeps_completed_history_and_retries_only_failure(
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     checkpoint_store: MemoryRedis,
     bad: dict[str, str] | None,
     movement: bool,
@@ -321,9 +324,10 @@ async def test_api_failed_internal_stream_keeps_completed_history_and_retries_on
 
 async def test_api_refuses_foreign_changed_expired_and_unavailable_checkpoints_without_rpc(
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     other_workspace_headers: dict[str, str],
     checkpoint_store: MemoryRedis,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     with _settings(), _patched_client(_solana_handler()):
         started = await client.post("/api/onchain/trace", headers=auth_headers, json={"chain": "solana", "address": A})
@@ -367,7 +371,7 @@ async def test_api_refuses_foreign_changed_expired_and_unavailable_checkpoints_w
             checkpoint_store.data[key] = json.dumps(saved)
             expired = await client.post("/api/onchain/trace", headers=auth_headers, json=request)
             assert expired.status_code == 409
-            checkpoint_store.get = AsyncMock(side_effect=RedisError("private-error-sentinel"))
+            monkeypatch.setattr(checkpoint_store, "get", AsyncMock(side_effect=RedisError("private-error-sentinel")))
             unavailable = await client.get(
                 "/api/onchain/trace/checkpoint", headers={**auth_headers, "X-Trace-Continuation": token}
             )
@@ -378,9 +382,9 @@ async def test_api_refuses_foreign_changed_expired_and_unavailable_checkpoints_w
 
 
 async def test_cache_save_failure_keeps_downloadable_root_evidence(
-    client: AsyncClient, auth_headers, checkpoint_store: MemoryRedis
+    client: AsyncClient, auth_headers: dict[str, str], checkpoint_store: MemoryRedis, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    checkpoint_store.eval = AsyncMock(side_effect=RedisError("private-error-sentinel"))
+    monkeypatch.setattr(checkpoint_store, "eval", AsyncMock(side_effect=RedisError("private-error-sentinel")))
     handler = _solana_handler(
         signatures={A: [_sig("retained", JAN23), _sig("missing", JAN23)]},
         txs={"retained": _tx(JAN23, {A: -(10**9), B: 10**9})},
@@ -402,7 +406,7 @@ async def test_cache_save_failure_keeps_downloadable_root_evidence(
 
 async def test_reopen_rechecks_membership_and_never_trusts_saved_access(
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     session: AsyncSession,
     test_workspace: Workspace,
     test_user: User,
@@ -444,7 +448,7 @@ async def test_reopen_rechecks_membership_and_never_trusts_saved_access(
 
 async def test_retention_cap_offers_restart_and_never_continues_the_limited_state(
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     checkpoint_store: MemoryRedis,
 ) -> None:
     from app.providers import onchain_reads
