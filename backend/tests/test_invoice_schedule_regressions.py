@@ -5,6 +5,7 @@ from datetime import UTC, date, datetime, tzinfo
 from typing import Self
 
 import pytest
+from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core import app_clock
@@ -18,7 +19,7 @@ from tests.clock_helpers import instant_in
 
 
 @pytest.fixture
-def frozen_clock(monkeypatch):
+def frozen_clock(monkeypatch: pytest.MonkeyPatch) -> type[frozen_clock.FixedDatetime]:
     class FixedDatetime(datetime):
         instant = datetime(2026, 10, 5, 1, tzinfo=UTC)
 
@@ -39,7 +40,14 @@ def frozen_clock(monkeypatch):
     ],
 )
 async def test_schedule_creation_keeps_the_workspace_first_period(
-    client, auth_headers, session, test_workspace, frozen_clock, zone, instant, local_day
+    client: AsyncClient,
+    auth_headers,
+    session: AsyncSession,
+    test_workspace: Workspace,
+    frozen_clock,
+    zone: str,
+    instant: datetime,
+    local_day: date,
 ) -> None:
     frozen_clock.instant = instant
     test_workspace.kind = "business"
@@ -74,7 +82,13 @@ async def test_schedule_creation_keeps_the_workspace_first_period(
     ],
 )
 async def test_schedule_worker_uses_each_workspace_calendar(
-    session, test_user, test_workspace, frozen_clock, zone, instant, expected_count
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    frozen_clock,
+    zone: str,
+    instant: datetime,
+    expected_count: int,
 ) -> None:
     frozen_clock.instant = instant
     test_workspace.timezone = zone
@@ -106,7 +120,13 @@ async def test_schedule_worker_uses_each_workspace_calendar(
     [("UTC", "America/Los_Angeles", 0), ("America/Los_Angeles", "UTC", 1)],
 )
 async def test_schedule_worker_reads_past_a_stale_application_timezone(
-    session, test_user, test_workspace, frozen_clock, cached_zone, saved_zone, expected_count
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    frozen_clock,
+    cached_zone: str,
+    saved_zone: str,
+    expected_count: int,
 ) -> None:
     setting = AppSetting(key="timezone", value=cached_zone)
     session.add(setting)

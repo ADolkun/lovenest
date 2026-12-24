@@ -6,10 +6,13 @@ import uuid
 from collections import Counter
 from contextlib import contextmanager
 from decimal import Decimal
+from typing import Callable
 from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
+from httpx import AsyncClient
+from httpx._models import Request, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,6 +28,7 @@ from app.services.asset_group_service import get_group
 from app.services.connection_service import handle_oauth_callback, sync_connection
 from tests import test_onchain_rpc
 from tests.test_onchain_holdings_sync import _assets, _connection, _wallet_handler
+from tests.test_onchain_rpc import FakeClock, FakeCoordination
 from tests.test_providers_onchain import (
     MINT_A,
     A,
@@ -50,13 +54,13 @@ def _clients(handler):
         yield
 
 
-def _counting_wallet(counts, *, native=10**9, mints=None, index_status=200):
+def _counting_wallet(counts, *, native=10**9, mints=None, index_status=200) -> Callable[[Request], Response]:
     wallet = _wallet_handler(
         mints=mints if mints is not None else {MINT_A: ("5000000", "USDC", True)},
         native=native,
     )
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         if request.url.host == "spot.synthetic.invalid":
             counts["spot"] += 1
             return httpx.Response(200, json={"data": {"rates": {"SOL": "0.01"}}})
@@ -191,7 +195,9 @@ async def test_partial_observation_reuse_preserves_scope_and_is_consumed_once() 
 
 
 @pytest.mark.parametrize("change", ["addresses", "source", "credentials", "provider", "expired"])
-async def test_incompatible_or_expired_observations_are_not_reused(change, clocked_rpc) -> None:
+async def test_incompatible_or_expired_observations_are_not_reused(
+    change: str, clocked_rpc: tuple[FakeClock, FakeCoordination]
+) -> None:
     clock, _ = clocked_rpc
     counts = Counter()
     credentials = {"addresses": [f"solana:{A}"]}
@@ -260,10 +266,10 @@ async def test_observation_jupiter_budget_is_shared_by_all_addresses(monkeypatch
 
 
 @pytest.mark.parametrize("kind", ["null_program", "malformed_quantity", "null_index", "missing_price"])
-async def test_unknown_token_data_is_partial_and_never_a_complete_zero(kind) -> None:
+async def test_unknown_token_data_is_partial_and_never_a_complete_zero(kind: str) -> None:
     good = _counting_wallet(Counter())
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         if "jup.ag" in request.url.host:
             if kind == "null_index":
                 return httpx.Response(200, json=None)
@@ -301,12 +307,14 @@ async def test_explicit_zero_native_balance_is_complete_without_a_price() -> Non
     assert holding.quantity == holding.current_value == 0
 
 
-async def test_deadline_retains_completed_address_and_starts_no_later_requests(clocked_rpc) -> None:
+async def test_deadline_retains_completed_address_and_starts_no_later_requests(
+    clocked_rpc: tuple[FakeClock, FakeCoordination],
+) -> None:
     clock, _ = clocked_rpc
     counts = Counter()
     good = _counting_wallet(counts)
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         response = good(request)
         if "jup.ag" in request.url.host:
             clock.now = onchain.ONCHAIN_SYNC_SECONDS + 1
@@ -325,7 +333,7 @@ async def test_cancelled_observation_is_not_reused() -> None:
     counts = Counter()
     good = _counting_wallet(counts)
 
-    async def blocked(request):
+    async def blocked(request: httpx.Request):
         if "jup.ag" in request.url.host:
             started.set()
             await asyncio.Event().wait()
@@ -349,17 +357,17 @@ async def test_cancelled_observation_is_not_reused() -> None:
 @pytest.mark.parametrize(("header", "delay"), [("10", 10), (None, 1.5), ("invalid", 1.5)])
 @pytest.mark.parametrize("exhausted", [False, True])
 async def test_jupiter_retries_use_shared_cooldown_and_reuse_the_result(
-    clocked_rpc,
-    header,
-    delay,
-    exhausted,
+    clocked_rpc: tuple[FakeClock, FakeCoordination],
+    header: str | None,
+    delay: float,
+    exhausted: bool,
 ) -> None:
     clock, coordinator = clocked_rpc
     counts = Counter()
     good = _counting_wallet(counts)
     attempts = []
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         if "jup.ag" in request.url.host:
             attempts.append(clock.now)
             if exhausted or len(attempts) == 1:
@@ -390,14 +398,16 @@ async def test_jupiter_retries_use_shared_cooldown_and_reuse_the_result(
     assert counts["getBalance"] == counts["spot"] == 1
 
 
-async def test_later_jupiter_batch_failure_keeps_successful_batch_and_coverage(clocked_rpc) -> None:
+async def test_later_jupiter_batch_failure_keeps_successful_batch_and_coverage(
+    clocked_rpc: tuple[FakeClock, FakeCoordination],
+) -> None:
     clock, coordinator = clocked_rpc
     counts = Counter()
     mints = {f"synthetic-mint-{i:04}": ("1000000", f"T{i}", True) for i in range(60)}
     good = _counting_wallet(counts, mints=mints)
     batches = []
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         if "jup.ag" in request.url.host:
             query = request.url.params["query"]
             batches.append(query)
@@ -428,13 +438,15 @@ async def test_later_jupiter_batch_failure_keeps_successful_batch_and_coverage(c
     assert all(holding.metadata for holding in raised.value.holdings)
 
 
-async def test_long_jupiter_cooldown_stops_without_waiting_past_observation_deadline(clocked_rpc) -> None:
+async def test_long_jupiter_cooldown_stops_without_waiting_past_observation_deadline(
+    clocked_rpc: tuple[FakeClock, FakeCoordination],
+) -> None:
     clock, coordinator = clocked_rpc
     counts = Counter()
     good = _counting_wallet(counts)
     attempts = []
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         if "jup.ag" in request.url.host:
             attempts.append(clock.now)
             return httpx.Response(429, headers={"Retry-After": "120"})
@@ -459,12 +471,12 @@ async def test_long_jupiter_cooldown_stops_without_waiting_past_observation_dead
 
 @pytest.mark.parametrize("review_first", [False, True])
 async def test_first_connect_retains_unknown_account_identity_and_review_selection(
-    session,
-    test_user,
-    test_workspace,
-    client,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    client: AsyncClient,
     auth_headers,
-    review_first,
+    review_first: bool,
 ) -> None:
     register_provider("onchain", OnChainProvider)
     counts = Counter()
@@ -531,7 +543,7 @@ async def test_same_addresses_in_two_workspaces_read_independent_observations(
 async def test_explicit_zero_token_quote_is_complete_and_keeps_quantity() -> None:
     good = _counting_wallet(Counter())
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         if "jup.ag" in request.url.host:
             return httpx.Response(200, json=[_jupiter_row(MINT_A, "USDC", "0", True)])
         return good(request)
@@ -552,7 +564,7 @@ async def test_explicit_zero_token_quote_is_complete_and_keeps_quantity() -> Non
 async def test_missing_native_quantity_preserves_successful_tokens_without_zero_native() -> None:
     good = _counting_wallet(Counter())
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         if request.method == "POST" and json.loads(request.content)["method"] == "getBalance":
             return httpx.Response(200, json={"result": {"value": None}})
         return good(request)
@@ -571,11 +583,11 @@ async def test_missing_native_quantity_preserves_successful_tokens_without_zero_
 
 @pytest.mark.parametrize("initial_complete", [True, False])
 async def test_expired_sync_observation_never_combines_old_account_with_fresh_holdings(
-    session,
-    test_user,
-    test_workspace,
-    clocked_rpc,
-    initial_complete,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    clocked_rpc: tuple[FakeClock, FakeCoordination],
+    initial_complete: bool,
 ) -> None:
     # The account is in USD: with no rate into a BRL primary its balance is unknown.
     test_user.preferences = {**(test_user.preferences or {}), "currency_display": "USD"}
@@ -587,7 +599,7 @@ async def test_expired_sync_observation_never_combines_old_account_with_fresh_ho
     before = _counting_wallet(counts, index_status=200 if initial_complete else 503)
     after = _counting_wallet(counts, native=2 * 10**9)
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         return (before if clock.now == 0 else after)(request)
 
     async def after_account_read(*args, **kwargs):
@@ -627,10 +639,10 @@ async def test_expired_sync_observation_never_combines_old_account_with_fresh_ho
 
 @pytest.mark.parametrize("skip", ["reconnect", "excluded", "disabled_holdings", "closed", "fetch_failed"])
 async def test_incomplete_balance_requires_persisted_account_and_holdings_to_heal(
-    session,
-    test_user,
-    test_workspace,
-    skip,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    skip: str,
 ) -> None:
     test_user.preferences = {**(test_user.preferences or {}), "currency_display": "USD"}
     register_provider("onchain", OnChainProvider)

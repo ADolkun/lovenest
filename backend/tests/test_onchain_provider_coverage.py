@@ -34,7 +34,7 @@ async def _solana(pages, txs=None, **window):
     calls = []
     remaining = iter(pages)
 
-    async def rpc(chain, method, params, **kwargs):
+    async def rpc(chain: str, method, params, **kwargs):
         calls.append((method, params, kwargs))
         if method == "getSignaturesForAddress":
             return next(remaining)
@@ -108,7 +108,7 @@ async def test_dense_solana_page_before_floor_keeps_the_inclusive_payment() -> N
 
 
 @pytest.mark.parametrize("newest", [0, 1])
-async def test_dense_solana_page_touching_floor_keeps_activity_stop(newest) -> None:
+async def test_dense_solana_page_touching_floor_keeps_activity_stop(newest: int) -> None:
     first = [_sig(f"new-{i}", JAN23 + (6 - 2 * i) * DAY) for i in range(3)]
     dense = [_sig(f"dense-{i}", JAN23 + newest - i) for i in range(3)]
     result, calls = await _solana([first, dense], since=AT)
@@ -339,7 +339,9 @@ async def test_blockscout_decoded_transfer_limit_has_transfer_units() -> None:
 
 @pytest.mark.parametrize("offsets", [[[-2, 2, 0], [1]], [[2, 0], [1, -2]]])
 @pytest.mark.parametrize("exhausted", [False, True])
-async def test_blockscout_disorder_keeps_later_evidence_without_false_boundary(offsets, exhausted) -> None:
+async def test_blockscout_disorder_keeps_later_evidence_without_false_boundary(
+    offsets: list[list[int]], exhausted: bool
+) -> None:
     pages = [
         {
             "items": [
@@ -387,7 +389,9 @@ async def test_blockscout_disorder_keeps_later_evidence_without_false_boundary(o
         ([0], {"block_number": 1}, False),
     ],
 )
-async def test_blockscout_inclusive_ties_need_strict_crossing_or_exhaustion(second, following, complete) -> None:
+async def test_blockscout_inclusive_ties_need_strict_crossing_or_exhaustion(
+    second: list[int], following: dict[str, int] | None, complete: bool
+) -> None:
     pages = [
         {
             "items": [
@@ -597,7 +601,7 @@ async def test_bitcoin_unsupported_party_cannot_prove_no_movement(party) -> None
 
 
 @pytest.mark.parametrize(("value", "complete"), [(0, True), (1, False), (None, False), ("0", False), (False, False)])
-async def test_bitcoin_payment_with_zero_value_op_return_keeps_its_native_transfer(value, complete) -> None:
+async def test_bitcoin_payment_with_zero_value_op_return_keeps_its_native_transfer(value, complete: bool) -> None:
     row = _btc_tx("payment-with-data", JAN23, [(BTC_A, COIN)], [(BTC_B, COIN)])
     row["vout"].append(
         {

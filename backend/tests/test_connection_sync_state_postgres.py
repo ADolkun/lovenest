@@ -46,7 +46,7 @@ def clean_db(postgres_sessions: async_sessionmaker[AsyncSession]) -> None:
     """Each PostgreSQL fixture owns a fresh schema."""
 
 
-async def _connection(session, user, workspace):
+async def _connection(session: AsyncSession, user: User, workspace: Workspace):
     connection = BankConnection(
         id=uuid.uuid4(),
         user_id=user.id,
@@ -63,7 +63,7 @@ async def _connection(session, user, workspace):
     return connection
 
 
-def _provider():
+def _provider() -> AsyncMock:
     provider = AsyncMock()
     provider.refresh_credentials.return_value = {"token": "old-refreshed"}
     provider.get_accounts.return_value = []
@@ -294,11 +294,11 @@ async def test_waiting_expired_failure_is_not_lost_after_processing_failure(
 
 @pytest.mark.parametrize("newer_operation", ["sync", "reconnect"])
 async def test_stale_failure_guard_keeps_newer_committed_result(
-    session,
-    postgres_sessions,
-    test_user,
-    test_workspace,
-    newer_operation,
+    session: AsyncSession,
+    postgres_sessions: async_sessionmaker[AsyncSession],
+    test_user: User,
+    test_workspace: Workspace,
+    newer_operation: str,
 ) -> None:
     connection = await _connection(session, test_user, test_workspace)
     connection_id, user_id, workspace_id = connection.id, test_user.id, test_workspace.id
@@ -365,10 +365,10 @@ async def test_user_action_refresh_commits_metadata_and_status_once(
 
 
 async def test_fx_fetch_retains_sync_lock_and_failed_import_rolls_back(
-    session,
-    postgres_sessions,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    postgres_sessions: async_sessionmaker[AsyncSession],
+    test_user: User,
+    test_workspace: Workspace,
     mock_fx_provider,
 ) -> None:
     test_user.preferences = {**(test_user.preferences or {}), "currency_display": "USD"}
@@ -463,7 +463,9 @@ async def test_fx_fetch_retains_sync_lock_and_failed_import_rolls_back(
         assert latest.sync_state_version == 2
 
 
-async def test_standalone_fx_fetch_still_commits_by_default(session, postgres_sessions, mock_fx_provider) -> None:
+async def test_standalone_fx_fetch_still_commits_by_default(
+    session: AsyncSession, postgres_sessions: async_sessionmaker[AsyncSession], mock_fx_provider
+) -> None:
     target = date(2025, 6, 15)
     with patch.object(
         mock_fx_provider,
@@ -479,10 +481,10 @@ async def test_standalone_fx_fetch_still_commits_by_default(session, postgres_se
 
 
 async def test_oauth_fx_import_rolls_back_on_later_database_error(
-    session,
-    postgres_sessions,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    postgres_sessions: async_sessionmaker[AsyncSession],
+    test_user: User,
+    test_workspace: Workspace,
     mock_fx_provider,
 ) -> None:
     test_user.preferences = {**(test_user.preferences or {}), "currency_display": "USD"}
@@ -552,11 +554,11 @@ async def test_oauth_fx_import_rolls_back_on_later_database_error(
 
 @pytest.mark.parametrize("operation", ["reconnect", "delete"])
 async def test_connection_mutation_times_out_without_disturbing_sync(
-    session,
-    postgres_sessions,
-    test_user,
-    test_workspace,
-    operation,
+    session: AsyncSession,
+    postgres_sessions: async_sessionmaker[AsyncSession],
+    test_user: User,
+    test_workspace: Workspace,
+    operation: str,
 ) -> None:
     connection = await _connection(session, test_user, test_workspace)
     connection_id, user_id, workspace_id = connection.id, test_user.id, test_workspace.id
@@ -680,11 +682,11 @@ async def test_bounded_connection_lock_restores_previous_timeout(
 
 @pytest.mark.parametrize("keep_accounts", [True, False])
 async def test_lock_timeout_inside_a_callers_transaction_keeps_its_writes(
-    session,
-    postgres_sessions,
-    test_user,
-    test_workspace,
-    keep_accounts,
+    session: AsyncSession,
+    postgres_sessions: async_sessionmaker[AsyncSession],
+    test_user: User,
+    test_workspace: Workspace,
+    keep_accounts: bool,
 ) -> None:
     """A plugin removal disconnects its banks inside its own transaction. A
     sync holding one of them fails only that disconnect: the caller's earlier
@@ -806,11 +808,11 @@ async def test_bounded_connection_lock_does_not_mask_other_database_errors(
 
 @pytest.mark.parametrize("investment_phase", ["holdings", "trades"])
 async def test_investment_lock_contention_retains_connection_lock_until_status_commit(
-    session,
-    postgres_sessions,
-    test_user,
-    test_workspace,
-    investment_phase,
+    session: AsyncSession,
+    postgres_sessions: async_sessionmaker[AsyncSession],
+    test_user: User,
+    test_workspace: Workspace,
+    investment_phase: str,
 ) -> None:
     from contextlib import nullcontext
 
@@ -914,11 +916,11 @@ async def test_investment_lock_contention_retains_connection_lock_until_status_c
 
 @pytest.mark.parametrize("operation", ["sync", "oauth", "promotion"])
 async def test_parallel_imports_with_opposite_fx_dates_both_complete(
-    session,
-    postgres_sessions,
-    test_user,
-    test_workspace,
-    operation,
+    session: AsyncSession,
+    postgres_sessions: async_sessionmaker[AsyncSession],
+    test_user: User,
+    test_workspace: Workspace,
+    operation: str,
     mock_fx_provider,
 ) -> None:
     test_user.preferences = {**(test_user.preferences or {}), "currency_display": "USD"}
@@ -935,7 +937,7 @@ async def test_parallel_imports_with_opposite_fx_dates_both_complete(
     provider = _provider()
     provider.refresh_credentials.side_effect = lambda credentials: credentials
 
-    def accounts(credentials):
+    def accounts(credentials) -> list[AccountData]:
         return [
             AccountData(
                 external_id=credentials["token"],
@@ -954,7 +956,7 @@ async def test_parallel_imports_with_opposite_fx_dates_both_complete(
         accounts=accounts({"token": code}),
     )
 
-    def transactions(credentials, account_id, since, **kwargs):
+    def transactions(credentials, account_id, since, **kwargs) -> list[TransactionData]:
         ordered = dates if credentials["token"] == "first" else list(reversed(dates))
         return [
             TransactionData(
@@ -1005,7 +1007,7 @@ async def test_parallel_imports_with_opposite_fx_dates_both_complete(
     both_started = asyncio.Event()
     stamp = connection_service._stamp_synced_primary_amount
 
-    async def pause_after_first(import_session, owner, transaction, *args, **kwargs) -> None:
+    async def pause_after_first(import_session, owner: str, transaction: Transaction, *args, **kwargs) -> None:
         await stamp(import_session, owner, transaction, *args, **kwargs)
         if transaction.account_id not in first_stamps:
             first_stamps.add(transaction.account_id)
@@ -1078,11 +1080,11 @@ async def test_parallel_imports_with_opposite_fx_dates_both_complete(
 
 @pytest.mark.parametrize("pending_count", [0, 1, 2])
 async def test_fx_refresh_does_not_wait_for_import_and_import_reuses_fetched_date(
-    session,
-    postgres_sessions,
-    test_user,
-    test_workspace,
-    pending_count,
+    session: AsyncSession,
+    postgres_sessions: async_sessionmaker[AsyncSession],
+    test_user: User,
+    test_workspace: Workspace,
+    pending_count: int,
     mock_fx_provider,
 ) -> None:
     test_user.preferences = {**(test_user.preferences or {}), "currency_display": "USD"}

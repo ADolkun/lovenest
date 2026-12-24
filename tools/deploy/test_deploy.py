@@ -32,7 +32,11 @@ import urllib.parse
 import urllib.request
 import urllib.response
 from pathlib import Path
+from subprocess import CompletedProcess
 from unittest import mock
+from urllib.response import addinfourl
+
+import httpx
 
 ROOT = Path(__file__).resolve().parents[2]
 PREK = os.environ.get("LOVENEST_TEST_PREK") or shutil.which("prek")
@@ -194,7 +198,7 @@ class ReadinessProbeTests(unittest.TestCase):
         class Transport(urllib.request.BaseHandler):
             handler_order = 100
 
-            def http_open(self, request):
+            def http_open(self, request: httpx.Request) -> addinfourl:
                 calls.append((request.full_url, request.get_header("Host")))
                 host = urllib.parse.urlsplit(request.full_url).hostname
                 headers = email.message.Message()
@@ -252,7 +256,7 @@ class ReadinessProbeTests(unittest.TestCase):
 
 
 class OutputTests(unittest.TestCase):
-    def output(self, extra_env=None, tty=False, lose_size_before_phase=False):
+    def output(self, extra_env=None, tty=False, lose_size_before_phase=False) -> str:
         with tempfile.TemporaryDirectory(prefix="lovenest-output-test-") as directory:
             env = dict(os.environ)
             for name in ("CI", "NO_COLOR", "TERM", "LOVENEST_PROGRESS"):
@@ -579,7 +583,7 @@ class DeployTests(unittest.TestCase):
     def save_state(self) -> None:
         self.state_file.write_text(json.dumps(self.state))
 
-    def run_command(self, *args, cwd=None, expected=0, extra_env=None):
+    def run_command(self, *args, cwd=None, expected=0, extra_env=None) -> CompletedProcess[str]:
         result = subprocess.run(
             args,
             cwd=cwd or self.repo,
@@ -591,10 +595,10 @@ class DeployTests(unittest.TestCase):
             self.assertEqual(result.returncode, expected, (args, result.stdout, result.stderr))
         return result
 
-    def git(self, *args, **kwargs):
+    def git(self, *args, **kwargs) -> CompletedProcess[str]:
         return self.run_command("git", *args, **kwargs)
 
-    def script(self, name, *args, **kwargs):
+    def script(self, name: str, *args, **kwargs) -> CompletedProcess[str]:
         return self.run_command(str(self.repo / "tools/deploy" / name), *args, **kwargs)
 
     def env_file(self, extra=""):
@@ -611,7 +615,7 @@ class DeployTests(unittest.TestCase):
     def clear_calls(self) -> None:
         self.calls_file.unlink(missing_ok=True)
 
-    def invoke_hook(self, **kwargs):
+    def invoke_hook(self, **kwargs) -> CompletedProcess[str]:
         return self.run_command(str(self.repo / ".git/hooks/post-merge"), "0", **kwargs)
 
     def advance_origin(self) -> None:

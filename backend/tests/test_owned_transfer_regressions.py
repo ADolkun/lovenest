@@ -6,6 +6,7 @@ from decimal import Decimal, localcontext
 import pytest
 from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.asset import Asset
 from app.models.asset_transaction import AssetTransaction
@@ -33,7 +34,7 @@ from tests.test_owned_transfers_postgres import (
 from tests.test_owned_transfers_postgres import transfer_pg_context as transfer_pg_context
 
 
-async def retain_revision(session, v, leg, **changes):
+async def retain_revision(session: AsyncSession, v, leg, **changes):
     original = await session.get(InvestmentObservation, leg.observation_id)
     revision = EvidenceObservationInput.model_validate(
         {
@@ -116,7 +117,7 @@ async def test_conflicting_source_version_invalidates_original_and_blocks_new_mo
 )
 @pytest.mark.parametrize("reverse_first", [False, True])
 async def test_conflicting_source_cannot_bypass_either_writer_or_reversal(
-    transfer_pg_context, writer, next_writer, reverse_first
+    transfer_pg_context, writer: str, next_writer: str, reverse_first: bool
 ) -> None:
     v = transfer_pg_context
     async with v.sessions() as session:
@@ -254,7 +255,7 @@ async def test_compatible_source_enrichment_preserves_confirmed_transfer(transfe
 @pytest.mark.parametrize("quantity", ["10000000000.000000000000000001", "12345678901234567890.123456789012345678"])
 @pytest.mark.parametrize("transfer", [False, True], ids=["standalone", "transfer"])
 async def test_supported_exact_quantity_previews_and_confirms_without_decimal_rounding(
-    transfer_pg_context, quantity, transfer
+    transfer_pg_context, quantity: str, transfer: bool
 ) -> None:
     v = transfer_pg_context
     async with v.sessions() as session:
@@ -350,7 +351,7 @@ async def test_supported_exact_quantity_previews_and_confirms_without_decimal_ro
 
 @pytest.mark.parametrize("dust", ["-0.000000000000000001", "0.000000000000000001"])
 @pytest.mark.parametrize("sell", [False, True], ids=["buys", "buys-and-sells"])
-async def test_ordinary_provider_trades_keep_dust_tolerant_basis(transfer_pg_context, dust, sell) -> None:
+async def test_ordinary_provider_trades_keep_dust_tolerant_basis(transfer_pg_context, dust: str, sell: bool) -> None:
     v = transfer_pg_context
     async with v.sessions() as session:
         asset = await session.get(Asset, v.a.id)
@@ -400,7 +401,7 @@ async def test_ordinary_provider_trades_keep_dust_tolerant_basis(transfer_pg_con
     ids=["exact", "negative-dust", "positive-dust", "unqualified-exact-replay"],
 )
 async def test_movement_provider_snapshot_still_requires_exact_qualified_replay(
-    transfer_pg_context, settled, snapshot
+    transfer_pg_context, settled: bool, snapshot: str
 ) -> None:
     v = transfer_pg_context
     request = await reviewed(v, await pg_request(v, v.b, "synthetic-snapshot", "3"))

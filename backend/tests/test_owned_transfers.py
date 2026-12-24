@@ -8,6 +8,7 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from app.models.asset import Asset
 from app.models.asset_transaction import AssetTransaction
 from app.models.investment_evidence import InvestmentLeg
 from app.models.owned_transfer import InvestmentMovementApplication, InvestmentOwnedTransfer
@@ -32,7 +33,7 @@ from tests.test_owned_transfers_integration import (
 from tests.test_owned_transfers_integration import transfers as transfers
 
 
-def transaction(kind, quantity, price=None, *, day=1, movement=None):
+def transaction(kind: str, quantity: str, price=None, *, day=1, movement=None) -> AssetTransaction:
     return AssetTransaction(
         id=uuid.uuid4(),
         kind=kind,
@@ -157,13 +158,13 @@ def test_one_invalid_acquisition_preserves_the_other_root_in_a_mixed_receipt() -
 
 
 @pytest.mark.parametrize("quantity", [1.2, "NaN", "Infinity", "0", "-1"])
-def test_lot_selection_refuses_inexact_nonfinite_or_nonpositive_units(quantity) -> None:
+def test_lot_selection_refuses_inexact_nonfinite_or_nonpositive_units(quantity: float | str) -> None:
     with pytest.raises(ValueError):
         LotSelection(lot_id="synthetic-lot", quantity=quantity)
 
 
 @pytest.mark.parametrize(("direction", "role"), [("in", "principal"), ("out", "principal"), ("out", "network_fee")])
-async def test_movement_preview_exposes_exact_effects_without_writes(transfers, direction, role) -> None:
+async def test_movement_preview_exposes_exact_effects_without_writes(transfers, direction: str, role: str) -> None:
     v = transfers
     address, external = v.addresses[v.a.id], "D" * 44
     leg = await retain_movement(
@@ -256,7 +257,9 @@ async def test_reviewed_same_day_acquisition_order_is_recorded_and_replayed(tran
 
 
 @pytest.mark.parametrize(("reversed", "legacy_key"), [(False, False), (True, False), (False, True), (True, True)])
-async def test_physical_receipt_and_tombstone_cannot_credit_another_group(transfers, reversed, legacy_key) -> None:
+async def test_physical_receipt_and_tombstone_cannot_credit_another_group(
+    transfers, reversed: bool, legacy_key: bool
+) -> None:
     v = transfers
     first = await confirm_transfer(v, await select_lots(v, await pair(v, v.a, v.b)))
     if reversed:
@@ -390,7 +393,7 @@ async def test_account_only_owned_fee_requires_separate_recorded_application(tra
 
 
 @pytest.mark.parametrize(("direction", "role"), [("in", "principal"), ("out", "principal"), ("out", "network_fee")])
-async def test_standalone_movement_cannot_corrupt_option_contract_replay(transfers, direction, role) -> None:
+async def test_standalone_movement_cannot_corrupt_option_contract_replay(transfers, direction: str, role: str) -> None:
     v = transfers
     v.a.type = "option"
     await v.session.commit()
@@ -424,7 +427,7 @@ async def test_standalone_movement_cannot_corrupt_option_contract_replay(transfe
 
 
 @pytest.mark.parametrize("kind", ["move_in", "move_out", "fee"])
-def test_movement_transaction_read_preserves_exact_atomic_quantity(kind) -> None:
+def test_movement_transaction_read_preserves_exact_atomic_quantity(kind: str) -> None:
     tx = transaction(kind, "3.000000000000000001", movement={"leg_id": str(uuid.uuid4())})
     tx.asset_id, tx.source = uuid.uuid4(), "evidence"
     read = _tx_to_read(tx).model_dump(mode="json")
@@ -433,7 +436,7 @@ def test_movement_transaction_read_preserves_exact_atomic_quantity(kind) -> None
 
 
 @pytest.mark.parametrize("classification", ["buy", "sell", "income", "lot", "unknown"])
-async def test_nonmovement_classification_cannot_use_quantity_writer(transfers, classification) -> None:
+async def test_nonmovement_classification_cannot_use_quantity_writer(transfers, classification: str) -> None:
     v = transfers
     leg = await retain_movement(
         v.session,
@@ -464,7 +467,7 @@ async def test_nonmovement_classification_cannot_use_quantity_writer(transfers, 
 
 
 @pytest.mark.parametrize(("undo", "alias"), [(False, False), (True, False), (False, True), (True, True)])
-async def test_economic_application_or_undo_cannot_be_reapplied_as_movement(transfers, undo, alias) -> None:
+async def test_economic_application_or_undo_cannot_be_reapplied_as_movement(transfers, undo: bool, alias: bool) -> None:
     v = transfers
     v.b.external_metadata = {"evidence_asset_identity": {"chain": "solana", "token_address": "native"}}
     await v.session.commit()
@@ -545,7 +548,7 @@ async def test_economic_application_or_undo_cannot_be_reapplied_as_movement(tran
 
 
 @pytest.mark.parametrize("reversed", [False, True])
-async def test_movement_or_tombstone_blocks_economic_alias_in_another_group(transfers, reversed) -> None:
+async def test_movement_or_tombstone_blocks_economic_alias_in_another_group(transfers, reversed: bool) -> None:
     v = transfers
     v.c.external_metadata = {"evidence_asset_identity": {"chain": "solana", "token_address": "native"}}
     await v.session.commit()
@@ -613,7 +616,7 @@ async def test_movement_or_tombstone_blocks_economic_alias_in_another_group(tran
     assert alias.applied_at is None
 
 
-async def _split(v, asset, on=date(2025, 1, 20)) -> None:
+async def _split(v, asset: Asset, on=date(2025, 1, 20)) -> None:
     v.session.add(
         AssetTransaction(
             id=uuid.uuid4(),

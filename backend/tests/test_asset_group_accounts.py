@@ -19,7 +19,7 @@ from app.models.workspace import Workspace
 from app.services import asset_group_service
 
 
-def _account(user, workspace, **kwargs):
+def _account(user: User, workspace: Workspace, **kwargs) -> Account:
     return Account(
         id=uuid.uuid4(),
         user_id=user.id,
@@ -80,12 +80,12 @@ async def test_manual_portfolio_link_is_explicit_and_preserves_cash(
 
 @pytest.mark.parametrize("invalid", ["other_workspace", "missing", "closed", "checking", "connected"])
 async def test_manual_portfolio_rejects_invalid_account_links(
-    session,
-    client,
+    session: AsyncSession,
+    client: AsyncClient,
     auth_headers,
-    test_user,
-    test_workspace,
-    invalid,
+    test_user: User,
+    test_workspace: Workspace,
+    invalid: str,
 ) -> None:
     account = _account(test_user, test_workspace)
     if invalid == "other_workspace":
@@ -211,12 +211,12 @@ async def test_database_prevents_two_portfolios_linking_the_same_account(
 
 @pytest.mark.parametrize("change", [{"is_closed": True}, {"type": "checking"}])
 async def test_saved_link_survives_account_lifecycle_changes(
-    session,
-    client,
+    session: AsyncSession,
+    client: AsyncClient,
     auth_headers,
-    test_user,
-    test_workspace,
-    change,
+    test_user: User,
+    test_workspace: Workspace,
+    change: dict[str, bool] | dict[str, str],
 ) -> None:
     account = _account(test_user, test_workspace)
     session.add(account)
@@ -331,7 +331,7 @@ async def test_portfolio_uses_current_quotes_and_reports_unvalued_holdings(
     )
     await session.commit()
 
-    async def convert_or_none(session, amount, from_currency, to_currency, **kwargs):
+    async def convert_or_none(session: AsyncSession, amount, from_currency: str, to_currency: str, **kwargs):
         assert (from_currency, to_currency) == ("USD", "BRL")
         assert isinstance(amount, Decimal)
         return amount * Decimal("5"), Decimal("5")

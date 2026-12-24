@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import uuid
 from decimal import Decimal
+from typing import Callable
 from unittest.mock import patch
 
 import httpx
 import pytest
+from httpx._models import Request, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -45,7 +47,7 @@ def _register_onchain() -> None:
     register_provider("onchain", OnChainProvider)
 
 
-async def _connection(session: AsyncSession, test_user, test_workspace) -> BankConnection:
+async def _connection(session: AsyncSession, test_user: User, test_workspace) -> BankConnection:
     conn = BankConnection(
         id=uuid.uuid4(),
         user_id=test_user.id,
@@ -65,7 +67,7 @@ async def _assets(session: AsyncSession, connection: BankConnection) -> dict[str
     return {a.external_id: a for a in rows if a.external_id}
 
 
-def _wallet_handler(*, mints: dict[str, tuple[str, str, bool]], native: int = 10**9):
+def _wallet_handler(*, mints: dict[str, tuple[str, str, bool]], native: int = 10**9) -> Callable[[Request], Response]:
     """A wallet holding `mints` — each mapped to (raw amount, symbol, vouched)."""
     return _token_handler(
         accounts={
@@ -186,7 +188,7 @@ async def test_an_unvouched_token_is_stored_without_a_ticker_or_a_value(
     assert (token.external_metadata or {})["token_trusted"] is False
 
 
-def _two_chain_handler(*, mints: dict[str, tuple[str, str, bool]], evm_up: bool):
+def _two_chain_handler(*, mints: dict[str, tuple[str, str, bool]], evm_up: bool) -> Callable[[Request], Response]:
     """Solana healthy; the EVM chain either answers or refuses everything."""
     solana = _wallet_handler(mints=mints)
     solana_host = httpx.URL(CHAINS["solana"].default_rpc_url).host
@@ -211,7 +213,7 @@ def _no_backoff():
 
 
 async def test_an_unreachable_chain_costs_only_its_own_addresses(
-    session: AsyncSession, test_user, test_workspace, _no_backoff
+    session: AsyncSession, test_user: User, test_workspace: Workspace, _no_backoff
 ) -> None:
     """The point of #131: one dead RPC used to stop the whole connection.
 

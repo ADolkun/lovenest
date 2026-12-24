@@ -47,14 +47,14 @@ def checked(response, status=200):
 
 
 async def retain_movement(
-    session,
+    session: AsyncSession,
     asset,
     *,
-    direction,
+    direction: str,
     reference,
-    source,
+    source: str,
     destination,
-    quantity="3",
+    quantity: str = "3",
     when="2025-02-03T12:00:00+00:00",
     leg_key="ix:0",
     **changes,
@@ -117,7 +117,7 @@ async def retain_movement(
     )
 
 
-async def assert_ownership(v, asset, address, **changes):
+async def assert_ownership(v, asset: Asset, address, **changes):
     return checked(
         await v.client.post(
             f"{PREFIX}/ownership",
@@ -136,7 +136,9 @@ async def assert_ownership(v, asset, address, **changes):
 
 
 @pytest_asyncio.fixture
-async def transfers(session, test_workspace, test_user, client, auth_headers):
+async def transfers(
+    session: AsyncSession, test_workspace: Workspace, test_user: User, client: AsyncClient, auth_headers
+):
     assets = [await make_holding(session, test_workspace.id, test_user.id, key) for key in "ABC"]
     v = SimpleNamespace(
         session=session,
@@ -219,7 +221,7 @@ async def confirm_transfer(v, request):
     )
 
 
-def effect(result, asset):
+def effect(result, asset: Asset):
     return next(row for row in result["effects"] if row["asset_id"] == str(asset.id))
 
 
@@ -347,7 +349,7 @@ async def test_chained_return_preserves_original_lot_and_refuses_parent_reversal
 
 
 @pytest.mark.parametrize("mutation", ["edit_source", "delete_source", "backdated_buy", "edit_transfer", "delete_asset"])
-async def test_dependent_source_mutations_fail_without_partial_changes(transfers, mutation) -> None:
+async def test_dependent_source_mutations_fail_without_partial_changes(transfers, mutation: str) -> None:
     v = transfers
     result = await confirm_transfer(v, await select_lots(v, await pair(v, v.a, v.b)))
     for asset in [v.a, v.b]:
@@ -408,7 +410,7 @@ async def test_dependent_source_mutations_fail_without_partial_changes(transfers
         ("quantity_role", "balance_delta"),
     ],
 )
-async def test_incomplete_or_conflicting_identity_cannot_move_units(transfers, field, value) -> None:
+async def test_incomplete_or_conflicting_identity_cannot_move_units(transfers, field: str, value) -> None:
     v = transfers
     request = await pair(v, v.a, v.b)
     leg = await v.session.get(InvestmentLeg, uuid.UUID(request["in_leg_id"]))
@@ -446,7 +448,7 @@ async def test_incomplete_or_conflicting_identity_cannot_move_units(transfers, f
     ],
 )
 async def test_provider_completion_cannot_override_missing_network_finality(
-    transfers, provider, network, settlement
+    transfers, provider: str, network: str, settlement: str
 ) -> None:
     v = transfers
     request = await pair(v, v.a, v.b)
@@ -478,7 +480,7 @@ async def test_provider_completion_cannot_override_missing_network_finality(
         "destination_ownership_id",
     ],
 )
-async def test_each_foreign_workspace_reference_is_rejected(transfers, field) -> None:
+async def test_each_foreign_workspace_reference_is_rejected(transfers, field: str) -> None:
     from app.models.workspace import WorkspaceMember
 
     v = transfers
@@ -599,7 +601,7 @@ async def test_source_invalidation_qualifies_prior_link_and_stale_preview(transf
     assert source.payload == retained_payload
 
 
-async def apply_movement(v, asset, leg, *, allocations=None):
+async def apply_movement(v, asset: Asset, leg, *, allocations=None):
     request = {
         "leg_id": str(leg.id),
         "asset_id": str(asset.id),
@@ -681,7 +683,7 @@ async def test_known_and_unknown_receipt_parts_survive_chaining_and_sale(transfe
 
 
 @pytest.mark.parametrize("payer", ["source", "other_owned", "external"])
-async def test_network_fee_debits_actual_payer_once_and_never_principal_twice(transfers, payer) -> None:
+async def test_network_fee_debits_actual_payer_once_and_never_principal_twice(transfers, payer: str) -> None:
     v = transfers
     payer_asset = v.a if payer == "source" else v.c
     payer_address = v.addresses[payer_asset.id] if payer != "external" else "D" * 44
@@ -1004,7 +1006,7 @@ async def test_preview_reports_both_prospective_holdings_without_any_write(trans
 
 
 @pytest.mark.parametrize("missing", ["provider_status", "network_status"])
-async def test_null_status_is_a_visible_candidate_in_index_and_preview(transfers, missing) -> None:
+async def test_null_status_is_a_visible_candidate_in_index_and_preview(transfers, missing: str) -> None:
     v = transfers
     request = await pair(v, v.a, v.b)
     leg = await v.session.get(InvestmentLeg, uuid.UUID(request["in_leg_id"]))
@@ -1021,7 +1023,7 @@ async def test_null_status_is_a_visible_candidate_in_index_and_preview(transfers
 
 
 @pytest.mark.parametrize("mode", ["orders", "evidence", "undo_orders", "undo_evidence"])
-async def test_import_and_undo_cannot_bypass_recorded_allocation_dependencies(transfers, mode) -> None:
+async def test_import_and_undo_cannot_bypass_recorded_allocation_dependencies(transfers, mode: str) -> None:
     from app.models.import_log import ImportLog
     from tests.test_investment_evidence import observation
 
@@ -1282,7 +1284,9 @@ async def test_actual_collector_outputs_confirm_with_fee_and_reobserve_to_unreso
 
 
 @pytest.mark.parametrize("csv_first", [False, True])
-async def test_actual_provider_and_mapped_receipt_confirm_without_redebiting_synced_snapshot(venue, csv_first) -> None:
+async def test_actual_provider_and_mapped_receipt_confirm_without_redebiting_synced_snapshot(
+    venue, csv_first: bool
+) -> None:
     v = venue
     source_address, destination_address = "A" * 44, "B" * 44
     withdrawal = _api_row(
@@ -1427,7 +1431,9 @@ async def test_actual_provider_and_mapped_receipt_confirm_without_redebiting_syn
 
 
 @pytest.mark.parametrize("unknown_taxable", [False, True])
-async def test_reportable_and_excluded_unknown_gains_have_independent_completeness(transfers, unknown_taxable) -> None:
+async def test_reportable_and_excluded_unknown_gains_have_independent_completeness(
+    transfers, unknown_taxable: bool
+) -> None:
     v = transfers
     unknown_group = await v.session.get(AssetGroup, v.b.group_id)
     known_group = await v.session.get(AssetGroup, v.a.group_id)
@@ -1634,7 +1640,7 @@ async def test_pooled_continuation_is_evidence_without_user_inventory_or_loss_at
     assert v.b.units == Decimal("3")
 
 
-async def make_holding(session, workspace_id, user_id, name, *, units="0"):
+async def make_holding(session: AsyncSession, workspace_id, user_id: uuid.UUID, name: str, *, units="0"):
     group = AssetGroup(
         id=uuid.uuid4(),
         workspace_id=workspace_id,
@@ -1662,7 +1668,9 @@ async def make_holding(session, workspace_id, user_id, name, *, units="0"):
     return asset
 
 
-async def add_acquisition(session, asset, *, quantity="10", price="20", when=date(2025, 1, 2)):
+async def add_acquisition(
+    session: AsyncSession, asset: Asset, *, quantity: str = "10", price="20", when=date(2025, 1, 2)
+):
     from app.services.asset_transaction_service import recompute_and_cache
 
     tx = AssetTransaction(
@@ -1684,7 +1692,7 @@ async def add_acquisition(session, asset, *, quantity="10", price="20", when=dat
 
 
 @pytest.mark.parametrize("csv_first", [False, True])
-async def test_provider_and_mapped_csv_withdrawal_retain_source_without_disposal(venue, csv_first) -> None:
+async def test_provider_and_mapped_csv_withdrawal_retain_source_without_disposal(venue, csv_first: bool) -> None:
     v = venue
     withdrawal = _api_row(
         "synthetic-withdrawal",
@@ -1726,11 +1734,11 @@ async def test_provider_and_mapped_csv_withdrawal_retain_source_without_disposal
 
 
 async def test_collector_keeps_exact_principal_and_fee_evidence_without_applying_holdings(
-    client,
+    client: AsyncClient,
     auth_headers,
-    session,
+    session: AsyncSession,
     history_context,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     connection, account, _ = history_context
     _, payloads = rpc_fixture(monkeypatch)

@@ -34,7 +34,7 @@ def _knows_usa() -> FakeMarketProvider:
     return FakeMarketProvider({"USA": _quote("USA", 6.5)})
 
 
-async def _claim(session: AsyncSession, workspace, user, **kwargs):
+async def _claim(session: AsyncSession, workspace: Workspace, user: User, **kwargs):
     """A holding with no market anyone quotes."""
     provider = kwargs.pop("provider", None) or FakeMarketProvider({})
     data = AssetCreate(
@@ -161,7 +161,7 @@ async def test_a_provider_outage_does_not_refuse_the_holding(
     """Failing to reach Yahoo is not evidence the symbol resolves."""
 
     class _Broken(FakeMarketProvider):
-        async def get_quote(self, symbol) -> Never:
+        async def get_quote(self, symbol: str) -> Never:
             raise RuntimeError("yahoo is down")
 
     holding = await _claim(

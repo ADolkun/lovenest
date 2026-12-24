@@ -7,6 +7,7 @@ import pytest
 import pytest_asyncio
 from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.asset_group import AssetGroup
 from app.models.asset_transaction import AssetTransaction
@@ -18,7 +19,7 @@ from tests.test_investment_evidence import observation
 
 
 @pytest_asyncio.fixture
-async def pg_context(postgres_sessions):
+async def pg_context(postgres_sessions: async_sessionmaker[AsyncSession]):
     async with postgres_sessions() as session:
         user = User(email="synthetic-evidence@example.invalid", hashed_password="synthetic-unused")
         session.add(user)

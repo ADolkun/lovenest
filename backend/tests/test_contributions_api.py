@@ -20,7 +20,7 @@ from app.models.workspace import Workspace
 TODAY = date.today()
 
 
-async def _wallet(client, headers, name, tax_treatment="taxable"):
+async def _wallet(client: AsyncClient, headers, name: str, tax_treatment="taxable"):
     response = await client.post(
         "/api/asset-groups",
         json={"name": name, "tax_treatment": tax_treatment},
@@ -30,7 +30,7 @@ async def _wallet(client, headers, name, tax_treatment="taxable"):
     return response.json()["id"]
 
 
-async def _contribute(client, headers, group_id, **overrides):
+async def _contribute(client: AsyncClient, headers, group_id, **overrides):
     body = {
         "group_id": group_id,
         "kind": "contribution",
@@ -284,13 +284,13 @@ async def test_the_summary_reports_the_wallets_own_currency(client: AsyncClient,
     ],
 )
 async def test_summary_requires_a_complete_valuation_to_report_return(
-    session,
-    client,
+    session: AsyncSession,
+    client: AsyncClient,
     auth_headers,
-    test_user,
-    test_workspace,
-    prices,
-    expected_value,
+    test_user: User,
+    test_workspace: Workspace,
+    prices: list[None] | list[Decimal | None] | list[Decimal],
+    expected_value: float | None,
 ) -> None:
     wallet = await _wallet(client, auth_headers, "Brokerage")
     await _contribute(client, auth_headers, wallet, amount=1000)
@@ -433,14 +433,14 @@ async def test_a_tracked_bucket_holding_nothing_is_still_claimed(
     ],
 )
 async def test_an_incomplete_wallet_keeps_its_whole_bucket_out_of_live_balances(
-    session,
-    client,
+    session: AsyncSession,
+    client: AsyncClient,
     auth_headers,
-    test_user,
-    test_workspace,
-    treatment,
-    balance_key,
-    annual_key,
+    test_user: User,
+    test_workspace: Workspace,
+    treatment: str,
+    balance_key: str,
+    annual_key: str,
 ) -> None:
     # One complete wallet cannot make an incomplete sibling's combined balance
     # authoritative. Both still have valid contribution and basis evidence.

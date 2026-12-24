@@ -40,7 +40,9 @@ pytestmark = pytest.mark.asyncio
 RECOVERY = "/api/assets/recovery"
 
 
-def entry(key, role="recovery_notice", *, quantity="4", symbol="SYN", round_key="round-1", **changes) -> dict[str, Any]:
+def entry(
+    key, role="recovery_notice", *, quantity="4", symbol: str = "SYN", round_key="round-1", **changes
+) -> dict[str, Any]:
     kind = {
         "allowed_claim": "recovery_notice",
         "recovery_notice": "recovery_notice",
@@ -118,7 +120,7 @@ async def review(v, reviews, group=None):
     )
 
 
-def decision(key, source, *, kind="relation", **changes):
+def decision(key, source: str, *, kind: str = "relation", **changes):
     return {
         "key": key,
         "kind": kind,
@@ -129,7 +131,7 @@ def decision(key, source, *, kind="relation", **changes):
     }
 
 
-async def transaction_count(session):
+async def transaction_count(session: AsyncSession):
     return await session.scalar(select(func.count()).select_from(AssetTransaction))
 
 
@@ -254,7 +256,7 @@ async def receipt_journey(v) -> None:
     assert len((await package(v))["entries"]) == 4
 
 
-async def test_postgres_full_receipt_transfer_sale_journey(transfer_pg_context, client) -> None:
+async def test_postgres_full_receipt_transfer_sale_journey(transfer_pg_context, client: AsyncClient) -> None:
     v = transfer_pg_context
     async with v.sessions() as session:
         session.add(WorkspaceMember(workspace_id=v.workspace.id, user_id=v.user.id, role="owner"))
@@ -339,7 +341,7 @@ async def test_rounds_missing_receipt_historical_boundaries_and_offchain_are_non
 
 
 @pytest.mark.parametrize("label", ["claim", "distribution", "insolvency distribution"])
-async def test_valued_recovery_labels_cannot_enter_generic_orders(transfers, label) -> None:
+async def test_valued_recovery_labels_cannot_enter_generic_orders(transfers, label: str) -> None:
     v = transfers
     baseline = await transaction_count(v.session)
     content = f"ticker,date,quantity,price,kind,currency,fee\nSYN,2025-02-03,4,7,{label},USD,0\n".encode()

@@ -7,6 +7,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Never
 
+import httpx
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import event as sqlalchemy_event
@@ -15,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.asset import Asset
 from app.models.asset_transaction import AssetTransaction
+from app.models.bank_connection import BankConnection
 from app.models.collection import Collection
 from app.models.investment_evidence import InvestmentHistoryCollection, InvestmentLeg, InvestmentObservation
 from app.models.user import User
@@ -51,7 +53,7 @@ wallet = wallet_fixture
 transfers = transfers_fixture
 
 
-async def _financial_state(session):
+async def _financial_state(session: AsyncSession):
     from app.models.account import Account
     from app.models.asset_value import AssetValue
     from app.models.owned_transfer import InvestmentMovementApplication, InvestmentOwnedTransfer
@@ -68,11 +70,11 @@ async def _financial_state(session):
 
 @pytest.mark.asyncio
 async def test_candidates_remain_distinct_reviewed_sources_group_and_read_is_nonmutating(
-    client,
+    client: AsyncClient,
     auth_headers,
-    session,
-    test_workspace,
-    test_user,
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
     wallet,
 ) -> None:
     first = observation("source-A", source="coinbase_api")
@@ -201,11 +203,11 @@ async def test_collector_timeline_retains_archive_mechanics_fees_exact_payload_a
 
 @pytest.mark.asyncio
 async def test_dates_unknown_window_distinct_tokens_archived_asset_and_pagination_revision(
-    client,
+    client: AsyncClient,
     auth_headers,
-    session,
-    test_workspace,
-    test_user,
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
     wallet,
 ) -> None:
     items = []
@@ -314,11 +316,11 @@ async def test_archive_zero_legs_segmentation_and_missing_payload_preserve_event
 
 @pytest.mark.asyncio
 async def test_source_conflicts_and_failed_principal_keep_original_facts(
-    client,
+    client: AsyncClient,
     auth_headers,
-    session,
-    test_workspace,
-    test_user,
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
     wallet,
 ) -> None:
     a = observation("same-source")
@@ -346,13 +348,13 @@ async def test_source_conflicts_and_failed_principal_keep_original_facts(
 
 @pytest.mark.asyncio
 async def test_workspace_collection_source_detail_and_validation_boundaries(
-    client,
+    client: AsyncClient,
     auth_headers,
-    session,
-    test_workspace,
-    test_user,
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
     wallet,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     await save(session, test_workspace, test_user, wallet, [observation()])
     collection = Collection(
@@ -515,7 +517,7 @@ async def test_recovery_receipt_transfer_sale_remain_nonadditive_and_read_only(t
 
 @pytest.mark.asyncio
 async def test_one_observation_allocation_does_not_collapse_two_events(
-    session, test_workspace, test_user, wallet
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet
 ) -> None:
     a = observation("part-A", quantity="4", execution="A")
     b = observation("part-B", quantity="6", execution="B")
@@ -558,13 +560,13 @@ async def test_one_observation_allocation_does_not_collapse_two_events(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("ambiguity", [None, "program", "owner", "wallet"])
 async def test_legacy_onchain_holding_resolves_only_qualified_owned_identity(
-    client,
+    client: AsyncClient,
     auth_headers,
-    session,
-    test_workspace,
-    test_user,
-    monkeypatch,
-    ambiguity,
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
+    monkeypatch: pytest.MonkeyPatch,
+    ambiguity: str | None,
 ) -> None:
     from app.models.asset_group import AssetGroup
     from app.providers import solana_history
@@ -679,13 +681,13 @@ async def test_legacy_onchain_holding_resolves_only_qualified_owned_identity(
 
 @pytest.mark.asyncio
 async def test_unavailable_sibling_preview_does_not_change_selected_wallet_completion(
-    client,
+    client: AsyncClient,
     auth_headers,
-    session,
-    test_workspace,
-    test_user,
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
     wallet,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from fastapi import HTTPException
 
@@ -725,7 +727,7 @@ def test_exact_sort_day_uses_utc_without_changing_original_timestamp() -> None:
 
 @pytest.mark.parametrize("reverse_order", [False, True])
 async def test_shared_transaction_retains_each_selected_transfer_fee_and_unrelated_leg(
-    transfers, reverse_order
+    transfers, reverse_order: bool
 ) -> None:
     v = transfers
     ref, at = "synthetic-batch-transfer", datetime.fromisoformat("2025-02-03T12:00:00+00:00")
@@ -887,7 +889,7 @@ async def test_shared_transaction_retains_each_selected_transfer_fee_and_unrelat
 
 @pytest.mark.parametrize("reverse_order", [False, True])
 async def test_compatible_complementary_enrichment_preserves_exact_known_facts(
-    session, test_workspace, test_user, wallet, reverse_order
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet, reverse_order: bool
 ) -> None:
     sparse = observation("synthetic-enrichment", quantity="3")
     leg = sparse.legs[0]
@@ -899,7 +901,7 @@ async def test_compatible_complementary_enrichment_preserves_exact_known_facts(
     costs.legs[0].fee = costs.legs[0].acquisition_basis = Decimal("0")
     costs.legs[0].unit_price_origin = "reported"
 
-    def fixed_ids(mapper, connection, row) -> None:
+    def fixed_ids(mapper, connection: BankConnection, row) -> None:
         row.id = uuid.UUID(
             int=101
             if row.payload["fee"] is None and row.payload["quantity"] is None
@@ -966,7 +968,7 @@ async def test_superseded_recovery_review_is_historical_only(transfers) -> None:
 
 
 @pytest.mark.parametrize("invalidation", ["reverse", "conflict"])
-async def test_reversed_transfer_keeps_independent_reported_zero_basis(transfers, invalidation) -> None:
+async def test_reversed_transfer_keeps_independent_reported_zero_basis(transfers, invalidation: str) -> None:
     v = transfers
     request = await pair(v, v.a, v.b)
     incoming = await v.session.get(InvestmentLeg, uuid.UUID(request["in_leg_id"]))
@@ -993,17 +995,17 @@ async def test_reversed_transfer_keeps_independent_reported_zero_basis(transfers
 
 @pytest.mark.parametrize("overlapping", [False, True])
 async def test_collector_transfer_preserves_archive_ids_and_exact_pair_basis(
-    session,
-    test_workspace,
-    test_user,
-    client,
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
+    client: AsyncClient,
     auth_headers,
-    monkeypatch,
-    overlapping,
+    monkeypatch: pytest.MonkeyPatch,
+    overlapping: bool,
 ) -> None:
     original_confirm, observed = transfer_producer.confirm_transfer, []
 
-    async def confirm_and_inspect(v, request):
+    async def confirm_and_inspect(v, request: httpx.Request):
         transfer = await original_confirm(v, request)
         if overlapping:
             archives = list(
@@ -1050,13 +1052,13 @@ async def test_collector_transfer_preserves_archive_ids_and_exact_pair_basis(
     "repeat", ["same_anchor", "later_anchor", "page_shape", "conflicting_facts", "coinbase_maturity"]
 )
 async def test_bitcoin_collector_timeline_deduplicates_only_compatible_anchor_facts(
-    client,
+    client: AsyncClient,
     auth_headers,
-    session,
-    test_workspace,
-    test_user,
-    monkeypatch,
-    repeat,
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
+    monkeypatch: pytest.MonkeyPatch,
+    repeat: str,
 ) -> None:
     from tests.test_bitcoin_history import Esplora, install, output, spend, transaction
 

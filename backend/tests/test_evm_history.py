@@ -8,8 +8,12 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.providers import evm_history as history
 from app.providers import onchain
 from app.providers.onchain_transport import OnchainDeadlineExceeded, RequestBudget
@@ -20,11 +24,11 @@ STAMP, CODE = 1_800_000_000, "0x6001600055"
 CODE_HASH = hashlib.sha256(bytes.fromhex(CODE[2:])).hexdigest()
 
 
-def word(number):
+def word(number) -> str:
     return "0x" + format(number, "064x")
 
 
-def block(number):
+def block(number) -> dict[str, list[str] | str]:
     return {
         "number": hex(number),
         "hash": word(number + 1000),
@@ -33,7 +37,7 @@ def block(number):
     }
 
 
-def transfer(index, value, source=OWNER, destination=OTHER, reference=TX):
+def transfer(index, value, source: str = OWNER, destination=OTHER, reference=TX):
     return {
         "address": TOKEN,
         "topics": [history.TRANSFER_TOPIC, "0x" + source[2:].zfill(64), "0x" + destination[2:].zfill(64)],
@@ -96,7 +100,7 @@ def bundle(reference=TX, *, failed=False, logs=None, payer=OWNER, amount=6 * 10*
     }
 
 
-def policy():
+def policy() -> dict[str, dict[str, dict[str, bool | int | str]] | list[dict[str, int | str]] | str]:
     return {
         "rollup_rpc_url": "https://rollup.synthetic.invalid/private-token",
         "operator_fee_forks": [{"from_timestamp": 0, "formula": "isthmus", "source": "synthetic-reviewed-fork"}],
@@ -123,7 +127,7 @@ class RPC:
         self.calls, self.overrides = [], {}
         self.log_span: int | None = None
 
-    async def __call__(self, client, method, url, **kwargs):
+    async def __call__(self, client: AsyncClient, method, url: str, **kwargs):
         kwargs["budget"].consume()
         assert kwargs["deadline"] is not None
         assert kwargs["concurrency"] <= 5
@@ -230,7 +234,7 @@ class RPC:
         return {"result": copy.deepcopy(result)}
 
 
-def install(monkeypatch, rpc, *, key="", policies=None) -> None:
+def install(monkeypatch: pytest.MonkeyPatch, rpc, *, key="", policies=None) -> None:
     monkeypatch.setattr(history, "request_json", rpc)
     monkeypatch.setattr(onchain, "rpc_url", lambda chain: "https://rpc.synthetic.invalid/private-token?apikey=hidden")
     monkeypatch.setattr(
@@ -238,7 +242,7 @@ def install(monkeypatch, rpc, *, key="", policies=None) -> None:
     )
 
 
-async def collect(chain="ethereum", **kwargs):
+async def collect(chain: str = "ethereum", **kwargs):
     return await history.collect_evm_history(OWNER, chain=chain, source_identity="synthetic-source", **kwargs)
 
 
@@ -249,7 +253,9 @@ def current(archive, reference=TX):
 
 @pytest.mark.parametrize("chain", ["ethereum", "base", "polygon"])
 @pytest.mark.parametrize("indexed", [False, True])
-async def test_networks_ordinary_internal_tokens_fees_replay_and_retention(monkeypatch, chain, indexed) -> None:
+async def test_networks_ordinary_internal_tokens_fees_replay_and_retention(
+    monkeypatch: pytest.MonkeyPatch, chain: str, indexed: bool
+) -> None:
     rpc = RPC()
     install(monkeypatch, rpc, key="synthetic-index-key" if indexed else "", policies={chain: policy()})
     archive = await collect(chain)
@@ -284,7 +290,7 @@ async def test_networks_ordinary_internal_tokens_fees_replay_and_retention(monke
 
 
 @pytest.mark.parametrize("chain", ["ethereum", "base", "polygon"])
-def test_failed_principal_and_reverted_descendants_keep_payer_fee(chain) -> None:
+def test_failed_principal_and_reverted_descendants_keep_payer_fee(chain: str) -> None:
     payload = bundle(failed=True, payer=OTHER)
     result = history.decode_evm_transaction(
         TX, payload, chain=chain, owner=OWNER, payload_digest="synthetic", policy=policy()
@@ -356,7 +362,9 @@ async def test_self_mint_burn_zero_approval_nft_and_unknown_decimals(monkeypatch
         ("unreviewed", "token_historical_semantics_unreviewed"),
     ],
 )
-async def test_token_events_never_force_exact_economics(monkeypatch, mutation, reason) -> None:
+async def test_token_events_never_force_exact_economics(
+    monkeypatch: pytest.MonkeyPatch, mutation: str, reason: str
+) -> None:
     rpc = RPC({TX: bundle()})
     if mutation == "balance":
         rpc.overrides["eth_call"] = lambda params: word(6) if params[0]["data"] == "0x313ce567" else word(123)
@@ -380,7 +388,7 @@ async def test_token_events_never_force_exact_economics(monkeypatch, mutation, r
         ("unknown_fork", False),
     ],
 )
-def test_base_fee_components_unknowns_and_conflicts(mutation, complete) -> None:
+def test_base_fee_components_unknowns_and_conflicts(mutation: str, complete: bool) -> None:
     payload, config = bundle(logs=[]), policy()
     if mutation == "missing_l1":
         payload["receipt"].pop("l1Fee")
@@ -449,7 +457,7 @@ async def test_attempt_deadline_byte_limits_retain_pending_raw(monkeypatch: pyte
 
 
 @pytest.mark.parametrize("chain", ["ethereum", "base", "polygon"])
-async def test_finality_null_reorg_and_resume_binding(monkeypatch, chain) -> None:
+async def test_finality_null_reorg_and_resume_binding(monkeypatch: pytest.MonkeyPatch, chain: str) -> None:
     rpc = RPC({TX: bundle(logs=[])})
     rpc.overrides["eth_getBlockByNumber"] = lambda params: block(
         5 if params[0] == "finalized" else 20 if params[0] == "latest" else int(params[0], 16)
@@ -601,7 +609,7 @@ async def test_101_logs_segment_losslessly_and_reconciliation_is_qualified(monke
 @pytest.mark.parametrize(
     ("formula", "expected"), [("pre_isthmus", 0), ("isthmus", 21002), ("jovian", 21000 * 1_000_000 * 100 + 2)]
 )
-def test_operator_fork_formulas_and_blob_fees(formula, expected) -> None:
+def test_operator_fork_formulas_and_blob_fees(formula: str, expected) -> None:
     payload, config = bundle(logs=[]), policy()
     config["operator_fee_forks"][0]["formula"] = formula
     if formula == "pre_isthmus":
@@ -638,13 +646,13 @@ async def test_log_page_limit_resumes_each_pending_range_and_pinned_anchor(monke
 
 @pytest.mark.parametrize("chain", ["ethereum", "base", "polygon"])
 async def test_collector_archive_api_activity_bidirectional_and_no_financial_writes(
-    monkeypatch,
-    client,
+    monkeypatch: pytest.MonkeyPatch,
+    client: AsyncClient,
     auth_headers,
-    session,
-    test_workspace,
-    test_user,
-    chain,
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
+    chain: str,
 ) -> None:
     import uuid
     from decimal import Decimal
@@ -832,7 +840,9 @@ async def test_collector_archive_api_activity_bidirectional_and_no_financial_wri
 
 
 @pytest.mark.parametrize("chain", ["ethereum", "base", "polygon"])
-async def test_failed_collector_retains_receipt_gas_and_no_attempted_principal(monkeypatch, chain) -> None:
+async def test_failed_collector_retains_receipt_gas_and_no_attempted_principal(
+    monkeypatch: pytest.MonkeyPatch, chain: str
+) -> None:
     rpc = RPC({TX: bundle(failed=True, payer=OTHER)})
     rpc.overrides["internal-transactions"] = {"items": [], "next_page_params": None}
     install(monkeypatch, rpc, policies={chain: policy()})
@@ -945,7 +955,7 @@ def test_deep_call_paths_and_malformed_logs_remain_bounded_and_explicit() -> Non
     payload = bundle(logs=[])
     parent = payload["trace"]
     for _ in range(100):
-        child: dict = {"type": "CALL", "from": OTHER, "to": OWNER, "value": "0x0"}
+        child: dict[str, Any] = {"type": "CALL", "from": OTHER, "to": OWNER, "value": "0x0"}
         parent["calls"] = [child]
         parent = child
     result = history.decode_evm_transaction(TX, payload, chain="ethereum", owner=OWNER, payload_digest="synthetic")
@@ -1081,7 +1091,9 @@ async def test_indexed_internal_conflicts_invalidate_overlapping_collections_and
 
 @pytest.mark.parametrize("chain", ["ethereum", "base", "polygon"])
 @pytest.mark.parametrize("keep_unaffected", [False, True])
-async def test_cross_archive_conflict_recomputes_supported_subtotals(monkeypatch, chain, keep_unaffected) -> None:
+async def test_cross_archive_conflict_recomputes_supported_subtotals(
+    monkeypatch: pytest.MonkeyPatch, chain: str, keep_unaffected: bool
+) -> None:
     from decimal import Decimal
 
     from app.services.onchain_history import qualify_archive
@@ -1114,13 +1126,13 @@ async def test_cross_archive_conflict_recomputes_supported_subtotals(monkeypatch
 
 @pytest.mark.parametrize("chain", ["ethereum", "base", "polygon"])
 async def test_owned_transfer_accepts_qualified_chain_archive_and_rejects_conflict(
-    monkeypatch,
-    client,
+    monkeypatch: pytest.MonkeyPatch,
+    client: AsyncClient,
     auth_headers,
-    session,
-    test_workspace,
-    test_user,
-    chain,
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
+    chain: str,
 ) -> None:
     from decimal import Decimal
 

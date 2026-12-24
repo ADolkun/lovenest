@@ -45,7 +45,7 @@ async def _run_migration(session: AsyncSession) -> int:
     return await session.run_sync(lambda sync_session: migration_087.rekey(sync_session.connection()))
 
 
-async def _connection(session, user, workspace) -> BankConnection:
+async def _connection(session: AsyncSession, user: User, workspace: Workspace) -> BankConnection:
     conn = BankConnection(
         id=uuid.uuid4(),
         user_id=user.id,
@@ -62,7 +62,7 @@ async def _connection(session, user, workspace) -> BankConnection:
     return conn
 
 
-def _account(user, workspace, conn, external_id, name) -> Account:
+def _account(user: User, workspace: Workspace, conn, external_id: str, name: str) -> Account:
     return Account(
         id=uuid.uuid4(),
         user_id=user.id,
@@ -76,7 +76,7 @@ def _account(user, workspace, conn, external_id, name) -> Account:
     )
 
 
-def _fork_era_wallet(user, workspace, conn, external_id, name, tax_treatment) -> AssetGroup:
+def _fork_era_wallet(user: User, workspace: Workspace, conn, external_id: str, name: str, tax_treatment) -> AssetGroup:
     """A wallet as the fork's own `_wallet_for_account` wrote it: bare key."""
     return AssetGroup(
         id=uuid.uuid4(),
@@ -90,7 +90,7 @@ def _fork_era_wallet(user, workspace, conn, external_id, name, tax_treatment) ->
     )
 
 
-def _holding_row(user, workspace, conn, group_id, external_id, account_external_id) -> Asset:
+def _holding_row(user: User, workspace: Workspace, conn, group_id, external_id: str, account_external_id) -> Asset:
     return Asset(
         id=uuid.uuid4(),
         user_id=user.id,
@@ -107,7 +107,7 @@ def _holding_row(user, workspace, conn, group_id, external_id, account_external_
     )
 
 
-def _payload(external_id, account_external_id) -> HoldingData:
+def _payload(external_id: str, account_external_id) -> HoldingData:
     return HoldingData(
         external_id=external_id,
         name=external_id,
@@ -118,7 +118,7 @@ def _payload(external_id, account_external_id) -> HoldingData:
     )
 
 
-async def _sync(session, user, conn, holdings) -> None:
+async def _sync(session: AsyncSession, user: User, conn, holdings) -> None:
     provider = AsyncMock()
     provider.get_holdings.return_value = holdings
     with patch("app.services.connection_service.get_provider", return_value=provider):
@@ -126,7 +126,7 @@ async def _sync(session, user, conn, holdings) -> None:
     await session.commit()
 
 
-async def _wallets_by_name(session, workspace) -> dict[str, AssetGroup]:
+async def _wallets_by_name(session: AsyncSession, workspace: Workspace) -> dict[str, AssetGroup]:
     # populate_existing: the migration writes through the raw connection, and
     # the session is built with expire_on_commit=False, so an already-loaded
     # wallet would otherwise keep reporting its pre-migration key.
@@ -136,7 +136,7 @@ async def _wallets_by_name(session, workspace) -> dict[str, AssetGroup]:
     return {g.name: g for g in rows.scalars().all()}
 
 
-async def _two_retirement_wallets(session, test_user, test_workspace):
+async def _two_retirement_wallets(session: AsyncSession, test_user: User, test_workspace):
     conn = await _connection(session, test_user, test_workspace)
     session.add_all(
         [

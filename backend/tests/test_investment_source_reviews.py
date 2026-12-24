@@ -8,13 +8,17 @@ from decimal import Decimal
 import pytest
 import pytest_asyncio
 from fastapi import HTTPException
+from httpx import AsyncClient
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.asset import Asset
 from app.models.asset_transaction import AssetTransaction
 from app.models.asset_value import AssetValue
 from app.models.bank_connection import BankConnection
 from app.models.investment_evidence import InvestmentLeg, InvestmentObservation, InvestmentSourceReview
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.schemas.asset import AssetTransactionCreate, AssetTransactionUpdate
 from app.schemas.investment_evidence import EvidenceAllocation, EvidenceDecision
 from app.schemas.investment_source_review import SourceReviewConfirm, SourceReviewRequest, SourceSemantics
@@ -27,7 +31,7 @@ from tests.test_investment_evidence import wallet as wallet_fixture
 wallet = wallet_fixture
 
 
-async def confirm(session, workspace_id, request):
+async def confirm(session: AsyncSession, workspace_id, request):
     preview = await service.preview_review(session, workspace_id, request)
     assert preview.supported, preview.blockers
     data = SourceReviewConfirm(
@@ -37,7 +41,9 @@ async def confirm(session, workspace_id, request):
 
 
 @pytest_asyncio.fixture
-async def correction_case(session, test_workspace, test_user, wallet, request):
+async def correction_case(
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet, request: pytest.FixtureRequest
+):
     options = getattr(request, "param", {})
     connection = None
     if options.get("provider"):
@@ -157,13 +163,13 @@ async def correction_case(session, test_workspace, test_user, wallet, request):
     }
 
 
-async def associate(session, case):
+async def associate(session: AsyncSession, case):
     _, data = await confirm(session, case["workspace"].id, case["request"])
     package = await service.confirm_review(session, case["workspace"].id, case["user"].id, data)
     return package.reviews[-1].id
 
 
-def correction(case, association_id, **changes):
+def correction(case, association_id, **changes) -> SourceReviewRequest:
     return SourceReviewRequest(
         group_id=case["wallet"].id,
         request_key=changes.pop("request_key", "correction"),
@@ -175,7 +181,9 @@ def correction(case, association_id, **changes):
 
 
 @pytest.mark.asyncio
-async def test_documentary_association_keeps_conflicts_and_zero_financial_effect(session, correction_case) -> None:
+async def test_documentary_association_keeps_conflicts_and_zero_financial_effect(
+    session: AsyncSession, correction_case
+) -> None:
     c = correction_case
     before = service._image(c["tx"])
     preview, data = await confirm(session, c["workspace"].id, c["request"])
@@ -212,7 +220,9 @@ async def test_documentary_association_keeps_conflicts_and_zero_financial_effect
 
 
 @pytest.mark.asyncio
-async def test_correct_preview_cancel_apply_replay_reverse_and_tombstone(session, correction_case) -> None:
+async def test_correct_preview_cancel_apply_replay_reverse_and_tombstone(
+    session: AsyncSession, correction_case
+) -> None:
     c = correction_case
     association_id = await associate(session, c)
     request = correction(c, association_id)
@@ -261,7 +271,9 @@ async def test_correct_preview_cancel_apply_replay_reverse_and_tombstone(session
 
 
 @pytest.mark.asyncio
-async def test_active_correction_blocks_edit_undo_but_later_sale_blocks_reversal(session, correction_case) -> None:
+async def test_active_correction_blocks_edit_undo_but_later_sale_blocks_reversal(
+    session: AsyncSession, correction_case
+) -> None:
     c = correction_case
     association_id = await associate(session, c)
     _, data = await confirm(session, c["workspace"].id, correction(c, association_id))
@@ -292,7 +304,9 @@ async def test_active_correction_blocks_edit_undo_but_later_sale_blocks_reversal
 
 
 @pytest.mark.asyncio
-async def test_request_key_collision_and_stale_preview_fail_without_a_write(session, correction_case) -> None:
+async def test_request_key_collision_and_stale_preview_fail_without_a_write(
+    session: AsyncSession, correction_case
+) -> None:
     c = correction_case
     workspace_id, user_id = c["workspace"].id, c["user"].id
     association_id = await associate(session, c)
@@ -320,7 +334,9 @@ async def test_request_key_collision_and_stale_preview_fail_without_a_write(sess
     ],
 )
 @pytest.mark.asyncio
-async def test_unsupported_meanings_remain_associations(session, correction_case, change, blocker) -> None:
+async def test_unsupported_meanings_remain_associations(
+    session: AsyncSession, correction_case, change: dict[str, str] | dict[str, bool], blocker: str
+) -> None:
     c = correction_case
     if "field" in change:
         c["request"].source_semantics = SourceSemantics(
@@ -337,7 +353,7 @@ async def test_unsupported_meanings_remain_associations(session, correction_case
 
 @pytest.mark.asyncio
 async def test_http_roles_scope_exact_export_and_changed_preview(
-    session, correction_case, client, auth_headers, viewer_auth_headers
+    session: AsyncSession, correction_case, client: AsyncClient, auth_headers, viewer_auth_headers
 ) -> None:
     c = correction_case
     wid, gid = c["workspace"].id, c["wallet"].id
@@ -370,7 +386,7 @@ async def test_http_roles_scope_exact_export_and_changed_preview(
 @pytest.mark.parametrize("correction_case", [{"quantity": "10"}], indirect=True)
 @pytest.mark.asyncio
 async def test_quantity_correction_lots_and_timeline_use_current_entry_with_original_sources(
-    session, correction_case, client, auth_headers
+    session: AsyncSession, correction_case: dict[str, str], client: AsyncClient, auth_headers
 ) -> None:
     c = correction_case
     aid = await associate(session, c)
@@ -412,7 +428,9 @@ async def test_quantity_correction_lots_and_timeline_use_current_entry_with_orig
     indirect=["correction_case"],
 )
 @pytest.mark.asyncio
-async def test_unsupported_clock_settlement_and_exact_representation(session, correction_case, blocker) -> None:
+async def test_unsupported_clock_settlement_and_exact_representation(
+    session: AsyncSession, correction_case: dict[str, str] | dict[str, bool], blocker: str
+) -> None:
     c = correction_case
     aid = await associate(session, c)
     preview = await service.preview_review(session, c["workspace"].id, correction(c, aid))
@@ -426,7 +444,9 @@ async def test_unsupported_clock_settlement_and_exact_representation(session, co
     "correction_case", [{"provider": True}, {"provider": True, "reported_quantity": "5"}], indirect=True
 )
 @pytest.mark.asyncio
-async def test_provider_correction_never_recomputes_snapshot_or_chart(session, correction_case) -> None:
+async def test_provider_correction_never_recomputes_snapshot_or_chart(
+    session: AsyncSession, correction_case: dict[str, bool] | dict[str, bool | str]
+) -> None:
     c = correction_case
     asset = await session.get(Asset, c["tx"].asset_id)
     before = {
@@ -447,7 +467,7 @@ async def test_provider_correction_never_recomputes_snapshot_or_chart(session, c
 
 @pytest.mark.asyncio
 async def test_generic_undo_cannot_remove_active_correction_and_revocation_cannot_free_source(
-    session, correction_case
+    session: AsyncSession, correction_case
 ) -> None:
     from app.models.import_log import ImportLog
 
@@ -467,7 +487,9 @@ async def test_generic_undo_cannot_remove_active_correction_and_revocation_canno
 
 
 @pytest.mark.asyncio
-async def test_independent_applied_owner_and_recovery_dependencies_are_blocked(session, correction_case) -> None:
+async def test_independent_applied_owner_and_recovery_dependencies_are_blocked(
+    session: AsyncSession, correction_case
+) -> None:
     from app.models.recovery_evidence import InvestmentRecoveryEntry
 
     c = correction_case
@@ -505,7 +527,9 @@ async def test_independent_applied_owner_and_recovery_dependencies_are_blocked(s
 
 @pytest.mark.parametrize("correction_case", [{"programs": ("program-a", "program-b", "program-a")}], indirect=True)
 @pytest.mark.asyncio
-async def test_program_conflict_rejects_association_and_retained_legacy_review(session, correction_case) -> None:
+async def test_program_conflict_rejects_association_and_retained_legacy_review(
+    session: AsyncSession, correction_case: dict[str, tuple[str, str, str]]
+) -> None:
     c = correction_case
     wid, uid, gid = c["workspace"].id, c["user"].id, c["wallet"].id
     before = await service._load(session, wid, gid)
@@ -594,7 +618,9 @@ async def test_program_conflict_rejects_association_and_retained_legacy_review(s
     indirect=True,
 )
 @pytest.mark.asyncio
-async def test_correction_checks_all_known_programs_without_financial_or_audit_writes(session, correction_case) -> None:
+async def test_correction_checks_all_known_programs_without_financial_or_audit_writes(
+    session: AsyncSession, correction_case
+) -> None:
     c = correction_case
     wid, uid, gid = c["workspace"].id, c["user"].id, c["wallet"].id
     aid = await associate(session, c)
@@ -632,7 +658,7 @@ async def test_correction_checks_all_known_programs_without_financial_or_audit_w
 )
 @pytest.mark.asyncio
 async def test_matching_or_missing_programs_allow_correction_replay_and_exact_reversal(
-    session, correction_case
+    session: AsyncSession, correction_case
 ) -> None:
     c = correction_case
     wid, uid = c["workspace"].id, c["user"].id
@@ -662,7 +688,9 @@ async def test_matching_or_missing_programs_allow_correction_replay_and_exact_re
 
 @pytest.mark.parametrize("correction_case", [{"programs": ("program-a", "program-a", "program-a")}], indirect=True)
 @pytest.mark.asyncio
-async def test_current_holding_program_drift_revalidates_before_confirm(session, correction_case) -> None:
+async def test_current_holding_program_drift_revalidates_before_confirm(
+    session: AsyncSession, correction_case: dict[str, tuple[str, str, str]]
+) -> None:
     c = correction_case
     wid, uid, gid = c["workspace"].id, c["user"].id, c["wallet"].id
     aid = await associate(session, c)

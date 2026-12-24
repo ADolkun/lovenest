@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import httpx
 import pytest
+from httpx._models import Response
 
 from app.providers import onchain
 from app.services import onchain_trace
@@ -34,7 +35,7 @@ async def test_transfer_evidence_is_read_before_optional_balances() -> None:
         txs={"synthetic-move": _tx(JAN23, {A: -(10**9), B: 10**9})},
     )
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         calls.append(json.loads(request.content)["method"])
         return serve(request)
 
@@ -53,7 +54,7 @@ async def test_a_payload_returning_after_the_deadline_cannot_finish_a_complete_t
         txs={"synthetic-late": _tx(JAN23, {A: -(10**9), B: 10**9})},
     )
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         method = json.loads(request.content)["method"]
         calls.append((method, now[0]))
         if method == "getTransaction":
@@ -71,7 +72,7 @@ async def test_a_payload_returning_after_the_deadline_cannot_finish_a_complete_t
 
 
 @pytest.mark.parametrize("stage", ["getSignaturesForAddress", "getTransaction", "getBalance"])
-async def test_blocked_reads_stop_at_the_deadline_and_leave_no_payload_tasks(stage) -> None:
+async def test_blocked_reads_stop_at_the_deadline_and_leave_no_payload_tasks(stage: str) -> None:
     pending = 0
     cancelled = 0
     calls = []
@@ -80,7 +81,7 @@ async def test_blocked_reads_stop_at_the_deadline_and_leave_no_payload_tasks(sta
         txs={"synthetic-blocked": _tx(JAN23, {A: -(10**9), B: 10**9})},
     )
 
-    async def handler(request):
+    async def handler(request: httpx.Request):
         nonlocal pending, cancelled
         method = json.loads(request.content)["method"]
         calls.append(method)
@@ -121,7 +122,7 @@ async def test_failed_optional_balances_stay_unknown_after_successful_history() 
         txs={"synthetic-good": _tx(JAN23, {A: -(10**9), B: 10**9})},
     )
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         if json.loads(request.content)["method"] == "getBalance":
             return httpx.Response(503)
         return serve(request)
@@ -141,7 +142,7 @@ async def test_one_failed_payload_cancels_and_drains_its_siblings() -> None:
     release = asyncio.Event()
     pending: set[asyncio.Task[object]] = set()
 
-    async def handler(request):
+    async def handler(request: httpx.Request):
         body = json.loads(request.content)
         if body["method"] == "getSignaturesForAddress":
             return httpx.Response(
@@ -183,7 +184,7 @@ async def test_external_cancellation_propagates_and_cleans_up_all_payloads() -> 
     started = asyncio.Event()
     pending = 0
 
-    async def handler(request):
+    async def handler(request: httpx.Request):
         nonlocal pending
         method = json.loads(request.content)["method"]
         if method == "getSignaturesForAddress":
@@ -232,7 +233,7 @@ async def test_retry_sleep_crossing_the_trace_deadline_is_cancelled() -> None:
             cancelled += 1
             raise
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         attempts.append(json.loads(request.content)["method"])
         return httpx.Response(429)
 
@@ -261,10 +262,10 @@ async def test_retry_sleep_crossing_the_trace_deadline_is_cancelled() -> None:
         ("bitcoin", BTC_A, ""),
     ],
 )
-async def test_non_rpc_history_sources_share_the_trace_deadline(chain, address, explorer_key) -> None:
+async def test_non_rpc_history_sources_share_the_trace_deadline(chain: str, address: str, explorer_key: str) -> None:
     cancelled = 0
 
-    async def handler(request) -> None:
+    async def handler(request: httpx.Request) -> None:
         nonlocal cancelled
         try:
             await asyncio.Event().wait()

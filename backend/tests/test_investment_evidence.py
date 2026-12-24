@@ -34,14 +34,16 @@ from app.services.connection_service import _sync_holdings, _sync_trades
 
 
 @pytest_asyncio.fixture
-async def wallet(session, test_workspace, test_user):
+async def wallet(session: AsyncSession, test_workspace: Workspace, test_user: User):
     group = AssetGroup(workspace_id=test_workspace.id, user_id=test_user.id, name="Synthetic wallet")
     session.add(group)
     await session.commit()
     return group
 
 
-def observation(ref="csv-row-Q", *, source="csv", quantity="12", price="7", execution="execution-Q", **kwargs):
+def observation(
+    ref="csv-row-Q", *, source: str = "csv", quantity: str = "12", price="7", execution="execution-Q", **kwargs
+) -> EvidenceObservationInput:
     return EvidenceObservationInput(
         reference=ref,
         source=source,
@@ -80,7 +82,7 @@ def observation(ref="csv-row-Q", *, source="csv", quantity="12", price="7", exec
     )
 
 
-async def save(session, workspace, user, wallet, observations):
+async def save(session: AsyncSession, workspace: Workspace, user: User, wallet, observations):
     preview = await service.preview_evidence(session, workspace.id, wallet.id, observations)
     return await service.import_evidence(
         session,
@@ -92,7 +94,7 @@ async def save(session, workspace, user, wallet, observations):
     )
 
 
-async def apply(session, workspace, user, wallet, preview, reference=None):
+async def apply(session: AsyncSession, workspace: Workspace, user: User, wallet, preview, reference=None):
     ref = reference or preview.observations[0].reference
     decision = EvidenceDecision(observation_ref=ref, leg_key="amount", action="apply")
     return await service.confirm_evidence(
@@ -107,7 +109,7 @@ async def apply(session, workspace, user, wallet, preview, reference=None):
 
 
 @pytest.mark.parametrize("bad", ["bad", "NaN", "Infinity", "-1", 0.1])
-def test_invalid_source_and_allocation_amounts_are_validation_errors(bad) -> None:
+def test_invalid_source_and_allocation_amounts_are_validation_errors(bad: str | float) -> None:
     with pytest.raises(ValidationError):
         EvidenceLegInput(key="amount", quantity=bad)
     with pytest.raises(ValidationError):
@@ -323,7 +325,12 @@ async def test_a_stock_split_is_not_evidence_of_an_outflow(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("csv_first", [False, True])
 async def test_full_holdings_and_api_sync_is_safe_in_either_order(
-    session, test_workspace, test_user, wallet, monkeypatch, csv_first
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
+    wallet,
+    monkeypatch: pytest.MonkeyPatch,
+    csv_first: bool,
 ) -> None:
     connection = BankConnection(
         workspace_id=test_workspace.id,

@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 import httpx
 import pytest
 import redis
+from httpx._models import Response
 
 from app.providers import onchain
 from app.providers import onchain_transport as rpc
@@ -40,7 +41,7 @@ class FakeCoordination:
         self.cooldown_until = 0.0
         self.published = []
 
-    async def eval(self, script, count, leases, cooldown, token, *args):
+    async def eval(self, script, count, leases, cooldown, token: str, *args):
         if script == rpc._ACQUIRE_SCRIPT:
             remaining = max(0, self.cooldown_until - self.clock.now)
             return [0, round(remaining * 1000)] if remaining else [1, 0]
@@ -53,7 +54,7 @@ class FakeCoordination:
 
 
 @pytest.fixture
-def clocked_rpc(monkeypatch):
+def clocked_rpc(monkeypatch: pytest.MonkeyPatch) -> tuple[FakeClock, FakeCoordination]:
     clock = FakeClock()
     coordination = FakeCoordination(clock)
     monkeypatch.setattr(rpc, "_redis_client", lambda: coordination)
@@ -103,7 +104,9 @@ async def _balance(handler, *, deadline=45):
         ("past", 0),
     ],
 )
-async def test_retry_after_delays_the_actual_next_attempt(clocked_rpc, header, delay) -> None:
+async def test_retry_after_delays_the_actual_next_attempt(
+    clocked_rpc: tuple[FakeClock, FakeCoordination], header: str | None, delay: float
+) -> None:
     clock, _ = clocked_rpc
     if header in ("date", "obsolete-date", "asctime-date", "past"):
         stamp = clock.epoch + (10 if header != "past" else -10)
@@ -115,7 +118,7 @@ async def test_retry_after_delays_the_actual_next_attempt(clocked_rpc, header, d
             header = formatdate(stamp, usegmt=True)
     attempts = []
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         attempts.append(clock.now)
         if len(attempts) == 1:
             return httpx.Response(429, headers={"Retry-After": header} if header else {})
@@ -130,14 +133,14 @@ async def test_retry_after_delays_the_actual_next_attempt(clocked_rpc, header, d
     ("header", "expected"), [("120", 120), ("9" * 1000, 60)], ids=["long-valid", "numeric-overflow"]
 )
 async def test_excessive_guidance_stops_this_call_and_publishes_a_finite_cooldown(
-    clocked_rpc,
+    clocked_rpc: tuple[FakeClock, FakeCoordination],
     header,
-    expected,
+    expected: int,
 ) -> None:
     clock, coordinator = clocked_rpc
     attempts = []
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         attempts.append(clock.now)
         return httpx.Response(429, headers={"Retry-After": header})
 
@@ -149,11 +152,11 @@ async def test_excessive_guidance_stops_this_call_and_publishes_a_finite_cooldow
 
 
 @pytest.mark.asyncio
-async def test_exhausted_throttle_publishes_the_last_cooldown(clocked_rpc) -> None:
+async def test_exhausted_throttle_publishes_the_last_cooldown(clocked_rpc: tuple[FakeClock, FakeCoordination]) -> None:
     clock, coordinator = clocked_rpc
     attempts = []
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         attempts.append(clock.now)
         return httpx.Response(429, headers={"Retry-After": "10"})
 
@@ -165,12 +168,14 @@ async def test_exhausted_throttle_publishes_the_last_cooldown(clocked_rpc) -> No
 
 
 @pytest.mark.asyncio
-async def test_missing_retry_guidance_uses_jitter_and_caps_large_backoff(clocked_rpc, monkeypatch) -> None:
+async def test_missing_retry_guidance_uses_jitter_and_caps_large_backoff(
+    clocked_rpc: tuple[FakeClock, FakeCoordination], monkeypatch: pytest.MonkeyPatch
+) -> None:
     clock, _ = clocked_rpc
     monkeypatch.setattr(rpc.random, "uniform", lambda low, high: high)
     attempts = []
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         attempts.append(clock.now)
         if len(attempts) % 2:
             return httpx.Response(429)
@@ -197,10 +202,12 @@ async def test_missing_retry_guidance_uses_jitter_and_caps_large_backoff(clocked
         (-32602, "Per-second request limit reached", False),
     ],
 )
-async def test_only_qualified_rpc_throttles_retry(clocked_rpc, code, message, retryable) -> None:
+async def test_only_qualified_rpc_throttles_retry(
+    clocked_rpc: tuple[FakeClock, FakeCoordination], code: int, message: str, retryable: bool
+) -> None:
     attempts = []
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         attempts.append(1)
         if len(attempts) == 1:
             return httpx.Response(200, json={"error": {"code": code, "message": message}})
@@ -216,7 +223,7 @@ async def test_only_qualified_rpc_throttles_retry(clocked_rpc, code, message, re
 
 
 @pytest.mark.asyncio
-async def test_expired_deadline_starts_no_request(clocked_rpc) -> None:
+async def test_expired_deadline_starts_no_request(clocked_rpc: tuple[FakeClock, FakeCoordination]) -> None:
     attempts = []
     with pytest.raises(onchain.OnchainDeadlineExceeded):
         await _balance(lambda request: attempts.append(request), deadline=0)
@@ -224,11 +231,13 @@ async def test_expired_deadline_starts_no_request(clocked_rpc) -> None:
 
 
 @pytest.mark.asyncio
-async def test_collection_attempt_budget_counts_retries_across_reads(clocked_rpc) -> None:
+async def test_collection_attempt_budget_counts_retries_across_reads(
+    clocked_rpc: tuple[FakeClock, FakeCoordination],
+) -> None:
     attempts = []
     budget = rpc.RequestBudget(max_attempts=3)
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         attempts.append(1)
         if len(attempts) == 2:
             return httpx.Response(200, json={"result": []})
@@ -262,11 +271,13 @@ async def test_collection_attempt_budget_counts_retries_across_reads(clocked_rpc
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("response", ["success", "http-error", "rpc-error", "bad-json", "network"])
-async def test_signature_returned_past_deadline_starts_no_payload(clocked_rpc, response) -> None:
+async def test_signature_returned_past_deadline_starts_no_payload(
+    clocked_rpc: tuple[FakeClock, FakeCoordination], response: str
+) -> None:
     clock, _ = clocked_rpc
     calls = []
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         calls.append(json.loads(request.content)["method"])
         clock.now = 120
         if response == "http-error":
@@ -288,8 +299,8 @@ async def test_signature_returned_past_deadline_starts_no_payload(clocked_rpc, r
 
 @pytest.mark.asyncio
 async def test_coordination_outage_does_not_bypass_the_budget_or_expose_its_url(
-    clocked_rpc,
-    monkeypatch,
+    clocked_rpc: tuple[FakeClock, FakeCoordination],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, coordinator = clocked_rpc
     calls = []
@@ -307,8 +318,8 @@ async def test_coordination_outage_does_not_bypass_the_budget_or_expose_its_url(
 
 @pytest.mark.asyncio
 async def test_waiting_for_a_full_endpoint_cannot_start_a_request_after_deadline(
-    clocked_rpc,
-    monkeypatch,
+    clocked_rpc: tuple[FakeClock, FakeCoordination],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     clock, coordinator = clocked_rpc
     calls = []
@@ -328,8 +339,10 @@ async def test_waiting_for_a_full_endpoint_cannot_start_a_request_after_deadline
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["http", "rpc", "network"])
-async def test_upstream_failures_do_not_leak_raw_bodies_or_exception_urls(clocked_rpc, failure) -> None:
-    def handler(request):
+async def test_upstream_failures_do_not_leak_raw_bodies_or_exception_urls(
+    clocked_rpc: tuple[FakeClock, FakeCoordination], failure: str
+) -> None:
+    def handler(request: httpx.Request) -> Response:
         if failure == "network":
             raise httpx.ConnectError("https://synthetic.invalid/secret-sentinel", request=request)
         if failure == "http":
@@ -372,7 +385,7 @@ def _coordination_worker() -> None:
     def emit(event, **values) -> None:
         print(json.dumps({"event": event, "at": time.monotonic(), "mode": mode, "group": group, **values}), flush=True)
 
-    async def handler(request):
+    async def handler(request: httpx.Request):
         nonlocal throttled
         method = json.loads(request.content)["method"]
         emit("start", method=method)
@@ -412,7 +425,7 @@ def _coordination_worker() -> None:
 
 
 @pytest.mark.parametrize("throttle", [False, True])
-def test_traces_and_balances_share_redis_across_processes_and_event_loops(isolated_redis, throttle) -> None:
+def test_traces_and_balances_share_redis_across_processes_and_event_loops(isolated_redis, throttle: bool) -> None:
     endpoint = f"https://{uuid.uuid4().hex}.invalid/rpc"
     other_endpoint = f"https://{uuid.uuid4().hex}.invalid/rpc"
     modes = ["trace-throttle" if throttle else "trace", "trace", "balance", "other"]
@@ -509,7 +522,7 @@ def test_real_redis_lease_expiry_cooldown_maximum_and_owner_release(isolated_red
 @pytest.mark.asyncio
 async def test_cancelled_grant_acknowledgement_releases_the_real_redis_permit(
     isolated_redis,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from redis import asyncio as aioredis
 
@@ -532,7 +545,7 @@ async def test_cancelled_grant_acknowledgement_releases_the_real_redis_permit(
     monkeypatch.setattr(rpc, "_redis_client", LostReply)
     calls = []
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         calls.append(request)
         return httpx.Response(200, json={"result": {"value": 0}})
 

@@ -5,11 +5,15 @@ from decimal import Decimal
 
 import pytest
 from fastapi import HTTPException
+from httpx import AsyncClient
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.asset import Asset
 from app.models.asset_transaction import AssetTransaction
 from app.models.import_log import ImportLog
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.schemas.investment_evidence import (
     EvidenceAllocation,
     EvidenceDecision,
@@ -22,7 +26,7 @@ from tests.test_investment_evidence import wallet as wallet
 pytestmark = pytest.mark.asyncio
 
 
-async def attempt_apply(session, workspace, user, wallet, reference):
+async def attempt_apply(session: AsyncSession, workspace: Workspace, user: User, wallet, reference):
     """An explicitly refused corroborating/version write is a safe outcome."""
     preview = await service.preview_evidence(session, workspace.id, wallet.id)
     try:
@@ -38,7 +42,7 @@ async def attempt_apply(session, workspace, user, wallet, reference):
 @pytest.mark.parametrize("source_first", [True, False])
 @pytest.mark.parametrize("unlink_after", [True, False])
 async def test_link_before_either_side_applied(
-    session, test_workspace, test_user, wallet, source_first, unlink_after
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet, source_first: bool, unlink_after: bool
 ) -> None:
     saved = await save(
         session,
@@ -83,7 +87,7 @@ async def test_link_before_either_side_applied(
 
 @pytest.mark.parametrize("undo_first", [False, True])
 async def test_settled_source_enrichment_after_manual_apply(
-    session, test_workspace, test_user, wallet, undo_first
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet, undo_first: bool
 ) -> None:
     first = observation("csv-same")
     saved = await save(session, test_workspace, test_user, wallet, [first])
@@ -102,7 +106,9 @@ async def test_settled_source_enrichment_after_manual_apply(
     assert sum((t.quantity for t in rows), Decimal("0")) == (Decimal("0") if undo_first else Decimal("12"))
 
 
-async def test_sell_basis_does_not_erase_execution_fee(session, test_workspace, test_user, wallet) -> None:
+async def test_sell_basis_does_not_erase_execution_fee(
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet
+) -> None:
     saved = await save(session, test_workspace, test_user, wallet, [observation("buy-before-sale")])
     await apply(session, test_workspace, test_user, wallet, saved.evidence)
     sell = observation("sale", price="10", execution="sale-execution")
@@ -124,7 +130,9 @@ async def test_sell_basis_does_not_erase_execution_fee(session, test_workspace, 
     assert asset.realized_gain == Decimal("33")
 
 
-async def test_sell_basis_does_not_establish_unknown_sale_fee(session, test_workspace, test_user, wallet) -> None:
+async def test_sell_basis_does_not_establish_unknown_sale_fee(
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet
+) -> None:
     saved = await save(session, test_workspace, test_user, wallet, [observation("buy-before-sale")])
     await apply(session, test_workspace, test_user, wallet, saved.evidence)
     sell = observation("sale", price="10", execution="sale-execution")
@@ -144,7 +152,9 @@ async def test_sell_basis_does_not_establish_unknown_sale_fee(session, test_work
     )
 
 
-async def test_linked_lot_assertions_not_added_twice_to_opening(session, test_workspace, test_user, wallet) -> None:
+async def test_linked_lot_assertions_not_added_twice_to_opening(
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet
+) -> None:
     first = observation("remaining", source_kind="remaining_lots")
     first.legs[0].acquisition_basis = Decimal("84")
     boundary = EvidenceOpeningBoundary(
@@ -209,7 +219,7 @@ async def test_linked_lot_assertions_not_added_twice_to_opening(session, test_wo
 
 @pytest.mark.parametrize("treatment", ["taxable", "roth", "traditional", "hsa", "other"])
 async def test_manually_reviewed_income_reaches_income_report(
-    session, test_workspace, test_user, wallet, treatment
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet, treatment: str
 ) -> None:
     from app.providers.base import INCOME_AT_RECEIPT_NOTE
     from app.services.investment_income import collect_payouts, reportable_income
@@ -233,7 +243,7 @@ async def test_manually_reviewed_income_reaches_income_report(
 @pytest.mark.parametrize("reported", ["price", "basis", "both", "subtotal"])
 @pytest.mark.parametrize("fee", ["0", "3"])
 async def test_option_contract_preview_equals_persisted_cost(
-    session, test_workspace, test_user, wallet, reported, fee
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet, reported: str, fee: str
 ) -> None:
     item = observation("option", quantity="1", price="2")
     leg = item.legs[0]
@@ -258,7 +268,7 @@ async def test_option_contract_preview_equals_persisted_cost(
 @pytest.mark.parametrize("source_first", [True, False])
 @pytest.mark.parametrize("unlink_first", [True, False])
 async def test_multifill_corroboration_never_owns_allocated_inventory(
-    session, test_workspace, test_user, wallet, source_first, unlink_first
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet, source_first: bool, unlink_first: bool
 ) -> None:
     saved = await save(
         session,
@@ -311,7 +321,7 @@ async def test_multifill_corroboration_never_owns_allocated_inventory(
 
 
 async def test_unknown_version_cannot_bridge_conflicting_execution_facts(
-    session, test_workspace, test_user, wallet
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet
 ) -> None:
     unknown = observation("same-source")
     unknown.legs[0].unit_price = unknown.legs[0].subtotal = unknown.legs[0].total = None
@@ -326,7 +336,7 @@ async def test_unknown_version_cannot_bridge_conflicting_execution_facts(
 
 
 async def test_compatible_unapplied_versions_count_once_and_apply_once(
-    session, test_workspace, test_user, wallet
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet
 ) -> None:
     first = observation("source-version")
     second = first.model_copy(deep=True)
@@ -340,7 +350,9 @@ async def test_compatible_unapplied_versions_count_once_and_apply_once(
     assert len(list(await session.scalars(select(AssetTransaction)))) == 1
 
 
-async def test_opening_versions_aliases_and_changed_boundary(session, test_workspace, test_user, wallet) -> None:
+async def test_opening_versions_aliases_and_changed_boundary(
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet
+) -> None:
     first = observation("opening-owner", source_kind="remaining_lots")
     boundary = EvidenceOpeningBoundary(
         as_of=date(2025, 2, 4), overlap_reviewed=True, assumption="Synthetic reviewed opening"
@@ -412,7 +424,7 @@ async def test_opening_versions_aliases_and_changed_boundary(session, test_works
 
 
 async def test_http_history_owns_apply_separately_and_refreshes_after_undo(
-    session, test_workspace, test_user, wallet, client, auth_headers
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet, client: AsyncClient, auth_headers
 ) -> None:
     headers = {**auth_headers, "X-Workspace-Id": str(test_workspace.id)}
     saved = await save(session, test_workspace, test_user, wallet, [observation()])
@@ -438,7 +450,7 @@ async def test_http_history_owns_apply_separately_and_refreshes_after_undo(
 
 
 async def test_http_history_refuses_undo_of_inventory_needed_by_sale(
-    session, test_workspace, test_user, wallet, client, auth_headers
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet, client: AsyncClient, auth_headers
 ) -> None:
     saved = await save(session, test_workspace, test_user, wallet, [observation()])
     bought = await apply(session, test_workspace, test_user, wallet, saved.evidence)
@@ -455,7 +467,9 @@ async def test_http_history_refuses_undo_of_inventory_needed_by_sale(
     assert next(log for log in logs if log["id"] == str(bought.import_log_id))["evidence"]["applications"] == 1
 
 
-async def test_existing_option_by_asset_id_uses_holding_multiplier(session, test_workspace, test_user, wallet) -> None:
+async def test_existing_option_by_asset_id_uses_holding_multiplier(
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet
+) -> None:
     first = observation("option-a", quantity="1", price="2")
     first.legs[0].asset_symbol, first.legs[0].provider_asset_id = "SYN261218C00100000", None
     first.legs[0].subtotal = first.legs[0].total = Decimal("200")
@@ -478,7 +492,7 @@ async def test_existing_option_by_asset_id_uses_holding_multiplier(session, test
 
 @pytest.mark.parametrize("reverse_order", [False, True])
 async def test_unqualified_same_ticker_snapshot_does_not_acquire_token_identity(
-    session, test_workspace, wallet, reverse_order
+    session: AsyncSession, test_workspace: Workspace, wallet, reverse_order: bool
 ) -> None:
     first = observation("chain-a", source_kind="balance_snapshot")
     first.legs[0].chain, first.legs[0].token_address = "chain-a", "synthetic-token-a"
@@ -495,7 +509,12 @@ async def test_unqualified_same_ticker_snapshot_does_not_acquire_token_identity(
 
 @pytest.mark.parametrize("mode", ["batch_versions", "corroborating", "undone"])
 async def test_sync_writer_obeys_canonical_version_and_link_barrier(
-    session, test_workspace, test_user, wallet, monkeypatch, mode
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
+    wallet,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
 ) -> None:
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
@@ -584,7 +603,9 @@ async def test_sync_writer_obeys_canonical_version_and_link_barrier(
     assert len(list(await session.scalars(select(AssetTransaction)))) == (1 if mode == "batch_versions" else 0)
 
 
-async def test_competing_applied_opening_boundaries_are_unknown(session, test_workspace, wallet) -> None:
+async def test_competing_applied_opening_boundaries_are_unknown(
+    session: AsyncSession, test_workspace: Workspace, wallet
+) -> None:
     import uuid
     from types import SimpleNamespace
 
@@ -638,7 +659,9 @@ async def test_competing_applied_opening_boundaries_are_unknown(session, test_wo
 
 
 @pytest.mark.parametrize("fee", [Decimal("3"), None])
-async def test_absent_derived_sale_price_does_not_swallow_fee(session, test_workspace, test_user, wallet, fee) -> None:
+async def test_absent_derived_sale_price_does_not_swallow_fee(
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet, fee: Decimal | None
+) -> None:
     saved = await save(session, test_workspace, test_user, wallet, [observation("buy")])
     await apply(session, test_workspace, test_user, wallet, saved.evidence)
     sale = observation("sale", execution="sale-execution")
@@ -658,7 +681,9 @@ async def test_absent_derived_sale_price_does_not_swallow_fee(session, test_work
 
 
 @pytest.mark.parametrize("basis", ["87", "88", None])
-async def test_income_gross_excludes_acquisition_fee(session, test_workspace, test_user, wallet, basis) -> None:
+async def test_income_gross_excludes_acquisition_fee(
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet, basis: str | None
+) -> None:
     from app.services.investment_income import collect_payouts
 
     income = observation("income-with-fee")
@@ -680,7 +705,7 @@ async def test_income_gross_excludes_acquisition_fee(session, test_workspace, te
 
 
 async def test_option_income_is_retained_without_incompatible_report_units(
-    session, test_workspace, test_user, wallet
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet
 ) -> None:
     income = observation("option-income", quantity="1", price="2")
     income.legs[0].classification = "income"
@@ -693,7 +718,7 @@ async def test_option_income_is_retained_without_incompatible_report_units(
 
 
 async def test_secondary_income_label_does_not_create_reportable_opening_income(
-    session, test_workspace, test_user, wallet
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet
 ) -> None:
     from app.services.investment_income import collect_payouts
 

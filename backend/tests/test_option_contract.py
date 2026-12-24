@@ -55,7 +55,7 @@ def test_real_contracts_are_recognised(symbol: str) -> None:
         "NVDA250117C0014000",
     ],
 )
-def test_every_other_ticker_shape_is_rejected(ticker) -> None:
+def test_every_other_ticker_shape_is_rejected(ticker: str | None) -> None:
     assert is_option_symbol(ticker) is False
 
 

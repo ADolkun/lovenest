@@ -11,6 +11,8 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from app.models.bank_connection import BankConnection
+
 
 async def test_pending_migration_roundtrip_preserves_user_ignores() -> None:
     configured = os.environ.get("POSTGRES_TEST_URL")
@@ -27,7 +29,7 @@ async def test_pending_migration_roundtrip_preserves_user_ignores() -> None:
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
 
-    def migrate(connection, direction) -> None:
+    def migrate(connection: BankConnection, direction: str) -> None:
         setattr(migration, "op", Operations(MigrationContext.configure(connection)))
         getattr(migration, direction)()
 

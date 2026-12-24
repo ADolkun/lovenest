@@ -9,9 +9,11 @@ import pytest
 import pytest_asyncio
 from fastapi import HTTPException
 from sqlalchemy import event, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.asset import Asset
 from app.models.asset_transaction import AssetTransaction
+from app.models.bank_connection import BankConnection
 from app.models.owned_transfer import InvestmentMovementApplication, InvestmentOwnedTransfer
 from app.models.user import User
 from app.models.workspace import Workspace
@@ -27,7 +29,7 @@ from tests.test_owned_transfers_integration import add_acquisition, make_holding
 
 
 @pytest_asyncio.fixture
-async def transfer_pg_context(postgres_sessions):
+async def transfer_pg_context(postgres_sessions: async_sessionmaker[AsyncSession]):
     from app.services import owned_transfer_service as service
 
     async with postgres_sessions() as session:
@@ -71,7 +73,7 @@ async def transfer_pg_context(postgres_sessions):
         return v
 
 
-async def pg_request(v, destination, reference, quantity="6"):
+async def pg_request(v, destination, reference, quantity: str = "6"):
     async with v.sessions() as session:
         scoped = SimpleNamespace(**vars(v), session=session)
         return await pair(scoped, v.a, destination, quantity=quantity, reference=reference)
@@ -169,7 +171,7 @@ async def test_second_leg_database_failure_rolls_back_reservations_both_ledgers_
     v = transfer_pg_context
     request = await reviewed(v, await pg_request(v, v.b, "synthetic-rollback", "3"))
 
-    def fail_destination(mapper, connection, target) -> None:
+    def fail_destination(mapper, connection: BankConnection, target) -> None:
         if target.asset_id == v.b.id:
             raise RuntimeError("synthetic destination insert failure")
 
@@ -395,7 +397,7 @@ async def test_reversal_failure_restores_both_applications_and_lot_allocations(t
     async with v.sessions() as session:
         original = await service.confirm_transfer(session, v.workspace.id, v.user.id, request)
 
-    def fail_destination(mapper, connection, target) -> None:
+    def fail_destination(mapper, connection: BankConnection, target) -> None:
         if target.asset_id == v.b.id:
             raise RuntimeError("synthetic destination reversal failure")
 

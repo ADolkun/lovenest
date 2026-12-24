@@ -32,7 +32,7 @@ MONTH = date(2025, 3, 1)
 DAY = date(2025, 3, 10)
 
 
-async def _account(session: AsyncSession, user_id, name: str, acc_type: str = "checking") -> Account:
+async def _account(session: AsyncSession, user_id: uuid.UUID, name: str, acc_type: str = "checking") -> Account:
     account = Account(
         id=uuid.uuid4(),
         user_id=user_id,
@@ -46,7 +46,7 @@ async def _account(session: AsyncSession, user_id, name: str, acc_type: str = "c
     return account
 
 
-async def _category(session: AsyncSession, user_id, name: str, *, is_income: bool = False) -> Category:
+async def _category(session: AsyncSession, user_id: uuid.UUID, name: str, *, is_income: bool = False) -> Category:
     category = Category(
         id=uuid.uuid4(),
         user_id=user_id,
@@ -62,7 +62,7 @@ async def _category(session: AsyncSession, user_id, name: str, *, is_income: boo
 
 async def _txn(
     session: AsyncSession,
-    user_id,
+    user_id: uuid.UUID,
     account: Account,
     amount: str,
     txn_type: str,
@@ -90,7 +90,7 @@ async def _txn(
     return txn
 
 
-async def _spending(session, workspace_id, user_id) -> dict[str | None, float]:
+async def _spending(session: AsyncSession, workspace_id, user_id: uuid.UUID) -> dict[str | None, float]:
     rows = await get_spending_by_category(session, workspace_id, user_id, month=MONTH)
     return {row.category_name: row.total for row in rows}
 

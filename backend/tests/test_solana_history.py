@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from httpx import AsyncClient
 
 from app.providers import onchain
 from app.providers import solana_history as history
@@ -19,11 +20,11 @@ TOKEN_2022 = onchain.SOLANA_TOKEN_PROGRAMS[1]
 STAMP = 1_800_000_000
 
 
-def instruction(program, kind, **info):
+def instruction(program, kind: str, **info):
     return {"programId": program, "parsed": {"type": kind, "info": info}}
 
 
-def balance(index, amount, *, owner=OWNER, mint="mint-A", program=TOKEN, decimals=6) -> dict[str, Any]:
+def balance(index, amount, *, owner: str = OWNER, mint="mint-A", program=TOKEN, decimals=6) -> dict[str, Any]:
     result: dict[str, Any] = {
         "accountIndex": index,
         "mint": mint,
@@ -77,11 +78,11 @@ def decode(payload, confirmation="finalized"):
     )
 
 
-def signature(reference, *, stamp=STAMP, status="finalized"):
+def signature(reference, *, stamp=STAMP, status: str = "finalized"):
     return {"signature": reference, "blockTime": stamp, "confirmationStatus": status, "slot": 10, "err": None}
 
 
-def token_account(address, *, mint="mint-A", amount=0, program=TOKEN):
+def token_account(address: str, *, mint="mint-A", amount=0, program=TOKEN):
     return {
         "pubkey": address,
         "account": {
@@ -107,7 +108,7 @@ class RPC:
         self.statuses = statuses or {}
         self.calls = []
 
-    async def __call__(self, client, method, url, **kwargs):
+    async def __call__(self, client: AsyncClient, method, url: str, **kwargs):
         kwargs["budget"].consume()
         body = kwargs["json_body"]
         method, params = body["method"], body["params"]
@@ -137,7 +138,7 @@ class RPC:
         return {"jsonrpc": "2.0", "id": 1, "result": copy.deepcopy(result)}
 
 
-def install(monkeypatch, rpc) -> None:
+def install(monkeypatch: pytest.MonkeyPatch, rpc) -> None:
     monkeypatch.setattr(history, "request_json", rpc)
     monkeypatch.setattr(onchain, "rpc_url", lambda chain: "https://synthetic.invalid/private-key?secret=hidden")
 
@@ -423,7 +424,7 @@ async def test_partial_null_payload_resume_and_repeated_cursor_retain_success(mo
 
 
 @pytest.mark.parametrize("bad_page", [None, {}, [{"unexpected": 1}]])
-async def test_empty_exhaustion_is_distinct_from_malformed_page(monkeypatch, bad_page) -> None:
+async def test_empty_exhaustion_is_distinct_from_malformed_page(monkeypatch: pytest.MonkeyPatch, bad_page) -> None:
     rpc = RPC(pages={(OWNER, None): bad_page})
     install(monkeypatch, rpc)
     malformed = await collect()
@@ -620,7 +621,9 @@ async def test_fake_monotonic_deadline_retains_successful_reads(monkeypatch: pyt
         {"confirmationStatus": "finalized", "slot": 10, "err": "failed"},
     ],
 )
-async def test_contradictory_finalized_status_invalidates_canonical(monkeypatch, status) -> None:
+async def test_contradictory_finalized_status_invalidates_canonical(
+    monkeypatch: pytest.MonkeyPatch, status: dict[str, str | int | None] | dict[str, str | int]
+) -> None:
     rpc = RPC(pages={(OWNER, None): [signature("tx")]}, payloads={"tx": transaction([])})
     install(monkeypatch, rpc)
     original = await collect()

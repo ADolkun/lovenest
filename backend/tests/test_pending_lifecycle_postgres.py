@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import pytest
 from sqlalchemy import null, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.account import Account
 from app.models.transaction import Transaction
@@ -18,7 +19,7 @@ from tests.test_pending_transaction_service import DAY, NOW, coverage, incoming
 
 
 @pytest.fixture
-async def pending_pg(postgres_sessions):
+async def pending_pg(postgres_sessions: async_sessionmaker[AsyncSession]):
     data = incoming()
     async with postgres_sessions() as session:
         user = User(
@@ -68,7 +69,9 @@ async def pending_pg(postgres_sessions):
 
 
 @pytest.mark.parametrize("old_state", ["missing", "sql_null"])
-async def test_manual_commit_wins_retirement_cas(postgres_sessions, pending_pg, old_state) -> None:
+async def test_manual_commit_wins_retirement_cas(
+    postgres_sessions: async_sessionmaker[AsyncSession], pending_pg, old_state: str
+) -> None:
     account_id, tx_id, workspace_id = pending_pg
     if old_state == "sql_null":
         async with postgres_sessions() as setup:
@@ -106,7 +109,9 @@ async def test_manual_commit_wins_retirement_cas(postgres_sessions, pending_pg, 
 
 
 @pytest.mark.parametrize("claim", ["financial_edit", "ignore_rule"])
-async def test_stale_manual_claim_preserves_new_retirement_audit(postgres_sessions, pending_pg, claim) -> None:
+async def test_stale_manual_claim_preserves_new_retirement_audit(
+    postgres_sessions: async_sessionmaker[AsyncSession], pending_pg, claim: str
+) -> None:
     account_id, tx_id, _ = pending_pg
     async with postgres_sessions() as manual:
         stale = await manual.get(Transaction, tx_id)
@@ -132,7 +137,9 @@ async def test_stale_manual_claim_preserves_new_retirement_audit(postgres_sessio
             assert stale.amount == 80
 
 
-async def test_manual_unignore_keeps_audit_and_prevents_retirement(postgres_sessions, pending_pg) -> None:
+async def test_manual_unignore_keeps_audit_and_prevents_retirement(
+    postgres_sessions: async_sessionmaker[AsyncSession], pending_pg
+) -> None:
     account_id, tx_id, workspace_id = pending_pg
     async with postgres_sessions() as syncing:
         await lifecycle.reconcile_pending(syncing, account_id, [], coverage())

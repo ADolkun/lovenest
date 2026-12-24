@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import httpx
 import pytest
+from httpx._models import Response
 from pydantic import TypeAdapter
 
 from app.api import onchain as api
@@ -52,11 +53,13 @@ pytestmark = pytest.mark.asyncio
         ),
     ],
 )
-async def test_continue_reads_converging_window_without_dropping_edges_or_duplicate_payloads(direction, moves) -> None:
+async def test_continue_reads_converging_window_without_dropping_edges_or_duplicate_payloads(
+    direction: str, moves
+) -> None:
     serve = history(moves)
     calls = []
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         body = json.loads(request.content)
         calls.append((body["method"], body["params"][0]))
         return serve(request)
@@ -115,7 +118,7 @@ async def test_deadline_materializes_a_successful_sibling_and_leaves_no_task_ali
         txs={"good": _tx(JAN23, {A: -(10**9), B: 10**9})},
     )
 
-    async def handler(request):
+    async def handler(request: httpx.Request):
         nonlocal pending
         body = json.loads(request.content)
         calls.append(body["method"])
@@ -143,7 +146,7 @@ async def test_deadline_materializes_a_successful_sibling_and_leaves_no_task_ali
 
 
 async def test_root_throttle_after_signature_read_retains_checkpoint_even_without_edges() -> None:
-    async def rpc(chain, method, params, **kwargs):
+    async def rpc(chain: str, method, params, **kwargs):
         if method == "getSignaturesForAddress":
             return [_sig("pending-only", JAN23)]
         raise onchain.OnchainRateLimited("synthetic throttle", 5)
@@ -167,7 +170,7 @@ async def test_generic_unavailable_child_preserves_earlier_edges_and_remains_ret
         txs={"good": _tx(JAN23, {A: -(10**9), B: 10**9})},
     )
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         body = json.loads(request.content)
         if body["method"] == "getSignaturesForAddress" and body["params"][0] == B:
             return httpx.Response(503)
@@ -185,7 +188,7 @@ async def test_generic_unavailable_child_preserves_earlier_edges_and_remains_ret
 
 @pytest.mark.parametrize("direction", ["out", "in"])
 @pytest.mark.parametrize("recovery", ["complete", "partial", "noncontaining", "branch_limit"])
-async def test_shallower_recovery_retires_only_a_completed_containing_hop_gap(direction, recovery) -> None:
+async def test_shallower_recovery_retires_only_a_completed_containing_hop_gap(direction: str, recovery: str) -> None:
     moves = [
         ("long-start", A, B, 10, 10),
         ("long-end", B, C, 20, 9),
@@ -207,7 +210,7 @@ async def test_shallower_recovery_retires_only_a_completed_containing_hop_gap(di
     recovered = False
     calls = []
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         body = json.loads(request.content)
         key = (body["method"], body["params"][0])
         calls.append(key)
@@ -297,7 +300,7 @@ async def test_shallower_recovery_retires_only_a_completed_containing_hop_gap(di
         "node_limit",
     ],
 )
-async def test_hop_supersession_preserves_other_reasons_and_complete_observations(other_reason) -> None:
+async def test_hop_supersession_preserves_other_reasons_and_complete_observations(other_reason: str) -> None:
     window = trace.TraceWindow(moment(10), None)
     coverage = onchain.TransferCoverage(moment(5), provider_exhausted=True)
     node = trace.TraceNode("solana:" + C, "solana", C, 1, "SOL", effective_window=window)
@@ -327,7 +330,7 @@ async def test_hop_supersession_preserves_other_reasons_and_complete_observation
         "node_limit",
     ],
 )
-async def test_unsuccessful_obligation_cannot_supersede_a_hop_gap(obstruction) -> None:
+async def test_unsuccessful_obligation_cannot_supersede_a_hop_gap(obstruction: str) -> None:
     coverage = onchain.TransferCoverage(moment(5), provider_exhausted=True)
     node = trace.TraceNode("solana:" + C, "solana", C, 1, "SOL")
     capped = trace._Pending(C, 2, moment(10), None, done=True, reasons=["max_hops"])

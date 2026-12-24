@@ -1,9 +1,11 @@
 """Coverage and convergence through the real tracer with synthetic RPC evidence."""
 
 from datetime import UTC, datetime
+from typing import Callable
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from httpx._models import Request, Response
 
 from app.providers.base import ProviderRateLimited
 from app.providers.onchain import OnchainDeadlineExceeded, Transfers
@@ -24,11 +26,11 @@ from tests.test_providers_onchain import (
 pytestmark = pytest.mark.asyncio
 
 
-def moment(offset=0):
+def moment(offset: int = 0) -> datetime:
     return datetime.fromtimestamp(JAN23 + offset, UTC)
 
 
-def history(moves):
+def history(moves) -> Callable[[Request], Response]:
     signatures, txs = {}, {}
     for reference, sender, recipient, offset, amount in moves:
         for address in (sender, recipient):
@@ -57,10 +59,10 @@ def history(moves):
     ],
 )
 async def test_convergence_keeps_the_first_window_and_names_the_unexpanded_range(
-    direction,
+    direction: str,
     moves,
-    first,
-    later,
+    first: int,
+    later: int,
 ) -> None:
     with _settings(), _patched_client(history(moves)):
         result = await trace.trace("solana", A, direction=direction, max_hops=4)
@@ -85,7 +87,7 @@ async def test_convergence_keeps_the_first_window_and_names_the_unexpanded_range
 
 
 @pytest.mark.parametrize("direction", ["out", "in"])
-async def test_child_windows_are_inclusive_and_do_not_inherit_the_other_root_bound(direction) -> None:
+async def test_child_windows_are_inclusive_and_do_not_inherit_the_other_root_bound(direction: str) -> None:
     moves = [("root", A, B, 10, 10), ("child", B, C, 20, 9), ("same-time", B, D, 10, 8)]
     if direction == "in":
         moves = [(ref, target, source, 30 - offset, amount) for ref, source, target, offset, amount in moves]
@@ -103,7 +105,7 @@ async def test_child_windows_are_inclusive_and_do_not_inherit_the_other_root_bou
 
 
 @pytest.mark.parametrize("direction", ["out", "in"])
-async def test_contained_revisits_and_duplicate_edges_do_not_create_false_gaps(direction) -> None:
+async def test_contained_revisits_and_duplicate_edges_do_not_create_false_gaps(direction: str) -> None:
     moves = [("direct", A, B, 10, 10), ("indirect", A, C, 5, 9), ("converge", C, B, 20, 8)]
     if direction == "in":
         moves = [(ref, target, source, 30 - offset, amount) for ref, source, target, offset, amount in moves]
@@ -154,7 +156,7 @@ async def test_equal_candidate_order_has_the_same_branch_and_completeness() -> N
 
 
 @pytest.mark.parametrize(("cap", "reason"), [("hops", "max_hops"), ("nodes", "node_limit")])
-async def test_unread_children_keep_their_effective_windows_at_each_traversal_cap(cap, reason) -> None:
+async def test_unread_children_keep_their_effective_windows_at_each_traversal_cap(cap: str, reason: str) -> None:
     with (
         _settings(),
         _patched_client(history([("start", A, B, 10, 10)])),
@@ -209,10 +211,10 @@ async def test_legacy_metadata_absence_never_becomes_confirmed_empty_history() -
         (RuntimeError("synthetic unreadable node"), "provider_unavailable"),
     ],
 )
-async def test_interrupted_or_unavailable_reads_keep_completed_and_unfinished_windows(error, reason) -> None:
+async def test_interrupted_or_unavailable_reads_keep_completed_and_unfinished_windows(error, reason: str) -> None:
     original = trace.transfers
 
-    async def read(chain, address, **kwargs):
+    async def read(chain: str, address: str, **kwargs):
         if address == B:
             raise error
         return await original(chain, address, **kwargs)
@@ -265,7 +267,9 @@ async def test_payload_cap_is_not_counted_as_branch_omission() -> None:
         ([_sig("missing", JAN23)], "partial", False),
     ],
 )
-async def test_complete_empty_history_is_distinct_from_unreadable_history(signatures, terminal, complete) -> None:
+async def test_complete_empty_history_is_distinct_from_unreadable_history(
+    signatures, terminal: str, complete: bool
+) -> None:
     with _settings(), _patched_client(_solana_handler(signatures={A: signatures})):
         result = await trace.trace("solana", A)
     assert not result.edges

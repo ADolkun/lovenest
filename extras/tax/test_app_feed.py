@@ -5,6 +5,7 @@ import json
 import unittest
 import urllib.error
 from unittest import mock
+from unittest.mock import Mock
 
 import app
 from fastapi import HTTPException
@@ -12,7 +13,7 @@ from fastapi import HTTPException
 AUTH = {"Authorization": "Bearer t"}
 
 
-def _urlopen_returning(payload):
+def _urlopen_returning(payload) -> Mock:
     return mock.Mock(return_value=io.BytesIO(json.dumps(payload).encode()))
 
 
@@ -126,7 +127,7 @@ FEED = {
 }
 
 
-def _urlopen_status(status):
+def _urlopen_status(status) -> Mock:
     """urlopen used as a context manager, as require_auth does."""
     response = mock.MagicMock()
     response.__enter__.return_value = mock.Mock(status=status)
@@ -185,7 +186,7 @@ class ProjectionFeedTest(unittest.TestCase):
 class WorkspaceGateTest(unittest.TestCase):
     """Config constants are read at import time, so patch the module attrs."""
 
-    def _auth(self, workspace_id):
+    def _auth(self, workspace_id) -> dict[str, str]:
         with mock.patch("urllib.request.urlopen", _urlopen_status(200)):
             return app.require_auth(authorization="Bearer t", workspace_id=workspace_id)
 

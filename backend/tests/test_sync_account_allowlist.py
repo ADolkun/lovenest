@@ -3,6 +3,7 @@
 import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -24,7 +25,7 @@ async def _make_connection(
     session: AsyncSession,
     user_id: uuid.UUID,
     workspace_id: uuid.UUID,
-    settings: dict | None = None,
+    settings: dict[str, Any] | None = None,
     name: str = "Allowlist Bank",
 ) -> BankConnection:
     conn = BankConnection(
@@ -96,7 +97,7 @@ def _fake_provider(
     return provider
 
 
-async def _sync(session, connection, workspace, user, provider):
+async def _sync(session: AsyncSession, connection: BankConnection, workspace: Workspace, user: User, provider):
     with (
         patch("app.services.connection_service.get_provider", return_value=provider),
         patch("app.services.connection_service.detect_transfer_pairs", new_callable=AsyncMock),
@@ -111,7 +112,7 @@ async def _external_ids(session: AsyncSession, connection: BankConnection) -> li
     return sorted(str(external_id) for external_id in rows.scalars().all())
 
 
-def _settings(connection: BankConnection) -> dict:
+def _settings(connection: BankConnection) -> dict[str, Any]:
     return connection.settings or {}
 
 

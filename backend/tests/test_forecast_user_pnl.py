@@ -9,6 +9,7 @@ every projected figure, not just in the posted ones.
 import uuid
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,7 +27,7 @@ from app.services.budget_service import create_budget, get_budget_vs_actual
 from app.services.dashboard_service import get_spending_by_category, get_summary
 
 
-async def _account(session: AsyncSession, user_id, name: str, acc_type: str = "checking") -> Account:
+async def _account(session: AsyncSession, user_id: uuid.UUID, name: str, acc_type: str = "checking") -> Account:
     account = Account(
         id=uuid.uuid4(),
         user_id=user_id,
@@ -42,7 +43,7 @@ async def _account(session: AsyncSession, user_id, name: str, acc_type: str = "c
 
 async def _category(
     session: AsyncSession,
-    user_id,
+    user_id: uuid.UUID,
     name: str,
     *,
     is_income: bool = False,
@@ -64,7 +65,7 @@ async def _category(
 
 async def _txn(
     session: AsyncSession,
-    user_id,
+    user_id: uuid.UUID,
     account: Account,
     amount: str,
     txn_type: str,
@@ -101,12 +102,12 @@ def _next_month(day: date) -> date:
     return (day.replace(day=28) + timedelta(days=4)).replace(day=1)
 
 
-async def _projected(session, workspace, user, month) -> tuple[float, float]:
+async def _projected(session: AsyncSession, workspace: Workspace, user: User, month) -> tuple[float, float]:
     summary = await get_summary(session, workspace.id, user.id, month=month)
     return summary.projected_income_primary, summary.projected_expenses_primary
 
 
-async def pending_refund(session: AsyncSession, user_id) -> tuple[date, Category]:
+async def pending_refund(session: AsyncSession, user_id: uuid.UUID) -> tuple[date, Category]:
     """A posted 100 in Dining and a pending 30 back on it, this month."""
     today = app_today()
     checking = await _account(session, user_id, "Checking")
@@ -197,17 +198,17 @@ async def test_a_linked_card_charge_not_yet_due_conserves_projected_net(
     assert [(row.category_name, row.projected_total) for row in bill_breakdown] == [("Dining", pytest.approx(40))]
 
 
-async def _unpaired_transfer_leg(session, user, workspace) -> dict:
+async def _unpaired_transfer_leg(session: AsyncSession, user: User, workspace: Workspace) -> dict[str, Any]:
     checking = await _account(session, user.id, "Checking")
     return {"account": checking, "amount": "40", "txn_type": "debit", "transfer_pair_id": uuid.uuid4()}
 
 
-async def _card_payment(session, user, workspace) -> dict:
+async def _card_payment(session: AsyncSession, user: User, workspace: Workspace) -> dict[str, Any]:
     card = await _account(session, user.id, "Card", "credit_card")
     return {"account": card, "amount": "200", "txn_type": "credit", "description": "AUTOPAY PAYMENT - THANK YOU"}
 
 
-async def _card_refund_in_transfer_category(session, user, workspace) -> dict:
+async def _card_refund_in_transfer_category(session: AsyncSession, user: User, workspace: Workspace) -> dict[str, Any]:
     card = await _account(session, user.id, "Card", "credit_card")
     moves = await _category(session, user.id, "Moves", treat_as_transfer=True)
     return {"account": card, "amount": "25", "txn_type": "credit", "category": moves}
@@ -225,10 +226,10 @@ async def _card_refund_in_transfer_category(session, user, workspace) -> dict:
 )
 async def test_a_pending_row_counts_exactly_as_it_will_once_posted(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
     build,
-    posted_figures,
+    posted_figures: tuple[int, int],
 ) -> None:
     today = app_today()
     month = today.replace(day=1)

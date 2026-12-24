@@ -28,13 +28,13 @@ pytestmark = pytest.mark.asyncio
 ISIN = "US0000000001"
 
 
-def source(key, role="receiving_receipt", quantity="10", **leg):
+def source(key, role="receiving_receipt", quantity: str = "10", **leg):
     item = entry(key, role, quantity=quantity)
     item["observation"]["legs"][0].update(isin=ISIN, **leg)
     return item
 
 
-def association(saved, kind="documentary_receipt_disposition", quantity="4", **changes):
+def association(saved, kind: str = "documentary_receipt_disposition", quantity: str = "4", **changes):
     a, b = [next(row for row in saved["entries"] if row["key"] == key) for key in ("left", "right")]
     return decision(
         "documentary",
@@ -119,7 +119,7 @@ async def test_partial_documentary_link_preserves_exact_sources_and_strict_finan
         "transfer",
     ],
 )
-async def test_documentary_confirmation_rejects_unproven_identity_quantity_and_scope(transfers, problem) -> None:
+async def test_documentary_confirmation_rejects_unproven_identity_quantity_and_scope(transfers, problem: str) -> None:
     v = transfers
     left, right = source("left"), source("right", "disposition", "4")
     if problem in {"ticker_only", "same_unverified_holding", "provider_namespace"}:
@@ -165,7 +165,7 @@ async def test_documentary_confirmation_rejects_unproven_identity_quantity_and_s
 
 
 @pytest.mark.parametrize("role", ["allowed_claim", "recovery_notice"])
-async def test_documentary_equity_origin_keeps_claim_dollars_separate_from_shares(transfers, role) -> None:
+async def test_documentary_equity_origin_keeps_claim_dollars_separate_from_shares(transfers, role: str) -> None:
     v = transfers
     left = entry("left", role, quantity="1000", symbol="USD", details={"claim_amount": "1000", "claim_currency": "USD"})
     right = source("right", "equity_statement", "4")
@@ -183,7 +183,7 @@ async def test_documentary_equity_origin_keeps_claim_dollars_separate_from_share
 
 
 @pytest.mark.parametrize("problem", ["security", "round", "round_asset", "roles"])
-async def test_documentary_equity_confirmation_preserves_security_and_round_boundaries(transfers, problem) -> None:
+async def test_documentary_equity_confirmation_preserves_security_and_round_boundaries(transfers, problem: str) -> None:
     left, right = source("left", "recovery_notice"), source("right", "equity_statement", "4")
     if problem == "security":
         right["observation"]["legs"][0]["isin"] = None
@@ -328,7 +328,7 @@ async def test_documentary_sources_cannot_contradict_reviewed_holding_token_prog
 
 
 @pytest.mark.parametrize("token_program", ["program-b", None])
-async def test_retained_holding_program_change_qualifies_list_and_exports(transfers, token_program) -> None:
+async def test_retained_holding_program_change_qualifies_list_and_exports(transfers, token_program: str | None) -> None:
     v = transfers
     identity = {"chain": "solana", "token_address": "synthetic-mint", "token_program": "program-a"}
     v.b.external_metadata = {"evidence_asset_identity": identity}

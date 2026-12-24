@@ -10,8 +10,13 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 import redis.asyncio as redis
+from httpx import AsyncClient
+from httpx._models import Response
 from redis.exceptions import RedisError
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.providers import onchain_reads
 from app.services import onchain_checkpoint as checkpoints
 from app.services import onchain_trace
@@ -50,7 +55,7 @@ class MemoryRedis:
 
 
 @pytest.fixture
-def checkpoint_store(monkeypatch):
+def checkpoint_store(monkeypatch: pytest.MonkeyPatch) -> MemoryRedis:
     store = MemoryRedis()
     monkeypatch.setattr(checkpoints.redis_store, "get_redis", AsyncMock(return_value=store))
     return store
@@ -70,7 +75,7 @@ def snapshot(workspace_id="synthetic-workspace"):
     }
 
 
-async def test_checkpoint_checks_workspace_expiry_decoder_and_size(checkpoint_store) -> None:
+async def test_checkpoint_checks_workspace_expiry_decoder_and_size(checkpoint_store: MemoryRedis) -> None:
     body = snapshot()
     token = checkpoints.new_token()
     await checkpoints.save(body["workspace_id"], token, body)
@@ -140,9 +145,9 @@ async def test_real_redis_same_expiry_keeps_newest_and_bounds_retention(monkeypa
     ],
 )
 async def test_api_continue_reuses_reads_preserves_branches_and_observation_times(
-    client,
+    client: AsyncClient,
     auth_headers,
-    checkpoint_store,
+    checkpoint_store: MemoryRedis,
     settings,
     canonical_settings,
 ) -> None:
@@ -152,7 +157,7 @@ async def test_api_continue_reuses_reads_preserves_branches_and_observation_time
     larger = _tx(JAN23 + 1, {A: -9 * 10**9, C: 9 * 10**9})
     signatures = {A: [_sig("late-larger", JAN23 + 1), _sig("good", JAN23)], B: [_sig("good", JAN23)]}
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         body = json.loads(request.content)
         calls.append((body["method"], body["params"][0]))
         return _solana_handler(
@@ -237,11 +242,11 @@ async def test_api_continue_reuses_reads_preserves_branches_and_observation_time
 )
 @pytest.mark.parametrize("movement", [True, False])
 async def test_api_failed_internal_stream_keeps_completed_history_and_retries_only_failure(
-    client,
+    client: AsyncClient,
     auth_headers,
-    checkpoint_store,
-    bad,
-    movement,
+    checkpoint_store: MemoryRedis,
+    bad: dict[str, str] | None,
+    movement: bool,
 ) -> None:
     calls = Counter()
     recovered = False
@@ -255,7 +260,7 @@ async def test_api_failed_internal_stream_keeps_completed_history_and_retries_on
         "isError": "0",
     }
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         action = request.url.params.get("action")
         calls[action] += 1
         if action == "txlist":
@@ -315,10 +320,10 @@ async def test_api_failed_internal_stream_keeps_completed_history_and_retries_on
 
 
 async def test_api_refuses_foreign_changed_expired_and_unavailable_checkpoints_without_rpc(
-    client,
+    client: AsyncClient,
     auth_headers,
-    other_workspace_headers,
-    checkpoint_store,
+    other_workspace_headers: dict[str, str],
+    checkpoint_store: MemoryRedis,
 ) -> None:
     with _settings(), _patched_client(_solana_handler()):
         started = await client.post("/api/onchain/trace", headers=auth_headers, json={"chain": "solana", "address": A})
@@ -372,7 +377,9 @@ async def test_api_refuses_foreign_changed_expired_and_unavailable_checkpoints_w
             trace.assert_not_called()
 
 
-async def test_cache_save_failure_keeps_downloadable_root_evidence(client, auth_headers, checkpoint_store) -> None:
+async def test_cache_save_failure_keeps_downloadable_root_evidence(
+    client: AsyncClient, auth_headers, checkpoint_store: MemoryRedis
+) -> None:
     checkpoint_store.eval = AsyncMock(side_effect=RedisError("private-error-sentinel"))
     handler = _solana_handler(
         signatures={A: [_sig("retained", JAN23), _sig("missing", JAN23)]},
@@ -394,12 +401,12 @@ async def test_cache_save_failure_keeps_downloadable_root_evidence(client, auth_
 
 
 async def test_reopen_rechecks_membership_and_never_trusts_saved_access(
-    client,
+    client: AsyncClient,
     auth_headers,
-    session,
-    test_workspace,
-    test_user,
-    checkpoint_store,
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
+    checkpoint_store: MemoryRedis,
 ) -> None:
     from sqlalchemy import delete
 
@@ -436,9 +443,9 @@ async def test_reopen_rechecks_membership_and_never_trusts_saved_access(
 
 
 async def test_retention_cap_offers_restart_and_never_continues_the_limited_state(
-    client,
+    client: AsyncClient,
     auth_headers,
-    checkpoint_store,
+    checkpoint_store: MemoryRedis,
 ) -> None:
     from app.providers import onchain_reads
 

@@ -34,7 +34,7 @@ NEXT_MONTH = date(2025, 4, 1)
 DAY = date(2025, 3, 10)
 
 
-async def _account(session: AsyncSession, user_id, name: str = "Checking") -> Account:
+async def _account(session: AsyncSession, user_id: uuid.UUID, name: str = "Checking") -> Account:
     account = Account(
         id=uuid.uuid4(),
         user_id=user_id,
@@ -48,7 +48,7 @@ async def _account(session: AsyncSession, user_id, name: str = "Checking") -> Ac
     return account
 
 
-async def _category(session: AsyncSession, user_id, name: str, *, is_income: bool = False) -> Category:
+async def _category(session: AsyncSession, user_id: uuid.UUID, name: str, *, is_income: bool = False) -> Category:
     category = Category(
         id=uuid.uuid4(),
         user_id=user_id,
@@ -64,7 +64,7 @@ async def _category(session: AsyncSession, user_id, name: str, *, is_income: boo
 
 async def _txn(
     session: AsyncSession,
-    user_id,
+    user_id: uuid.UUID,
     account: Account,
     amount: str,
     txn_type: str,
@@ -164,12 +164,12 @@ async def _other_user(session: AsyncSession) -> User:
     return user
 
 
-async def _spending(session, workspace_id, user_id) -> dict[str, float]:
+async def _spending(session: AsyncSession, workspace_id, user_id: uuid.UUID) -> dict[str, float]:
     rows = await get_spending_by_category(session, workspace_id, user_id, month=MONTH)
     return {row.category_name: row.total for row in rows}
 
 
-async def _budget_row(session, workspace_id, user_id, category: Category, month: date):
+async def _budget_row(session: AsyncSession, workspace_id, user_id: uuid.UUID, category: Category, month: date):
     rows = await get_budget_vs_actual(session, workspace_id, user_id, month=month)
     return next(row for row in rows if row.category_id == category.id)
 
@@ -190,7 +190,7 @@ async def _register_to_char(session: AsyncSession) -> None:
 
 async def _dining_with_more_back_than_spent_and_a_viewer_share(
     session: AsyncSession,
-    user_id,
+    user_id: uuid.UUID,
 ) -> Category:
     """The user's own Dining rows net to -30; their share of a friend's dinner
     filed under the same category is 40.

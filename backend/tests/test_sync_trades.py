@@ -12,6 +12,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import Any
 
 import pytest
 import pytest_asyncio
@@ -72,10 +73,10 @@ class _MockProvider(BankProvider):
     ) -> dict[str, object]:  # pragma: no cover -- never called here
         return credentials
 
-    async def get_holdings(self, credentials: dict) -> list[HoldingData]:
+    async def get_holdings(self, credentials: dict[str, Any]) -> list[HoldingData]:
         return list(_MockProvider._holdings)
 
-    async def get_trades(self, credentials: dict) -> list[TradeData]:
+    async def get_trades(self, credentials: dict[str, Any]) -> list[TradeData]:
         if _MockProvider._raise is not None:
             raise _MockProvider._raise
         return list(_MockProvider._trades)
@@ -150,7 +151,7 @@ async def _ledger(session: AsyncSession) -> list[AssetTransaction]:
 
 async def _sync(
     session: AsyncSession,
-    user_id,
+    user_id: uuid.UUID,
     connection: BankConnection,
     synced_account_ids: set[str] | None = None,
 ) -> None:

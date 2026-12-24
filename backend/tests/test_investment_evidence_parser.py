@@ -54,7 +54,7 @@ def test_a_withdrawal_value_is_neither_acquisition_basis_nor_funding() -> None:
         ("Subtotal", "subtotal"),
     ],
 )
-def test_legacy_value_aliases_do_not_masquerade_as_acquisition_basis(header, field) -> None:
+def test_legacy_value_aliases_do_not_masquerade_as_acquisition_basis(header: str, field: str) -> None:
     result = parse_observations_csv(
         f"Asset,Date,Quantity,Kind,{header}\nTKN,2026-01-02,12,Withdrawal,84\n".encode(),
     )
@@ -72,7 +72,7 @@ def test_legacy_value_aliases_do_not_masquerade_as_acquisition_basis(header, fie
         ("not-a-date", "unknown", "invalid_event_time"),
     ],
 )
-def test_a_clock_never_gets_an_invented_timezone_or_midnight(raw, precision, reason) -> None:
+def test_a_clock_never_gets_an_invented_timezone_or_midnight(raw: str, precision: str, reason: str | None) -> None:
     result = parse_observations_csv(f"Asset,Date,Quantity\nTKN,{raw},12\n".encode())
     observation = result["observations"][0]
     assert observation.event_time_raw == (raw or None)

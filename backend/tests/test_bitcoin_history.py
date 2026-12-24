@@ -5,6 +5,7 @@ import copy
 import hashlib
 import json
 import time
+from asyncio.timeouts import Timeout
 from collections.abc import Callable
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -77,7 +78,7 @@ class Esplora:
         self.tip = 100
         self.orphaned = set()
 
-    async def __call__(self, client, method, url, **kwargs):
+    async def __call__(self, client: AsyncClient, method, url: str, **kwargs):
         assert method == "GET"
         assert kwargs["deadline"] is not None
         assert kwargs["concurrency"] <= 5
@@ -107,7 +108,7 @@ class Esplora:
         return copy.deepcopy(result)
 
 
-def install(monkeypatch, rpc) -> None:
+def install(monkeypatch: pytest.MonkeyPatch, rpc) -> None:
     monkeypatch.setattr(history, "request_json", rpc)
     monkeypatch.setattr(history.onchain, "rpc_url", lambda chain: "https://synthetic.invalid/credential-not-for-export")
 
@@ -206,7 +207,7 @@ def test_six_active_confirmations_and_wire_witness_identity() -> None:
     )
     tail = bytes(4)
 
-    def hashed(raw):
+    def hashed(raw) -> str:
         return hashlib.sha256(hashlib.sha256(raw).digest()).digest()[::-1].hex()
 
     txid = hashed(head + body + tail)
@@ -274,7 +275,9 @@ async def test_prevout_lookup_preserves_source_and_resume_does_not_duplicate(mon
 @pytest.mark.parametrize(
     ("field", "changed"), [("value", 2000), ("scriptpubkey", "52"), ("scriptpubkey_address", "external-A")]
 )
-async def test_known_prevout_conflicts_qualify_local_and_peer_archives(monkeypatch, recovered, field, changed) -> None:
+async def test_known_prevout_conflicts_qualify_local_and_peer_archives(
+    monkeypatch: pytest.MonkeyPatch, recovered: bool, field: str, changed: int | str
+) -> None:
     from app.services import onchain_history as shared
 
     payload = transaction()
@@ -323,7 +326,9 @@ async def test_known_prevout_conflicts_qualify_local_and_peer_archives(monkeypat
 
 
 @pytest.mark.parametrize("field", ["value", "scriptpubkey", "scriptpubkey_address"])
-async def test_missing_prevout_field_enriches_without_conflict_or_false_zero(monkeypatch, field) -> None:
+async def test_missing_prevout_field_enriches_without_conflict_or_false_zero(
+    monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
     from app.services import onchain_history as shared
 
     complete = transaction(inputs=[spend(value=0)], outputs=[output(0)])
@@ -388,7 +393,9 @@ async def test_contradictory_embedded_and_recovered_prevout_never_qualifies(monk
 
 @pytest.mark.parametrize("peer_owner", [OWNER, "owned-B"])
 @pytest.mark.parametrize("nested", [False, True])
-async def test_cross_archive_settled_spends_never_qualify(monkeypatch, peer_owner, nested) -> None:
+async def test_cross_archive_settled_spends_never_qualify(
+    monkeypatch: pytest.MonkeyPatch, peer_owner, nested: bool
+) -> None:
     from app.services import onchain_history as shared
 
     archives = []
@@ -425,7 +432,9 @@ async def test_cross_archive_settled_spends_never_qualify(monkeypatch, peer_owne
 @pytest.mark.parametrize(
     ("field", "changed"), [("value", 2000), ("scriptpubkey", "52"), ("scriptpubkey_address", "external")]
 )
-async def test_retained_parent_output_conflicts_with_child_prevout(monkeypatch, placement, field, changed) -> None:
+async def test_retained_parent_output_conflicts_with_child_prevout(
+    monkeypatch: pytest.MonkeyPatch, placement: str, field: str, changed: int | str
+) -> None:
     from app.services import onchain_history as shared
 
     parent = transaction("parent", inputs=[spend("older", value=1010)], outputs=[output(1000)])
@@ -452,7 +461,9 @@ async def test_retained_parent_output_conflicts_with_child_prevout(monkeypatch, 
 
 
 @pytest.mark.parametrize("field", ["value", "scriptpubkey", "scriptpubkey_address"])
-async def test_retained_parent_missing_field_allows_compatible_prevout_enrichment(monkeypatch, field) -> None:
+async def test_retained_parent_missing_field_allows_compatible_prevout_enrichment(
+    monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
     from app.services import onchain_history as shared
 
     parent = transaction("parent", inputs=[spend("older", value=10)], outputs=[output(0)])
@@ -517,7 +528,9 @@ async def test_retained_settled_conflicts_block_new_spend_until_positive_reorg(m
 
 
 @pytest.mark.parametrize("reobservation", ["reorg", "null", "unavailable"])
-async def test_cross_root_reorg_retires_only_the_contradicted_inclusion(monkeypatch, reobservation) -> None:
+async def test_cross_root_reorg_retires_only_the_contradicted_inclusion(
+    monkeypatch: pytest.MonkeyPatch, reobservation: str
+) -> None:
     from app.services import onchain_history as shared
 
     rpc = Esplora({f"/address/{OWNER}/txs/chain": [transaction("old-spend")]})
@@ -660,7 +673,7 @@ async def test_page_cap_request_budget_and_inclusive_time_bounds_keep_tail(monke
     ("page", "reason"),
     [(None, "malformed_page"), ([None], "malformed_page"), (RuntimeError("private endpoint"), "provider_unavailable")],
 )
-async def test_unreadable_stream_is_not_empty_complete(monkeypatch, page, reason) -> None:
+async def test_unreadable_stream_is_not_empty_complete(monkeypatch: pytest.MonkeyPatch, page, reason: str) -> None:
     rpc = Esplora({f"/address/{OWNER}/txs/chain": page})
     install(monkeypatch, rpc)
     archive = await collect()
@@ -694,7 +707,7 @@ async def test_byte_cap_and_cancel_retain_success_and_drain_reads(monkeypatch: p
     active_timeout = []
     original_timeout = asyncio.timeout_at
 
-    def capture_timeout(deadline):
+    def capture_timeout(deadline) -> Timeout:
         timeout = original_timeout(deadline)
         active_timeout.append(timeout)
         return timeout
@@ -1140,7 +1153,9 @@ async def test_nested_research_remaining_allowance_is_enforced_and_bound(monkeyp
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("research", [False, True])
-async def test_external_cancellation_returns_retained_siblings_and_drains(monkeypatch, research) -> None:
+async def test_external_cancellation_returns_retained_siblings_and_drains(
+    monkeypatch: pytest.MonkeyPatch, research: bool
+) -> None:
     entered, drained = asyncio.Event(), asyncio.Event()
 
     async def blocked() -> None:

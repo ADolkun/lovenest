@@ -13,7 +13,10 @@ import pytest
 import pytest_asyncio
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
+from httpx import AsyncClient
+from httpx._models import Response
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.services.crypto import encrypt
 from app.models.account import Account
@@ -22,9 +25,11 @@ from app.models.asset_group import AssetGroup
 from app.models.asset_transaction import AssetTransaction
 from app.models.bank_connection import BankConnection
 from app.models.investment_evidence import InvestmentEvent, InvestmentLeg, InvestmentObservation
+from app.models.user import User
 from app.models.workspace import Workspace, WorkspaceMember
 from app.providers import register_provider
 from app.providers.coinbase import CoinbaseProvider
+from app.schemas.investment_evidence import EvidenceOpeningBoundary
 from app.services.connection_service import _sync_holdings, _sync_trades
 
 pytestmark = pytest.mark.asyncio
@@ -35,7 +40,9 @@ ASSET_ID = "synthetic-currency-identity"
 WHEN = "2026-01-02T12:00:00Z"
 
 
-def _api_row(identifier="api-trade-A", *, quantity="12", amount="84", kind="buy", **changes) -> dict[str, Any]:
+def _api_row(
+    identifier="api-trade-A", *, quantity: str = "12", amount="84", kind: str = "buy", **changes
+) -> dict[str, Any]:
     return {
         "id": identifier,
         "type": kind,
@@ -64,7 +71,7 @@ def _csv_row(identifier="csv-row-Q", **changes):
     }
 
 
-def _csv_bytes(rows):
+def _csv_bytes(rows) -> bytes:
     output = io.StringIO()
     writer = csv.DictWriter(output, fieldnames=list(dict.fromkeys(key for row in rows for key in row)))
     writer.writeheader()
@@ -78,7 +85,14 @@ def _json(response, status=200):
 
 
 @pytest_asyncio.fixture
-async def venue(session, test_workspace, test_user, client, auth_headers, monkeypatch):
+async def venue(
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
+    client: AsyncClient,
+    auth_headers,
+    monkeypatch: pytest.MonkeyPatch,
+):
     private = (
         ec.generate_private_key(ec.SECP256R1())
         .private_bytes(
@@ -132,7 +146,7 @@ async def venue(session, test_workspace, test_user, client, auth_headers, monkey
         ],
     )
 
-    def transport(request):
+    def transport(request: httpx.Request) -> Response:
         state.requests.append(str(request.url))
         if request.url.path == "/v2/accounts":
             return httpx.Response(200, json={"data": state.accounts, "pagination": {}})
@@ -170,7 +184,9 @@ async def _rows(v, model):
     )
 
 
-async def _preview(v, rows, *, source_kind="primary_activity", mode="evidence", opening_boundary=None):
+async def _preview(
+    v, rows, *, source_kind="primary_activity", mode="evidence", opening_boundary: EvidenceOpeningBoundary | None = None
+):
     data = {
         "mode": mode,
         "provider": "coinbase",
@@ -257,7 +273,7 @@ def _link_decision(record, allocations=None):
 
 
 @pytest.mark.parametrize("csv_first", [False, True])
-async def test_real_provider_and_csv_api_apply_documented_purchase_once_in_either_order(venue, csv_first) -> None:
+async def test_real_provider_and_csv_api_apply_documented_purchase_once_in_either_order(venue, csv_first: bool) -> None:
     v = venue
     if csv_first:
         stored = await _upload(v, [_csv_row()])
@@ -337,7 +353,7 @@ async def test_reviewed_one_to_many_csv_order_links_to_two_real_api_fills(venue)
 
 @pytest.mark.parametrize("has_order", [True, False])
 async def test_conversion_keeps_both_real_provider_legs_and_only_documents_grouping_with_order(
-    venue, has_order
+    venue, has_order: bool
 ) -> None:
     v = venue
     second = {
@@ -393,7 +409,7 @@ async def test_conflicting_total_and_valued_withdrawal_are_retained_without_inve
 
 
 @pytest.mark.parametrize("source_kind", ["remaining_lots", "tax_workpaper"])
-async def test_secondary_lot_or_workpaper_http_import_never_adds_inventory(venue, source_kind) -> None:
+async def test_secondary_lot_or_workpaper_http_import_never_adds_inventory(venue, source_kind: str) -> None:
     await _sync(venue)
     stored = await _upload(venue, [_csv_row("secondary", **{"Cost Basis": "84"})], source_kind=source_kind)
     record = _record(stored["evidence"], "secondary")
@@ -415,7 +431,7 @@ async def test_unknown_fee_blocks_a_reported_price_but_preserves_null_fee(venue)
 
 @pytest.mark.parametrize("different_workspace", [False, True])
 async def test_reused_provider_id_in_another_connection_or_workspace_never_crosslinks(
-    venue, different_workspace
+    venue, different_workspace: bool
 ) -> None:
     v = venue
     await _sync(v)
@@ -756,7 +772,7 @@ async def test_nonzero_fee_below_ledger_cent_precision_cannot_silently_become_ze
 
 
 async def test_a_real_api_batch_previews_history_once_per_wallet_and_preserves_every_execution(
-    venue, monkeypatch
+    venue, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from app.services import investment_evidence_service
 

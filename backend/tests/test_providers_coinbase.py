@@ -11,12 +11,14 @@ import json
 import logging
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Any, Callable
 from unittest.mock import patch
 
 import httpx
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from httpx._models import Request, Response
 from jose import jwt  # pyrefly: ignore[untyped-import] -- python-jose ships no type stubs
 
 from app.agents.services.crypto import encrypt
@@ -63,7 +65,7 @@ def _key_file(private_pem: str) -> str:
     return json.dumps({"name": KEY_NAME, "privateKey": private_pem})
 
 
-def _credentials(private_pem: str) -> dict:
+def _credentials(private_pem: str) -> dict[str, Any]:
     """Credentials in the shape `handle_oauth_callback` actually stores."""
     return {"key_name": KEY_NAME, "private_key_enc": encrypt(private_pem)}
 
@@ -86,7 +88,7 @@ def _account(
     *,
     name: str | None = None,
     fiat: bool = False,
-) -> dict:
+) -> dict[str, Any]:
     return {
         "id": account_id,
         "name": name or f"{code} Wallet",
@@ -97,7 +99,7 @@ def _account(
     }
 
 
-def _page(accounts: list[dict], next_cursor: str | None = None) -> dict:
+def _page(accounts: list[dict[str, Any]], next_cursor: str | None = None) -> dict[str, Any]:
     return {"data": accounts, "pagination": {"next_starting_after": next_cursor}}
 
 
@@ -144,7 +146,7 @@ async def test_investment_activity_retains_nontrades_and_original_source_facts_i
     )
     requested = []
 
-    def counted(request):
+    def counted(request: httpx.Request) -> Response:
         requested.append(request.url.path)
         return handler(request)
 
@@ -228,11 +230,11 @@ async def test_a_usd_income_price_keeps_its_spot_origin_and_eur_native_valuation
 
 
 def _routing_handler(
-    pages: list[dict],
+    pages: list[dict[str, Any]],
     *,
-    permissions: dict | None = None,
-    rates: dict | None = None,
-):
+    permissions: dict[str, Any] | None = None,
+    rates: dict[str, Any] | None = None,
+) -> Callable[[Request], Response]:
     """Serve /v2/accounts pages in order, plus permissions and rate lookups."""
     state = {"page": 0}
 
@@ -320,7 +322,7 @@ def test_parse_api_key_rejects_a_non_ecdsa_key() -> None:
 @pytest.mark.asyncio
 async def test_token_claim_covers_method_host_and_path_without_query() -> None:
     private_pem, public_pem = _generate_key()
-    captured: dict = {}
+    captured: dict[str, Any] = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
         token = request.headers["Authorization"].removeprefix("Bearer ")
@@ -380,7 +382,7 @@ async def test_signed_uri_stays_stable_across_paged_requests() -> None:
 @pytest.mark.asyncio
 async def test_public_price_request_is_unsigned() -> None:
     private_pem, _ = _generate_key()
-    seen: dict = {}
+    seen: dict[str, Any] = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/v2/exchange-rates":
@@ -405,7 +407,7 @@ async def test_public_price_request_is_unsigned() -> None:
         ({"can_view": False, "can_trade": False, "can_transfer": False}, "cannot view"),
     ],
 )
-async def test_key_without_read_only_scope_is_rejected(permissions, expected_fragment) -> None:
+async def test_key_without_read_only_scope_is_rejected(permissions: dict[str, bool], expected_fragment: str) -> None:
     private_pem, _ = _generate_key()
     handler = _routing_handler([_page([])], permissions=permissions)
 
@@ -671,7 +673,7 @@ async def test_malformed_rate_payloads_drop_the_holding_rather_than_raise(rates)
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", [401, 403])
-async def test_auth_failures_ask_the_user_to_reconnect(status) -> None:
+async def test_auth_failures_ask_the_user_to_reconnect(status: int) -> None:
     private_pem, _ = _generate_key()
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -755,7 +757,7 @@ def _transaction(
     status: str = "completed",
     created_at: str = "2024-03-04T18:30:00Z",
     native_currency: str = "USD",
-) -> dict:
+) -> dict[str, Any]:
     return {
         "id": tx_id,
         "type": tx_type,
@@ -767,13 +769,13 @@ def _transaction(
 
 
 def _history_handler(
-    accounts: list[dict],
-    history: dict[str, list[dict]],
+    accounts: list[dict[str, Any]],
+    history: dict[str, list[dict[str, Any]]],
     *,
     fail_after: int | None = None,
     spot: dict[tuple[str, str], str] | None = None,
     spot_requests: list[tuple[str, str]] | None = None,
-):
+) -> Callable[[Request], Response]:
     """Serve one page of accounts, then each account's paged transactions.
 
     `history` maps an account id to the pages of its history, so a walk can be
@@ -815,7 +817,7 @@ def _history_handler(
     return handler
 
 
-def _tx_page(rows: list[dict], next_cursor: str | None = None) -> dict:
+def _tx_page(rows: list[dict[str, Any]], next_cursor: str | None = None) -> dict[str, Any]:
     return {"data": rows, "pagination": {"next_starting_after": next_cursor}}
 
 
@@ -865,7 +867,7 @@ def _fill(
     order_side: str = "buy",
     commission: str = "0",
     created_at: str = "2024-12-19T19:51:18Z",
-) -> dict:
+) -> dict[str, Any]:
     """One leg of an Advanced Trade fill, in the shape the v2 API returns."""
     return {
         "id": tx_id,
@@ -1200,7 +1202,7 @@ VENDOR_TX_TYPES = {
 
 
 @pytest.mark.parametrize(("tx_type", "tx_class"), sorted(VENDOR_TX_TYPES.items()))
-def test_every_type_the_vendor_enumerates_means_what_it_says(tx_type, tx_class) -> None:
+def test_every_type_the_vendor_enumerates_means_what_it_says(tx_type: str, tx_class) -> None:
     """`tx` is the only one left unknown, and the vendor names it that itself."""
     assert _classify_transaction(tx_type) == tx_class
 
@@ -1347,7 +1349,9 @@ async def test_an_explicitly_identified_legacy_reward_opens_an_income_lot() -> N
         },
     ],
 )
-async def test_a_send_without_complete_reward_provenance_remains_a_transfer(patch) -> None:
+async def test_a_send_without_complete_reward_provenance_remains_a_transfer(
+    patch: dict[str, str] | dict[str, str | dict[str, str]],
+) -> None:
     private_pem, _ = _generate_key()
     accounts = [_account("a1", "XRP", "4")]
     row = _transaction("tx-in", "send", "4", "6.00")

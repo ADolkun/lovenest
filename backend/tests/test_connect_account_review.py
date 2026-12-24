@@ -62,7 +62,7 @@ def _provider(accounts: list[AccountData]) -> AsyncMock:
     return provider
 
 
-async def _connect(session, workspace, user, provider, **kwargs) -> BankConnection:
+async def _connect(session: AsyncSession, workspace: Workspace, user: User, provider, **kwargs) -> BankConnection:
     with (
         patch("app.services.connection_service.get_provider", return_value=provider),
         patch("app.services.connection_service.detect_transfer_pairs", new_callable=AsyncMock),
@@ -72,7 +72,7 @@ async def _connect(session, workspace, user, provider, **kwargs) -> BankConnecti
         return await handle_oauth_callback(session, workspace.id, user.id, "code", provider_name="test", **kwargs)
 
 
-async def _sync(session, connection, workspace, user, provider):
+async def _sync(session: AsyncSession, connection: BankConnection, workspace: Workspace, user: User, provider):
     with (
         patch("app.services.connection_service.get_provider", return_value=provider),
         patch("app.services.connection_service.detect_transfer_pairs", new_callable=AsyncMock),

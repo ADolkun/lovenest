@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import httpx
 import pytest
+from httpx._models import Response
 
 from app.providers import onchain, onchain_reads
 from tests.test_providers_onchain import (
@@ -36,7 +37,7 @@ pytestmark = pytest.mark.asyncio
 
 @pytest.mark.parametrize("failure", ["throttle", "timeout", "null", "malformed"])
 @pytest.mark.parametrize("movement", [True, False])
-async def test_successful_sibling_survives_and_only_failed_payload_is_retried(failure, movement) -> None:
+async def test_successful_sibling_survives_and_only_failed_payload_is_retried(failure: str, movement: bool) -> None:
     state = {}
     recovered = False
     good_returned = asyncio.Event()
@@ -47,7 +48,7 @@ async def test_successful_sibling_survives_and_only_failed_payload_is_retried(fa
         txs={"synthetic-good": good, "synthetic-bad": _tx(JAN23, {A: -2 * COIN, B: 2 * COIN})},
     )
 
-    async def handler(request):
+    async def handler(request: httpx.Request):
         body = json.loads(request.content)
         method, identity = body["method"], body["params"][0]
         calls[method, identity] += 1
@@ -95,7 +96,7 @@ async def test_sender_recipient_share_payload_but_balances_remain_live() -> None
         txs={"synthetic-shared": _tx(JAN23, {A: -COIN, B: COIN})},
     )
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         body = json.loads(request.content)
         calls[body["method"]] += 1
         return serve(request)
@@ -110,13 +111,13 @@ async def test_sender_recipient_share_payload_but_balances_remain_live() -> None
 
 
 @pytest.mark.parametrize("external_cancel", [True, False])
-async def test_cancellation_retains_completed_read_and_starts_no_later_batch(external_cancel) -> None:
+async def test_cancellation_retains_completed_read_and_starts_no_later_batch(external_cancel: bool) -> None:
     state = {}
     calls = []
     started = asyncio.Event()
     pending = 0
 
-    async def handler(request):
+    async def handler(request: httpx.Request):
         nonlocal pending
         body = json.loads(request.content)
         calls.append((body["method"], body["params"][0]))
@@ -173,7 +174,7 @@ async def test_exhausted_throttle_cancels_inflight_and_does_not_start_next_group
     started = asyncio.Event()
     blocked = 0
 
-    async def handler(request):
+    async def handler(request: httpx.Request):
         nonlocal blocked
         body = json.loads(request.content)
         key = body["params"][0]
@@ -215,7 +216,7 @@ async def test_continuation_pages_from_cursor_without_refreshing_the_head() -> N
     signatures.append(_sig("synthetic-old", JAN23))
     serve = _solana_handler(signatures={A: signatures}, txs={"synthetic-old": _tx(JAN23, {A: -COIN, B: COIN})})
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         body = json.loads(request.content)
         calls.append((body["method"], body["params"]))
         return serve(request)
@@ -241,13 +242,13 @@ async def test_continuation_pages_from_cursor_without_refreshing_the_head() -> N
 
 
 @pytest.mark.parametrize("source", ["etherscan", "blockscout", "bitcoin"])
-async def test_inline_history_retains_completed_page_or_stream_on_later_failure(source) -> None:
+async def test_inline_history_retains_completed_page_or_stream_on_later_failure(source: str) -> None:
     state = {}
     recovered = False
     calls = Counter()
     recipient = "0x" + "cd" * 20
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         action = request.url.params.get("action")
         key = action or str(request.url)
         calls[key] += 1
@@ -305,13 +306,13 @@ async def test_inline_history_retains_completed_page_or_stream_on_later_failure(
 
 
 @pytest.mark.parametrize("source", ["solana", "etherscan", "blockscout", "bitcoin"])
-async def test_replay_keeps_useful_mixed_rows_and_their_explicit_gap(source) -> None:
+async def test_replay_keeps_useful_mixed_rows_and_their_explicit_gap(source: str) -> None:
     state = {}
     good_returned = asyncio.Event()
     calls = Counter()
     recipient = "0x" + "cd" * 20
 
-    async def handler(request):
+    async def handler(request: httpx.Request):
         if source == "solana":
             body = json.loads(request.content)
             method, identity = body["method"], body["params"][0]
@@ -433,12 +434,14 @@ async def test_replay_keeps_useful_mixed_rows_and_their_explicit_gap(source) -> 
         pytest.param({"message": "No transactions found", "result": []}, False, id="empty-marker-without-status"),
     ],
 )
-async def test_etherscan_empty_response_reuse_matches_decoder_across_serialized_continue(payload, accepted) -> None:
+async def test_etherscan_empty_response_reuse_matches_decoder_across_serialized_continue(
+    payload, accepted: bool
+) -> None:
     state = {}
     calls = Counter()
     recovered = False
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         action = request.url.params["action"]
         calls[action] += 1
         if action == "txlist" and not recovered:
@@ -491,7 +494,7 @@ async def test_invalid_version_source_and_bounded_storage_cannot_silently_reuse(
 
 @pytest.mark.parametrize("failed_execution", [True, False])
 async def test_valid_finalized_failed_or_unsupported_transaction_is_reused_without_inventing_transfer(
-    failed_execution,
+    failed_execution: bool,
 ) -> None:
     state = {}
     calls = Counter()
@@ -501,7 +504,7 @@ async def test_valid_finalized_failed_or_unsupported_transaction_is_reused_witho
         tx["meta"]["err"] = {"InstructionError": [0, "Custom"]}
     serve = _solana_handler(signatures={A: [_sig("synthetic", JAN23)]}, txs={"synthetic": tx})
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         body = json.loads(request.content)
         calls[body["method"]] += 1
         return serve(request)
@@ -522,7 +525,7 @@ async def test_total_page_and_window_caps_do_not_offer_ineffective_continuation(
     calls = Counter()
     serve = _solana_handler(signatures={A: [_sig(f"synthetic-{i}", JAN23 + i * 2 * 86400) for i in range(3)]})
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         body = json.loads(request.content)
         calls[body["method"]] += 1
         return serve(request)
