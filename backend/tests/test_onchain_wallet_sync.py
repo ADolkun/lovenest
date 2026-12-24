@@ -358,3 +358,13 @@ async def test_a_contract_that_answers_no_balance_keeps_its_asset_and_is_not_a_g
     assert provider.holdings_observation is not None
     assert provider.holdings_observation["complete"] is True
     assert provider.holdings_observation["unpriced_count"] == 0
+
+
+@pytest.mark.parametrize(("dead", "usable"), [(3, True), (4, False)])
+async def test_a_batch_with_more_than_a_few_unanswered_contracts_is_not_believed(dead: int, usable: bool) -> None:
+    contracts = [_contract(n) for n in range(1, 101)]
+    chain = _Chain(dict.fromkeys(contracts[:dead]), listed=_listed(*contracts))
+    with _settings(), _patched_client(chain):
+        read = await onchain.token_holdings(BASE, EVM)
+
+    assert read.reasons == (set() if usable else {"token_inventory_unreadable"})

@@ -23,6 +23,7 @@ On top of upstream Securo, this fork contributes:
 - **OIDC-primary login layout** — surfaces single-sign-on as the primary path on the login screen, suited to households running their own identity provider (Authentik, Pocket ID, etc.).
 - **Google OIDC `at_hash` sign-in fix** — accepts Google-issued `id_token`s that carry an `at_hash` claim, fixing a sign-in failure with Google as the OIDC provider. *(Contributed upstream as Securo PR #350.)*
 - **SimpleFIN credit-card balance-sign normalization** — normalizes the balance sign for credit-card accounts synced via SimpleFIN so balances read correctly. *(Contributed upstream as Securo PR #351.)*
+- **Watch-only crypto wallets** (optional, `ONCHAIN_ENABLED`) — balances from public chain nodes, token lists from CoinGecko, prices from Coinbase, Jupiter and DefiLlama.
 - **Built-from-source deployment** — runs the production stack built locally from this repository rather than from prebuilt upstream images (see [Quickstart](#quickstart)).
 
 The two sign-in / sync fixes above were submitted back to Securo as pull requests #350 and #351, so they may already be present in upstream releases.
@@ -71,7 +72,6 @@ The following is **Securo's feature set**, inherited unchanged by lovenest:
 - Asset management with valuation tracking and growth rules
 - Reports: Net Worth, Income vs Expenses, and cashflow
 - Bank sync via providers: **Pluggy** (Brazilian banks), **Enable Banking** (~2500 European PSD2 banks), **SimpleFIN** (US and international banks), and **Coinbase** (crypto balances and trade history, read-only API key) — extensible
-- Watch-only crypto wallets (optional, `ONCHAIN_ENABLED`): balances from public chain nodes, token lists from CoinGecko, prices from Coinbase, Jupiter and DefiLlama
 - Multi-currency support with automatic FX conversion
 - Multi-user support with an admin panel and registration controls
 - Two-factor authentication (TOTP) with brute-force protection, plus passkey support

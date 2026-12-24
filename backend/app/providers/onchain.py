@@ -350,7 +350,6 @@ ACCOUNT_EXTERNAL_ID = "onchain:wallets"
 
 
 def rpc_urls(chain: Chain) -> list[str]:
-    """The deployment's own node first, then the built-in ones."""
     configured = get_settings().onchain_rpc_urls.get(chain.key)
     return list(dict.fromkeys(url for url in (configured, *chain.default_rpc_urls) if url))
 

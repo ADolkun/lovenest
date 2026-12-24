@@ -17,12 +17,18 @@ next one on a connection error, a timeout, an HTTP error or an answer it cannot
 use. It is a gap only when all of them fail. A node that failed is asked last
 for the rest of that observation.
 
-A history or a Trace stays on the first node, because its cursors and archives
-name their source. The first built-in node of each chain therefore has to work
-on its own.
+What a history or a Trace walks stays on the first node, because its cursors and
+archives name their source. The first built-in node of each chain therefore has
+to work on its own. A Trace's balance reads are ordinary balance reads and fall
+back like any other. EVM ordinary and internal transactions are listed by an
+index, not by a node.
 
-This means a public node learns a watched address whenever the deployment's own
-node fails to answer.
+This means a public node learns a watched or traced address whenever the
+deployment's own node fails to answer a balance read.
+
+The first built-in node of Ethereum and Polygon changed. A deployment without
+its own node for them must restart a saved history collection or Trace on those
+chains; the stored evidence stays.
 
 ## A public token list instead of an index
 
@@ -41,7 +47,8 @@ A price counts when DefiLlama's confidence reaches `MIN_PRICE_CONFIDENCE`. That
 is confidence in the price, not in the depth of the market: a large airdrop of a
 thinly traded listed token is valued at its quoted price.
 
-A contract that gives no balance keeps whatever asset it had, and is not a gap.
+A contract that gives no balance keeps whatever asset it had. It is the one
+unread thing that is not a gap, so that one broken token cannot fail a wallet.
 
 ## A token without a price is not a failure
 
@@ -53,7 +60,7 @@ has no value, and is counted by `unpriced_count`, which the balance explanation
 shows. It does not make the observation incomplete. A Solana mint that Jupiter
 does not know is listed under its short address.
 
-This replaces ADR 0010's rule that a token is listed only if the index can price
+This replaces Lovenest ADR 0010's rule that a token is listed only if the index can price
 it. `MAX_TOKENS_PER_ADDRESS` now bounds unvouched tokens alone; the ones it
 leaves out keep their assets and are counted as unpriced.
 
@@ -65,6 +72,7 @@ This extends the table in ADR 0016. All of these happen only with
 | Call | Where |
 |---|---|
 | Public chain nodes and Esplora indexers (`Chain.default_rpc_urls`) | `providers/onchain.py` |
+| Coinbase spot prices for native coins | `providers/coinbase.py` |
 | CoinGecko token lists, kept for a day | `providers/onchain.py` |
 | DefiLlama prices | `providers/onchain.py` |
 | Jupiter token data | `providers/onchain.py` |

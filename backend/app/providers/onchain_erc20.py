@@ -14,6 +14,8 @@ from decimal import Decimal
 MULTICALL3 = "0xcA11bde05977b3631167028862bE2a173976CA11"
 # Public nodes refuse 1,000 calls in one eth_call and answer 500.
 BALANCE_BATCH = 500
+# Measured on the public lists: at most one contract per batch never answers.
+MAX_UNANSWERED = 3
 # Bounded by URL length, not by DefiLlama.
 PRICE_BATCH = 100
 PRICE_URL = "https://coins.llama.fi/prices/current"
@@ -91,7 +93,8 @@ def decode_balances(result: object, count: int) -> list[int | None] | None:
             balances.append(int(words[at + 3], 16) if answered else None)
     except IndexError, ValueError:
         return None
-    return None if balances.count(None) > max(1, count // 20) and count > 1 else balances
+    unanswered = balances.count(None)
+    return None if unanswered > MAX_UNANSWERED or unanswered == count > 1 else balances
 
 
 def parse_prices(payload: object, chain_key: str, contracts: Sequence[str]) -> dict[str, Decimal] | None:
