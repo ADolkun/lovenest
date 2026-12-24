@@ -37,8 +37,13 @@ an address holds. So the provider asks every contract on CoinGecko's per-chain
 token list, in batches through Multicall3 (`providers/onchain_erc20.py`), and
 prices what is held with DefiLlama. Neither needs a key or an account.
 
-Being on the list is what vouches for a token, so its symbol may become a
-ticker. A token that is not on the list is not seen, and the connect dialog
+Being on the list is what vouches for a token's price. Its symbol becomes a
+ticker only where that cannot join it to another asset
+(`providers/onchain_tickers.py`): never under the name of a chain's own coin,
+and under a stablecoin's or money-market fund's name only for the pinned
+contract. Positions consolidate on the ticker across every account, so a token
+named like a stock the household holds would still join it; no list here can
+name those. A token that is not on the list is not seen, and the connect dialog
 says so. CoinGecko's lists were chosen over Uniswap's for coverage: on
 2026-12-24 they named 5,610, 2,748 and 748 tokens on Ethereum, Base and Polygon,
 against 489, 200 and 197. Their symbols are not unique.

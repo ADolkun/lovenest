@@ -6,6 +6,7 @@ Every upstream is faked through httpx.MockTransport; no address here is anybody'
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable
 from decimal import Decimal
 from unittest.mock import patch
@@ -368,3 +369,100 @@ async def test_a_batch_with_more_than_a_few_unanswered_contracts_is_not_believed
         read = await onchain.token_holdings(BASE, EVM)
 
     assert read.reasons == (set() if usable else {"token_inventory_unreadable"})
+
+
+BASE_USDC = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
+
+
+@pytest.mark.parametrize(
+    ("contract", "symbol", "ticker"),
+    [
+        (DUST, "eth", None),
+        (DUST, "Btc", None),
+        (DUST, "XRP", None),
+        (DUST, "usdc", None),
+        (DUST, "SPAXX", None),
+        (BASE_USDC, "USDC", "USDC"),
+        (DUST, "AERO", "AERO"),
+    ],
+)
+async def test_a_listed_symbol_that_belongs_to_another_asset_is_no_ticker(
+    contract: str, symbol: str, ticker: str | None
+) -> None:
+    listed: list[dict[str, object]] = [{"chainId": 8453, "address": contract, "symbol": symbol, "decimals": 6}]
+    chain = _Chain({contract: 2_000_000}, listed=listed, prices={contract: ("3", 0.99)})
+
+    with (
+        _settings(),
+        _patched_client(chain),
+        patch.object(onchain, "usd_spot_prices", return_value={"ETH": Decimal("2000")}),
+    ):
+        holdings = await OnChainProvider().get_holdings({"addresses": [f"base:{EVM}"]})
+
+    [token] = [h for h in holdings if h.external_id.endswith(contract)]
+    assert token.ticker == ticker
+    assert token.name.startswith(f"{symbol} · Base")
+    assert token.current_value == Decimal("6")
+
+
+async def test_a_second_solana_token_calling_itself_usdc_does_not_join_the_real_one() -> None:
+    handler = _token_handler(
+        accounts={SOLANA_TOKEN_PROGRAMS[0]: [_token_account(m, "1000000", 6) for m in (MINT_A, MINT_B)]},
+        jupiter=[_jupiter_row(m, "USDC", "1", True) for m in (MINT_A, MINT_B)],
+        native=10**9,
+    )
+
+    with (
+        _settings(),
+        _patched_client(handler),
+        patch.object(onchain, "usd_spot_prices", return_value={"SOL": Decimal("100")}),
+    ):
+        holdings = await OnChainProvider().get_holdings({"addresses": [f"solana:{A}"]})
+
+    tickers = {h.external_id.rpartition(":")[2]: h.ticker for h in holdings}
+    assert (tickers[MINT_A], tickers[MINT_B]) == ("USDC", None)
+
+
+async def test_polygons_native_coin_is_not_counted_again_as_a_token() -> None:
+    native_contract = "0x0000000000000000000000000000000000001010"
+    listed: list[dict[str, object]] = [
+        {"chainId": 137, "address": c, "symbol": "POL", "decimals": 18} for c in (native_contract, DUST)
+    ]
+    chain = _Chain({native_contract: 10**18}, listed=listed)
+
+    with _settings(), _patched_client(chain):
+        read = await onchain.token_holdings(CHAINS["polygon"], EVM)
+
+    assert read.items == []
+    assert chain.asked == [1]
+
+
+@pytest.mark.parametrize(
+    ("chain", "logged"),
+    [(_Chain({USDC: 1, BROKEN: None}), []), (_Chain({USDC: 1}, down="prices"), [1])],
+    ids=["unanswered-contract", "gap"],
+)
+async def test_a_partial_read_is_logged_only_for_a_gap_and_names_no_address(
+    chain: _Chain,
+    logged: list[int],
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    register_provider("onchain", OnChainProvider)
+    conn = await _connection(session, test_user, test_workspace)
+    conn.credentials = {"addresses": [f"base:{EVM}"]}
+    await session.commit()
+
+    with (
+        _settings(),
+        _patched_client(chain),
+        patch.object(onchain, "usd_spot_prices", return_value={"ETH": Decimal("2000")}),
+        caplog.at_level(logging.WARNING, logger="app.services.connection_service"),
+    ):
+        await sync_connection(session, conn.id, test_workspace.id, test_user.id)
+
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Partial holdings")]
+    assert lines == [f"Partial holdings for connection {conn.id}: {n} scope(s) unreadable" for n in logged]
+    assert not any(EVM in line for line in lines)
