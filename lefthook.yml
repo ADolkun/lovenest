@@ -19,6 +19,7 @@ no_auto_install: true
 # .github/workflows/lovenest-ci.yml runs it in CI.
 check:
   parallel: true
+  fail_on_changes: always
   jobs:
     - name: ruff
       run: tools/checks/in.sh backend ruff check .
@@ -49,16 +50,14 @@ check:
     - name: actionlint
       run: SHELLCHECK_OPTS=--severity=warning uv run --locked --project tools actionlint -pyflakes= .github/workflows/lovenest-ci.yml .github/workflows/clean-pr-caches.yml .github/workflows/stack-intel.yml
     - name: shellcheck
-      run: git ls-files -z --cached --others --exclude-standard -- 'tools/*.sh' scripts/upgrade-postgres.sh | xargs -0 uv run --locked --project tools shellcheck -x -S warning
+      run: git ls-files -z --cached --others --exclude-standard -- 'tools/*.sh' '.lefthook/*.sh' scripts/upgrade-postgres.sh | xargs -0 uv run --locked --project tools shellcheck -x -S warning
 
 pre-push:
   jobs:
-    # Cleared because a linked worktree's hook hands them on, and jobs run git.
-    # Without `files`, lefthook skips the job when HEAD has no diff against
-    # @{push}, such as a push of another branch.
+    # It checks the working tree, not the pushed commits: CI checks those.
     - name: check
-      files: echo lefthook.yml
-      run: env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE uv run --locked --project tools lefthook run check
+      script: check.sh
+      runner: sh
 
 post-checkout:
   jobs:
