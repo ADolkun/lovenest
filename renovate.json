@@ -52,7 +52,7 @@
     },
     {
       "description": "Keep uv aligned across setup-uv, Docker images and the lock script",
-      "matchPackageNames": ["uv", "astral-sh/uv", "ghcr.io/astral-sh/uv"],
+      "matchPackageNames": ["uv", "uv_build", "astral-sh/uv", "ghcr.io/astral-sh/uv"],
       "groupName": "uv"
     }
   ],
