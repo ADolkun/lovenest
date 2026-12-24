@@ -417,9 +417,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # new-lines compares with the merge base of lovenest and of main.
+          # new-lines compares with HEAD's merge base with lovenest, and with main.
           fetch-depth: 0
           persist-credentials: false
+
+      # new-lines leaves out what origin/main has, so a fork commit there would go unchecked.
+      - name: Check that main holds only upstream's commits
+        run: |
+          git fetch -q --no-tags https://github.com/securo-finance/securo.git main
+          git merge-base --is-ancestor origin/main FETCH_HEAD ||
+            { echo "origin/main has commits upstream lacks: move them off main."; exit 1; }
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0

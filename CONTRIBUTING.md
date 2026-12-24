@@ -93,7 +93,8 @@ This fork has a strict two-branch model. Read this before you open a PR.
 
 ### Contributor flow
 
-1. Fork lovenest on GitHub.
+1. Fork lovenest on GitHub with "Copy the `lovenest` branch only" unticked: the
+   `new-lines` check compares with `main`.
 2. Clone your fork and branch off `lovenest`:
    ```bash
    git clone https://github.com/your-username/lovenest.git
@@ -102,6 +103,9 @@ This fork has a strict two-branch model. Read this before you open a PR.
    git checkout -b feature/your-feature
    ```
 3. Make your changes, run the checks below, and open a PR **into `lovenest`**.
+
+A clone without `origin/main` gets it with
+`git fetch https://github.com/ADolkun/lovenest.git main:refs/remotes/origin/main`.
 
 ## Development environment (build from source)
 
@@ -133,7 +137,7 @@ runs the install command once more. A `lovenest` work branch cut before
 `tools/uv.lock` existed needs `lovenest` merged in before it can commit.
 
 A line you add must also pass ruff's `ALL`, pyrefly's `strict` preset and the rules
-in `.standards/`; `uv run --locked --project tools python .standards/new_lines.py`
+in `.standards/`, less what `.standards/rules.toml` and `.standards.toml` leave off; `uv run --locked --project tools python .standards/new_lines.py`
 checks that alone.
 
 In Claude Code, trust the folder once: that enables the `stack-intel` MCP server and

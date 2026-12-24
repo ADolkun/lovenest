@@ -1,5 +1,6 @@
 base = "origin/lovenest"
-# The fork's fast-forward-only mirror of upstream; every clone has it, no second remote.
+# The fork's fast-forward-only mirror of upstream, so no second remote is needed.
+# CONTRIBUTING.md says how a clone without it fetches it.
 upstream = "origin/main"
 
 [[off]]
@@ -8,11 +9,11 @@ paths = ["backend/tests/**"]
 reason = "Tests build dates around the machine's clock on purpose, as backend/pyproject.toml says."
 
 [[off]]
-rules = ["PT009"]
-paths = ["tools/**/test_*.py"]
-reason = "Stdlib unittest, run without pytest; assertEqual prints both values, a bare assert here would not."
+rules = ["PT009", "PT027"]
+paths = ["tools/**/test_*.py", "extras/tax/test_*.py"]
+reason = "Stdlib unittest, run without pytest: its own assertions are the ones available."
 
 [[off]]
 rules = ["INP001"]
-paths = ["tools/**"]
-reason = "Scripts run by their path, not imported as a package."
+paths = ["tools/**", "extras/tax/**"]
+reason = "Scripts and modules run by their path, not imported as a package."

@@ -26,11 +26,11 @@ check:
       fail_text: "Fix what ruff names."
     # backend/ has its own ruff table; ruff.toml holds the rules for these.
     - name: ruff-ours
-      run: uv run --locked --project tools ruff check tools extras/tax
+      run: uv run --locked --project tools ruff check . --extend-exclude backend
       fail_text: "Fix what ruff names."
     - name: new-lines
       run: uv run --locked --project tools python .standards/new_lines.py
-      fail_text: "Fix each line it names, or keep it with its code and a reason."
+      fail_text: "Fix what it names; a line you keep needs its code and a reason."
     - name: shared-copy
       run: cd .standards && shasum -a 256 -c --quiet SHA256
       fail_text: "Do not edit .standards/: change the source and sync it."
@@ -45,7 +45,7 @@ check:
       fail_text: "Fix what eslint names, warnings too."
     - name: import-contracts
       run: tools/checks/imports.sh
-      fail_text: "Move the import to where backend/.importlinter allows it."
+      fail_text: "Fix what it names: move the import, or add the missing __init__.py."
     - name: tsc
       run: tools/checks/in.sh frontend npm run typecheck
       fail_text: "Fix the type."
@@ -104,7 +104,8 @@ post-rewrite:
       run: out=$(tools/dev/sync-deps.sh post-rewrite {0} 2>&1) || { printf '%s\n' "$out"; exit 1; }
 
 pre-commit:
-  # The job itself is in .stack-intel/lefthook.yml, which `stack-intel init` rewrites.
+  # The job itself is in .stack-intel/lefthook.yml, which `stack-intel init` rewrites,
+  # so only its message is here. `lefthook validate` refuses an entry without `run`.
   commands:
     stack-intel-doc-impact:
       fail_text: "Update the docs named above in this commit."
