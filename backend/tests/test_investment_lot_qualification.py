@@ -344,6 +344,7 @@ async def test_sparse_quantity_and_failed_refresh_preserve_position_but_invalida
     await _sync_holdings(session, test_user.id, connection, {}, provider=provider)
     await session.commit()
     assert asset.units == 10
+    assert asset.external_metadata is not None
     assert asset.external_metadata["provider_quantity_observation"]["quantity"] is None
     result = await asset_tax_lots(session, asset.id, test_workspace.id)
     assert result is not None

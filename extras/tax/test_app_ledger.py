@@ -13,13 +13,12 @@ import unittest
 import uuid
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Any
+from typing import Any, override
 from unittest import mock
 
 import app
-
-if TYPE_CHECKING:
-    import psycopg
+import psycopg
+from psycopg import sql
 
 TEST_DB = os.environ.get("TAX_TEST_DATABASE_URL", "")
 SEMANTICS = pathlib.Path(__file__).resolve().parents[2] / "backend" / "app" / "services" / "transaction_semantics.py"
@@ -88,9 +87,8 @@ class CardPaymentMarkersTest(unittest.TestCase):
 
 @unittest.skipUnless(TEST_DB, "set TAX_TEST_DATABASE_URL to a disposable Postgres")
 class LedgerQueryTest(unittest.TestCase):
+    @override
     def setUp(self) -> None:
-        import psycopg
-
         self.conn = psycopg.connect(TEST_DB, autocommit=True)
         self.addCleanup(self.conn.close)
         self.conn.execute(SCHEMA)
@@ -105,7 +103,11 @@ class LedgerQueryTest(unittest.TestCase):
     def _row(self, table: str, **values: object) -> object:
         values.setdefault("id", uuid.uuid4())
         self.conn.execute(
-            f"INSERT INTO {table} ({', '.join(values)}) VALUES ({', '.join(f'%({k})s' for k in values)})",
+            sql.SQL("INSERT INTO {} ({}) VALUES ({})").format(
+                sql.Identifier(table),
+                sql.SQL(", ").join(map(sql.Identifier, values)),
+                sql.SQL(", ").join(map(sql.Placeholder, values)),
+            ),
             values,
         )
         return values["id"]

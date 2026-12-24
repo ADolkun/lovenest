@@ -9,6 +9,7 @@ import uuid
 from collections.abc import AsyncIterator
 from copy import deepcopy
 from decimal import Decimal
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -40,6 +41,7 @@ from tests.test_owned_transfers_postgres import transfer_pg_context as transfer_
 
 pytestmark = pytest.mark.asyncio
 RECOVERY = "/api/assets/recovery"
+BACKEND = Path(__file__).resolve().parents[1]
 
 
 def entry(
@@ -596,7 +598,7 @@ async def test_exact_filtered_json_csv_exports_replay_and_append_only_review(tra
     assert len(filtered["entries"]) == 1
     assert len(filtered["reviews"]) == 2
     exported = {}
-    for format in ("json", "csv"):
+    for export_format in ("json", "csv"):
         response = await v.client.get(
             f"{RECOVERY}/export",
             headers=v.headers,
@@ -604,12 +606,12 @@ async def test_exact_filtered_json_csv_exports_replay_and_append_only_review(tra
                 "group_id": str(v.b.group_id),
                 "case_key": "synthetic-recovery",
                 "expected_revision": filtered["revision"],
-                "format": format,
+                "format": export_format,
             },
         )
         assert response.status_code == 200, response.text
         assert "attachment" in response.headers["content-disposition"]
-        exported[format] = response
+        exported[export_format] = response
         assert exact in response.text
         assert "unrelated" not in response.text
     decoded = exported["json"].json()
@@ -853,7 +855,6 @@ async def test_postgres_http_retention_preserves_long_decimals_and_nulls(
 async def test_postgres_recovery_migration_roundtrip_preserves_existing_user() -> None:
     """Use an owned temporary database: metadata.create_all cannot validate Alembic."""
     import asyncio
-    from pathlib import Path
 
     configured = os.environ.get("POSTGRES_TEST_URL")
     if not configured:
@@ -864,7 +865,6 @@ async def test_postgres_recovery_migration_roundtrip_preserves_existing_user() -
     url = make_url(configured).set(database=database)
     admin = create_async_engine(configured, isolation_level="AUTOCOMMIT")
     test_engine = create_async_engine(url)
-    backend = Path(__file__).resolve().parents[1]
     script = (
         "import os; from app.core.config import get_settings; "
         "get_settings().database_url=os.environ['RECOVERY_MIGRATION_DATABASE_URL']; "
@@ -879,7 +879,7 @@ async def test_postgres_recovery_migration_roundtrip_preserves_existing_user() -
             script,
             action,
             revision,
-            cwd=backend,
+            cwd=BACKEND,
             env={**os.environ, "RECOVERY_MIGRATION_DATABASE_URL": url.render_as_string(hide_password=False)},
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,

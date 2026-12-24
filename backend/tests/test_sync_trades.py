@@ -10,10 +10,9 @@ authority for quantity and cost basis.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, ClassVar, override
 
 import pytest
 import pytest_asyncio
@@ -39,9 +38,9 @@ from app.services.connection_service import _sync_holdings, _sync_trades
 class _MockProvider(BankProvider):
     """BankProvider serving caller-supplied holdings and trades."""
 
-    _holdings: list[HoldingData] = []
-    _trades: list[TradeData] = []
-    _raise: Exception | None = None
+    _holdings: ClassVar[list[HoldingData]] = []
+    _trades: ClassVar[list[TradeData]] = []
+    _raise: ClassVar[Exception | None] = None
 
     @property
     def name(self) -> str:
@@ -74,9 +73,11 @@ class _MockProvider(BankProvider):
     ) -> dict[str, object]:  # pragma: no cover -- never called here
         return credentials
 
+    @override
     async def get_holdings(self, credentials: dict[str, Any]) -> list[HoldingData]:
         return list(_MockProvider._holdings)
 
+    @override
     async def get_trades(self, credentials: dict[str, Any]) -> list[TradeData]:
         if _MockProvider._raise is not None:
             raise _MockProvider._raise
@@ -84,12 +85,11 @@ class _MockProvider(BankProvider):
 
 
 @pytest.fixture(autouse=True)
-def _register_mock_provider() -> Iterator[None]:
+def _register_mock_provider() -> None:
     register_provider("mocktrades", _MockProvider)
     _MockProvider._holdings = []
     _MockProvider._trades = []
     _MockProvider._raise = None
-    yield
 
 
 @pytest_asyncio.fixture

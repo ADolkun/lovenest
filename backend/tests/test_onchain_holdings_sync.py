@@ -218,8 +218,9 @@ def _no_backoff() -> Iterator[None]:
         yield
 
 
+@pytest.mark.usefixtures("_no_backoff")
 async def test_an_unreachable_chain_costs_only_its_own_addresses(
-    session: AsyncSession, test_user: User, test_workspace: Workspace, _no_backoff: None
+    session: AsyncSession, test_user: User, test_workspace: Workspace
 ) -> None:
     """The point of #131: one dead RPC used to stop the whole connection.
 
@@ -265,7 +266,8 @@ async def test_an_unreachable_chain_costs_only_its_own_addresses(
     assert assets[f"solana:{A}:{MINT_A}"].is_archived is False
 
 
-async def test_the_provider_names_the_address_it_could_not_read(_no_backoff: None) -> None:
+@pytest.mark.usefixtures("_no_backoff")
+async def test_the_provider_names_the_address_it_could_not_read() -> None:
     """`get_accounts` must not raise on it either — it runs before holdings do,
     outside the handler that keeps a failed sync from wiping values.
     """

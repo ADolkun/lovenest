@@ -281,7 +281,7 @@ def test_parse_api_key_accepts_legacy_field_names() -> None:
     ],
 )
 def test_parse_api_key_rejects_malformed_input(raw: str) -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"Coinbase (API|private) key"):
         _parse_api_key(raw)
 
 
@@ -1063,9 +1063,12 @@ async def test_a_history_longer_than_the_page_cap_raises_rather_than_truncating(
         )
 
     provider = CoinbaseProvider()
-    with patch("app.providers.coinbase.MAX_PAGES", 3), _patched_client(handler):
-        with pytest.raises(RuntimeError, match="partial history"):
-            await provider.get_trades(_credentials(private_pem))
+    with (
+        patch("app.providers.coinbase.MAX_PAGES", 3),
+        _patched_client(handler),
+        pytest.raises(RuntimeError, match="partial history"),
+    ):
+        await provider.get_trades(_credentials(private_pem))
 
 
 @pytest.mark.asyncio

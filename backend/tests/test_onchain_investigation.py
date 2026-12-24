@@ -1472,15 +1472,13 @@ async def test_bitcoin_api_navigates_retained_grandchild_without_financial_chang
     archive = duplicate["archive"]
     if later_anchor:
         archive["anchor"].update(height=archive["anchor"]["height"] + 1, blockhash="synthetic-later-anchor")
-        for transaction in archive["transactions"].values():
+        for archived in archive["transactions"].values():
             prior = next(
-                version
-                for version in transaction["versions"]
-                if version["version_id"] == transaction["canonical_version"]
+                version for version in archived["versions"] if version["version_id"] == archived["canonical_version"]
             )
             raw = archive["payloads"][prior["payload_digest"]]["response"]
             version = decode_bitcoin_transaction(
-                transaction["signature"],
+                archived["signature"],
                 raw,
                 payload_digest=prior["payload_digest"],
                 owner=archive["owner"],
@@ -1490,7 +1488,7 @@ async def test_bitcoin_api_navigates_retained_grandchild_without_financial_chang
             )
             version["in_requested_window"] = True
             assert prior["version_id"] != version["version_id"]
-            transaction["versions"], transaction["canonical_version"] = [version], version["version_id"]
+            archived["versions"], archived["canonical_version"] = [version], version["version_id"]
     payload["investigations"]["independent-observation"] = duplicate
     row.payload = payload
     await session.commit()

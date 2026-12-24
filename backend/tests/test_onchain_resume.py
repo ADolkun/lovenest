@@ -258,7 +258,7 @@ async def test_shallower_recovery_retires_only_a_completed_containing_hop_gap(
     assert asdict(child.effective_window) == original["nodes"][2]["effective_window"]
     assert asdict(final.root_window) == original["root_window"]
     assert all(edge in asdict(final)["edges"] for edge in original["edges"])
-    for before, after in zip(original["nodes"], final.nodes):
+    for before, after in zip(original["nodes"], final.nodes, strict=False):
         assert before["balance"] == after.balance
         assert before["balance_observed_at"] == after.balance_observed_at
     assert calls.count(("getTransaction", "long-start")) == 1

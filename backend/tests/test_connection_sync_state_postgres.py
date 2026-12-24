@@ -346,15 +346,17 @@ async def test_user_action_refresh_commits_metadata_and_status_once(
     provider = _provider()
     provider.get_institution_logo.return_value = "https://example.invalid/bank-logo.png"
     provider.trigger_refresh.return_value = "needs_user_action"
-    with patch.object(connection_service, "get_provider", return_value=provider):
-        with pytest.raises(ProviderUserActionRequired):
-            await connection_service.sync_connection(
-                session,
-                connection_id,
-                test_workspace.id,
-                test_user.id,
-                trigger_provider_refresh=True,
-            )
+    with (
+        patch.object(connection_service, "get_provider", return_value=provider),
+        pytest.raises(ProviderUserActionRequired),
+    ):
+        await connection_service.sync_connection(
+            session,
+            connection_id,
+            test_workspace.id,
+            test_user.id,
+            trigger_provider_refresh=True,
+        )
 
     await session.refresh(connection)
     assert connection.status == "error"
@@ -797,13 +799,15 @@ async def test_bounded_connection_lock_does_not_mask_other_database_errors(
     async def fail_read(*args: Any, **kwargs: Any) -> None:
         await session.execute(text("SELECT 1 / 0"))
 
-    with patch.object(connection_service, "get_connection", side_effect=fail_read):
-        with pytest.raises(DBAPIError) as failure:
-            await connection_service._get_connection_for_mutation(
-                session,
-                uuid.uuid4(),
-                test_workspace.id,
-            )
+    with (
+        patch.object(connection_service, "get_connection", side_effect=fail_read),
+        pytest.raises(DBAPIError) as failure,
+    ):
+        await connection_service._get_connection_for_mutation(
+            session,
+            uuid.uuid4(),
+            test_workspace.id,
+        )
     assert getattr(failure.value.orig, "sqlstate", None) == "22012"
 
 
@@ -976,7 +980,7 @@ async def test_parallel_imports_with_opposite_fx_dates_both_complete(
 
     provider.get_transactions.side_effect = transactions
     if operation == "promotion":
-        for connection_id, token in zip(connection_ids, ("first", "second")):
+        for connection_id, token in zip(connection_ids, ("first", "second"), strict=True):
             account = Account(
                 id=uuid.uuid4(),
                 user_id=user_id,
@@ -1050,7 +1054,7 @@ async def test_parallel_imports_with_opposite_fx_dates_both_complete(
                         workspace_id,
                         user_id,
                     )
-                    for import_session, connection_id in zip((first, second), connection_ids)
+                    for import_session, connection_id in zip((first, second), connection_ids, strict=True)
                 ]
             else:
                 imports = [
@@ -1062,7 +1066,7 @@ async def test_parallel_imports_with_opposite_fx_dates_both_complete(
                         provider_name="test",
                         sync_assets=False,
                     )
-                    for import_session, token in zip((first, second), ("first", "second"))
+                    for import_session, token in zip((first, second), ("first", "second"), strict=True)
                 ]
             results = await asyncio.wait_for(
                 asyncio.gather(*imports, return_exceptions=True),
