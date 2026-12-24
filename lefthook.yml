@@ -80,6 +80,10 @@ check:
       fail_text: "Fix what shellcheck names."
 
 pre-push:
+  # `check` runs doc-check. The generated command repeats it, and lefthook skips it on a branch equal to its upstream.
+  commands:
+    stack-intel-doc-check:
+      skip: true
   jobs:
     # It checks the working tree, not the pushed commits: CI checks those.
     - name: check
