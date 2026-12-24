@@ -1,2 +1,4 @@
 # style: format our own files and sort their imports
 a758f9a4411c442faafc80eacd706c30ad3c9ba2
+# style: use the Python 3.14 forms in our own files
+fc93e150ce4c461a1353576052e7e88949851a97
