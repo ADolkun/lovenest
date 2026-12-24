@@ -12,6 +12,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.asset import Asset
@@ -23,6 +24,7 @@ from app.models.investment_evidence import (
     InvestmentLeg,
     InvestmentObservation,
     InvestmentObservationLink,
+    InvestmentSourceReview,
 )
 from app.models.owned_transfer import (
     InvestmentIncident,
@@ -54,6 +56,8 @@ from app.schemas.owned_transfer import (
     TransferRead,
 )
 from app.services import movement_replay
+from app.services.asset_transaction_service import recompute_and_cache
+from app.services.option_contract import is_option
 
 
 def _error(status: int, code: str, message: str, **details: object) -> HTTPException:
@@ -79,7 +83,6 @@ async def lock_workspace(session: AsyncSession, workspace_id: uuid.UUID) -> None
     already own its connection, so transfer writers use NOWAIT rather than wait
     in an inverted order; the caller gets a retryable conflict, not a deadlock.
     """
-    from sqlalchemy.exc import DBAPIError
 
     try:
         # ponytail: all workspace connections serialize investment writes;
@@ -104,7 +107,6 @@ async def lock_workspace(session: AsyncSession, workspace_id: uuid.UUID) -> None
 
 
 async def _state(session: AsyncSession, workspace_id: uuid.UUID) -> dict[str, Any]:
-    from app.models.investment_evidence import InvestmentSourceReview
 
     result: dict[str, Any] = {}
     for key, model in (
@@ -154,7 +156,7 @@ async def _state(session: AsyncSession, workspace_id: uuid.UUID) -> dict[str, An
     result["canonical_legs"] = canonical_legs
     for leg in result["legs"].values():
         result["canonical_legs"].setdefault(_key(result, leg.id), []).append(leg)
-    from app.services.investment_evidence_service import _canonical_application_legs, _input, _source_families
+    from app.services.investment_evidence_service import _canonical_application_legs, _input, _source_families  # noqa: PLC0415 -- investment_evidence_service imports this module
 
     families, result["conflicting_observations"] = _source_families(
         {str(row.id): _input(row) for row in result["observations"].values()},
@@ -320,7 +322,7 @@ def _movement_reasons(state: dict[str, Any], leg_id: UUID) -> list[str]:
         ):
             reasons.append("source_version_conflict")
         if other.payload.get("settlement_status") in {"failed", "pending"}:
-            from app.services.investment_evidence_service import _input, _status_progression
+            from app.services.investment_evidence_service import _input, _status_progression  # noqa: PLC0415 -- investment_evidence_service imports this module
 
             if other.identity_key != observation.identity_key or not _status_progression(
                 _input(other), _input(observation)
@@ -328,7 +330,7 @@ def _movement_reasons(state: dict[str, Any], leg_id: UUID) -> list[str]:
                 reasons.append("source_settlement_conflict")
     # Current producer qualification includes conflicting peer collections.
     if source.get("source") == "onchain_history":
-        from app.services.onchain_history import project_observations, qualify_archive
+        from app.services.onchain_history import project_observations, qualify_archive  # noqa: PLC0415 -- onchain_history imports this module
 
         scope = observation.connection_id, source.get("source_account_id")
         if scope not in state["archive_qualification"]:
@@ -711,7 +713,6 @@ def _has_split(state: dict[str, Any], asset_id: UUID) -> bool:
 def _selection(
     state: dict[str, Any], selection: MovementSelection, ordering_reviewed: bool = False
 ) -> tuple[list[str], dict[str, Any], list[dict[str, Any]], Decimal | None, list[AssetTransaction]]:
-    from app.services.option_contract import is_option
 
     rows, ambiguous = _prefix(state, selection.asset_id, selection.leg_id, ordering_reviewed)
     split = _has_split(state, selection.asset_id)
@@ -833,7 +834,6 @@ def _preview_transfer_exact(state: dict[str, Any], data: TransferPreviewRequest)
     )
     if source_asset.currency != destination_asset.currency:
         reasons.append("basis_currency_conflict")
-    from app.services.option_contract import is_option
 
     if is_option(source_asset.type) or is_option(destination_asset.type):
         reasons.append("unsupported_transfer_asset")
@@ -1123,7 +1123,7 @@ async def _write_application(
         for part in state["legs"].values()
         if part.asset_transaction_id in {tx.id for tx in prefix}
     ]
-    from app.services.investment_source_review_service import active_corrections
+    from app.services.investment_source_review_service import active_corrections  # noqa: PLC0415 -- investment_source_review_service imports this module
 
     acquisition_observations.extend(
         source["observation_id"]
@@ -1197,7 +1197,6 @@ async def _write_application(
 
 
 async def _cache(session: AsyncSession, state: dict[str, Any], asset_ids: set[UUID]) -> None:
-    from app.services.asset_transaction_service import recompute_and_cache
 
     for asset_id in sorted(asset_ids, key=str):
         await recompute_and_cache(session, _get(state, "assets", asset_id))
@@ -1613,7 +1612,7 @@ async def guard_asset_mutation(
 ) -> None:
     """Shared pre-write guard for manual changes, imports, undo and deletion."""
     await lock_workspace(session, workspace_id)
-    from app.services.investment_source_review_service import guard_corrected_transactions
+    from app.services.investment_source_review_service import guard_corrected_transactions  # noqa: PLC0415 -- investment_source_review_service imports this module
 
     await guard_corrected_transactions(
         session, workspace_id, asset_ids, transaction_ids, deleting_scope=before_date is None

@@ -20,6 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.investment_evidence import InvestmentHistoryCollection
 from app.models.workspace import Workspace
+from app.providers import bitcoin_history, evm_history, solana_history
+from app.providers.bitcoin_history import continue_bitcoin_history
 from app.providers.onchain_transport import RequestBudget
 from app.schemas.investment_timeline import (
     TimelineAccount,
@@ -490,7 +492,6 @@ def _completed_frontier(
     frontier: dict[str, Any],
 ) -> bool:
     """Reuse completed compatible reads without moving another root's writer binding."""
-    from app.providers import bitcoin_history, evm_history, solana_history
 
     decoder = (
         bitcoin_history
@@ -624,8 +625,6 @@ async def continue_investigation(
         }
         try:
             if chosen["chain"] == "bitcoin":
-                from app.providers.bitcoin_history import continue_bitcoin_history
-
                 # The selected producer leg supplies the outpoint; client text never does.
                 event = events[chosen["event_id"]]
                 leg = next(item for item in event.legs if item.leg_id == chosen["leg_id"])

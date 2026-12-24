@@ -35,6 +35,7 @@ from app.services import investment_evidence_service as evidence
 from app.services import onchain_history as history
 from app.services import owned_transfer_service as transfers
 from app.services import recovery_evidence_service as recovery
+from app.services.investment_source_review_service import attach_timeline_reviews
 
 
 class _ArchiveRow(Protocol):
@@ -982,7 +983,6 @@ async def _project(
                         unknown_basis_quantity=read.unknown_basis_quantity,
                         reason_codes=read.reason_codes,
                     )
-    from app.services.investment_source_review_service import attach_timeline_reviews
 
     attach_timeline_reviews(state, result, details, displayed_leg_ids)
     revision = evidence._digest(
@@ -1253,7 +1253,7 @@ async def get_timeline_source(
     event_id: str | None = None,
 ) -> TimelineSourceDetail:
     if source_id.startswith("research:"):
-        from app.services.onchain_investigation import read_research_source
+        from app.services.onchain_investigation import read_research_source  # noqa: PLC0415 -- onchain_investigation imports this module
 
         return await read_research_source(
             session, workspace_id, source_id, group_id=group_id, collection_id=collection_id, event_id=event_id

@@ -34,6 +34,7 @@ from app.models.asset_transaction import AssetTransaction
 from app.models.bank_connection import BankConnection
 from app.models.investment_evidence import InvestmentLeg, InvestmentObservation
 from app.schemas.asset_group import REPORTABLE_TAX_TREATMENTS
+from app.services import owned_transfer_service
 from app.services.asset_service import split_units
 from app.services.asset_transaction_service import (
     _d,
@@ -43,6 +44,8 @@ from app.services.asset_transaction_service import (
     _split_trade,
     _units_after_split,
 )
+from app.services.connection_service import LEDGER_RECONCILE_TOLERANCE
+from app.services.movement_replay import replay
 from app.services.option_contract import is_option, multiplier_for
 
 # Per-unit prices are carried at the scale `Asset.average_price` is stored at,
@@ -322,7 +325,6 @@ def _exact_serialise(value: object) -> object:
 
 
 def _movement_lots(transactions: list[AssetTransaction], as_of: date) -> dict[str, Any]:
-    from app.services.movement_replay import replay
 
     pos = replay(transactions)
 
@@ -408,7 +410,6 @@ def _quantity_qualification(
     Agreement supports this quantity equation only. Neither a collection receipt
     nor matching quantities establishes current ownership or complete tax history.
     """
-    from app.services.connection_service import LEDGER_RECONCILE_TOLERANCE
 
     reasons = {"lifetime_history_unverified"}
     metadata = asset.external_metadata or {}
@@ -516,9 +517,8 @@ async def asset_tax_lots(
     treatment to gate on, so it falls into the same silent branch as a
     Tax-Advantaged one while meaning something else entirely.
     """
-    from app.services.owned_transfer_service import prepare_replay
 
-    await prepare_replay(session, workspace_id, if_movements=True)
+    await owned_transfer_service.prepare_replay(session, workspace_id, if_movements=True)
     row = (
         await session.execute(
             select(Asset, AssetGroup.tax_treatment)

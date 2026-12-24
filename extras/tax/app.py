@@ -181,7 +181,7 @@ def db_conn() -> Generator[psycopg.Connection[tuple[Any, ...]]]:
     psycopg or the DB are unavailable. asyncpg-style URLs from the core Lovenest/Securo compose
     (postgresql+asyncpg://) are normalized to a libpq DSN psycopg understands.
     """
-    import psycopg
+    import psycopg  # noqa: PLC0415 -- optional: the app boots without the driver
 
     dsn = DATABASE_URL.replace("postgresql+asyncpg://", "postgresql://")
     conn = psycopg.connect(dsn, connect_timeout=5)

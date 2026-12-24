@@ -19,7 +19,15 @@ from app.models.asset_group import AssetGroup
 from app.models.bank_connection import BankConnection
 from app.models.investment_evidence import InvestmentHistoryCollection, InvestmentObservation
 from app.models.workspace import Workspace
+from app.providers import solana_history
 from app.providers.base import ProviderUserActionRequired
+from app.providers.bitcoin_history import (
+    _quantity,
+    bitcoin_prevout_fingerprints,
+    bitcoin_source_identity,
+    collect_bitcoin_history,
+)
+from app.providers.evm_history import collect_evm_history, evm_source_identity, reconcile_evm_history
 from app.providers.onchain import (
     ACCOUNT_EXTERNAL_ID,
     CHAINS,
@@ -32,6 +40,7 @@ from app.providers.onchain import (
 from app.schemas.investment_evidence import EvidenceLegInput, EvidenceObservationInput
 from app.schemas.onchain_history import HistoryRead, HistoryRequest, HistorySummary
 from app.services import investment_evidence_service as crosswalk
+from app.services.connection_service import _wallet_external_id
 from app.services.onchain_trace import resolve_chain
 
 MAX_COLLECTION_BYTES = 32 * 1024 * 1024
@@ -43,10 +52,7 @@ def history_source_identity(chain: str) -> str:
     if chain == "solana":
         return "solana-rpc:" + hashlib.sha256(rpc_url(resolve_chain(chain)).encode()).hexdigest()
     if chain == "bitcoin":
-        from app.providers.bitcoin_history import bitcoin_source_identity
-
         return bitcoin_source_identity()
-    from app.providers.evm_history import evm_source_identity
 
     return evm_source_identity(chain)
 
@@ -61,14 +67,9 @@ async def collect_archive(
 ) -> dict[str, Any]:
     """Dispatch to producer-owned decoders with one unchanged archive boundary."""
     if chain == "solana":
-        from app.providers.solana_history import collect_solana_history
-
-        return await collect_solana_history(address, **cast("dict[str, Any]", kwargs))
+        return await solana_history.collect_solana_history(address, **cast("dict[str, Any]", kwargs))
     if chain == "bitcoin":
-        from app.providers.bitcoin_history import collect_bitcoin_history
-
         return await collect_bitcoin_history(address, **cast("dict[str, Any]", kwargs))
-    from app.providers.evm_history import collect_evm_history
 
     return await collect_evm_history(
         address,
@@ -430,8 +431,6 @@ def _transaction_conflicts(
                 for path, fingerprint in version.get("indexed_internal_fingerprints", {}).items():
                     fact["indexed_paths"].setdefault(path, set()).add(fingerprint)
                 if source.get("chain") == "bitcoin":
-                    from app.providers.bitcoin_history import bitcoin_prevout_fingerprints
-
                     fact["conflicting"] |= "prevout_conflict" in version.get("gaps", [])
                     if version.get("block_hash") and (
                         version.get("confirmation_status") == "reorged" or version.get("active_chain") is False
@@ -514,12 +513,8 @@ def qualify_archive(
         qualified["reconciliation"] = reconcile_history(qualified)
     elif "cross_collection_conflict" in qualified["gaps"]:
         if qualified["chain"] in {"ethereum", "base", "polygon"}:
-            from app.providers.evm_history import reconcile_evm_history
-
             qualified["reconciliation"] = reconcile_evm_history(qualified)
         elif qualified["chain"] == "bitcoin":
-            from app.providers.bitcoin_history import _quantity
-
             subtotal = sum(
                 int(version["owned_quantity"]["known_delta_raw_units"])
                 for _, version in current_versions(qualified)
@@ -591,7 +586,6 @@ async def _owned_context(
     )
     if account is None:
         raise _error(409, "history_account_unavailable", "Sync the connection to establish its account mapping first")
-    from app.services.connection_service import _wallet_external_id
 
     group = await session.scalar(
         select(AssetGroup)
@@ -668,7 +662,7 @@ async def read_history(session: AsyncSession, workspace_id: uuid.UUID, collectio
     # considers later source conflicts, without mutating a read/export request.
     qualified = qualify_archive(row.payload, peers)
     if row.payload.get("bridges"):
-        from app.services.onchain_investigation import bridge_review_statuses
+        from app.services.onchain_investigation import bridge_review_statuses  # noqa: PLC0415 -- onchain_investigation imports this module
 
         qualified["bridge_reviews"] = await bridge_review_statuses(session, workspace_id, row)
     return history_read(row, qualified)
