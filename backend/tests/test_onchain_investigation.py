@@ -784,7 +784,7 @@ async def test_postgres_two_external_resumes_converge_once(postgres_sessions, mo
     [(True, True), (False, True), (True, False), (False, False)],
     ids=["known-sponsored", "missing-sponsored", "known-owned", "missing-owned"],
 )
-async def test_exchange_acquisition_conversion_owned_move_and_external_payment_api(
+async def test_exchange_acquisition_conversion_owned_move_and_external_payment_api(  # noqa: PLR0915 -- one scenario; its asserts were split, not added
     client, auth_headers, session, test_workspace, test_user, monkeypatch, acquisition_known
 ) -> None:
     acquisition_known, sponsored = (
