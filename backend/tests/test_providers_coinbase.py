@@ -73,7 +73,7 @@ def _patched_client(handler):
 
     transport = httpx.MockTransport(handler)
 
-    async def fake_client(self):  # noqa: ANN001
+    async def fake_client(_self: CoinbaseProvider) -> httpx.AsyncClient:
         return httpx.AsyncClient(transport=transport, base_url="https://api.coinbase.com", timeout=30)
 
     return patch.object(CoinbaseProvider, "_client", fake_client)
@@ -253,9 +253,6 @@ def _routing_handler(
     return handler
 
 
-# ----- credential parsing -----------------------------------------------------
-
-
 def test_parse_api_key_reads_portal_download() -> None:
     private_pem, _ = _generate_key()
     assert _parse_api_key(_key_file(private_pem)) == (KEY_NAME, private_pem.strip())
@@ -318,9 +315,6 @@ def test_parse_api_key_rejects_a_non_ecdsa_key() -> None:
     )
     with pytest.raises(ValueError, match="ECDSA"):
         _parse_api_key(json.dumps({"name": KEY_NAME, "privateKey": rsa_pem}))
-
-
-# ----- request signing --------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -401,9 +395,6 @@ async def test_public_price_request_is_unsigned() -> None:
     assert seen["authorization"] is None
 
 
-# ----- read-only enforcement --------------------------------------------------
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("permissions", "expected_fragment"),
@@ -443,9 +434,6 @@ async def test_handle_oauth_callback_stores_key_encrypted_and_lists_accounts() -
     assert "private_key" not in connection.credentials
     assert private_pem not in connection.credentials["private_key_enc"]
     assert CoinbaseProvider._key_pair(connection.credentials)[1] == private_pem.strip()
-
-
-# ----- accounts ---------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -617,9 +605,6 @@ async def test_account_walk_stops_on_a_repeated_cursor() -> None:
     assert len(holdings) == 2
 
 
-# ----- pricing ----------------------------------------------------------------
-
-
 @pytest.mark.asyncio
 async def test_colliding_ticker_is_priced_from_the_crypto_source() -> None:
     """AMP is both a token and Ameriprise Financial (NYSE, ~$500/share).
@@ -682,9 +667,6 @@ async def test_malformed_rate_payloads_drop_the_holding_rather_than_raise(rates)
     provider = CoinbaseProvider()
     with _patched_client(_routing_handler(pages, rates=rates)):
         assert await provider.get_holdings(_credentials(private_pem)) == []
-
-
-# ----- error statuses ---------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -761,9 +743,6 @@ async def test_malformed_account_payloads_do_not_raise(payload) -> None:
     with _patched_client(handler):
         await provider.get_accounts(_credentials(private_pem))
         await provider.get_holdings(_credentials(private_pem))
-
-
-# ----- trade history ----------------------------------------------------------
 
 
 def _transaction(
@@ -1172,8 +1151,6 @@ async def test_rows_that_state_no_recordable_trade_are_skipped(row) -> None:
         assert await provider.get_trades(_credentials(private_pem)) == []
 
 
-# ----- classification ---------------------------------------------------------
-
 #: Every transaction type Coinbase's own reference enumerates, verbatim
 #: (docs.cdp.coinbase.com/coinbase-app/track-apis/transactions, read
 #: 2026-08-24), against what each one means for a position, plus the seven a
@@ -1261,9 +1238,6 @@ async def test_an_unclassified_type_is_reported_and_reaches_no_ledger(caplog: py
     assert "cannot read as a trade" in reported
     assert "teleport" in reported
     assert "tx" in reported
-
-
-# ----- converts, transfers and income -----------------------------------------
 
 
 @pytest.mark.asyncio
@@ -1400,9 +1374,6 @@ async def test_a_reward_is_income_at_receipt_and_opens_a_lot() -> None:
     assert trades[0].quantity == Decimal("10")
     assert trades[0].price == Decimal("0.6")
     assert trades[0].notes == "Coinbase staking_reward — income at receipt"
-
-
-# ----- price backfill ---------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -1604,9 +1575,6 @@ async def test_a_local_timestamp_is_converted_to_utc() -> None:
         trades = await provider.get_trades(_credentials(private_pem))
 
     assert trades[0].occurred_at == datetime(2024, 3, 5, 3, 30, tzinfo=UTC)
-
-
-# ----- misc contract ----------------------------------------------------------
 
 
 @pytest.mark.asyncio

@@ -33,13 +33,11 @@ from __future__ import annotations
 
 import math
 
-# =============================================================================
 # ASSUMPTIONS_2026 — edit everything here.
-# =============================================================================
 # Brackets are lists of (lower_bound, rate). The bracket applies to income
 # above lower_bound up to the next entry's lower_bound (top entry is open-ended).
 ASSUMPTIONS_2026: dict = {
-    # ---- FEDERAL: ordinary income tax, MFJ ----------------------------------
+    # FEDERAL: ordinary income tax, MFJ
     # FINAL 2026. IRS Rev. Proc. 2025-32. OBBBA made TCJA rates permanent, so
     # rates stay 10/12/22/24/32/35/37 (no revert to pre-TCJA schedule).
     # VERIFY for 2026.
@@ -59,7 +57,7 @@ ASSUMPTIONS_2026: dict = {
     # which this estimator does not model, so they are NOT applied. Add manually
     # via itemized_deductions if relevant. VERIFY for 2026.
     "fed_standard_deduction_mfj": 32_200.0,
-    # ---- FEDERAL: long-term cap gains / qualified dividends, MFJ ------------
+    # FEDERAL: long-term cap gains / qualified dividends, MFJ
     # FINAL 2026. IRS Rev. Proc. 2025-32 Table 6. Breakpoints are TAXABLE-INCOME
     # thresholds; preferential income stacks on top of ordinary taxable income.
     # 0% up to lt_0_top; 15% up to lt_15_top; 20% above. VERIFY for 2026.
@@ -68,18 +66,18 @@ ASSUMPTIONS_2026: dict = {
     "fed_ltcg_20_rate": 0.20,
     "fed_ltcg_15_rate": 0.15,
     "fed_ltcg_0_rate": 0.0,
-    # ---- SELF-EMPLOYMENT / SOCIAL SECURITY ---------------------------------
+    # SELF-EMPLOYMENT / SOCIAL SECURITY
     # FINAL 2026. SSA 2026 fact sheet. OASDI (Social Security) wage base.
     # VERIFY for 2026.
     "ss_wage_base": 184_500.0,
     "se_net_earnings_factor": 0.9235,  # 92.35% of net profit is subject to SE tax (statutory).
     "se_oasdi_rate": 0.124,  # 12.4% OASDI, capped at ss_wage_base. Statutory.
     "se_medicare_rate": 0.029,  # 2.9% Medicare, uncapped. Statutory.
-    # ---- NIIT (net investment income tax) ----------------------------------
+    # NIIT (net investment income tax)
     # FINAL 2026 (statutory, NOT inflation-indexed; unchanged since 2013).
     "niit_rate": 0.038,
     "niit_magi_threshold_mfj": 250_000.0,
-    # ---- Additional Medicare tax -------------------------------------------
+    # Additional Medicare tax
     # FINAL 2026 (statutory, NOT indexed). Liability threshold on earned income.
     "addl_medicare_rate": 0.009,
     "addl_medicare_threshold_mfj": 250_000.0,
@@ -87,14 +85,14 @@ ASSUMPTIONS_2026: dict = {
     # regardless of filing status; the $250k MFJ figure is reconciled on the
     # return (Form 8959). Statutory.
     "addl_medicare_withholding_threshold": 200_000.0,
-    # ---- QBI (Section 199A) -------------------------------------------------
+    # QBI (Section 199A)
     # 20% rate is FINAL 2026 (the proposed 23% was not enacted; OBBBA made QBI
     # permanent). SIMPLIFIED: this engine applies a flat 20% of SE net profit
     # and does NOT model the W-2/UBIA limits, the SSTB phase-out, the income
     # caps (MFJ phase-in $403,500-$553,500), or the taxable-income ceiling on
     # the deduction. See notes[] in output. VERIFY for 2026.
     "qbi_rate": 0.20,
-    # ---- FEDERAL estimated-tax safe harbor ----------------------------------
+    # FEDERAL estimated-tax safe harbor
     # FINAL 2026 (statutory, IRC 6654).
     "fed_safe_harbor_current_pct": 0.90,  # 90% of current-year tax.
     "fed_safe_harbor_prior_pct_low": 1.00,  # 100% of prior-year if prior AGI <= 150k.
@@ -103,7 +101,7 @@ ASSUMPTIONS_2026: dict = {
     # Four EQUAL federal installments. FINAL 2026 (weekday-verified, no shift).
     "fed_estimate_due_dates": ["2026-04-15", "2026-06-15", "2026-09-15", "2027-01-15"],
     "fed_estimate_fractions": [0.25, 0.25, 0.25, 0.25],
-    # ---- CALIFORNIA: ordinary income tax, MFJ (Schedule Y) -----------------
+    # CALIFORNIA: ordinary income tax, MFJ (Schedule Y)
     # 2025 FALLBACK. Official FTB 2025 Schedule Y. FTB had not published 2026
     # indexed brackets as of mid-2026 (2026 Form 540-ES still references the 2025
     # table). CA indexes to California CPI; expect ~+3.5% for 2026. VERIFY for 2026.
@@ -132,7 +130,7 @@ ASSUMPTIONS_2026: dict = {
     # 1.1% 2024 -> 1.2% 2025 -> 1.3% 2026). NO wage cap since SB 951 (2024) —
     # applies to ALL wages. VERIFY for 2026.
     "ca_sdi_rate": 0.013,
-    # ---- CALIFORNIA estimated-tax schedule ---------------------------------
+    # CALIFORNIA estimated-tax schedule
     # FINAL 2026 (2026 Form 540-ES). Uneven 30/40/0/30 schedule. Q3 = 0%.
     "ca_estimate_due_dates": ["2026-04-15", "2026-06-15", "2026-09-15", "2027-01-15"],
     "ca_estimate_fractions": [0.30, 0.40, 0.00, 0.30],
@@ -144,10 +142,9 @@ ASSUMPTIONS_2026: dict = {
     "ca_safe_harbor_prior_pct_low": 1.00,
     "ca_safe_harbor_prior_pct_high": 1.10,
     "ca_safe_harbor_agi_threshold": 150_000.0,
-    # ---- PAYCHECK helpers ---------------------------------------------------
     "paycheck_ss_rate_employee": 0.062,  # 6.2% employee OASDI, capped at ss_wage_base. Statutory.
     "paycheck_medicare_rate_employee": 0.0145,  # 1.45% employee Medicare, uncapped. Statutory.
-    # ---- RETIREMENT PLAN helpers --------------------------------------------
+    # RETIREMENT PLAN helpers
     # FINAL 2026. IRS Notice 2025-67 / retirement-plan contribution limits.
     "elective_deferral_limit": 24_500.0,
     "catch_up_limit": 8_000.0,
@@ -163,7 +160,7 @@ ASSUMPTIONS_2026: dict = {
     # slightly higher; this user's MAGI is far below the band so the fallback
     # does not affect output. VERIFY for 2026.
     "roth_ira_phaseout_mfj": (236_000.0, 246_000.0),
-    # ---- EARLY RETIREMENT / MULTI-YEAR PROJECTION ---------------------------
+    # EARLY RETIREMENT / MULTI-YEAR PROJECTION
     # Penalties on non-qualified early distributions from tax-advantaged plans.
     # FINAL 2026 (statutory). Federal IRC 72(t) 10%; California FTB additional
     # 2.5% (FTB tacks 2.5% onto the federal early-distribution penalty).
@@ -180,9 +177,6 @@ ASSUMPTIONS_2026: dict = {
 }
 
 
-# =============================================================================
-# Small helpers
-# =============================================================================
 def _g(inp: dict, key: str) -> float:
     """Read a numeric input, defaulting missing/None to 0.0."""
     v = inp.get(key, 0.0)
@@ -233,9 +227,6 @@ def _tax_from_brackets(income: float, brackets: list) -> float:
     return total
 
 
-# =============================================================================
-# Self-employment tax
-# =============================================================================
 def _se_tax(se_net_profit: float, a: dict) -> tuple[float, float]:
     """Return (se_tax, half_se_tax_deduction).
 
@@ -252,9 +243,6 @@ def _se_tax(se_net_profit: float, a: dict) -> tuple[float, float]:
     return se_tax, se_tax / 2.0
 
 
-# =============================================================================
-# Federal preferential-rate (LTCG / qualified dividends) tax
-# =============================================================================
 def _ltcg_tax(ordinary_taxable: float, pref_income: float, a: dict) -> float:
     """Tax on long-term gains + qualified dividends, stacked ON TOP of ordinary
     taxable income, filling the 0% / 15% / 20% brackets.
@@ -288,9 +276,6 @@ def _ltcg_tax(ordinary_taxable: float, pref_income: float, a: dict) -> float:
     return tax
 
 
-# =============================================================================
-# Quarterly estimate splitter
-# =============================================================================
 def _quarterly(required_annual: float, dates: list, fractions: list) -> list:
     return [{"due": d, "amount": _r2(required_annual * f)} for d, f in zip(dates, fractions)]
 
@@ -309,14 +294,10 @@ def _safe_harbor_annual(current_tax, prior_tax, prior_agi, a, cur_key, prior_low
     return min(current_req, prior_req)
 
 
-# =============================================================================
-# Main estimator
-# =============================================================================
 def estimate_taxes(inp: dict) -> dict:
     a = ASSUMPTIONS_2026
     notes: list[str] = []
 
-    # ---- Inputs -------------------------------------------------------------
     wages = _g(inp, "wages")
     fed_withholding = _g(inp, "fed_withholding")
     state_withholding = _g(inp, "state_withholding")
@@ -355,10 +336,8 @@ def estimate_taxes(inp: dict) -> dict:
             "as the total dividend amount (qualified is a subset of ordinary)."
         )
 
-    # ---- Self-employment tax ------------------------------------------------
     se_tax, half_se_tax = _se_tax(se_net_profit, a)
 
-    # ---- AGI ----------------------------------------------------------------
     total_income = (
         wages + se_net_profit + interest_income + total_dividends + st_cap_gains + lt_cap_gains + other_ordinary_income
     )
@@ -370,7 +349,7 @@ def estimate_taxes(inp: dict) -> dict:
     magi = agi
     notes.append("MAGI modeled as equal to AGI (no foreign-income add-backs).")
 
-    # ---- QBI deduction (simplified) -----------------------------------------
+    # QBI deduction (simplified)
     qbi_deduction = a["qbi_rate"] * se_net_profit if se_net_profit > 0 else 0.0
     if qbi_deduction > 0:
         notes.append(
@@ -379,7 +358,7 @@ def estimate_taxes(inp: dict) -> dict:
             "20%-of-taxable-income ceiling. May overstate QBI at high income."
         )
 
-    # ---- Federal deduction: standard vs itemized ----------------------------
+    # Federal deduction: standard vs itemized
     fed_standard = a["fed_standard_deduction_mfj"]
     fed_itemized = itemized_deductions
     if fed_itemized > fed_standard:
@@ -389,7 +368,7 @@ def estimate_taxes(inp: dict) -> dict:
         fed_deduction_used = fed_standard
         chosen = "standard"
 
-    # ---- Federal taxable income split (ordinary vs preferential) -----------
+    # Federal taxable income split (ordinary vs preferential)
     # Preferential income = qualified dividends + LT cap gains (taxed at LTCG
     # rates). Everything else ordinary. ST cap gains are ordinary.
     pref_income = qualified_dividends + max(lt_cap_gains, 0.0)
@@ -404,7 +383,7 @@ def estimate_taxes(inp: dict) -> dict:
     federal_ordinary_tax = _tax_from_brackets(federal_taxable_ordinary, a["fed_ordinary_brackets_mfj"])
     federal_ltcg_tax = _ltcg_tax(federal_taxable_ordinary, pref_in_taxable, a)
 
-    # ---- NIIT ---------------------------------------------------------------
+    # NIIT
     # Net investment income: interest + dividends + ST gains + LT gains.
     # (SE income is NOT investment income.)
     net_investment_income = interest_income + total_dividends + st_cap_gains + max(lt_cap_gains, 0.0)
@@ -414,18 +393,15 @@ def estimate_taxes(inp: dict) -> dict:
     )
     niit = niit_base * a["niit_rate"]
 
-    # ---- Additional Medicare tax (0.9% on earned income over threshold) -----
+    # Additional Medicare tax (0.9% on earned income over threshold)
     # Earned income = wages + 92.35%-of-SE-profit (the Medicare-wage equivalent).
     earned_income = wages + se_net_profit * a["se_net_earnings_factor"]
     addl_medicare = max(earned_income - a["addl_medicare_threshold_mfj"], 0.0) * a["addl_medicare_rate"]
 
-    # ---- Federal total ------------------------------------------------------
     federal_total_tax = federal_ordinary_tax + federal_ltcg_tax + se_tax + niit + addl_medicare
     federal_effective_rate = (federal_total_tax / agi) if agi > 0 else 0.0
 
-    # =========================================================================
     # CALIFORNIA
-    # =========================================================================
     # CA AGI: starts from federal AGI with CA-specific adjustments.
     #  - CA does NOT allow the HSA deduction -> ADD HSA back.
     #  - CA conforms to pretax 401(k) (already excluded from wages, like federal)
@@ -459,14 +435,11 @@ def estimate_taxes(inp: dict) -> dict:
         "not part of income-tax liability; see paycheck() for it. Not added to ca_total_tax."
     )
 
-    # =========================================================================
-    # Totals, withholding, balance
-    # =========================================================================
     total_tax = federal_total_tax + ca_total_tax
     total_withholding = fed_withholding + state_withholding
     balance_due_or_refund = total_tax - total_withholding  # positive = owe.
 
-    # ---- Quarterly estimates ------------------------------------------------
+    # Quarterly estimates
     # Federal safe harbor on the FEDERAL liability.
     safe_harbor_annual = _safe_harbor_annual(
         federal_total_tax,
@@ -509,7 +482,6 @@ def estimate_taxes(inp: dict) -> dict:
     )
     notes.append("ESTIMATE ONLY — not tax advice. File for real via FreeTaxUSA.")
 
-    # ---- Output -------------------------------------------------------------
     return {
         "agi": _r2(agi),
         "magi": _r2(magi),
@@ -545,9 +517,6 @@ def estimate_taxes(inp: dict) -> dict:
     }
 
 
-# =============================================================================
-# Paycheck (biweekly take-home)
-# =============================================================================
 def paycheck(inp: dict) -> dict:
     a = ASSUMPTIONS_2026
     notes: list[str] = []
@@ -601,7 +570,7 @@ def paycheck(inp: dict) -> dict:
     )
     notes.append("Roth 401(k) and Roth IRA contributions are post-tax and do not reduce taxable wages.")
 
-    # ---- Income-tax withholding (approximation) -----------------------------
+    # Income-tax withholding (approximation)
     # Annualize the per-period taxable wage, run it through the MFJ brackets,
     # subtract the MFJ standard deduction, then divide back by pay periods.
     # This approximates the percentage method without the W-4 step adjustments.
@@ -624,7 +593,7 @@ def paycheck(inp: dict) -> dict:
     ca_income_withholding = ca_annual_tax / pay_periods
     notes.append("CA withholding approximated via annualized CA MFJ brackets; not the EDD DE 44 method.")
 
-    # ---- FICA ---------------------------------------------------------------
+    # FICA
     # Section 125 HSA/other pretax payroll deductions generally reduce FICA
     # wages; 401(k) deferrals do not. YTD wage inputs make the next-check cap
     # handling correct after salary changes or bonuses.
@@ -660,11 +629,10 @@ def paycheck(inp: dict) -> dict:
             "withholding threshold, filing-status-independent); reconciled on the return."
         )
 
-    # ---- CA SDI -------------------------------------------------------------
+    # CA SDI
     # 1.3% of all wages, no cap (SB 951). Applied to gross.
     ca_sdi = gross * a["ca_sdi_rate"]
 
-    # ---- Net ----------------------------------------------------------------
     # Roth IRA leaves the paycheck after tax (a deduction from take-home).
     deductions_total = (
         k401_pretax
@@ -937,11 +905,13 @@ def plan_contributions(inp: dict) -> dict:
         )
     if ira_goal_self > ira_limit:
         warnings.append(
-            f"The entered self IRA goal exceeds the modeled 2026 per-person limit of ${ira_limit:,.0f}; income eligibility may reduce it further."
+            f"The entered self IRA goal exceeds the modeled 2026 per-person limit of ${ira_limit:,.0f}; "
+            "income eligibility may reduce it further."
         )
     if ira_goal_spouse > ira_limit:
         warnings.append(
-            f"The entered spouse IRA goal exceeds the modeled 2026 per-person limit of ${ira_limit:,.0f}; income eligibility may reduce it further."
+            f"The entered spouse IRA goal exceeds the modeled 2026 per-person limit of ${ira_limit:,.0f}; "
+            "income eligibility may reduce it further."
         )
     if magi >= roth_lower:
         if roth_ira_reduced_limit <= 0:
@@ -1172,9 +1142,9 @@ def project_retirement(inp: dict) -> dict:
             factor = (1 + infl) ** (age - current_age) if grow_contrib else 1.0
             trad += ann_trad * factor
             roth += ann_roth * factor
-            roth_basis += (
-                ann_roth * factor
-            )  # ponytail: basis tracks cumulative contributions only; it is NOT grown at return_rate (cost basis never compounds).
+            # ponytail: basis tracks cumulative contributions only; it is NOT grown at return_rate
+            # (cost basis never compounds).
+            roth_basis += ann_roth * factor
             hsa += ann_hsa * factor
             taxable += ann_taxable * factor
         else:
@@ -1293,11 +1263,15 @@ def project_retirement(inp: dict) -> dict:
         feasibility = "tight"
         feasibility_reason = (
             f"Plan lasts to {end_age} penalty-free, but leans hard on the Roth-conversion ladder "
-            f"(${conversions_seasoned_before_pf:,.0f} of seasoned conversions cover the bridge); execution risk is high."
+            f"(${conversions_seasoned_before_pf:,.0f} of seasoned conversions cover the bridge); execution "
+            "risk is high."
         )
     else:
         feasibility = "strong"
-        feasibility_reason = f"The {retire_age}-to-{penalty_free_age} bridge is funded penalty-free and the portfolio lasts to {end_age}."
+        feasibility_reason = (
+            f"The {retire_age}-to-{penalty_free_age} bridge is funded penalty-free and the portfolio lasts to "
+            f"{end_age}."
+        )
 
     years_to_retire = retire_age - current_age
     suggestions: list = []
@@ -1340,13 +1314,22 @@ def project_retirement(inp: dict) -> dict:
 
     notes = [
         "Nominal dollars; spending inflates each year from current_age.",
-        "HSA principal beyond banked receipts is not drawn for living expenses (treated as earmarked for medical); only banked receipts are tapped in the bridge.",
+        (
+            "HSA principal beyond banked receipts is not drawn for living expenses (treated as earmarked for "
+            "medical); only banked receipts are tapped in the bridge."
+        ),
         "'total' includes in-flight Roth-conversion-ladder tranches, which are not shown in the per-account columns.",
     ]
     warnings = [
-        "Flat effective-tax-rate approximation on all traditional withdrawals and conversions — no brackets, deductions, or state/federal split.",
+        (
+            "Flat effective-tax-rate approximation on all traditional withdrawals and conversions — no brackets, "
+            "deductions, or state/federal split."
+        ),
         "No RMDs, no Social Security, no pensions, and no ACA premium subsidies are modeled.",
-        "Simplified Roth 5-year rules: contribution basis is always accessible; each conversion seasons independently; earnings are last.",
+        (
+            "Simplified Roth 5-year rules: contribution basis is always accessible; each conversion seasons "
+            "independently; earnings are last."
+        ),
         "ESTIMATE ONLY — a planning projection, not tax or investment advice.",
     ]
 
@@ -1391,9 +1374,6 @@ def project_retirement(inp: dict) -> dict:
     }
 
 
-# =============================================================================
-# Demo scenarios
-# =============================================================================
 def _print_kv(d: dict, keys: list, indent: str = "  ") -> None:
     width = max(len(k) for k in keys)
     for k in keys:

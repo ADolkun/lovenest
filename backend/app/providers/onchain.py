@@ -2253,7 +2253,7 @@ async def _jupiter_tokens(
             # shared cooldown during the same observation.
             budget.batches_remaining = 0
             break
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 -- a failed token index is reported as a gap
             reasons.add("token_index_unavailable")
             break
         if not isinstance(payload, list):
@@ -2482,7 +2482,7 @@ class OnChainProvider(BankProvider):
             async with asyncio.timeout(max(0, budget.deadline - time.monotonic())):
                 prices = await usd_spot_prices()
             _check_deadline(budget.deadline)
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 -- a price outage leaves holdings unpriced
             prices = {}
         holdings: list[HoldingData] = []
         unreadable: list[str] = []
@@ -2496,7 +2496,7 @@ class OnChainProvider(BankProvider):
                         holdings.append(native)
                 except OnchainDeadlineExceeded:
                     entry_reasons.add("time_budget")
-                except Exception:  # noqa: BLE001
+                except Exception:  # noqa: BLE001 -- the failed address is reported and the rest still sync
                     entry_reasons.add("native_unavailable")
                 try:
                     tokens, token_reasons = await self._token_holdings(entry, client, budget=budget)
@@ -2506,7 +2506,7 @@ class OnChainProvider(BankProvider):
                     entry_reasons.add("time_budget")
                 except ProviderRateLimited:
                     entry_reasons.add("token_rate_limited")
-                except Exception:  # noqa: BLE001
+                except Exception:  # noqa: BLE001 -- the failed address is reported and the rest still sync
                     entry_reasons.add("token_inventory_unavailable")
                 if entry_reasons:
                     unreadable.append(entry.external_id)

@@ -37,11 +37,6 @@ def _series(start: date, every: int, count: int, amount: str) -> list[Payout]:
     return [Payout(start + timedelta(days=every * i), Decimal(amount), KIND_INTEREST) for i in range(count)]
 
 
-# ---------------------------------------------------------------------------
-# Pure: cadence and run rate (no DB)
-# ---------------------------------------------------------------------------
-
-
 def test_a_weekly_series_is_weekly() -> None:
     assert cadence_of(_series(date(2026, 1, 1), 7, 20, "1.5")) == ("weekly", 52)
 
@@ -89,11 +84,6 @@ def test_an_irregular_series_still_reports_its_total() -> None:
     assert result["total"] == pytest.approx(10.0)
     assert result["cadence"] is None
     assert result["run_rate"] is None
-
-
-# ---------------------------------------------------------------------------
-# Service: the two roads a payout travels
-# ---------------------------------------------------------------------------
 
 
 async def _wallet(session, user, workspace, name: str, treatment: str = "taxable") -> AssetGroup:
@@ -302,11 +292,6 @@ async def test_a_holding_that_received_nothing_is_absent_rather_than_zero(
     # when it may equally be one whose payouts this cannot see.
     result = await workspace_income(session, test_workspace.id, as_of=date(2026, 3, 1))
     assert str(asset.id) not in result["holdings"]
-
-
-# ---------------------------------------------------------------------------
-# Service: what a tax return may consume
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio

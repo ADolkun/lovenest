@@ -70,11 +70,6 @@ def _assess(
     )
 
 
-# ---------------------------------------------------------------------------
-# The window (no DB)
-# ---------------------------------------------------------------------------
-
-
 def test_window_reaches_thirty_days_either_side() -> None:
     assert window(SELL) == (date(2026, 5, 16), date(2026, 7, 15))
 
@@ -116,11 +111,6 @@ def test_a_loss_in_a_non_taxable_wallet_does_not_warn() -> None:
     assert _assess([_buy(date(2026, 6, 20))], reportable=False)["warning"] is False
 
 
-# ---------------------------------------------------------------------------
-# Asset class (no DB)
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("asset_type", ["stock", "etf", "fund", "investment", "option"])
 def test_securities_are_covered(asset_type: str) -> None:
     # `investment` is the bucket every synced brokerage holding lands in, so
@@ -142,11 +132,6 @@ def test_uncovered_classes_never_warn(asset_type) -> None:
     assert result["covered"] is False
     assert result["warning"] is False
     assert result["acquisitions"] == []
-
-
-# ---------------------------------------------------------------------------
-# Across wallets (no DB)
-# ---------------------------------------------------------------------------
 
 
 def test_a_buy_in_another_wallet_warns() -> None:
@@ -206,11 +191,6 @@ def test_a_wallet_holding_it_without_a_recent_buy_is_named_but_does_not_warn() -
     )
     assert result["warning"] is False
     assert [w["wallet"] for w in result["wallets"]] == ["ROTH IRA"]
-
-
-# ---------------------------------------------------------------------------
-# Service: the cross-wallet lookup
-# ---------------------------------------------------------------------------
 
 
 async def _wallet(session, test_user, test_workspace, name: str, treatment: str) -> AssetGroup:

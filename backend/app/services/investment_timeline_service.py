@@ -459,7 +459,8 @@ def _archive_leg_identity(version, part, source):
 
 
 async def _project(session, workspace_id):
-    # ponytail: project the existing local evidence scope before paging; move projection to SQL if large histories make reads slow.
+    # ponytail: project the existing local evidence scope before paging;
+    # move projection to SQL if large histories make reads slow.
     state = await transfers.prepare_replay(session, workspace_id)
     state["workspace_id"] = workspace_id
     state["events"] = {

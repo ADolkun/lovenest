@@ -865,7 +865,8 @@ async def test_postgres_recovery_migration_roundtrip_preserves_existing_user() -
         async with test_engine.begin() as connection:
             await connection.execute(
                 text(
-                    "INSERT INTO users (id, email, hashed_password, is_active, is_superuser, is_verified) VALUES (:id, :email, 'synthetic-unused', true, false, true)"
+                    "INSERT INTO users (id, email, hashed_password, is_active, is_superuser, is_verified) "
+                    "VALUES (:id, :email, 'synthetic-unused', true, false, true)"
                 ),
                 {"id": uuid.uuid4(), "email": "synthetic-migration@example.com"},
             )

@@ -63,11 +63,6 @@ _MIXED_HISTORY = _history(
 )
 
 
-# ---------------------------------------------------------------------------
-# Pure: reading the file (no DB)
-# ---------------------------------------------------------------------------
-
-
 def test_reads_only_the_rows_that_crossed_the_boundary() -> None:
     columns, matched, skipped = parse_history_csv(_MIXED_HISTORY)
 
@@ -211,11 +206,6 @@ def test_a_row_the_file_names_no_account_for_is_not_merged_in() -> None:
 
     assert [row.amount for row in kept] == [6535.95]
     assert "names no account" in " ".join(s.reason for s in skipped)
-
-
-# ---------------------------------------------------------------------------
-# API
-# ---------------------------------------------------------------------------
 
 
 @pytest_asyncio.fixture

@@ -148,9 +148,6 @@ async def _footer(session, workspace, user, month) -> tuple[float, float]:
     return float(summary["income"]), float(summary["expense"])
 
 
-# --- reporting ---------------------------------------------------------------
-
-
 @pytest.mark.asyncio
 async def test_linked_expense_leaves_its_own_month_and_net_is_conserved(
     session: AsyncSession,
@@ -296,9 +293,6 @@ async def test_budget_actual_follows_the_link(
         c.category_name: c for c in await get_budget_vs_actual(session, test_workspace.id, test_user.id, month=SEPT)
     }
     assert comparisons["Dining"].actual_amount == pytest.approx(Decimal("60"))
-
-
-# --- API ---------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -611,7 +605,7 @@ async def test_candidates_rank_by_category_then_date_and_report_remaining(
     assert on_debit.status_code == 400
 
 
-# --- a link applies only while both sides count ------------------------------
+# a link applies only while both sides count
 
 
 @dataclass
@@ -1130,9 +1124,6 @@ async def test_a_sync_moving_a_connection_keeps_links_between_its_own_accounts(
     assert remaining == [(zelle.id, charge.id, shared.id)]
 
 
-# --- cross-feature guards ----------------------------------------------------
-
-
 @pytest.mark.asyncio
 async def test_linked_rows_cannot_be_split_or_turned_into_transfers(
     session: AsyncSession,
@@ -1358,9 +1349,6 @@ async def test_fit_links_leaves_links_that_still_fit(
     await session.commit()
 
     assert (await reimbursement_service.linked_totals(session, [expense.id])) == {expense.id: Decimal("60")}
-
-
-# --- PostgreSQL: cascade and the reporting SQL --------------------------------
 
 
 async def _pg_user(session: AsyncSession):

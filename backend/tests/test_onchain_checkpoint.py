@@ -15,7 +15,7 @@ from redis.exceptions import RedisError
 from app.providers import onchain_reads
 from app.services import onchain_checkpoint as checkpoints
 from app.services import onchain_trace
-from tests.test_onchain_rpc import isolated_redis  # noqa: F401
+from tests.test_onchain_rpc import isolated_redis  # noqa: F401 -- pytest finds the fixture by name
 from tests.test_providers_onchain import (
     EVM,
     JAN23,

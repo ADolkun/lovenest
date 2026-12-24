@@ -42,7 +42,7 @@ from app.services.transaction_service import get_transactions
 
 MONTH = date(2025, 2, 1)
 INCOME = 5000.0
-# 300 - 50 + 200 - 80 + (400 - 300) + 100 + 120 / 2
+# 300 - 50 + 200 - 80 + (400 - 300) + 100 + 120 / 2  # noqa: ERA001 -- how the total adds up
 EXPENSES = 630.0
 
 

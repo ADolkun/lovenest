@@ -12,10 +12,6 @@ import pytest
 
 from app.services import contribution_service as cs
 
-# ---------------------------------------------------------------------------
-# Pure: classification (no DB)
-# ---------------------------------------------------------------------------
-#
 # The action strings below are the vocabulary a real Fidelity account-history
 # export uses, verbatim in shape. The amounts are invented.
 
@@ -93,10 +89,6 @@ def test_a_contribution_designated_for_the_prior_year_counts_against_that_year()
     assert cs.tax_year_for("CASH CONTRIBUTION PRIOR YEAR", paid) == 2025
     assert cs.tax_year_for("CASH CONTRIBUTION CURRENT YEAR", paid) == 2026
 
-
-# ---------------------------------------------------------------------------
-# Pure: Net Contribution (no DB)
-# ---------------------------------------------------------------------------
 
 TODAY = date(2026, 8, 25)
 

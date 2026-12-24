@@ -357,11 +357,6 @@ async def test_a_holding_with_no_fx_rate_still_reports_return_in_its_wallets_cur
     assert summary["return_net_of_contributions"] == 200.0
 
 
-# ---------------------------------------------------------------------------
-# The projection feed
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.asyncio
 async def test_the_feed_uses_the_key_names_the_projection_already_reads(
     client: AsyncClient, auth_headers: dict[str, str]

@@ -121,9 +121,6 @@ def _solana_handler(*, balances=None, signatures=None, txs=None, token_accounts=
     return handler
 
 
-# ----- credential parsing ---------------------------------------------------
-
-
 def test_a_bare_solana_address_infers_its_chain() -> None:
     [watched] = parse_addresses(A)
     assert watched.chain.key == "solana"
@@ -181,9 +178,6 @@ def test_a_connection_is_capped_at_a_reviewable_number_of_addresses() -> None:
     assert exc.value.code == "onchain_too_many_addresses"
 
 
-# ----- balances -------------------------------------------------------------
-
-
 @pytest.mark.asyncio
 async def test_a_solana_balance_is_reported_in_whole_sol_not_lamports() -> None:
     with _settings(), _patched_client(_solana_handler(balances={A: 7_045_392})):
@@ -237,9 +231,6 @@ async def test_an_rpc_error_payload_is_not_mistaken_for_a_result() -> None:
 
     with _settings(), _patched_client(handler), pytest.raises(RuntimeError):
         await onchain.native_balance(SOL, A)
-
-
-# ----- Solana transfers -----------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -368,9 +359,6 @@ async def test_a_short_page_is_the_whole_history_and_is_never_saturated() -> Non
     )
     with _settings(), _patched_client(handler):
         assert (await onchain.transfers(SOL, A, limit=25)).saturated is None
-
-
-# ----- EVM transfers --------------------------------------------------------
 
 
 def _blockscout_item(*, sender: str, recipient: str, value: str, at: int, **extra) -> dict:
@@ -693,8 +681,6 @@ async def test_an_evm_drain_is_found_even_though_it_is_an_internal_transaction()
     assert transfer.recipient == drainer
 
 
-# ----- Bitcoin --------------------------------------------------------------
-
 # Minted for these tests: valid base58check over sha256("btc-a") and friends,
 # so the checksums hold and no private key exists for any of them.
 BTC_A = "1QJXx5X8qZS75DUP4csav8ALaWxELKSzHr"
@@ -975,8 +961,6 @@ async def test_a_bitcoin_holding_is_priced_in_usd_like_every_other_chain() -> No
     assert holding.currency == "USD"
 
 
-# ----- SPL and ERC-20 tokens ------------------------------------------------
-
 MINT_A = "MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM"
 MINT_B = "NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN"
 MINT_C = "PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP"
@@ -1250,9 +1234,6 @@ async def test_the_two_reads_are_independent_even_though_either_can_fail_the_syn
     assert next(h for h in holdings if h.ticker == "USDC").current_value == Decimal("500")
 
 
-# ----- holdings -------------------------------------------------------------
-
-
 @pytest.mark.asyncio
 async def test_each_watched_address_becomes_one_holding_priced_in_usd() -> None:
     provider = OnChainProvider()
@@ -1387,9 +1368,6 @@ async def test_the_connection_id_is_the_address_set_not_its_length() -> None:
         second = await provider.handle_oauth_callback("\n".join(reversed(blob.splitlines())))
     assert len(first.external_id) <= 255
     assert first.external_id == second.external_id
-
-
-# ----- trace ----------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -1544,7 +1522,7 @@ async def test_without_a_floor_the_newest_transfers_are_still_the_ones_kept() ->
     assert page.items[0].reference == "newest"
 
 
-# ----- the walk must never overstate what it saw ----------------------------
+# the walk must never overstate what it saw
 
 
 @pytest.mark.asyncio

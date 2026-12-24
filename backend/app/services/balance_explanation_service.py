@@ -253,7 +253,7 @@ async def explain_balance(
             await session.execute(
                 select(Asset).where(
                     Asset.workspace_id == workspace_id,
-                    Asset.is_archived == False,  # noqa: E712
+                    Asset.is_archived == False,  # noqa: E712 -- SQLAlchemy builds SQL from ==
                     Asset.sell_date.is_(None),
                     or_(account_filter, Asset.group_id == group.id if group is not None else false()),
                 )
