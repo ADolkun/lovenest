@@ -11,8 +11,10 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account
+from app.models.user import User
 from app.models.workspace import Workspace
 from app.providers import onchain, register_provider
 from app.providers.base import PartialHoldings
@@ -74,9 +76,9 @@ def _counting_wallet(counts, *, native=10**9, mints=None, index_status=200):
 
 
 async def test_actual_sync_reads_accounts_and_holdings_once_and_next_sync_is_fresh(
-    session,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     register_provider("onchain", OnChainProvider)
     conn = await _connection(session, test_user, test_workspace)
@@ -108,9 +110,9 @@ async def test_actual_sync_reads_accounts_and_holdings_once_and_next_sync_is_fre
 
 
 async def test_partial_sync_keeps_prior_total_and_assets_then_heals_under_allowlist(
-    session,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     register_provider("onchain", OnChainProvider)
     conn = await _connection(session, test_user, test_workspace)
@@ -155,9 +157,9 @@ async def test_partial_sync_keeps_prior_total_and_assets_then_heals_under_allowl
 
 
 async def test_first_partial_sync_keeps_good_holdings_without_creating_zero_balance_account(
-    session,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     register_provider("onchain", OnChainProvider)
     conn = await _connection(session, test_user, test_workspace)
@@ -224,9 +226,9 @@ async def test_normalized_address_order_reuses_one_observation() -> None:
 
 
 async def test_capped_token_inventory_preserves_omitted_vouched_asset(
-    session,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     register_provider("onchain", OnChainProvider)
     conn = await _connection(session, test_user, test_workspace)
@@ -245,7 +247,7 @@ async def test_capped_token_inventory_preserves_omitted_vouched_asset(
     assert all(asset.ticker is None for key, asset in assets.items() if "synthetic-mint" in key)
 
 
-async def test_observation_jupiter_budget_is_shared_by_all_addresses(monkeypatch) -> None:
+async def test_observation_jupiter_budget_is_shared_by_all_addresses(monkeypatch: pytest.MonkeyPatch) -> None:
     counts = Counter()
     monkeypatch.setattr(onchain, "MAX_JUPITER_BATCHES", 3)
     mints = {f"synthetic-mint-{i:04}": ("1000000", f"T{i}", True) for i in range(101)}
@@ -495,9 +497,9 @@ async def test_first_connect_retains_unknown_account_identity_and_review_selecti
 
 
 async def test_same_addresses_in_two_workspaces_read_independent_observations(
-    session,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     register_provider("onchain", OnChainProvider)
     other = Workspace(id=uuid.uuid4(), name="Synthetic other", created_by_user_id=test_user.id)

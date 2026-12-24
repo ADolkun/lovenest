@@ -6,13 +6,16 @@ from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from httpx import AsyncClient
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account
 from app.models.asset import Asset
 from app.models.asset_group import AssetGroup
 from app.models.asset_value import AssetValue
 from app.models.bank_connection import BankConnection
+from app.models.user import User
 from app.models.workspace import Workspace
 from app.providers.base import AccountData, HoldingData
 from app.providers.coinbase import CoinbaseProvider
@@ -131,11 +134,11 @@ async def _portfolio(session, user, workspace, *, balance="120", values=("70", "
 
 
 async def test_same_contract_from_account_list_detail_and_wallet(
-    session,
-    client,
-    auth_headers,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     account, group, _, _ = await _portfolio(session, test_user, test_workspace)
     accounts = (await client.get("/api/accounts", headers=auth_headers)).json()
@@ -238,11 +241,11 @@ async def test_incompatible_scopes_never_derive_cash(
 
 
 async def test_manual_ledger_list_detail_and_link_remain_separate(
-    session,
-    client,
-    auth_headers,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     account = await account_service.create_account(
         session,
@@ -267,9 +270,9 @@ async def test_manual_ledger_list_detail_and_link_remain_separate(
 
 
 async def test_reused_provider_id_does_not_include_sibling_connection(
-    session,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     first, group, _, _ = await _portfolio(session, test_user, test_workspace)
     second, _, _, _ = await _portfolio(session, test_user, test_workspace, balance="800", values=("600", "100"))
@@ -283,9 +286,9 @@ async def test_reused_provider_id_does_not_include_sibling_connection(
 
 
 async def test_retained_onchain_value_keeps_original_collection_time(
-    session,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     account, group, connection, _ = await _portfolio(session, test_user, test_workspace)
     connection.provider = "onchain"
@@ -369,9 +372,9 @@ async def test_account_write_without_holdings_cannot_reuse_old_reconciliation(
 
 
 async def test_source_clock_does_not_follow_a_changed_holding_value(
-    session,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     _, group, _, holdings = await _portfolio(session, test_user, test_workspace)
     latest = (
@@ -393,11 +396,11 @@ async def test_source_clock_does_not_follow_a_changed_holding_value(
 
 
 async def test_connected_credit_card_explanation_preserves_display_sign(
-    session,
-    client,
-    auth_headers,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     account, _, _, _ = await _portfolio(session, test_user, test_workspace, values=())
     account.type = "credit_card"
@@ -407,11 +410,11 @@ async def test_connected_credit_card_explanation_preserves_display_sign(
 
 
 async def test_connected_loan_explanation_preserves_display_sign(
-    session,
-    client,
-    auth_headers,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     account, _, _, _ = await _portfolio(session, test_user, test_workspace, values=())
     account.type = "loan"
@@ -421,14 +424,14 @@ async def test_connected_loan_explanation_preserves_display_sign(
 
 
 async def test_disconnected_connection_says_values_will_not_refresh(
-    session,
-    client,
-    auth_headers,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     account, _, _, _ = await _portfolio(session, test_user, test_workspace)
-    connection = await session.get(BankConnection, account.connection_id)
+    connection = await session.get_one(BankConnection, account.connection_id)
     connection.status = "disconnected"
     await session.commit()
     explanation = (await client.get(f"/api/accounts/{account.id}", headers=auth_headers)).json()["balance_explanation"]
@@ -438,11 +441,11 @@ async def test_disconnected_connection_says_values_will_not_refresh(
 
 
 async def test_manual_balance_with_an_unconverted_foreign_row_is_partial(
-    session,
-    client,
-    auth_headers,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     """A foreign row without a converted amount counts as zero in the manual
     balance (#1302), so the balance does not cover everything — in the
@@ -492,7 +495,7 @@ async def test_manual_balance_with_an_unconverted_foreign_row_is_partial(
         assert "unconverted_rows" in explanation["reason_codes"]
 
 
-async def test_coinbase_all_unpriced_reports_omitted_values_not_known_zero(monkeypatch) -> None:
+async def test_coinbase_all_unpriced_reports_omitted_values_not_known_zero(monkeypatch: pytest.MonkeyPatch) -> None:
     provider = CoinbaseProvider()
     monkeypatch.setattr(
         provider,
@@ -535,9 +538,9 @@ def test_missing_or_invalid_source_epoch_is_unknown(timestamp) -> None:
 
 
 async def test_cross_workspace_same_names_and_external_ids_do_not_leak(
-    session,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     first, group, _, _ = await _portfolio(session, test_user, test_workspace)
     other = Workspace(
@@ -590,11 +593,11 @@ async def test_unproved_non_ticker_source_clock_stays_unknown(
 
 
 async def test_database_sync_clock_is_serialized_as_utc(
-    session,
-    client,
-    auth_headers,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     account, _, connection, _ = await _portfolio(session, test_user, test_workspace)
     connection.last_sync_at = T0.replace(tzinfo=None)
@@ -604,9 +607,9 @@ async def test_database_sync_clock_is_serialized_as_utc(
 
 
 async def test_unknown_source_currency_is_not_the_provider_fallback(
-    session,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     account, _, connection, _ = await _portfolio(session, test_user, test_workspace, values=())
     _, [data] = SimpleFinProvider._parse_accounts(
@@ -822,11 +825,11 @@ async def test_rejected_current_currency_survives_retained_snapshot_binding(
 
 
 async def test_asset_api_clocks_match_explanation_instants(
-    session,
-    client,
-    auth_headers,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     _, group, _, holdings = await _portfolio(session, test_user, test_workspace)
     holdings[0].last_price_at = T0.replace(tzinfo=None)

@@ -73,7 +73,8 @@ async def lock_workspace(session, workspace_id) -> None:
     from sqlalchemy.exc import DBAPIError
 
     try:
-        # ponytail: all workspace connections serialize investment writes; narrow to affected closures if contention matters.
+        # ponytail: all workspace connections serialize investment writes;
+        # narrow to affected closures if contention matters.
         for model in (BankConnection, AssetGroup, Asset):
             await session.scalars(
                 select(model)

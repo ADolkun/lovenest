@@ -784,7 +784,8 @@ def _validate_review(state, group_id, data, seen=None) -> None:
             if not strong_match or identity_conflict:
                 raise HTTPException(
                     422,
-                    "Documentary disposition requires compatible supported asset identities; ticker or holding selection alone is insufficient",
+                    "Documentary disposition requires compatible supported asset identities; ticker or "
+                    "holding selection alone is insufficient",
                 )
             if a.quantity is None or b.quantity is None or data.documentary_quantity is None:
                 raise HTTPException(

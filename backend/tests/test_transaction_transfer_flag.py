@@ -25,6 +25,7 @@ from app.models.account import Account
 from app.models.category import Category
 from app.models.transaction import Transaction
 from app.models.transaction_category_line import TransactionCategoryLine
+from app.models.user import User
 from app.models.workspace import Workspace
 from app.services.transaction_calendar_service import get_transaction_calendar
 
@@ -46,7 +47,9 @@ def _tx(user, account, description, txn_type, *, pair_id=None, category=None, am
 
 
 @pytest_asyncio.fixture
-async def rows(session: AsyncSession, test_user, test_workspace, test_account) -> dict:
+async def rows(
+    session: AsyncSession, test_user: User, test_workspace: Workspace, test_account: Account
+) -> dict[str, str]:
     savings = Account(
         id=uuid.uuid4(),
         user_id=test_user.id,
@@ -176,11 +179,11 @@ async def test_calendar_reads_the_same_rule(session: AsyncSession, test_user, te
 @pytest.mark.asyncio
 async def test_counterpart_in_a_moved_account_is_not_named(
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     session: AsyncSession,
-    test_user,
-    test_workspace,
-    test_account,
+    test_user: User,
+    test_workspace: Workspace,
+    test_account: Account,
 ) -> None:
     elsewhere = Workspace(
         id=uuid.uuid4(),

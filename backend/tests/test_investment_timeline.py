@@ -8,13 +8,17 @@ from decimal import Decimal
 from typing import Never
 
 import pytest
+from httpx import AsyncClient
 from sqlalchemy import event as sqlalchemy_event
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.asset import Asset
 from app.models.asset_transaction import AssetTransaction
 from app.models.collection import Collection
 from app.models.investment_evidence import InvestmentHistoryCollection, InvestmentLeg, InvestmentObservation
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.schemas.investment_evidence import (
     EvidenceAllocation,
     EvidenceDecision,
@@ -118,12 +122,12 @@ async def test_candidates_remain_distinct_reviewed_sources_group_and_read_is_non
 
 @pytest.mark.asyncio
 async def test_collector_timeline_retains_archive_mechanics_fees_exact_payload_and_stable_identity(
-    client,
-    auth_headers,
-    session,
-    test_workspace,
-    test_user,
-    monkeypatch,
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     connection, _, group = await connected_context(session, test_workspace.id, test_user.id)
     calls, _ = rpc_fixture(monkeypatch)
@@ -172,7 +176,7 @@ async def test_collector_timeline_retains_archive_mechanics_fees_exact_payload_a
     data = (await client.get(PREFIX, headers=auth_headers)).json()
     assert {event["event_id"] for event in data["events"]} == event_ids
     leg_ids = {leg["leg_id"] for event in data["events"] for leg in event["legs"]}
-    archive = await session.get(InvestmentHistoryCollection, uuid.UUID(saved["collection_id"]))
+    archive = await session.get_one(InvestmentHistoryCollection, uuid.UUID(saved["collection_id"]))
     duplicate = InvestmentHistoryCollection(
         id=uuid.uuid4(),
         workspace_id=test_workspace.id,
@@ -260,12 +264,12 @@ async def test_dates_unknown_window_distinct_tokens_archived_asset_and_paginatio
 
 @pytest.mark.asyncio
 async def test_archive_zero_legs_segmentation_and_missing_payload_preserve_event(
-    client,
-    auth_headers,
-    session,
-    test_workspace,
-    test_user,
-    monkeypatch,
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     connection, _, _group = await connected_context(session, test_workspace.id, test_user.id)
     rpc_fixture(monkeypatch)
@@ -280,7 +284,7 @@ async def test_archive_zero_legs_segmentation_and_missing_payload_preserve_event
         },
     )
     assert response.status_code == 200
-    row = await session.get(InvestmentHistoryCollection, uuid.UUID(response.json()["collection_id"]))
+    row = await session.get_one(InvestmentHistoryCollection, uuid.UUID(response.json()["collection_id"]))
     archive = copy.deepcopy(row.payload)
     txs = list(archive["transactions"].values())
     empty, many = txs[0]["versions"][0], txs[1]["versions"][0]
@@ -371,7 +375,6 @@ async def test_workspace_collection_source_detail_and_validation_boundaries(
     assert (await client.get(f"{PREFIX}/sources/{uuid.uuid4()}", headers=auth_headers)).status_code == 404
     assert (await client.get(PREFIX, headers=auth_headers, params={"since": "2025-02-03T12:00:00"})).status_code == 422
     assert (await client.get(PREFIX, headers=auth_headers, params={"limit": 201})).status_code == 422
-    from app.models.workspace import Workspace
 
     other = Workspace(name="Foreign synthetic workspace", created_by_user_id=test_user.id)
     session.add(other)

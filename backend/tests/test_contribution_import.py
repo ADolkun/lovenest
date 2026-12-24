@@ -15,11 +15,14 @@ from decimal import Decimal
 import pytest
 import pytest_asyncio
 from fastapi import HTTPException
+from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.asset_contribution import AssetContribution
 from app.models.asset_group import AssetGroup
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.services.contribution_import_service import _narrow_to_account, parse_history_csv
 
 _HEADER = (
@@ -58,11 +61,6 @@ _MIXED_HISTORY = _history(
     _row("04/02/2025", "CASH CONTRIBUTION PRIOR YEAR", "1500.00"),
     _row("05/09/2025", "EMPLOYER MATCH CONTRIBUTION", "850.00"),
 )
-
-
-# ---------------------------------------------------------------------------
-# Pure: reading the file (no DB)
-# ---------------------------------------------------------------------------
 
 
 def test_reads_only_the_rows_that_crossed_the_boundary() -> None:
@@ -210,13 +208,8 @@ def test_a_row_the_file_names_no_account_for_is_not_merged_in() -> None:
     assert "names no account" in " ".join(s.reason for s in skipped)
 
 
-# ---------------------------------------------------------------------------
-# API
-# ---------------------------------------------------------------------------
-
-
 @pytest_asyncio.fixture
-async def wallet(session: AsyncSession, test_user, test_workspace) -> uuid.UUID:
+async def wallet(session: AsyncSession, test_user: User, test_workspace: Workspace) -> uuid.UUID:
     """A wallet in the test workspace. Only its id is ever needed, and holding
     the instance would mean touching an expired object after the API's own
     session has committed underneath this one.
@@ -249,7 +242,9 @@ _TWO_ACCOUNT_HISTORY = _history(
 
 
 @pytest.mark.asyncio
-async def test_a_file_covering_two_accounts_asks_rather_than_merging(client, auth_headers, wallet) -> None:
+async def test_a_file_covering_two_accounts_asks_rather_than_merging(
+    client: AsyncClient, auth_headers: dict[str, str], wallet: uuid.UUID
+) -> None:
     """The preview names the accounts instead of guessing between them, so the
     panel can offer the choice without scraping it out of an error.
     """
@@ -267,7 +262,9 @@ async def test_a_file_covering_two_accounts_asks_rather_than_merging(client, aut
 
 
 @pytest.mark.asyncio
-async def test_importing_a_two_account_file_without_choosing_is_refused(client, auth_headers, session, wallet) -> None:
+async def test_importing_a_two_account_file_without_choosing_is_refused(
+    client: AsyncClient, auth_headers: dict[str, str], session: AsyncSession, wallet: uuid.UUID
+) -> None:
     """An import writes into one Wallet. Filing the brokerage account's
     transfers under an IRA would put them against the wrong annual limit and
     the wrong withdrawable basis, so the write path refuses where the preview
@@ -287,7 +284,9 @@ async def test_importing_a_two_account_file_without_choosing_is_refused(client, 
 
 
 @pytest.mark.asyncio
-async def test_naming_the_account_keeps_only_its_rows(client, auth_headers, session, wallet) -> None:
+async def test_naming_the_account_keeps_only_its_rows(
+    client: AsyncClient, auth_headers: dict[str, str], session: AsyncSession, wallet: uuid.UUID
+) -> None:
     preview = await client.post(
         "/api/contributions/import/preview",
         headers=auth_headers,
@@ -309,7 +308,9 @@ async def test_naming_the_account_keeps_only_its_rows(client, auth_headers, sess
 
 
 @pytest.mark.asyncio
-async def test_a_single_account_file_needs_no_choice(client, auth_headers, wallet) -> None:
+async def test_a_single_account_file_needs_no_choice(
+    client: AsyncClient, auth_headers: dict[str, str], wallet: uuid.UUID
+) -> None:
     response = await client.post(
         "/api/contributions/import/preview",
         headers=auth_headers,
@@ -332,7 +333,9 @@ async def _stored(session: AsyncSession, wallet: uuid.UUID) -> list[AssetContrib
 
 
 @pytest.mark.asyncio
-async def test_preview_writes_nothing(client, auth_headers, session, wallet) -> None:
+async def test_preview_writes_nothing(
+    client: AsyncClient, auth_headers: dict[str, str], session: AsyncSession, wallet: uuid.UUID
+) -> None:
     response = await client.post(
         "/api/contributions/import/preview",
         headers=auth_headers,
@@ -349,7 +352,9 @@ async def test_preview_writes_nothing(client, auth_headers, session, wallet) -> 
 
 
 @pytest.mark.asyncio
-async def test_import_writes_the_contributions_and_can_be_undone(client, auth_headers, session, wallet) -> None:
+async def test_import_writes_the_contributions_and_can_be_undone(
+    client: AsyncClient, auth_headers: dict[str, str], session: AsyncSession, wallet: uuid.UUID
+) -> None:
     response = await client.post("/api/contributions/import", headers=auth_headers, **_upload(_MIXED_HISTORY, wallet))
 
     assert response.status_code == 200
@@ -373,7 +378,9 @@ async def test_import_writes_the_contributions_and_can_be_undone(client, auth_he
 
 
 @pytest.mark.asyncio
-async def test_the_same_amount_for_two_tax_years_is_two_contributions(client, auth_headers, session, wallet) -> None:
+async def test_the_same_amount_for_two_tax_years_is_two_contributions(
+    client: AsyncClient, auth_headers: dict[str, str], session: AsyncSession, wallet: uuid.UUID
+) -> None:
     """Between January and April 15 a wallet takes an identical amount on the
     same day for two different years. `tax_year` is the only thing telling
     them apart, so it has to be in the duplicate key.
@@ -390,7 +397,9 @@ async def test_the_same_amount_for_two_tax_years_is_two_contributions(client, au
 
 
 @pytest.mark.asyncio
-async def test_reimporting_the_same_file_creates_nothing(client, auth_headers, wallet) -> None:
+async def test_reimporting_the_same_file_creates_nothing(
+    client: AsyncClient, auth_headers: dict[str, str], wallet: uuid.UUID
+) -> None:
     first = await client.post("/api/contributions/import", headers=auth_headers, **_upload(_MIXED_HISTORY, wallet))
     second = await client.post("/api/contributions/import", headers=auth_headers, **_upload(_MIXED_HISTORY, wallet))
 
@@ -399,7 +408,9 @@ async def test_reimporting_the_same_file_creates_nothing(client, auth_headers, w
 
 
 @pytest.mark.asyncio
-async def test_two_identical_rows_in_one_file_are_two_contributions(client, auth_headers, session, wallet) -> None:
+async def test_two_identical_rows_in_one_file_are_two_contributions(
+    client: AsyncClient, auth_headers: dict[str, str], session: AsyncSession, wallet: uuid.UUID
+) -> None:
     # Lovenest ADR 0005: the fingerprint is content, and repeats are counted rather than
     # collapsed — someone really can pay the same amount in twice on one day.
     twice = _history(
@@ -417,7 +428,9 @@ async def test_two_identical_rows_in_one_file_are_two_contributions(client, auth
 
 
 @pytest.mark.asyncio
-async def test_one_stored_row_leaves_the_other_copy_importable(client, auth_headers, session, wallet) -> None:
+async def test_one_stored_row_leaves_the_other_copy_importable(
+    client: AsyncClient, auth_headers: dict[str, str], session: AsyncSession, wallet: uuid.UUID
+) -> None:
     once = _history(_row("03/14/2025", "CASH CONTRIBUTION CURRENT YEAR", "250.00"))
     twice = _history(
         _row("03/14/2025", "CASH CONTRIBUTION CURRENT YEAR", "250.00"),
@@ -434,7 +447,9 @@ async def test_one_stored_row_leaves_the_other_copy_importable(client, auth_head
 
 
 @pytest.mark.asyncio
-async def test_a_missing_column_is_a_400_naming_it(client, auth_headers, wallet) -> None:
+async def test_a_missing_column_is_a_400_naming_it(
+    client: AsyncClient, auth_headers: dict[str, str], wallet: uuid.UUID
+) -> None:
     response = await client.post(
         "/api/contributions/import",
         headers=auth_headers,
@@ -446,7 +461,9 @@ async def test_a_missing_column_is_a_400_naming_it(client, auth_headers, wallet)
 
 
 @pytest.mark.asyncio
-async def test_a_wallet_in_another_workspace_is_not_found(client, other_workspace_headers, session, wallet) -> None:
+async def test_a_wallet_in_another_workspace_is_not_found(
+    client: AsyncClient, other_workspace_headers: dict[str, str], session: AsyncSession, wallet: uuid.UUID
+) -> None:
     response = await client.post(
         "/api/contributions/import",
         headers=other_workspace_headers,
@@ -458,7 +475,9 @@ async def test_a_wallet_in_another_workspace_is_not_found(client, other_workspac
 
 
 @pytest.mark.asyncio
-async def test_a_viewer_may_preview_but_not_import(client, viewer_auth_headers, wallet) -> None:
+async def test_a_viewer_may_preview_but_not_import(
+    client: AsyncClient, viewer_auth_headers: dict[str, str], wallet: uuid.UUID
+) -> None:
     preview = await client.post(
         "/api/contributions/import/preview",
         headers=viewer_auth_headers,

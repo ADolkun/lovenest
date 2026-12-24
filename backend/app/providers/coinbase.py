@@ -311,7 +311,7 @@ def _sign_request(key_name: str, private_key: str, method: str, path: str) -> st
             algorithm="ES256",
             headers={"kid": key_name, "nonce": secrets.token_hex(16)},
         )
-    except Exception as exc:  # noqa: BLE001 — jose raises a wide family here
+    except Exception as exc:  # jose raises a wide family here
         raise SessionExpiredError(f"Coinbase API key could not sign a request: {exc}") from exc
 
 
@@ -359,8 +359,6 @@ class CoinbaseProvider(BankProvider):
     def flow_type(self) -> str:
         return "token"
 
-    # ----- credentials -------------------------------------------------------
-
     @staticmethod
     def _key_pair(credentials: dict) -> tuple[str, str]:
         creds = credentials or {}
@@ -369,8 +367,6 @@ class CoinbaseProvider(BankProvider):
         if not key_name or not private_key:
             raise SessionExpiredError("Coinbase API key is missing")
         return key_name, private_key
-
-    # ----- HTTP --------------------------------------------------------------
 
     async def _client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(
@@ -415,8 +411,6 @@ class CoinbaseProvider(BankProvider):
         except ValueError as exc:
             raise RuntimeError(f"Coinbase returned a non-JSON response for {path}") from exc
         return payload if isinstance(payload, dict) else {}
-
-    # ----- connection flow ---------------------------------------------------
 
     def get_oauth_url(self, *args, **kwargs):
         raise NotImplementedError("Coinbase uses paste-a-key flow, not OAuth redirect")
@@ -475,8 +469,6 @@ class CoinbaseProvider(BankProvider):
     async def refresh_credentials(self, credentials: dict) -> dict:
         self._key_pair(credentials)
         return credentials
-
-    # ----- reads -------------------------------------------------------------
 
     async def _walk(self, path: str, credentials: dict, *, partial_ok: bool = False) -> list[dict]:
         """Every row of a cursor-paged v2 collection, to exhaustion.
@@ -719,8 +711,8 @@ class CoinbaseProvider(BankProvider):
 
         Coinbase answers 404 both for an asset it never listed and for a date
         outside the window it keeps — a rolling one of roughly three years:
-        measured on 2026-08-24, nothing priced before about 2023-09. Past ``MAX_SPOT_LOOKUPS`` the answer is None without
-        asking. Both are the same None as any other — the row it belongs to
+        measured on 2026-08-24, nothing priced before about 2023-09. Past ``MAX_SPOT_LOOKUPS`` the answer is None
+        without asking. Both are the same None as any other — the row it belongs to
         reaches no ledger — because refusing the whole history instead would
         throw away every correctly-priced row with it, and skip the recompute
         `_sync_trades` runs on every sync, leaving a holding whose quantity is

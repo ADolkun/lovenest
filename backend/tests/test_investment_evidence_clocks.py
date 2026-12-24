@@ -17,7 +17,7 @@ from app.providers.base import INCOME_AT_RECEIPT_NOTE, HoldingData, InvestmentAc
 from app.schemas.investment_evidence import EvidenceDecision
 from app.services import investment_evidence_service as service
 from app.services.connection_service import _sync_holdings, _sync_trades
-from tests.test_investment_evidence import apply, observation, save  # noqa: F401
+from tests.test_investment_evidence import apply, observation, save
 from tests.test_investment_evidence import wallet as wallet
 
 pytestmark = pytest.mark.asyncio

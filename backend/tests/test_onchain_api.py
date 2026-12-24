@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.bank_connection import BankConnection
 from app.models.user import User
+from app.models.workspace import Workspace
 from app.providers.base import ProviderNotConfiguredError, ProviderRateLimited
 from app.providers.onchain import CHAINS
 from app.services import onchain_trace
@@ -32,7 +33,7 @@ def _traces(result_or_error):
 
 @pytest.mark.asyncio
 async def test_the_onchain_provider_is_offered_as_a_paste_a_token_connection(
-    client: AsyncClient, auth_headers, monkeypatch
+    client: AsyncClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from app.core.config import get_settings
     from app.services import provider_settings
@@ -51,7 +52,9 @@ async def test_the_onchain_provider_is_offered_as_a_paste_a_token_connection(
 
 
 @pytest.mark.asyncio
-async def test_chains_report_whether_this_deployment_can_trace_them(client: AsyncClient, auth_headers) -> None:
+async def test_chains_report_whether_this_deployment_can_trace_them(
+    client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
     """Every shipped chain has a keyless history source, so all of them trace.
 
     The flag is not decoration: it disables a chain in the picker, so a chain
@@ -77,7 +80,7 @@ async def test_chains_report_whether_this_deployment_can_trace_them(client: Asyn
 
 @pytest.mark.asyncio
 async def test_watched_addresses_come_back_labelled_for_one_click_tracing(
-    client: AsyncClient, auth_headers, session: AsyncSession, test_user: User, test_workspace
+    client: AsyncClient, auth_headers: dict[str, str], session: AsyncSession, test_user: User, test_workspace: Workspace
 ) -> None:
     session.add(
         BankConnection(
@@ -104,7 +107,7 @@ async def test_watched_addresses_come_back_labelled_for_one_click_tracing(
 
 
 @pytest.mark.asyncio
-async def test_a_trace_returns_its_hops_and_its_endpoints(client: AsyncClient, auth_headers) -> None:
+async def test_a_trace_returns_its_hops_and_its_endpoints(client: AsyncClient, auth_headers: dict[str, str]) -> None:
     result = onchain_trace.TraceResult(
         root=f"solana:{A}",
         direction="out",
@@ -147,7 +150,9 @@ async def test_a_trace_returns_its_hops_and_its_endpoints(client: AsyncClient, a
 
 
 @pytest.mark.asyncio
-async def test_an_unknown_chain_is_a_bad_request_not_a_server_error(client: AsyncClient, auth_headers) -> None:
+async def test_an_unknown_chain_is_a_bad_request_not_a_server_error(
+    client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
     with _traces(ValueError("Unknown chain 'dogecoin'.")):
         response = await client.post(
             "/api/onchain/trace",
@@ -160,7 +165,7 @@ async def test_an_unknown_chain_is_a_bad_request_not_a_server_error(client: Asyn
 
 @pytest.mark.asyncio
 async def test_a_missing_explorer_key_is_reported_as_unconfigured_not_as_no_activity(
-    client: AsyncClient, auth_headers
+    client: AsyncClient, auth_headers: dict[str, str]
 ) -> None:
     with _traces(ProviderNotConfiguredError("needs ETHERSCAN_API_KEY")):
         response = await client.post(
@@ -173,7 +178,9 @@ async def test_a_missing_explorer_key_is_reported_as_unconfigured_not_as_no_acti
 
 
 @pytest.mark.asyncio
-async def test_a_throttled_node_surfaces_as_429_with_the_fix_named(client: AsyncClient, auth_headers) -> None:
+async def test_a_throttled_node_surfaces_as_429_with_the_fix_named(
+    client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
     with _traces(ProviderRateLimited("throttled")):
         response = await client.post(
             "/api/onchain/trace",
@@ -208,11 +215,11 @@ async def test_the_hop_and_branch_caps_are_enforced_by_the_schema(client: AsyncC
 @pytest.mark.asyncio
 async def test_a_workspace_never_sees_another_workspace_s_watched_addresses(
     client: AsyncClient,
-    auth_headers,
-    other_workspace_headers,
+    auth_headers: dict[str, str],
+    other_workspace_headers: dict[str, str],
     session: AsyncSession,
     test_user: User,
-    test_workspace,
+    test_workspace: Workspace,
 ) -> None:
     """Wallet addresses are workspace data, and the boundary is absolute."""
     session.add(
@@ -235,7 +242,9 @@ async def test_a_workspace_never_sees_another_workspace_s_watched_addresses(
 
 
 @pytest.mark.asyncio
-async def test_a_trace_that_ran_out_of_budget_says_it_is_incomplete(client: AsyncClient, auth_headers) -> None:
+async def test_a_trace_that_ran_out_of_budget_says_it_is_incomplete(
+    client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
     """`truncated` is the only signal that the trail continues past the view."""
     result = onchain_trace.TraceResult(
         root=f"solana:{A}",
@@ -264,7 +273,9 @@ async def test_a_trace_that_ran_out_of_budget_says_it_is_incomplete(client: Asyn
 
 
 @pytest.mark.asyncio
-async def test_a_node_that_could_not_be_read_never_carries_the_upstream_url(client: AsyncClient, auth_headers) -> None:
+async def test_a_node_that_could_not_be_read_never_carries_the_upstream_url(
+    client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
     """The URL of a keyed RPC endpoint must not reach the response body."""
     result = onchain_trace.TraceResult(
         root=f"solana:{A}",
@@ -292,7 +303,9 @@ async def test_a_node_that_could_not_be_read_never_carries_the_upstream_url(clie
 
 
 @pytest.mark.asyncio
-async def test_a_malformed_address_is_rejected_before_any_node_is_contacted(client: AsyncClient, auth_headers) -> None:
+async def test_a_malformed_address_is_rejected_before_any_node_is_contacted(
+    client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
     response = await client.post(
         "/api/onchain/trace",
         headers=auth_headers,
@@ -310,7 +323,7 @@ async def test_tracing_requires_a_session(client: AsyncClient) -> None:
 @pytest.mark.asyncio
 async def test_upstream_retry_guidance_is_structured_and_never_quotes_the_provider(
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
 ) -> None:
     from app.providers.onchain import OnchainRateLimited
 
@@ -345,7 +358,7 @@ async def test_deployment_admission_is_distinct_and_does_not_start_a_trace(
 @pytest.mark.asyncio
 async def test_unavailable_configuration_does_not_echo_raw_exception_text(
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
 ) -> None:
     with _traces(ProviderNotConfiguredError("https://synthetic.invalid/secret-sentinel")):
         response = await client.post("/api/onchain/trace", headers=auth_headers, json={"chain": "solana", "address": A})
@@ -458,7 +471,9 @@ async def test_api_normalizes_naive_and_offset_dates_and_keeps_inclusive_boundar
 
 
 @pytest.mark.asyncio
-async def test_provider_service_and_api_preserve_partial_native_evidence(client, auth_headers) -> None:
+async def test_provider_service_and_api_preserve_partial_native_evidence(
+    client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
     from tests.test_providers_onchain import JAN23, _patched_client, _settings, _sig, _solana_handler, _tx
 
     handler = _solana_handler(

@@ -103,7 +103,8 @@ if args and args[0] == 'inspect':
             sys.exit(0)
         status = 'exited' if state.get('stopped') and service == 'backend' else 'running'
         health = 'unhealthy' if state.get('unhealthy') else 'healthy'
-        print('False|' + service + '|' + status + '|' + health + '|' + ('1' if status == 'exited' else '0') + '|unless-stopped')
+        print('False|' + service + '|' + status + '|' + health + '|'
+              + ('1' if status == 'exited' else '0') + '|unless-stopped')
     sys.exit(0)
 if args[:2] == ['compose', 'version']:
     print('Docker Compose version test')
@@ -150,7 +151,8 @@ elif command == 'ps':
     if '--services' in rest:
         print('\n'.join(services[:-1] if state.get('stopped') else services))
     else:
-        ids = ['container-' + s + '-' + str(state.get('container_revision', 1)) for s in services if s not in state.get('missing_services', [])]
+        ids = ['container-' + s + '-' + str(state.get('container_revision', 1))
+               for s in services if s not in state.get('missing_services', [])]
         ids += ['oneoff-' + s for s in state.get('oneoffs', {})]
         print('\n'.join(ids))
 elif command == 'up':
@@ -435,7 +437,10 @@ printf 'complete\n'
         cases = [
             (
                 "build",
-                "#1 [backend stage-1 4/6] RUN uv sync --compile-bytecode --private-token=SECRET\n#2 [frontend] exporting to image\n#2 DONE 0.1s\n",
+                (
+                    "#1 [backend stage-1 4/6] RUN uv sync --compile-bytecode --private-token=SECRET\n"
+                    "#2 [frontend] exporting to image\n#2 DONE 0.1s\n"
+                ),
                 "backend: installing dependencies and compiling bytecode",
             ),
             ("build", "#1 [backend] exporting to image\n#1 unpacking to SECRET\n", "backend: unpacking image"),
@@ -481,8 +486,10 @@ printf 'complete\n'
             ):
                 pid_file = Path(directory) / "pid"
                 script = (
-                    'set -euo pipefail; exec 3>&1; source "$1"; log="$2"; SECONDS=0; output_init; trap progress_stop EXIT; trap "exit 143" TERM; phase_begin "Build images" build; printf "%s\n" "$progress_pid" > "$3"; '
-                    + ending
+                    'set -euo pipefail; exec 3>&1; source "$1"; log="$2"; SECONDS=0; output_init; '
+                    "trap progress_stop EXIT; "
+                    'trap "exit 143" TERM; '
+                    'phase_begin "Build images" build; printf "%s\n" "$progress_pid" > "$3"; ' + ending
                 )
                 start = time.monotonic()
                 result = subprocess.run(
@@ -638,7 +645,9 @@ class DeployTests(unittest.TestCase):
 
     def test_existing_settings_ports_profiles_and_no_shell_source(self) -> None:
         before = self.env_file(
-            "COMPOSE_PROFILES=agents\nAGENTS_ENABLED=true\nAGENTS_MCP_JWT_SECRET=fixture-agent-secret\nFRONTEND_PORT=3132\nBACKEND_PORT=8182\nFRONTEND_URL=https://finance.example.test\nUNUSED=$(touch should-not-exist)\n"
+            "COMPOSE_PROFILES=agents\nAGENTS_ENABLED=true\nAGENTS_MCP_JWT_SECRET=fixture-agent-secret\n"
+            "FRONTEND_PORT=3132\n"
+            "BACKEND_PORT=8182\nFRONTEND_URL=https://finance.example.test\nUNUSED=$(touch should-not-exist)\n"
         )
         result = self.script("setup.sh")
         self.assertEqual((self.repo / ".env").read_text(), before)

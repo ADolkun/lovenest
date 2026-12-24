@@ -6,6 +6,7 @@ from decimal import Decimal
 import pytest
 from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.asset_group import AssetGroup
 from app.models.asset_transaction import AssetTransaction
@@ -20,7 +21,9 @@ from tests.test_investment_evidence import apply, observation, save
 
 
 @pytest.mark.asyncio
-async def test_postgres_exact_correction_concurrent_apply_key_collision_and_reversal(postgres_sessions) -> None:
+async def test_postgres_exact_correction_concurrent_apply_key_collision_and_reversal(
+    postgres_sessions: async_sessionmaker[AsyncSession],
+) -> None:
     async with postgres_sessions() as session:
         user = User(email="source-review@example.invalid", hashed_password="unused-synthetic")
         session.add(user)

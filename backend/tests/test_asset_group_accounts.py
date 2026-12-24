@@ -5,13 +5,16 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
+from httpx import AsyncClient
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account
 from app.models.asset import Asset
 from app.models.asset_group import AssetGroup
 from app.models.asset_value import AssetValue
 from app.models.bank_connection import BankConnection
+from app.models.user import User
 from app.models.workspace import Workspace
 from app.services import asset_group_service
 
@@ -30,11 +33,11 @@ def _account(user, workspace, **kwargs):
 
 
 async def test_manual_portfolio_link_is_explicit_and_preserves_cash(
-    session,
-    client,
-    auth_headers,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     account = _account(test_user, test_workspace)
     session.add(account)
@@ -118,11 +121,11 @@ async def test_manual_portfolio_rejects_invalid_account_links(
 
 
 async def test_an_account_can_only_be_linked_once_and_synced_wallets_cannot_be_relinked(
-    session,
-    client,
-    auth_headers,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     account = _account(test_user, test_workspace)
     session.add(account)
@@ -152,11 +155,11 @@ async def test_an_account_can_only_be_linked_once_and_synced_wallets_cannot_be_r
 
 
 async def test_provider_account_identity_uses_attribution_and_blocks_manual_duplicate(
-    session,
-    client,
-    auth_headers,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     # A legacy/orphan provider wallet can still resolve a manually retained account.
     account = _account(test_user, test_workspace, external_id="provider-account")
@@ -188,9 +191,9 @@ async def test_provider_account_identity_uses_attribution_and_blocks_manual_dupl
 
 
 async def test_database_prevents_two_portfolios_linking_the_same_account(
-    session,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     account = _account(test_user, test_workspace)
     session.add(account)
@@ -237,9 +240,9 @@ async def test_saved_link_survives_account_lifecycle_changes(
 
 
 async def test_unknown_and_zero_portfolio_values_are_distinct(
-    session,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     for name, price, missing in (("Unknown", None, 1), ("Zero", Decimal("0"), 0)):
         group = AssetGroup(
@@ -269,12 +272,12 @@ async def test_unknown_and_zero_portfolio_values_are_distinct(
 
 
 async def test_portfolio_uses_current_quotes_and_reports_unvalued_holdings(
-    session,
-    client,
-    auth_headers,
-    test_user,
-    test_workspace,
-    monkeypatch,
+    session: AsyncSession,
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    test_user: User,
+    test_workspace: Workspace,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     group = AssetGroup(
         id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id, source="manual", name="Valuations"

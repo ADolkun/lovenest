@@ -196,7 +196,7 @@ def test_unscoped_amounts_match_what_the_magnitude_rule_matched(shape, op, value
         assert back.conditions == conditions
 
 
-def test_unscoped_amount_from_a_netflix_style_rule_matches_the_debit_again(monkeypatch) -> None:
+def test_unscoped_amount_from_a_netflix_style_rule_matches_the_debit_again(monkeypatch: pytest.MonkeyPatch) -> None:
     conditions = [SHOP, amount("equals", "50.00")]
 
     result = to_signed_amounts("and", conditions)
@@ -213,7 +213,7 @@ def test_unscoped_amount_from_a_netflix_style_rule_matches_the_debit_again(monke
     assert debits
 
 
-def test_several_leaves_in_one_group_are_copied_once_per_side(monkeypatch) -> None:
+def test_several_leaves_in_one_group_are_copied_once_per_side(monkeypatch: pytest.MonkeyPatch) -> None:
     conditions = [{"op": "and", "conditions": [SHOP, amount("gt", 5), amount("lt", "60"), amount("equals", 50)]}]
     before = mixed_matches("or", conditions, magnitude=True, monkeypatch=monkeypatch)
 

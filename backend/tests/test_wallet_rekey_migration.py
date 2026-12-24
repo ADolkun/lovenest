@@ -22,6 +22,8 @@ from app.models.account import Account
 from app.models.asset import Asset
 from app.models.asset_group import AssetGroup
 from app.models.bank_connection import BankConnection
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.providers.base import HoldingData
 from app.services.asset_group_service import get_groups
 from app.services.connection_service import _sync_holdings, _wallet_external_id
@@ -159,7 +161,7 @@ async def _two_retirement_wallets(session, test_user, test_workspace):
 
 @pytest.mark.asyncio
 async def test_a_new_account_does_not_take_over_another_wallet(
-    session: AsyncSession, test_user, test_workspace
+    session: AsyncSession, test_user: User, test_workspace: Workspace
 ) -> None:
     """Without the re-key, the 401(k) wallet is handed to the new account.
 
@@ -193,7 +195,7 @@ async def test_a_new_account_does_not_take_over_another_wallet(
 
 @pytest.mark.asyncio
 async def test_a_payload_that_drops_attribution_does_not_collapse_the_wallets(
-    session: AsyncSession, test_user, test_workspace
+    session: AsyncSession, test_user: User, test_workspace: Workspace
 ) -> None:
     """One degraded poll must not cost the user every wallet they set up.
 
@@ -217,7 +219,7 @@ async def test_a_payload_that_drops_attribution_does_not_collapse_the_wallets(
 
 @pytest.mark.asyncio
 async def test_the_connection_level_and_manual_wallets_are_left_alone(
-    session: AsyncSession, test_user, test_workspace
+    session: AsyncSession, test_user: User, test_workspace: Workspace
 ) -> None:
     """Only an account-keyed wallet is re-keyed.
 
@@ -249,7 +251,7 @@ async def test_the_connection_level_and_manual_wallets_are_left_alone(
 
 @pytest.mark.asyncio
 async def test_a_key_already_claimed_is_left_bare_rather_than_failing(
-    session: AsyncSession, test_user, test_workspace
+    session: AsyncSession, test_user: User, test_workspace: Workspace
 ) -> None:
     """A half-migrated database must still boot.
 
@@ -275,7 +277,7 @@ async def test_a_key_already_claimed_is_left_bare_rather_than_failing(
 
 @pytest.mark.asyncio
 async def test_an_orphaned_wallet_is_adopted_rather_than_stranded(
-    session: AsyncSession, test_user, test_workspace
+    session: AsyncSession, test_user: User, test_workspace: Workspace
 ) -> None:
     """A wallet a disconnect orphaned still has to survive the split.
 
@@ -316,7 +318,7 @@ async def test_an_orphaned_wallet_is_adopted_rather_than_stranded(
 
 @pytest.mark.asyncio
 async def test_a_rotated_connection_key_is_not_read_as_an_account_id(
-    session: AsyncSession, test_user, test_workspace
+    session: AsyncSession, test_user: User, test_workspace: Workspace
 ) -> None:
     """A reconnect rewrites `bank_connections.external_id` in place.
 
@@ -350,7 +352,7 @@ async def test_a_rotated_connection_key_is_not_read_as_an_account_id(
 
 @pytest.mark.asyncio
 async def test_a_wallet_whose_account_is_keyed_like_its_connection_is_rekeyed(
-    session: AsyncSession, test_user, test_workspace
+    session: AsyncSession, test_user: User, test_workspace: Workspace
 ) -> None:
     """The crypto shape: one account per connection, sharing its external id.
 
@@ -374,7 +376,7 @@ async def test_a_wallet_whose_account_is_keyed_like_its_connection_is_rekeyed(
 
 @pytest.mark.asyncio
 async def test_a_wallet_split_across_accounts_hands_on_no_tax_treatment(
-    session: AsyncSession, test_user, test_workspace
+    session: AsyncSession, test_user: User, test_workspace: Workspace
 ) -> None:
     """Adoption must not give one account a setting made for several.
 
@@ -418,7 +420,7 @@ async def test_a_wallet_split_across_accounts_hands_on_no_tax_treatment(
 
 @pytest.mark.asyncio
 async def test_a_payload_that_drops_attribution_keeps_the_account_join(
-    session: AsyncSession, test_user, test_workspace
+    session: AsyncSession, test_user: User, test_workspace: Workspace
 ) -> None:
     """Liquid Cash and allocation are read through the holding's attribution.
 
@@ -444,7 +446,7 @@ async def test_a_payload_that_drops_attribution_keeps_the_account_join(
 
 @pytest.mark.asyncio
 async def test_another_connections_orphan_wallet_is_not_reaped(
-    session: AsyncSession, test_user, test_workspace
+    session: AsyncSession, test_user: User, test_workspace: Workspace
 ) -> None:
     """Orphans ride along so their assets can be re-filed, not to be deleted.
 
@@ -467,7 +469,7 @@ async def test_another_connections_orphan_wallet_is_not_reaped(
 
 @pytest.mark.asyncio
 async def test_the_downgrade_restores_the_bare_key_and_skips_a_taken_one(
-    session: AsyncSession, test_user, test_workspace
+    session: AsyncSession, test_user: User, test_workspace: Workspace
 ) -> None:
     """The upgrade leaves a wallet bare on collision; the downgrade must too.
 

@@ -14,13 +14,14 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy import delete, select, text, update
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.account import Account
 from app.models.category import Category
 from app.models.credit_card_bill import CreditCardBill
 from app.models.transaction import Transaction
 from app.models.transaction_reimbursement import TransactionReimbursement
+from app.models.user import User
 from app.models.workspace import Workspace
 from app.schemas.budget import BudgetCreate
 from app.schemas.category import CategoryUpdate
@@ -147,14 +148,11 @@ async def _footer(session, workspace, user, month) -> tuple[float, float]:
     return float(summary["income"]), float(summary["expense"])
 
 
-# --- reporting ---------------------------------------------------------------
-
-
 @pytest.mark.asyncio
 async def test_linked_expense_leaves_its_own_month_and_net_is_conserved(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     checking = await _account(session, test_user.id)
     dining = await _category(session, test_user.id, "Dining")
@@ -182,8 +180,8 @@ async def test_linked_expense_leaves_its_own_month_and_net_is_conserved(
 @pytest.mark.asyncio
 async def test_partial_link_leaves_the_remainder_to_the_category_rule(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     checking = await _account(session, test_user.id)
     dining = await _category(session, test_user.id, "Dining")
@@ -203,8 +201,8 @@ async def test_partial_link_leaves_the_remainder_to_the_category_rule(
 @pytest.mark.asyncio
 async def test_partial_link_from_an_income_category_leaves_the_remainder_as_income(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     checking = await _account(session, test_user.id)
     travel = await _category(session, test_user.id, "Travel")
@@ -222,8 +220,8 @@ async def test_partial_link_from_an_income_category_leaves_the_remainder_as_inco
 @pytest.mark.asyncio
 async def test_fully_linked_credit_in_an_income_category_leaves_income(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     checking = await _account(session, test_user.id)
     travel = await _category(session, test_user.id, "Travel")
@@ -241,8 +239,8 @@ async def test_fully_linked_credit_in_an_income_category_leaves_income(
 @pytest.mark.asyncio
 async def test_one_credit_spread_across_four_monthly_expenses(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     checking = await _account(session, test_user.id)
     subscriptions = await _category(session, test_user.id, "Subscriptions")
@@ -275,8 +273,8 @@ async def test_one_credit_spread_across_four_monthly_expenses(
 @pytest.mark.asyncio
 async def test_budget_actual_follows_the_link(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     checking = await _account(session, test_user.id)
     dining = await _category(session, test_user.id, "Dining")
@@ -297,15 +295,12 @@ async def test_budget_actual_follows_the_link(
     assert comparisons["Dining"].actual_amount == pytest.approx(Decimal("60"))
 
 
-# --- API ---------------------------------------------------------------------
-
-
 @pytest.mark.asyncio
 async def test_put_replaces_the_whole_set_and_reads_from_either_side(
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     session: AsyncSession,
-    test_user,
+    test_user: User,
 ) -> None:
     checking = await _account(session, test_user.id)
     dining = await _category(session, test_user.id, "Dining")
@@ -386,10 +381,10 @@ async def test_put_replaces_the_whole_set_and_reads_from_either_side(
 @pytest.mark.asyncio
 async def test_delete_from_either_side(
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     checking = await _account(session, test_user.id)
     meal = await _txn(session, test_user.id, checking, "50", "debit", date(2025, 9, 1))
@@ -413,10 +408,10 @@ async def test_delete_from_either_side(
 @pytest.mark.asyncio
 async def test_other_workspace_cannot_read_or_link(
     client: AsyncClient,
-    auth_headers,
-    other_workspace_headers,
+    auth_headers: dict[str, str],
+    other_workspace_headers: dict[str, str],
     session: AsyncSession,
-    test_user,
+    test_user: User,
 ) -> None:
     checking = await _account(session, test_user.id)
     credit = await _txn(session, test_user.id, checking, "70", "credit", date(2025, 9, 30))
@@ -458,10 +453,10 @@ async def test_other_workspace_cannot_read_or_link(
 @pytest.mark.asyncio
 async def test_eligibility_rules(
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     checking = await _account(session, test_user.id)
     card = await _account(session, test_user.id, "Card", acc_type="credit_card")
@@ -559,10 +554,10 @@ async def test_eligibility_rules(
 @pytest.mark.asyncio
 async def test_candidates_rank_by_category_then_date_and_report_remaining(
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     checking = await _account(session, test_user.id)
     dining = await _category(session, test_user.id, "Dining")
@@ -610,7 +605,7 @@ async def test_candidates_rank_by_category_then_date_and_report_remaining(
     assert on_debit.status_code == 400
 
 
-# --- a link applies only while both sides count ------------------------------
+# a link applies only while both sides count
 
 
 @dataclass
@@ -845,8 +840,8 @@ async def test_closing_either_account_keeps_the_link_in_effect(
 @pytest.mark.asyncio
 async def test_the_probe_a_zelle_moved_to_a_transfer_category_keeps_net_at_minus_100(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     repaid = await _repaid_subscription(session, test_user, test_workspace)
     await _link(session, test_workspace.id, repaid.credit, (repaid.expense, "100"))
@@ -859,8 +854,8 @@ async def test_the_probe_a_zelle_moved_to_a_transfer_category_keeps_net_at_minus
 @pytest.mark.asyncio
 async def test_a_link_comes_back_into_effect_when_its_side_counts_again(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     repaid = await _repaid_subscription(session, test_user, test_workspace)
     await _link(session, test_workspace.id, repaid.credit, (repaid.expense, "60"))
@@ -877,8 +872,8 @@ async def test_a_link_comes_back_into_effect_when_its_side_counts_again(
 @pytest.mark.asyncio
 async def test_only_the_links_whose_other_side_left_go_inert(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     checking = await _account(session, test_user.id)
     subscriptions = await _category(session, test_user.id, "Subscriptions")
@@ -899,8 +894,8 @@ async def test_only_the_links_whose_other_side_left_go_inert(
 @pytest.mark.asyncio
 async def test_rows_out_of_user_pnl_cannot_be_newly_linked(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     checking = await _account(session, test_user.id)
     closed = await _account(session, test_user.id, "Old card")
@@ -943,8 +938,8 @@ async def test_rows_out_of_user_pnl_cannot_be_newly_linked(
 @pytest.mark.asyncio
 async def test_a_link_made_before_its_side_left_stays_editable(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     repaid = await _repaid_subscription(session, test_user, test_workspace)
     other = await _txn(
@@ -969,8 +964,8 @@ async def test_a_link_made_before_its_side_left_stays_editable(
 @pytest.mark.asyncio
 async def test_candidates_list_what_this_credit_already_repays_first(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     checking = await _account(session, test_user.id)
     dining = await _category(session, test_user.id, "Dining")
@@ -992,8 +987,8 @@ async def test_candidates_list_what_this_credit_already_repays_first(
 @pytest.mark.asyncio
 async def test_a_sync_moving_an_account_takes_its_links_along(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     from app.providers.base import TransactionData
     from tests.test_sync_account_allowlist import _account as _provider_account
@@ -1057,8 +1052,8 @@ async def test_a_sync_moving_an_account_takes_its_links_along(
 @pytest.mark.asyncio
 async def test_a_sync_moving_a_connection_keeps_links_between_its_own_accounts(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     from app.providers.base import AccountData, TransactionData
     from tests.test_sync_account_allowlist import _account as _provider_account
@@ -1129,14 +1124,11 @@ async def test_a_sync_moving_a_connection_keeps_links_between_its_own_accounts(
     assert remaining == [(zelle.id, charge.id, shared.id)]
 
 
-# --- cross-feature guards ----------------------------------------------------
-
-
 @pytest.mark.asyncio
 async def test_linked_rows_cannot_be_split_or_turned_into_transfers(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     checking = await _account(session, test_user.id)
     savings = await _account(session, test_user.id, "Savings")
@@ -1186,8 +1178,8 @@ async def test_linked_rows_cannot_be_split_or_turned_into_transfers(
 @pytest.mark.asyncio
 async def test_transfer_detection_skips_linked_rows(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     a = await _account(session, test_user.id, "A")
     b = await _account(session, test_user.id, "B")
@@ -1205,9 +1197,9 @@ async def test_transfer_detection_skips_linked_rows(
 @pytest.mark.asyncio
 async def test_transfer_detection_rechecks_links_made_after_it_read_the_pool(
     session: AsyncSession,
-    test_user,
-    test_workspace,
-    monkeypatch,
+    test_user: User,
+    test_workspace: Workspace,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from app.services import transfer_detection_service
 
@@ -1241,8 +1233,8 @@ async def test_transfer_detection_rechecks_links_made_after_it_read_the_pool(
 @pytest.mark.asyncio
 async def test_edits_that_would_break_links_are_refused(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     checking = await _account(session, test_user.id)
     groceries = await _category(session, test_user.id, "Groceries")
@@ -1279,8 +1271,8 @@ async def test_edits_that_would_break_links_are_refused(
 @pytest.mark.asyncio
 async def test_sync_shrinks_links_when_a_charge_amount_drops(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     card = await _account(session, test_user.id, "Card", acc_type="credit_card")
     checking = await _account(session, test_user.id)
@@ -1344,8 +1336,8 @@ async def test_sync_shrinks_links_when_a_charge_amount_drops(
 @pytest.mark.asyncio
 async def test_fit_links_leaves_links_that_still_fit(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     checking = await _account(session, test_user.id)
     expense = await _txn(session, test_user.id, checking, "100", "debit", date(2025, 9, 10))
@@ -1359,11 +1351,7 @@ async def test_fit_links_leaves_links_that_still_fit(
     assert (await reimbursement_service.linked_totals(session, [expense.id])) == {expense.id: Decimal("60")}
 
 
-# --- PostgreSQL: cascade and the reporting SQL --------------------------------
-
-
 async def _pg_user(session: AsyncSession):
-    from app.models.user import User
     from app.services.workspace_service import create_personal_workspace_for_user
 
     user = User(
@@ -1383,7 +1371,7 @@ async def _pg_user(session: AsyncSession):
 
 
 @pytest.mark.asyncio
-async def test_postgres_cascade_and_reporting(postgres_sessions) -> None:
+async def test_postgres_cascade_and_reporting(postgres_sessions: async_sessionmaker[AsyncSession]) -> None:
     async with postgres_sessions() as session:
         user, workspace = await _pg_user(session)
         checking = await _account(session, user.id)
@@ -1467,7 +1455,9 @@ async def test_postgres_a_side_leaving_user_pnl_leaves_every_figure_as_if_unlink
 
 
 @pytest.mark.asyncio
-async def test_postgres_splitting_a_row_holds_it_against_a_concurrent_link(postgres_sessions) -> None:
+async def test_postgres_splitting_a_row_holds_it_against_a_concurrent_link(
+    postgres_sessions: async_sessionmaker[AsyncSession],
+) -> None:
     async with postgres_sessions() as splitter, postgres_sessions() as linker:
         user, workspace = await _pg_user(splitter)
         checking = await _account(splitter, user.id)
@@ -1494,7 +1484,9 @@ async def test_postgres_splitting_a_row_holds_it_against_a_concurrent_link(postg
 
 
 @pytest.mark.asyncio
-async def test_postgres_rehoming_links_after_an_account_moves_workspace(postgres_sessions) -> None:
+async def test_postgres_rehoming_links_after_an_account_moves_workspace(
+    postgres_sessions: async_sessionmaker[AsyncSession],
+) -> None:
     async with postgres_sessions() as session:
         user, workspace = await _pg_user(session)
         moving = await _account(session, user.id, "Moving")

@@ -45,21 +45,31 @@ class _MockProvider(BankProvider):
     def name(self) -> str:
         return "mocktrades"
 
-    async def get_oauth_url(self, redirect_uri, state, flow_params=None) -> str:  # pragma: no cover
+    async def get_oauth_url(
+        self, redirect_uri: str, state: str, flow_params: dict[str, object] | None = None
+    ) -> str:  # pragma: no cover -- never called here
         return "http://mock"
 
-    async def handle_oauth_callback(self, code: str) -> ConnectionData:  # pragma: no cover
+    async def handle_oauth_callback(self, code: str) -> ConnectionData:  # pragma: no cover -- never called here
         raise NotImplementedError
 
-    async def get_accounts(self, credentials: dict) -> list[AccountData]:  # pragma: no cover
+    async def get_accounts(
+        self, credentials: dict[str, object]
+    ) -> list[AccountData]:  # pragma: no cover -- never called here
         return []
 
     async def get_transactions(
-        self, credentials: dict, account_external_id: str, since=None, payee_source: str = "auto"
-    ) -> list[TransactionData]:  # pragma: no cover
+        self,
+        credentials: dict[str, object],
+        account_external_id: str,
+        since: date | None = None,
+        payee_source: str = "auto",
+    ) -> list[TransactionData]:  # pragma: no cover -- never called here
         return []
 
-    async def refresh_credentials(self, credentials: dict) -> dict:  # pragma: no cover
+    async def refresh_credentials(
+        self, credentials: dict[str, object]
+    ) -> dict[str, object]:  # pragma: no cover -- never called here
         return credentials
 
     async def get_holdings(self, credentials: dict) -> list[HoldingData]:

@@ -16,6 +16,7 @@ from app.models.asset import Asset
 from app.models.asset_group import AssetGroup
 from app.models.asset_transaction import AssetTransaction
 from app.models.user import User
+from app.models.workspace import Workspace
 from app.services.asset_transaction_service import _recompute
 from app.services.tax_lots import (
     _serialise,
@@ -85,11 +86,6 @@ def test_movement_period_totals_and_gains_preserve_exact_quantities(acquired, pe
         assert Decimal(result["known_basis_quantity"]) == Decimal(quantity)
 
 
-# ---------------------------------------------------------------------------
-# Holding period boundary (no DB)
-# ---------------------------------------------------------------------------
-
-
 def test_exactly_one_year_is_long_term() -> None:
     assert is_long_term(date(2025, 3, 10), date(2026, 3, 10)) is True
 
@@ -119,11 +115,6 @@ def test_leap_year_lengthens_the_wait_by_a_day() -> None:
 def test_days_until_long_term_is_zero_once_long() -> None:
     assert days_until_long_term(date(2024, 1, 1), date(2025, 1, 1)) == 0
     assert days_until_long_term(date(2024, 1, 1), date(2030, 1, 1)) == 0
-
-
-# ---------------------------------------------------------------------------
-# Open lots (no DB)
-# ---------------------------------------------------------------------------
 
 
 def test_each_buy_is_a_lot_at_its_own_date_and_price() -> None:
@@ -170,11 +161,6 @@ def test_a_holding_with_no_trades_has_no_lots() -> None:
     # A Snapshot Holding: the provider reported a position, not the trades
     # behind it, so Holding Period is unknown rather than short (Lovenest ADR 0002).
     assert build_lots([], as_of=date(2026, 3, 1))["lots"] == []
-
-
-# ---------------------------------------------------------------------------
-# Sales: lot matching, partial sales, holding-period split (no DB)
-# ---------------------------------------------------------------------------
 
 
 def test_a_sale_consumes_the_oldest_lot_first() -> None:
@@ -284,11 +270,6 @@ def test_the_split_still_sums_after_rounding_to_cents() -> None:
     assert body["realised_long"] + body["realised_short"] == 9.01
 
 
-# ---------------------------------------------------------------------------
-# Option contracts: per-contract lots and IRC §1234 (no DB)
-# ---------------------------------------------------------------------------
-
-
 def test_a_lot_of_contracts_is_priced_per_contract() -> None:
     pos = build_lots(
         [_tx("buy", "2", "4.00", date(2024, 12, 17), fee="0.06")],
@@ -359,11 +340,6 @@ def test_a_bought_contract_held_over_a_year_is_long_term() -> None:
         asset_type="option",
     )
     assert (pos["realised_long"], pos["realised_short"]) == (Decimal("300"), Decimal("0"))
-
-
-# ---------------------------------------------------------------------------
-# Stock splits (no DB)
-# ---------------------------------------------------------------------------
 
 
 def _split(old: int, new: int, d: date) -> AssetTransaction:
@@ -450,11 +426,6 @@ def test_a_reverse_split_that_rounds_neither_creates_nor_loses_units() -> None:
     assert sold["sales"][0]["quantity"] == held
 
 
-# ---------------------------------------------------------------------------
-# Service: tax character gate
-# ---------------------------------------------------------------------------
-
-
 async def _wallet(session, test_user, test_workspace, name: str, treatment: str) -> AssetGroup:
     wallet = AssetGroup(
         id=uuid.uuid4(),
@@ -509,7 +480,7 @@ async def _holding(session, test_user, test_workspace, group_id, *, ticker: str,
 
 
 @pytest.mark.asyncio
-async def test_taxable_wallet_lists_its_lots(session: AsyncSession, test_workspace, test_user: User) -> None:
+async def test_taxable_wallet_lists_its_lots(session: AsyncSession, test_workspace: Workspace, test_user: User) -> None:
     wallet = await _wallet(session, test_user, test_workspace, "Brokerage", "taxable")
     asset = await _holding(
         session,
@@ -536,7 +507,7 @@ async def test_taxable_wallet_lists_its_lots(session: AsyncSession, test_workspa
 @pytest.mark.asyncio
 @pytest.mark.parametrize("treatment", ["roth", "traditional", "hsa", "other"])
 async def test_non_taxable_wallet_surfaces_no_lots(
-    session: AsyncSession, test_workspace, test_user: User, treatment: str
+    session: AsyncSession, test_workspace: Workspace, test_user: User, treatment: str
 ) -> None:
     wallet = await _wallet(session, test_user, test_workspace, treatment, treatment)
     asset = await _holding(
@@ -560,7 +531,7 @@ async def test_non_taxable_wallet_surfaces_no_lots(
 
 @pytest.mark.asyncio
 async def test_holding_in_no_wallet_has_no_tax_character(
-    session: AsyncSession, test_workspace, test_user: User
+    session: AsyncSession, test_workspace: Workspace, test_user: User
 ) -> None:
     asset = await _holding(
         session,
@@ -584,7 +555,7 @@ async def test_holding_in_no_wallet_has_no_tax_character(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("treatment", ["taxable", "roth"])
 async def test_a_holding_in_a_wallet_is_not_flagged_wallet_less(
-    session: AsyncSession, test_workspace, test_user: User, treatment: str
+    session: AsyncSession, test_workspace: Workspace, test_user: User, treatment: str
 ) -> None:
     wallet = await _wallet(session, test_user, test_workspace, "Brokerage", treatment)
     asset = await _holding(
@@ -604,7 +575,7 @@ async def test_a_holding_in_a_wallet_is_not_flagged_wallet_less(
 
 @pytest.mark.asyncio
 async def test_snapshot_holding_is_flagged_rather_than_dated(
-    session: AsyncSession, test_workspace, test_user: User
+    session: AsyncSession, test_workspace: Workspace, test_user: User
 ) -> None:
     wallet = await _wallet(session, test_user, test_workspace, "Synced", "taxable")
     asset = await _holding(session, test_user, test_workspace, wallet.id, ticker="SCHD", ledger=[])
@@ -619,5 +590,5 @@ async def test_snapshot_holding_is_flagged_rather_than_dated(
 
 
 @pytest.mark.asyncio
-async def test_missing_asset_is_not_found(session: AsyncSession, test_workspace, test_user: User) -> None:
+async def test_missing_asset_is_not_found(session: AsyncSession, test_workspace: Workspace, test_user: User) -> None:
     assert await asset_tax_lots(session, uuid.uuid4(), test_workspace.id) is None

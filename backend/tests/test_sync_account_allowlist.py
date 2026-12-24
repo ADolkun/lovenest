@@ -6,6 +6,7 @@ from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,6 +14,8 @@ from app.models.account import Account
 from app.models.asset import Asset
 from app.models.bank_connection import BankConnection
 from app.models.transaction import Transaction
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.providers.base import AccountData, ConnectionData, HoldingData, TransactionData
 from app.services.connection_service import handle_oauth_callback, sync_connection
 
@@ -113,7 +116,9 @@ def _settings(connection: BankConnection) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_absent_allowlist_syncs_every_account(session: AsyncSession, test_user, test_workspace) -> None:
+async def test_absent_allowlist_syncs_every_account(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+) -> None:
     """Legacy behavior: with no allowlist, everything the provider returns lands."""
     conn = await _make_connection(session, test_user.id, test_workspace.id)
     provider = _fake_provider(
@@ -135,7 +140,9 @@ async def test_absent_allowlist_syncs_every_account(session: AsyncSession, test_
 
 
 @pytest.mark.asyncio
-async def test_allowlist_creates_only_listed_accounts(session: AsyncSession, test_user, test_workspace) -> None:
+async def test_allowlist_creates_only_listed_accounts(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+) -> None:
     conn = await _make_connection(session, test_user.id, test_workspace.id, settings={"account_allowlist": ["acc-1"]})
     provider = _fake_provider(
         [_account("acc-1"), _account("acc-2", "Savings")],
@@ -152,7 +159,9 @@ async def test_allowlist_creates_only_listed_accounts(session: AsyncSession, tes
 
 
 @pytest.mark.asyncio
-async def test_empty_allowlist_syncs_nothing_without_error(session: AsyncSession, test_user, test_workspace) -> None:
+async def test_empty_allowlist_syncs_nothing_without_error(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+) -> None:
     """Present-and-empty is a valid state distinct from absent, not a failure."""
     conn = await _make_connection(session, test_user.id, test_workspace.id, settings={"account_allowlist": []})
     provider = _fake_provider([_account("acc-1")], transactions={"acc-1": [_transaction("tx-1")]})
@@ -164,7 +173,9 @@ async def test_empty_allowlist_syncs_nothing_without_error(session: AsyncSession
 
 
 @pytest.mark.asyncio
-async def test_excluded_account_holdings_are_not_synced(session: AsyncSession, test_user, test_workspace) -> None:
+async def test_excluded_account_holdings_are_not_synced(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+) -> None:
     """Exclusion beats the asset-sync toggle: holdings follow their account."""
     conn = await _make_connection(
         session,
@@ -185,7 +196,7 @@ async def test_excluded_account_holdings_are_not_synced(session: AsyncSession, t
 
 @pytest.mark.asyncio
 async def test_unattributable_holdings_are_denied_when_allowlist_configured(
-    session: AsyncSession, test_user, test_workspace
+    session: AsyncSession, test_user: User, test_workspace: Workspace
 ) -> None:
     """A holding with no account id cannot be shown to belong to an allowed account."""
     conn = await _make_connection(session, test_user.id, test_workspace.id, settings={"account_allowlist": ["acc-1"]})
@@ -198,7 +209,9 @@ async def test_unattributable_holdings_are_denied_when_allowlist_configured(
 
 
 @pytest.mark.asyncio
-async def test_resync_never_resurrects_an_excluded_account(session: AsyncSession, test_user, test_workspace) -> None:
+async def test_resync_never_resurrects_an_excluded_account(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+) -> None:
     conn = await _make_connection(session, test_user.id, test_workspace.id, settings={"account_allowlist": ["acc-1"]})
     provider = _fake_provider([_account("acc-1"), _account("acc-2", "Savings")])
 
@@ -210,7 +223,7 @@ async def test_resync_never_resurrects_an_excluded_account(session: AsyncSession
 
 @pytest.mark.asyncio
 async def test_excluding_an_account_leaves_imported_data_untouched(
-    session: AsyncSession, test_user, test_workspace
+    session: AsyncSession, test_user: User, test_workspace: Workspace
 ) -> None:
     conn = await _make_connection(session, test_user.id, test_workspace.id)
     provider = _fake_provider(
@@ -234,7 +247,7 @@ async def test_excluding_an_account_leaves_imported_data_untouched(
 
 @pytest.mark.asyncio
 async def test_excluded_account_transactions_survive_phantom_cleanup(
-    session: AsyncSession, test_user, test_workspace
+    session: AsyncSession, test_user: User, test_workspace: Workspace
 ) -> None:
     """The one sync step that deletes rows must not reach an excluded account."""
     conn = await _make_connection(session, test_user.id, test_workspace.id)
@@ -288,7 +301,7 @@ async def test_excluded_account_transactions_survive_phantom_cleanup(
 
 @pytest.mark.asyncio
 async def test_two_connections_import_only_their_own_selection(
-    session: AsyncSession, test_user, test_workspace
+    session: AsyncSession, test_user: User, test_workspace: Workspace
 ) -> None:
     """Same provider account list, different allowlists, independent outcomes."""
     accounts = [_account("acc-1"), _account("acc-2", "Savings")]
@@ -315,7 +328,9 @@ async def test_two_connections_import_only_their_own_selection(
 
 
 @pytest.mark.asyncio
-async def test_sync_records_the_provider_account_ids_it_saw(session: AsyncSession, test_user, test_workspace) -> None:
+async def test_sync_records_the_provider_account_ids_it_saw(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+) -> None:
     """Recorded before filtering, so a later review can tell new from unchecked."""
     conn = await _make_connection(session, test_user.id, test_workspace.id, settings={"account_allowlist": ["acc-1"]})
     provider = _fake_provider([_account("acc-1"), _account("acc-2", "Savings")])
@@ -328,7 +343,7 @@ async def test_sync_records_the_provider_account_ids_it_saw(session: AsyncSessio
 
 @pytest.mark.asyncio
 async def test_allowlist_survives_reconnect_and_applies_on_next_sync(
-    session: AsyncSession, test_user, test_workspace
+    session: AsyncSession, test_user: User, test_workspace: Workspace
 ) -> None:
     conn = await _make_connection(session, test_user.id, test_workspace.id, settings={"account_allowlist": ["acc-1"]})
     reconnect_provider = AsyncMock()
@@ -361,7 +376,7 @@ async def test_allowlist_survives_reconnect_and_applies_on_next_sync(
 
 @pytest.mark.asyncio
 async def test_first_connect_honors_an_allowlist_chosen_in_the_connect_flow(
-    session: AsyncSession, test_user, test_workspace
+    session: AsyncSession, test_user: User, test_workspace: Workspace
 ) -> None:
     """The very first import is filtered too — not just later syncs."""
     provider = _fake_provider([])
@@ -416,7 +431,7 @@ async def test_first_connect_honors_an_allowlist_chosen_in_the_connect_flow(
 
 @pytest.mark.asyncio
 async def test_allowlist_saved_through_the_api_is_enforced_by_the_next_sync(
-    client, auth_headers, session: AsyncSession, test_user, test_workspace
+    client: AsyncClient, auth_headers: dict[str, str], session: AsyncSession, test_user: User, test_workspace: Workspace
 ) -> None:
     """The settings write path and the sync filter meet: saving a selection changes the import."""
     connection = await _make_connection(session, test_user.id, test_workspace.id)

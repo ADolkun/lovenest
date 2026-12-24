@@ -16,7 +16,7 @@ from app.schemas.investment_evidence import (
     EvidenceOpeningBoundary,
 )
 from app.services import investment_evidence_service as service
-from tests.test_investment_evidence import apply, observation, save  # noqa: F401
+from tests.test_investment_evidence import apply, observation, save
 from tests.test_investment_evidence import wallet as wallet
 
 pytestmark = pytest.mark.asyncio

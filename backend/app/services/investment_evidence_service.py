@@ -1459,9 +1459,14 @@ async def _apply(
         external_id=item.execution_id,
         import_id=log.id if log else None,
         created_at=observation.event_at or datetime.now(UTC),
-        notes=f"{INCOME_AT_RECEIPT_NOTE + '; ' if observation.source_kind == 'primary_activity' and item.classification == 'income' else ''}{observation.provider} {item.classification}; reviewed source evidence"[
-            :500
-        ],
+        notes=(
+            (
+                f"{INCOME_AT_RECEIPT_NOTE}; "
+                if observation.source_kind == "primary_activity" and item.classification == "income"
+                else ""
+            )
+            + f"{observation.provider} {item.classification}; reviewed source evidence"
+        )[:500],
     )
     session.add(tx)
     await session.flush()

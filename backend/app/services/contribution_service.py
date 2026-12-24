@@ -32,10 +32,6 @@ from app.schemas.asset_contribution import (
 from app.services import asset_group_service
 from app.services.fx_rate_service import convert
 
-# ---------------------------------------------------------------------------
-# Pure: classifying a broker's action text (no DB)
-# ---------------------------------------------------------------------------
-#
 # A brokerage history files every event in one column of prose — the same
 # column carries "YOU BOUGHT TESLA INC COM (TSLA)", "DIVIDEND RECEIVED FIDELITY
 # GOVERNMENT MONEY MARKET (SPAXX)" and "CASH CONTRIBUTION CURRENT YEAR". Only
@@ -134,11 +130,6 @@ def tax_year_for(action: str, when: _date) -> int:
     return when.year - 1 if "prior year" in _normalize(action) else when.year
 
 
-# ---------------------------------------------------------------------------
-# Pure: Net Contribution (no DB)
-# ---------------------------------------------------------------------------
-
-
 def is_vested(vested_on: _date | None, as_of: _date) -> bool:
     """Whether employer money has become the user's.
 
@@ -232,11 +223,6 @@ def withdrawable_basis(rows: Iterable, *, as_of: _date) -> Decimal:
     that went in, so the figure describes an empty basis, never a debt.
     """
     return max(Decimal(str(summarise(rows, as_of=as_of)["net"])), Decimal("0"))
-
-
-# ---------------------------------------------------------------------------
-# Session-backed
-# ---------------------------------------------------------------------------
 
 
 async def _treatments_by_group(session: AsyncSession, workspace_id: uuid.UUID) -> dict[uuid.UUID, str | None]:

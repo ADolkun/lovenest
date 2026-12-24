@@ -15,7 +15,7 @@ from redis.exceptions import RedisError
 from app.providers import onchain_reads
 from app.services import onchain_checkpoint as checkpoints
 from app.services import onchain_trace
-from tests.test_onchain_rpc import isolated_redis  # noqa: F401
+from tests.test_onchain_rpc import isolated_redis  # noqa: F401 -- pytest finds the fixture by name
 from tests.test_providers_onchain import (
     EVM,
     JAN23,
@@ -100,7 +100,7 @@ async def test_checkpoint_checks_workspace_expiry_decoder_and_size(checkpoint_st
 
 
 @pytest.mark.usefixtures("isolated_redis")
-async def test_real_redis_same_expiry_keeps_newest_and_bounds_retention(monkeypatch) -> None:
+async def test_real_redis_same_expiry_keeps_newest_and_bounds_retention(monkeypatch: pytest.MonkeyPatch) -> None:
     client = redis.from_url(os.environ["REDIS_TEST_URL"], decode_responses=True)
     monkeypatch.setattr(checkpoints.redis_store, "get_redis", AsyncMock(return_value=client))
     workspace = str(uuid.uuid4())
