@@ -357,8 +357,9 @@ def decode_evm_transaction(
                 if field in row and _uint(row[field]) != components[component]:
                     gaps.append(component + "_fee_conflict")
                     components[component] = None
-    for component, amount in components.items():
-        if amount is None or payer is None or not supported or not identity or execution == "unknown":
+    for component, computed in components.items():
+        amount = computed
+        if computed is None or payer is None or not supported or not identity or execution == "unknown":
             amount = None
             gaps.append(component + "_fee_unavailable")
         result["fee_components"].append(

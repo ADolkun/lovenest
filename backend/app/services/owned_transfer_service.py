@@ -1217,10 +1217,11 @@ async def qualify_asset_reads(
     affected: set[UUID] = {app.asset_id for app in state["applications"].values() if not app.reversed_at}
     result: list[AssetRead] = []
     for read in reads:
+        shown = read
         if read.id in affected:
             effect = _effect(state, read.id)
             if not effect.settlement_complete or effect.performance_basis is None:
-                read = read.model_copy(
+                shown = read.model_copy(
                     update={
                         "purchase_price": None,
                         "average_price": None,
@@ -1231,8 +1232,8 @@ async def qualify_asset_reads(
                     }
                 )
             elif effect.realized_gain is None:
-                read = read.model_copy(update={"realized_gain": None})
-        result.append(read)
+                shown = read.model_copy(update={"realized_gain": None})
+        result.append(shown)
     return result
 
 

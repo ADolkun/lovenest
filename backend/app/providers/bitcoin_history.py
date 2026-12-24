@@ -396,8 +396,8 @@ def decode_bitcoin_transaction(
                 },
             }
         )
-    for index, original in enumerate(outputs):
-        original = original if isinstance(original, dict) else {}
+    for index, output in enumerate(outputs):
+        original = output if isinstance(output, dict) else {}
         units, script = _satoshis(original.get("value")), _hex(original.get("scriptpubkey"))
         owned = _owned(original, inventory)
         if units is None:
