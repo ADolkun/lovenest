@@ -1063,9 +1063,12 @@ async def test_a_history_longer_than_the_page_cap_raises_rather_than_truncating(
         )
 
     provider = CoinbaseProvider()
-    with patch("app.providers.coinbase.MAX_PAGES", 3), _patched_client(handler):
-        with pytest.raises(RuntimeError, match="partial history"):
-            await provider.get_trades(_credentials(private_pem))
+    with (
+        patch("app.providers.coinbase.MAX_PAGES", 3),
+        _patched_client(handler),
+        pytest.raises(RuntimeError, match="partial history"),
+    ):
+        await provider.get_trades(_credentials(private_pem))
 
 
 @pytest.mark.asyncio

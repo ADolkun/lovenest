@@ -9,6 +9,7 @@ import uuid
 from collections.abc import AsyncIterator
 from copy import deepcopy
 from decimal import Decimal
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -40,6 +41,7 @@ from tests.test_owned_transfers_postgres import transfer_pg_context as transfer_
 
 pytestmark = pytest.mark.asyncio
 RECOVERY = "/api/assets/recovery"
+BACKEND = Path(__file__).resolve().parents[1]
 
 
 def entry(
@@ -853,7 +855,6 @@ async def test_postgres_http_retention_preserves_long_decimals_and_nulls(
 async def test_postgres_recovery_migration_roundtrip_preserves_existing_user() -> None:
     """Use an owned temporary database: metadata.create_all cannot validate Alembic."""
     import asyncio
-    from pathlib import Path
 
     configured = os.environ.get("POSTGRES_TEST_URL")
     if not configured:
@@ -864,7 +865,6 @@ async def test_postgres_recovery_migration_roundtrip_preserves_existing_user() -
     url = make_url(configured).set(database=database)
     admin = create_async_engine(configured, isolation_level="AUTOCOMMIT")
     test_engine = create_async_engine(url)
-    backend = Path(__file__).resolve().parents[1]
     script = (
         "import os; from app.core.config import get_settings; "
         "get_settings().database_url=os.environ['RECOVERY_MIGRATION_DATABASE_URL']; "
@@ -879,7 +879,7 @@ async def test_postgres_recovery_migration_roundtrip_preserves_existing_user() -
             script,
             action,
             revision,
-            cwd=backend,
+            cwd=BACKEND,
             env={**os.environ, "RECOVERY_MIGRATION_DATABASE_URL": url.render_as_string(hide_password=False)},
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,

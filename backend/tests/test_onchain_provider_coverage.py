@@ -232,7 +232,7 @@ async def test_good_missing_and_unsupported_payloads_keep_distinct_counts() -> N
 
 async def test_epoch_zero_and_naive_dates_are_utc_and_inclusive() -> None:
     rows = [_sig("epoch", 0)]
-    epoch = datetime(1970, 1, 1)
+    epoch = datetime(1970, 1, 1)  # noqa: DTZ001 -- a naive date is what is under test
     result, _ = await _solana([rows], _payloads(rows), since=epoch, until=epoch)
     assert result.coverage is not None
     assert result.complete
@@ -543,16 +543,22 @@ async def test_missing_signature_and_payload_error_fields_are_gaps() -> None:
     ],
 )
 async def test_empty_etherscan_list_without_success_envelope_is_unavailable(envelope: dict[str, Any]) -> None:
-    with _settings(etherscan_api_key="synthetic"), patch.object(onchain, "_get_json", AsyncMock(return_value=envelope)):
-        with pytest.raises(RuntimeError, match="unexpected payload"):
-            await onchain.transfers(BASE, EVM, limit=25)
+    with (
+        _settings(etherscan_api_key="synthetic"),
+        patch.object(onchain, "_get_json", AsyncMock(return_value=envelope)),
+        pytest.raises(RuntimeError, match="unexpected payload"),
+    ):
+        await onchain.transfers(BASE, EVM, limit=25)
 
 
 async def test_etherscan_no_transactions_message_cannot_hide_nonempty_bad_data() -> None:
     payload = {"status": "0", "message": "No transactions found", "result": [{"unexpected": True}]}
-    with _settings(etherscan_api_key="synthetic"), patch.object(onchain, "_get_json", AsyncMock(return_value=payload)):
-        with pytest.raises(RuntimeError, match="unexpected payload"):
-            await onchain.transfers(BASE, EVM, limit=25)
+    with (
+        _settings(etherscan_api_key="synthetic"),
+        patch.object(onchain, "_get_json", AsyncMock(return_value=payload)),
+        pytest.raises(RuntimeError, match="unexpected payload"),
+    ):
+        await onchain.transfers(BASE, EVM, limit=25)
 
 
 async def test_inline_evm_failed_payload_still_has_an_examined_timestamp() -> None:

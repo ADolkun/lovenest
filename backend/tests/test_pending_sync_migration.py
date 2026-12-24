@@ -12,6 +12,8 @@ from alembic.operations import Operations
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
+MIGRATION = Path(__file__).resolve().parents[1] / "alembic/versions/119_pending_sync_metadata.py"
+
 
 async def test_pending_migration_roundtrip_preserves_user_ignores() -> None:
     configured = os.environ.get("POSTGRES_TEST_URL")
@@ -21,15 +23,14 @@ async def test_pending_migration_roundtrip_preserves_user_ignores() -> None:
         pytest.skip("isolated PostgreSQL not configured")
     schema = f"pending_migration_{uuid.uuid4().hex}"
     engine = create_async_engine(configured)
-    path = Path(__file__).resolve().parents[1] / "alembic/versions/119_pending_sync_metadata.py"
-    spec = importlib.util.spec_from_file_location("pending_migration", path)
+    spec = importlib.util.spec_from_file_location("pending_migration", MIGRATION)
     assert spec is not None
     assert spec.loader is not None
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
 
     def migrate(connection: Connection, direction: str) -> None:
-        setattr(migration, "op", Operations(MigrationContext.configure(connection)))
+        setattr(migration, "op", Operations(MigrationContext.configure(connection)))  # noqa: B010 -- untyped on ModuleType
         getattr(migration, direction)()
 
     try:
