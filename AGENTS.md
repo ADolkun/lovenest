@@ -125,6 +125,8 @@ export POSTGRES_TEST_URL=postgresql+asyncpg://securo_test:securo_test@127.0.0.1:
 
 A line you add must also pass ruff's `ALL`, pyrefly's `strict` preset and the rules in `.standards/`, less what `.standards/rules.toml` and `.standards.toml` leave off; `uv run --locked --project tools python .standards/new_lines.py` checks that alone.
 
+Python files only this fork has are also formatted at 120 columns (`uv run --locked --project tools ruff format <file>`; `tools/checks/format.sh` checks them). Upstream's files keep their layout. Our older files are being brought up to the strict rules: `.standards.toml` lists what a changed line in them may still miss.
+
 Before a PR, run the smallest relevant check and report it clearly:
 
 ```bash
