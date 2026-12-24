@@ -41,5 +41,5 @@ def test_unset_keeps_everything(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.parametrize("spec", ["0/3", "4/3", "x", "1/0"])
 def test_a_bad_spec_fails_loudly(spec: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    with pytest.raises(ValueError, match="PYTEST_SHARD must be|invalid literal"):
+    with pytest.raises(ValueError, match=r"PYTEST_SHARD must be|invalid literal"):
         _select(spec, NODEIDS, monkeypatch)

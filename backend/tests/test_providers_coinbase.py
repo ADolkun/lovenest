@@ -281,7 +281,7 @@ def test_parse_api_key_accepts_legacy_field_names() -> None:
     ],
 )
 def test_parse_api_key_rejects_malformed_input(raw: str) -> None:
-    with pytest.raises(ValueError, match="Coinbase (API|private) key"):
+    with pytest.raises(ValueError, match=r"Coinbase (API|private) key"):
         _parse_api_key(raw)
 
 

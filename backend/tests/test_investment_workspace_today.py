@@ -9,7 +9,7 @@ import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime, tzinfo
 from decimal import Decimal
-from typing import Any, Self
+from typing import Any, Self, override
 from unittest.mock import patch
 
 import pytest
@@ -32,6 +32,7 @@ WORKSPACE_TODAY = date(2025, 1, 1)
 
 class _FrozenClock(datetime):
     @classmethod
+    @override
     def now(cls, tz: tzinfo | None = None) -> Self:
         return instant_in(cls, INSTANT, tz)
 

@@ -163,7 +163,7 @@ def test_one_invalid_acquisition_preserves_the_other_root_in_a_mixed_receipt() -
 
 @pytest.mark.parametrize("quantity", [1.2, "NaN", "Infinity", "0", "-1"])
 def test_lot_selection_refuses_inexact_nonfinite_or_nonpositive_units(quantity: float | str) -> None:
-    with pytest.raises(ValueError, match="Financial amounts|must be positive|unsigned"):
+    with pytest.raises(ValueError, match=r"Financial amounts|must be positive|unsigned"):
         LotSelection(lot_id="synthetic-lot", quantity=quantity)
 
 

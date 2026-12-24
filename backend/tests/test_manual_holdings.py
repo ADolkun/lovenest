@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from typing import Any, Never
+from typing import Any, Never, override
 
 import pytest
 from fastapi import HTTPException
@@ -161,6 +161,7 @@ async def test_a_provider_outage_does_not_refuse_the_holding(
     """Failing to reach Yahoo is not evidence the symbol resolves."""
 
     class _Broken(FakeMarketProvider):
+        @override
         async def get_quote(self, symbol: str) -> Never:
             raise RuntimeError("yahoo is down")
 
