@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Animated terminal activity with a plain fallback; never invent a percentage.
 # The caller sets log, starts SECONDS at zero, and reserves fd 3 for progress.
-# shellcheck disable=SC2154 # log is the caller's, as above
 output_init() {
   color_reset='' color_heading='' color_ok='' color_fail='' progress_animated=false
   if [[ -t 3 && "${TERM:-dumb}" != dumb && -z "${NO_COLOR+x}" && -z "${CI:-}" && "${LOVENEST_PROGRESS:-auto}" != plain ]]; then
@@ -15,6 +14,7 @@ output_init() {
   fi
   phase='' phase_started=0 progress_pid='' progress_kind=''
   progress_parser="$(dirname "${BASH_SOURCE[0]}")/progress.awk"
+  # shellcheck disable=SC2154 # log is set by the caller
   progress_plain_file="${log%.log}.progress-plain"
   printf '%sLovenest deployment%s\n' "$color_heading" "$color_reset" >&3
 }

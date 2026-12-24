@@ -52,7 +52,7 @@ case "$action" in
       note 'Dispatcher: installed (native Git hook).'
     elif lefthook_hook; then
       if ! lefthook_found; then
-        note "Dispatcher: missing; the post-merge hook is lefthook's, but it cannot find lefthook, so pulls deploy nothing. Reinstall lefthook and run lefthook install."
+        note "Dispatcher: missing; the post-merge hook is lefthook's, but it cannot find lefthook, so pulls deploy nothing. Run tools/dev/sync-deps.sh, then uv run --locked --project tools lefthook install."
         [[ "$enabled" != true ]] || exit 1
       elif ! lefthook_runs_deploy; then
         note 'Dispatcher: missing; lefthook owns the post-merge hook, but its config does not run tools/deploy/post-merge.sh.'
@@ -91,7 +91,7 @@ mkdir -p "$hooks"
 [[ ! -L "$hook" ]] || die 'The post-merge hook is a symlink. It was preserved; see docs/self-hosting.md for manual integration.'
 if [[ -e "$hook" ]] && ! grep -Fq "$marker" "$hook"; then
   if lefthook_hook; then
-    lefthook_found || die "The post-merge hook is lefthook's, but it cannot find lefthook. Reinstall lefthook and run lefthook install, then rerun this command."
+    lefthook_found || die "The post-merge hook is lefthook's, but it cannot find lefthook. Run tools/dev/sync-deps.sh, then uv run --locked --project tools lefthook install, then rerun this command."
     lefthook_runs_deploy || die 'lefthook owns the post-merge hook, but its config does not run tools/deploy/post-merge.sh.'
     configure
     exit 0
