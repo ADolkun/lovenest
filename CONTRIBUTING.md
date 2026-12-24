@@ -143,9 +143,9 @@ checks that alone.
 Python files only this fork has are also formatted at 120 columns
 (`uv run --locked --project tools ruff format <file>`). Upstream's files keep
 their layout, and so do migrations up to 140, which have run. Old lines of files only
-this fork has, those migrations apart, are checked too; they may still miss the
-size rules in `.standards/rules.toml` and what `may_miss` in `.standards.toml`
-lists. A line you change meets every rule but those an `[[off]]` there names.
+this fork has, those migrations apart, meet the same rules, except the size rules
+in `.standards/rules.toml`. An `[[off]]` in `.standards.toml` names each other
+exception, with its reason.
 
 In Claude Code, trust the folder once: that enables the `stack-intel` MCP server and
 the hooks in `.claude/settings.json`.

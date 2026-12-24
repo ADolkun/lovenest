@@ -106,7 +106,6 @@ async def lock_workspace(session: AsyncSession, workspace_id: uuid.UUID) -> None
 
 
 async def _state(session: AsyncSession, workspace_id: uuid.UUID) -> dict[str, Any]:
-
     result: dict[str, Any] = {}
     for key, model in (
         ("assets", Asset),
@@ -210,7 +209,7 @@ def _asset_identity(item: dict[str, Any]) -> tuple[str | None, str | None, str |
     return item.get("chain"), item.get("token_address"), item.get("token_program")
 
 
-def movement_reasons(state: dict[str, Any], leg_id: UUID) -> list[str]:  # noqa: C901, PLR0912 -- only renamed
+def movement_reasons(state: dict[str, Any], leg_id: UUID) -> list[str]:  # noqa: C901, PLR0912 -- size limits are for new code, a split needs its own reason
     if leg_id in state["reason_cache"]:
         return list(state["reason_cache"][leg_id])
     _leg, observation, item = _facts(state, leg_id)
@@ -718,7 +717,6 @@ def _has_split(state: dict[str, Any], asset_id: UUID) -> bool:
 def _selection(
     state: dict[str, Any], selection: MovementSelection, *, ordering_reviewed: bool = False
 ) -> tuple[list[str], dict[str, Any], list[dict[str, Any]], Decimal | None, list[AssetTransaction]]:
-
     rows, ambiguous = _prefix(state, selection.asset_id, selection.leg_id, ordering_reviewed=ordering_reviewed)
     split = _has_split(state, selection.asset_id)
     pos = movement_replay.replay([] if split else rows)
@@ -1206,7 +1204,6 @@ async def _write_application(
 
 
 async def _cache(session: AsyncSession, state: dict[str, Any], asset_ids: set[UUID]) -> None:
-
     for asset_id in sorted(asset_ids, key=str):
         await recompute_and_cache(session, _get(state, "assets", asset_id))
 

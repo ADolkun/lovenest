@@ -328,7 +328,6 @@ def _exact_serialise(value: object) -> object:
 
 
 def _movement_lots(transactions: list[AssetTransaction], as_of: date) -> dict[str, Any]:
-
     pos = replay(transactions)
 
     def view(lot: dict[str, Any], on: date) -> dict[str, Any]:

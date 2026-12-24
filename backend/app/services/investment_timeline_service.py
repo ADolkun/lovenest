@@ -495,7 +495,7 @@ def archive_leg_identity(version: dict[str, Any], part: dict[str, Any], source: 
     ]
 
 
-async def project_timeline(  # noqa: C901, PLR0912, PLR0915 -- only renamed; a split is a later step
+async def project_timeline(  # noqa: C901, PLR0912, PLR0915 -- size limits are for new code, a split needs its own reason
     session: AsyncSession, workspace_id: uuid.UUID
 ) -> tuple[
     dict[str, Any],

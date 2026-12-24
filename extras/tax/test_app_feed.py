@@ -129,7 +129,7 @@ FEED = {
 
 
 def _urlopen_status(status: int) -> Mock:
-    """A urlopen used as a context manager, as require_auth does."""
+    """Stand-in for urlopen used as a context manager, as require_auth does."""
     response = mock.MagicMock()
     response.__enter__.return_value = mock.Mock(status=status)
     return mock.Mock(return_value=response)
