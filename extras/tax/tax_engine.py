@@ -281,7 +281,16 @@ def _quarterly(required_annual: float, dates: list[Any], fractions: list[Any]) -
     return [{"due": d, "amount": _r2(required_annual * f)} for d, f in zip(dates, fractions)]
 
 
-def _safe_harbor_annual(current_tax, prior_tax, prior_agi, a, cur_key, prior_low_key, prior_high_key, agi_key):
+def _safe_harbor_annual(
+    current_tax: float,
+    prior_tax: float,
+    prior_agi: float,
+    a: dict[str, Any],
+    cur_key: str,
+    prior_low_key: str,
+    prior_high_key: str,
+    agi_key: str,
+) -> float:
     """Required annual payment = lesser of (current% of current tax) and
     (prior% of prior tax), where prior% is 110% if prior AGI exceeds the
     threshold else 100%. If prior-year tax is unknown (0), fall back to the
@@ -1104,7 +1113,9 @@ def project_retirement(inp: dict[str, Any]) -> dict[str, Any]:
     annual_spend = _g(inp, "annual_spend")
     annual_conversion = _g(inp, "annual_conversion")
 
-    def _gross_withdraw(source: float, net_needed: float, taxed: bool, penalized: bool):
+    def _gross_withdraw(
+        source: float, net_needed: float, taxed: bool, penalized: bool
+    ) -> tuple[float, float, float, float]:
         """Gross up a withdrawal so the after-tax/after-penalty net covers the
         need. Returns (net_delivered, tax, penalty, remaining_source).
         """
@@ -1123,7 +1134,7 @@ def project_retirement(inp: dict[str, Any]) -> dict[str, Any]:
     bridge_holds = True
     first_penalty_age = first_shortfall_age = None
     retire_total = 0.0
-    retire_breakdown = {}
+    retire_breakdown: dict[str, float] = {}
     taxable_at_retire = roth_basis_at_retire = hsa_receipts_at_retire = 0.0
 
     for age in range(current_age, end_age + 1):
