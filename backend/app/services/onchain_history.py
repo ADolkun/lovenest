@@ -19,6 +19,7 @@ from app.models.asset_group import AssetGroup
 from app.models.bank_connection import BankConnection
 from app.models.investment_evidence import InvestmentHistoryCollection, InvestmentObservation
 from app.models.workspace import Workspace
+from app.providers.base import ProviderUserActionRequired
 from app.providers.onchain import (
     ACCOUNT_EXTERNAL_ID,
     CHAINS,
@@ -579,7 +580,7 @@ async def _owned_context(
     for entry in (connection.credentials or {}).get("addresses", []):
         try:
             watched.extend(parse_addresses(str(entry)))
-        except ValueError:
+        except ProviderUserActionRequired:
             continue
     if not any(item.chain.key == chain.key and item.address == address for item in watched):
         raise _error(404, "history_context_unavailable", "Connected wallet not found")

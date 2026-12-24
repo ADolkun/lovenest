@@ -263,6 +263,31 @@ async def test_history_authorization_and_explicit_ownership(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("unreadable", ["dogecoin:abc", "solana:not an address", "nonsense", ""])
+async def test_history_skips_a_stored_address_it_cannot_read(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    session: AsyncSession,
+    history_context: tuple[BankConnection, Account, AssetGroup],
+    monkeypatch: pytest.MonkeyPatch,
+    unreadable: str,
+) -> None:
+    connection, _, _ = history_context
+    rpc_fixture(monkeypatch)
+    request = {"connection_id": str(connection.id), "chain": "solana", "address": A, "ownership_confirmed": True}
+
+    connection.credentials = {"addresses": [unreadable]}
+    await session.commit()
+    nothing_readable = await client.post("/api/onchain/history", headers=auth_headers, json=request)
+    assert nothing_readable.status_code == 404
+
+    connection.credentials = {"addresses": [unreadable, f"solana:{A}"]}
+    await session.commit()
+    beside_a_readable_one = await client.post("/api/onchain/history", headers=auth_headers, json=request)
+    assert beside_a_readable_one.status_code == 200
+
+
+@pytest.mark.asyncio
 async def test_reobserved_versions_remain_retained_but_superseded_interpretations_cannot_settle(
     session: AsyncSession,
     test_workspace: Workspace,
