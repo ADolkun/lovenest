@@ -6,16 +6,19 @@ import { readFileSync } from 'node:fs'
 import betterTailwind from 'eslint-plugin-better-tailwindcss'
 import buttonHasName from './eslint-rules/button-has-name.js'
 
-// ESLint's cache notices a changed local rule only through the plugin's version.
-const ruleHash = createHash('sha1')
-  .update(readFileSync(new URL('./eslint-rules/button-has-name.js', import.meta.url)))
-  .digest('hex')
+// ESLint's cache keys on the config, not on what a rule reads: hash the rule's
+// source and the stylesheet the Tailwind rules read, or a change to either passes.
+function hash(path) {
+  return createHash('sha1')
+    .update(readFileSync(new URL(path, import.meta.url)))
+    .digest('hex')
+}
 
 export default [
   {
     files: ['**/*.{ts,tsx}'],
     plugins: {
-      lovenest: { meta: { name: 'lovenest', version: ruleHash }, rules: { 'button-has-name': buttonHasName } },
+      lovenest: { meta: { name: 'lovenest', version: hash('./eslint-rules/button-has-name.js') }, rules: { 'button-has-name': buttonHasName } },
     },
     rules: { 'lovenest/button-has-name': 'error' },
   },
@@ -26,6 +29,7 @@ export default [
     plugins: { 'better-tailwindcss': betterTailwind },
     settings: {
       'better-tailwindcss': { entryPoint: 'src/index.css' },
+      'lovenest/stylesheet-hash': hash('./src/index.css'),
     },
     rules: {
       'better-tailwindcss/no-conflicting-classes': 'error',
