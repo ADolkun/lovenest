@@ -20,6 +20,8 @@ from app.models.account import Account
 from app.models.category import Category
 from app.models.category_group import CategoryGroup
 from app.models.transaction import Transaction
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.schemas.budget import BudgetCreate
 from app.services.budget_service import create_budget, get_budget_vs_actual
 from app.services.category_service import create_default_categories
@@ -96,8 +98,8 @@ async def _spending(session, workspace_id, user_id) -> dict[str | None, float]:
 @pytest.mark.asyncio
 async def test_reimbursement_into_checking_nets_against_its_category(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     checking = await _account(session, test_user.id, "Checking")
     dining = await _category(session, test_user.id, "Dining & Drinks")
@@ -121,8 +123,8 @@ async def test_reimbursement_into_checking_nets_against_its_category(
 @pytest.mark.asyncio
 async def test_credit_in_an_income_category_is_income_not_an_offset(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     checking = await _account(session, test_user.id, "Checking")
     salary = await _category(session, test_user.id, "Salary", is_income=True)
@@ -139,8 +141,8 @@ async def test_credit_in_an_income_category_is_income_not_an_offset(
 @pytest.mark.asyncio
 async def test_uncategorized_credit_into_checking_stays_income(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     checking = await _account(session, test_user.id, "Checking")
     groceries = await _category(session, test_user.id, "Groceries")
@@ -155,8 +157,8 @@ async def test_uncategorized_credit_into_checking_stays_income(
 @pytest.mark.asyncio
 async def test_uncategorized_card_refund_still_offsets(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     card = await _account(session, test_user.id, "Card", acc_type="credit_card")
     await _txn(session, test_user.id, card, "100", "debit")
@@ -173,8 +175,8 @@ async def test_uncategorized_card_refund_still_offsets(
 @pytest.mark.asyncio
 async def test_card_credit_filed_under_an_income_category_is_income(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     card = await _account(session, test_user.id, "Card", acc_type="credit_card")
     rewards = await _category(session, test_user.id, "Card Rewards", is_income=True)
@@ -189,8 +191,8 @@ async def test_card_credit_filed_under_an_income_category_is_income(
 @pytest.mark.asyncio
 async def test_list_footer_uses_the_same_rule(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     checking = await _account(session, test_user.id, "Checking")
     subscriptions = await _category(session, test_user.id, "Subscription")
@@ -216,9 +218,9 @@ async def test_list_footer_uses_the_same_rule(
 @pytest.mark.asyncio
 async def test_list_pnl_group_expenses_returns_debits_and_offsets_for_a_category(
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     session: AsyncSession,
-    test_user,
+    test_user: User,
 ) -> None:
     checking = await _account(session, test_user.id, "Checking")
     dining = await _category(session, test_user.id, "Dining & Drinks")
@@ -247,8 +249,8 @@ async def test_list_pnl_group_expenses_returns_debits_and_offsets_for_a_category
 @pytest.mark.asyncio
 async def test_list_pnl_group_income_keeps_income_credits(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     checking = await _account(session, test_user.id, "Checking")
     salary = await _category(session, test_user.id, "Salary", is_income=True)
@@ -272,8 +274,8 @@ async def test_list_pnl_group_income_keeps_income_credits(
 @pytest.mark.asyncio
 async def test_budget_actual_matches_category_spending(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     checking = await _account(session, test_user.id, "Checking")
     dining = await _category(session, test_user.id, "Dining & Drinks")
@@ -305,8 +307,8 @@ async def test_budget_actual_matches_category_spending(
 @pytest.mark.asyncio
 async def test_default_salary_category_is_seeded_as_income(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     categories = await create_default_categories(session, test_user.id, lang="en", workspace_id=test_workspace.id)
 
@@ -316,8 +318,8 @@ async def test_default_salary_category_is_seeded_as_income(
 @pytest.mark.asyncio
 async def test_category_api_round_trips_is_income(
     client: AsyncClient,
-    auth_headers,
-    test_user,
+    auth_headers: dict[str, str],
+    test_user: User,
 ) -> None:
     created = await client.post(
         "/api/categories",
@@ -356,7 +358,7 @@ _spec.loader.exec_module(migration_115)
 @pytest.mark.asyncio
 async def test_migration_flags_income_group_members_and_salary_defaults(
     session: AsyncSession,
-    test_user,
+    test_user: User,
 ) -> None:
     income_group = CategoryGroup(id=uuid.uuid4(), user_id=test_user.id, name="Income")
     other_group = CategoryGroup(id=uuid.uuid4(), user_id=test_user.id, name="Outros")

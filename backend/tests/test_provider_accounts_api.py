@@ -49,7 +49,7 @@ def _by_id(payload: list[dict]) -> dict[str, dict]:
 
 @pytest.mark.asyncio
 async def test_lists_every_provider_account_with_details(
-    client: AsyncClient, auth_headers, test_connection: BankConnection
+    client: AsyncClient, auth_headers: dict[str, str], test_connection: BankConnection
 ) -> None:
     """Every account the provider exposes is returned, with the detail needed to tell them apart."""
     provider = _provider([_account("acc-1", name="Joint Checking", has_holdings=True)])
@@ -67,7 +67,7 @@ async def test_lists_every_provider_account_with_details(
 
 @pytest.mark.asyncio
 async def test_holdings_indication_abstains_for_providers_that_do_not_report_it(
-    client: AsyncClient, auth_headers, test_connection: BankConnection
+    client: AsyncClient, auth_headers: dict[str, str], test_connection: BankConnection
 ) -> None:
     """Pluggy's investments are item-level: "we don't know", not "holds nothing"."""
     provider = _provider([_account("acc-1")])
@@ -79,7 +79,7 @@ async def test_holdings_indication_abstains_for_providers_that_do_not_report_it(
 
 @pytest.mark.asyncio
 async def test_without_allowlist_everything_is_included(
-    client: AsyncClient, auth_headers, test_connection: BankConnection
+    client: AsyncClient, auth_headers: dict[str, str], test_connection: BankConnection
 ) -> None:
     """Legacy connections sync everything, so every account reports as included."""
     provider = _provider([_account("acc-1"), _account("acc-2")])
@@ -92,7 +92,7 @@ async def test_without_allowlist_everything_is_included(
 @pytest.mark.asyncio
 async def test_allowlist_splits_included_from_excluded(
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     session: AsyncSession,
     test_connection: BankConnection,
 ) -> None:
@@ -114,7 +114,7 @@ async def test_allowlist_splits_included_from_excluded(
 @pytest.mark.asyncio
 async def test_unseen_unlisted_account_is_pending(
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     session: AsyncSession,
     test_connection: BankConnection,
 ) -> None:
@@ -134,7 +134,7 @@ async def test_unseen_unlisted_account_is_pending(
 @pytest.mark.asyncio
 async def test_a_sync_does_not_silence_a_pending_account(
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     session: AsyncSession,
     test_connection: BankConnection,
 ) -> None:
@@ -165,7 +165,7 @@ async def test_a_sync_does_not_silence_a_pending_account(
 @pytest.mark.asyncio
 async def test_account_unchecked_when_saving_reports_excluded(
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     session: AsyncSession,
     test_connection: BankConnection,
 ) -> None:
@@ -188,7 +188,7 @@ async def test_account_unchecked_when_saving_reports_excluded(
 @pytest.mark.asyncio
 async def test_unchecking_a_newly_appeared_account_survives_the_next_sync(
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     session: AsyncSession,
     test_connection: BankConnection,
 ) -> None:
@@ -239,7 +239,7 @@ async def test_unchecking_a_newly_appeared_account_survives_the_next_sync(
 @pytest.mark.asyncio
 async def test_already_imported_account_is_excluded_without_seen_ids(
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     session: AsyncSession,
     test_user: User,
     test_connection: BankConnection,
@@ -266,7 +266,9 @@ async def test_already_imported_account_is_excluded_without_seen_ids(
 
 
 @pytest.mark.asyncio
-async def test_issues_one_provider_request(client: AsyncClient, auth_headers, test_connection: BankConnection) -> None:
+async def test_issues_one_provider_request(
+    client: AsyncClient, auth_headers: dict[str, str], test_connection: BankConnection
+) -> None:
     """SimpleFIN's per-account filter has its own rate-limit bucket — never fan out."""
     provider = _provider([_account(f"acc-{i}") for i in range(5)])
 
@@ -280,7 +282,7 @@ async def test_issues_one_provider_request(client: AsyncClient, auth_headers, te
 
 @pytest.mark.asyncio
 async def test_provider_failure_is_an_error_not_an_empty_list(
-    client: AsyncClient, auth_headers, test_connection: BankConnection
+    client: AsyncClient, auth_headers: dict[str, str], test_connection: BankConnection
 ) -> None:
     """An unreachable provider must never look like "this connection has no accounts"."""
     provider = _provider([])
@@ -294,7 +296,7 @@ async def test_provider_failure_is_an_error_not_an_empty_list(
 @pytest.mark.asyncio
 async def test_missing_provider_account_stays_in_the_allowlist(
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     session: AsyncSession,
     test_connection: BankConnection,
 ) -> None:
@@ -311,7 +313,7 @@ async def test_missing_provider_account_stays_in_the_allowlist(
 
 @pytest.mark.asyncio
 async def test_non_member_gets_404(
-    client: AsyncClient, other_workspace_headers, test_connection: BankConnection
+    client: AsyncClient, other_workspace_headers: dict[str, str], test_connection: BankConnection
 ) -> None:
     """Tenancy convention: a connection outside your workspace does not exist."""
     provider = _provider([_account("acc-1")])
@@ -330,7 +332,7 @@ async def _pending_count(client: AsyncClient, headers: dict) -> int:
 @pytest.mark.asyncio
 async def test_pending_count_is_zero_without_an_allowlist(
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     session: AsyncSession,
     test_connection: BankConnection,
 ) -> None:
@@ -343,7 +345,7 @@ async def test_pending_count_is_zero_without_an_allowlist(
 @pytest.mark.asyncio
 async def test_pending_count_is_zero_when_the_reviewed_set_was_never_pinned(
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     session: AsyncSession,
     test_connection: BankConnection,
 ) -> None:
@@ -360,7 +362,7 @@ async def test_pending_count_is_zero_when_the_reviewed_set_was_never_pinned(
 @pytest.mark.asyncio
 async def test_pending_count_counts_an_account_seen_after_review(
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     session: AsyncSession,
     test_connection: BankConnection,
 ) -> None:
@@ -380,7 +382,7 @@ async def test_pending_count_counts_an_account_seen_after_review(
 @pytest.mark.asyncio
 async def test_pending_count_treats_an_empty_allowlist_as_a_real_selection(
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     session: AsyncSession,
     test_connection: BankConnection,
 ) -> None:
@@ -401,7 +403,7 @@ async def test_pending_count_treats_an_empty_allowlist_as_a_real_selection(
 @pytest.mark.asyncio
 async def test_pending_count_matches_the_pending_rows_of_the_provider_listing(
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     session: AsyncSession,
     test_connection: BankConnection,
 ) -> None:

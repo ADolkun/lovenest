@@ -171,7 +171,7 @@ def test_native_principal_fee_gross_and_failed_third_party_fee_stay_separate() -
     assert "missing_execution_metadata" in unknown["gaps"]
 
 
-async def test_token_only_closed_supplied_zero_unpriced_inventory_and_replay(monkeypatch) -> None:
+async def test_token_only_closed_supplied_zero_unpriced_inventory_and_replay(monkeypatch: pytest.MonkeyPatch) -> None:
     token_transfer = instruction(
         TOKEN,
         "transferChecked",
@@ -403,7 +403,7 @@ def test_pinned_jupiter_route_matches_actual_inner_transfers_not_quote() -> None
     assert decode(payload)["relationships"] == []
 
 
-async def test_partial_null_payload_resume_and_repeated_cursor_retain_success(monkeypatch) -> None:
+async def test_partial_null_payload_resume_and_repeated_cursor_retain_success(monkeypatch: pytest.MonkeyPatch) -> None:
     good = transaction([])
     rpc = RPC(
         pages={(OWNER, None): [signature("good"), signature("missing")], (OWNER, "missing"): [signature("missing")]},
@@ -436,7 +436,7 @@ async def test_empty_exhaustion_is_distinct_from_malformed_page(monkeypatch, bad
     assert empty["coverage"]["inventory"] == "unknown"
 
 
-async def test_deadline_request_and_account_caps_are_resumable(monkeypatch) -> None:
+async def test_deadline_request_and_account_caps_are_resumable(monkeypatch: pytest.MonkeyPatch) -> None:
     rpc = RPC(
         pages={(OWNER, None): [signature("first"), signature("later")]},
         payloads={"first": transaction([]), "later": history.OnchainDeadlineExceeded()},
@@ -461,7 +461,7 @@ async def test_deadline_request_and_account_caps_are_resumable(monkeypatch) -> N
     assert accounts["unsearched_candidates"] == ["token-2"]
 
 
-async def test_inclusive_ties_unknown_time_out_of_order_and_page_cap(monkeypatch) -> None:
+async def test_inclusive_ties_unknown_time_out_of_order_and_page_cap(monkeypatch: pytest.MonkeyPatch) -> None:
     rpc = RPC(
         pages={
             (OWNER, None): [signature("older", stamp=STAMP - 1), signature("tie"), signature("unknown", stamp=None)],
@@ -481,7 +481,7 @@ async def test_inclusive_ties_unknown_time_out_of_order_and_page_cap(monkeypatch
     assert limited["streams"][OWNER]["pending"]
 
 
-async def test_provisional_finalize_conflict_and_null_reobservation(monkeypatch) -> None:
+async def test_provisional_finalize_conflict_and_null_reobservation(monkeypatch: pytest.MonkeyPatch) -> None:
     payload = transaction([])
     rpc = RPC(
         pages={(OWNER, None): [signature("tx", status="confirmed")]},
@@ -509,7 +509,7 @@ async def test_provisional_finalize_conflict_and_null_reobservation(monkeypatch)
     assert conflict["coverage"]["settlement"] == "partial"
 
 
-async def test_zero_101_legs_and_raw_overflow_are_lossless_or_explicit(monkeypatch) -> None:
+async def test_zero_101_legs_and_raw_overflow_are_lossless_or_explicit(monkeypatch: pytest.MonkeyPatch) -> None:
     instructions = [
         instruction(history.SYSTEM_PROGRAM, "transfer", source=OWNER, destination="recipient-A", lamports=1)
         for _ in range(101)
@@ -551,7 +551,7 @@ async def test_zero_101_legs_and_raw_overflow_are_lossless_or_explicit(monkeypat
     assert overflow["resumable"]
 
 
-async def test_resume_rejects_source_window_owner_and_inventory_changes(monkeypatch) -> None:
+async def test_resume_rejects_source_window_owner_and_inventory_changes(monkeypatch: pytest.MonkeyPatch) -> None:
     rpc = RPC()
     install(monkeypatch, rpc)
     archive = await collect()
@@ -567,7 +567,7 @@ async def test_resume_rejects_source_window_owner_and_inventory_changes(monkeypa
     assert len(rpc.calls) == count
 
 
-async def test_timeout_cancels_inflight_without_background_work(monkeypatch) -> None:
+async def test_timeout_cancels_inflight_without_background_work(monkeypatch: pytest.MonkeyPatch) -> None:
     rpc = RPC()
     completed = []
     loop = asyncio.get_running_loop()
@@ -597,7 +597,7 @@ async def test_timeout_cancels_inflight_without_background_work(monkeypatch) -> 
     assert not asyncio.all_tasks() - tasks_before
 
 
-async def test_fake_monotonic_deadline_retains_successful_reads(monkeypatch) -> None:
+async def test_fake_monotonic_deadline_retains_successful_reads(monkeypatch: pytest.MonkeyPatch) -> None:
     rpc = RPC()
     clock = SimpleNamespace(now=0)
 
@@ -631,7 +631,9 @@ async def test_contradictory_finalized_status_invalidates_canonical(monkeypatch,
     assert len(updated["transactions"]["solana:tx"]["versions"]) == 2
 
 
-async def test_null_status_preserves_settled_and_duplicate_payload_fits_archive_cap(monkeypatch) -> None:
+async def test_null_status_preserves_settled_and_duplicate_payload_fits_archive_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     rpc = RPC(pages={(OWNER, None): [signature("tx")]}, payloads={"tx": transaction([])})
     install(monkeypatch, rpc)
     original = await collect()
@@ -707,7 +709,7 @@ def test_wrong_transaction_identity_and_malformed_fields_never_invent_legs() -> 
     assert "malformed_token_balance" in decode(payload)["gaps"]
 
 
-async def test_source_clock_disagreement_is_not_requested_interval_evidence(monkeypatch) -> None:
+async def test_source_clock_disagreement_is_not_requested_interval_evidence(monkeypatch: pytest.MonkeyPatch) -> None:
     payload = transaction([])
     payload["blockTime"] = STAMP + 10
     rpc = RPC(pages={(OWNER, None): [signature("tx")]}, payloads={"tx": payload})
@@ -719,7 +721,7 @@ async def test_source_clock_disagreement_is_not_requested_interval_evidence(monk
     assert "source_timestamp_disagreement" in version["gaps"]
 
 
-async def test_full_archive_cap_retains_raw_when_decode_would_overflow(monkeypatch) -> None:
+async def test_full_archive_cap_retains_raw_when_decode_would_overflow(monkeypatch: pytest.MonkeyPatch) -> None:
     payload = transaction(
         [
             instruction(history.SYSTEM_PROGRAM, "transfer", source=OWNER, destination="recipient-A", lamports=1)
@@ -736,7 +738,7 @@ async def test_full_archive_cap_retains_raw_when_decode_would_overflow(monkeypat
     assert len(json.dumps(archive).encode()) < 65000
 
 
-async def test_owner_two_token_pages_deduplicate_two_principal_legs_and_fee(monkeypatch) -> None:
+async def test_owner_two_token_pages_deduplicate_two_principal_legs_and_fee(monkeypatch: pytest.MonkeyPatch) -> None:
     transfer = instruction(
         TOKEN,
         "transferChecked",

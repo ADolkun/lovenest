@@ -5,7 +5,7 @@ from datetime import UTC, date, datetime, tzinfo
 from typing import Self
 
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core import app_clock
 from app.models.app_settings import AppSetting
@@ -135,7 +135,9 @@ async def test_schedule_worker_reads_past_a_stale_application_timezone(
     assert schedule.next_sequence == 1 + expected_count
 
 
-async def test_deleting_a_schedule_author_preserves_and_continues_billing(postgres_sessions) -> None:
+async def test_deleting_a_schedule_author_preserves_and_continues_billing(
+    postgres_sessions: async_sessionmaker[AsyncSession],
+) -> None:
     async with postgres_sessions() as session:
         admin = User(
             id=uuid.uuid4(),

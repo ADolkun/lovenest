@@ -11,7 +11,11 @@ from decimal import Decimal
 from typing import Any, cast
 
 import pytest
+from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.providers import bitcoin_history as history
 from app.providers.onchain_transport import RequestBudget
 
@@ -219,7 +223,7 @@ def test_six_active_confirmations_and_wire_witness_identity() -> None:
     assert "transaction_wire_identity_mismatch" in decode(payload)["gaps"]
 
 
-async def test_paging_and_capped_mempool_are_separate_and_replay_is_local(monkeypatch) -> None:
+async def test_paging_and_capped_mempool_are_separate_and_replay_is_local(monkeypatch: pytest.MonkeyPatch) -> None:
     first = [transaction(f"confirmed-{i}", inputs=[spend(f"fund-{i}")]) for i in range(25)]
     second = [transaction("confirmed-tail", inputs=[spend("fund-tail")])]
     pending = [transaction(f"mempool-{i}", inputs=[spend(f"unconfirmed-fund-{i}")], confirmed=False) for i in range(50)]
@@ -249,7 +253,7 @@ async def test_paging_and_capped_mempool_are_separate_and_replay_is_local(monkey
     assert replayed["transactions"] == complete["transactions"]
 
 
-async def test_prevout_lookup_preserves_source_and_resume_does_not_duplicate(monkeypatch) -> None:
+async def test_prevout_lookup_preserves_source_and_resume_does_not_duplicate(monkeypatch: pytest.MonkeyPatch) -> None:
     payload = transaction()
     payload["vin"][0]["prevout"] = None
     rpc = Esplora({f"/address/{OWNER}/txs/chain": [payload]})
@@ -363,7 +367,7 @@ def test_prevout_fingerprint_field_identity_normalization_and_recovered_facts() 
     assert set(history.bitcoin_prevout_fingerprints(version)) == {key for key in facts if "funding-A:0:" in key}
 
 
-async def test_contradictory_embedded_and_recovered_prevout_never_qualifies(monkeypatch) -> None:
+async def test_contradictory_embedded_and_recovered_prevout_never_qualifies(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.services import onchain_history as shared
 
     payload = transaction()
@@ -463,7 +467,9 @@ async def test_retained_parent_missing_field_allows_compatible_prevout_enrichmen
     assert current(qualified, "child")["owned_quantity"]["delta_raw_units"] == "0"
 
 
-async def test_cross_archive_replacement_preserves_supported_settled_progression(monkeypatch) -> None:
+async def test_cross_archive_replacement_preserves_supported_settled_progression(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from app.services import onchain_history as shared
 
     a, b = transaction("rbf-A", confirmed=False), transaction("rbf-B", confirmed=False)
@@ -485,7 +491,7 @@ async def test_cross_archive_replacement_preserves_supported_settled_progression
     assert current(shared.qualify_archive(settled, [("old", pending)]), "rbf-B")["settlement"] == "settled"
 
 
-async def test_retained_settled_conflicts_block_new_spend_until_positive_reorg(monkeypatch) -> None:
+async def test_retained_settled_conflicts_block_new_spend_until_positive_reorg(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.services import onchain_history as shared
 
     archives = []
@@ -544,7 +550,9 @@ async def test_cross_root_reorg_retires_only_the_contradicted_inclusion(monkeypa
         )
 
 
-async def test_cross_archive_conflict_subtotal_keeps_unaffected_owned_contribution(monkeypatch) -> None:
+async def test_cross_archive_conflict_subtotal_keeps_unaffected_owned_contribution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from app.services import onchain_history as shared
 
     unaffected = transaction(
@@ -572,7 +580,7 @@ async def test_cross_archive_conflict_subtotal_keeps_unaffected_owned_contributi
     assert [item.order_ref for item in shared.project_observations(qualified, "source")] == ["bitcoin:receipt"]
 
 
-async def test_cross_archive_coinbase_inputs_do_not_compete(monkeypatch) -> None:
+async def test_cross_archive_coinbase_inputs_do_not_compete(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.services import onchain_history as shared
 
     archives = []
@@ -585,7 +593,9 @@ async def test_cross_archive_coinbase_inputs_do_not_compete(monkeypatch) -> None
     assert shared._transaction_conflicts(archives) == {}
 
 
-async def test_reviewed_scripts_use_scripthash_and_never_add_external_inventory(monkeypatch) -> None:
+async def test_reviewed_scripts_use_scripthash_and_never_add_external_inventory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     supplied = [{"scriptpubkey": "52", "owner": OWNER, "reviewed": True}]
     script_hash = hashlib.sha256(bytes.fromhex("52")).digest()[::-1].hex()
     payload = transaction(outputs=[output(990, None, "52")])
@@ -599,7 +609,9 @@ async def test_reviewed_scripts_use_scripthash_and_never_add_external_inventory(
         await collect(supplied_accounts=[{"scriptpubkey": "52", "owner": OWNER, "reviewed": False}])
 
 
-async def test_rbf_competitors_finalization_reorg_and_null_do_not_invent_reversal(monkeypatch) -> None:
+async def test_rbf_competitors_finalization_reorg_and_null_do_not_invent_reversal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     a, b = transaction("rbf-A", confirmed=False), transaction("rbf-B", confirmed=False)
     rpc = Esplora({f"/address/{OWNER}/txs/mempool": [a, b]})
     install(monkeypatch, rpc)
@@ -624,7 +636,7 @@ async def test_rbf_competitors_finalization_reorg_and_null_do_not_invent_reversa
     assert orphaned["transactions"]["bitcoin:rbf-B"]["versions"][-1]["confirmation_status"] == "reorged"
 
 
-async def test_page_cap_request_budget_and_inclusive_time_bounds_keep_tail(monkeypatch) -> None:
+async def test_page_cap_request_budget_and_inclusive_time_bounds_keep_tail(monkeypatch: pytest.MonkeyPatch) -> None:
     page = [transaction(f"row-{i}", inputs=[spend(f"fund-{i}")]) for i in range(25)]
     rpc = Esplora({f"/address/{OWNER}/txs/chain": page})
     install(monkeypatch, rpc)
@@ -659,7 +671,7 @@ async def test_unreadable_stream_is_not_empty_complete(monkeypatch, page, reason
     assert "private endpoint" not in json.dumps(archive)
 
 
-async def test_zero_legs_and_more_than_100_legs_survive_raw_roundtrip(monkeypatch) -> None:
+async def test_zero_legs_and_more_than_100_legs_survive_raw_roundtrip(monkeypatch: pytest.MonkeyPatch) -> None:
     malformed = transaction("zero-leg", outputs=[])
     large = transaction("large", outputs=[output(0) for _ in range(101)])
     rpc = Esplora({f"/address/{OWNER}/txs/chain": [malformed, large]})
@@ -670,7 +682,7 @@ async def test_zero_legs_and_more_than_100_legs_survive_raw_roundtrip(monkeypatc
     assert json.loads(json.dumps(archive))["transactions"] == archive["transactions"]
 
 
-async def test_byte_cap_and_cancel_retain_success_and_drain_reads(monkeypatch) -> None:
+async def test_byte_cap_and_cancel_retain_success_and_drain_reads(monkeypatch: pytest.MonkeyPatch) -> None:
     rpc = Esplora({f"/address/{OWNER}/txs/chain": [transaction()]})
     install(monkeypatch, rpc)
     monkeypatch.setattr(history, "MAX_PAYLOAD_BYTES", 10)
@@ -704,7 +716,7 @@ async def test_byte_cap_and_cancel_retain_success_and_drain_reads(monkeypatch) -
     assert "deadline_exceeded" in partial["gaps"]
 
 
-async def test_continuation_forward_backward_and_mixed_input_boundary(monkeypatch) -> None:
+async def test_continuation_forward_backward_and_mixed_input_boundary(monkeypatch: pytest.MonkeyPatch) -> None:
     root = transaction("root-A", outputs=[output(1000)])
     target = transaction(
         "mixed-A",
@@ -741,7 +753,7 @@ async def test_continuation_forward_backward_and_mixed_input_boundary(monkeypatc
     assert len(rpc.calls) == before
 
 
-async def test_changed_source_scope_and_inventory_require_restart(monkeypatch) -> None:
+async def test_changed_source_scope_and_inventory_require_restart(monkeypatch: pytest.MonkeyPatch) -> None:
     rpc = Esplora()
     install(monkeypatch, rpc)
     archive = await collect()
@@ -757,7 +769,7 @@ async def test_changed_source_scope_and_inventory_require_restart(monkeypatch) -
     assert len(rpc.calls) == before
 
 
-async def test_changed_block_reobservation_invalidates_old_settlement(monkeypatch) -> None:
+async def test_changed_block_reobservation_invalidates_old_settlement(monkeypatch: pytest.MonkeyPatch) -> None:
     rpc = Esplora({f"/address/{OWNER}/txs/chain": [transaction()]})
     install(monkeypatch, rpc)
     archive = await collect()
@@ -768,7 +780,7 @@ async def test_changed_block_reobservation_invalidates_old_settlement(monkeypatc
     assert changed["reconciliation"][0]["known_settled_change_raw_units"] == "0"
 
 
-async def test_finality_advances_only_on_explicit_reobserve(monkeypatch) -> None:
+async def test_finality_advances_only_on_explicit_reobserve(monkeypatch: pytest.MonkeyPatch) -> None:
     payload = transaction(height=100)
     rpc = Esplora({f"/address/{OWNER}/txs/chain": [payload], "/tx/send-A": payload})
     install(monkeypatch, rpc)
@@ -792,7 +804,7 @@ def test_duplicate_inputs_cannot_supply_settled_double_debit() -> None:
     assert all(leg["settlement"] == "provisional" for leg in version["legs"])
 
 
-async def test_continuation_branch_hop_bounds_and_replay(monkeypatch) -> None:
+async def test_continuation_branch_hop_bounds_and_replay(monkeypatch: pytest.MonkeyPatch) -> None:
     target = transaction("many", inputs=[spend("root")], outputs=[output(1, f"external-{i}", "52") for i in range(6)])
     rpc = Esplora(
         {
@@ -818,7 +830,7 @@ async def test_continuation_branch_hop_bounds_and_replay(monkeypatch) -> None:
     assert replay["research"] == result["research"]
 
 
-async def test_outspend_must_reference_the_selected_input(monkeypatch) -> None:
+async def test_outspend_must_reference_the_selected_input(monkeypatch: pytest.MonkeyPatch) -> None:
     rpc = Esplora(
         {
             "/tx/root": transaction("root"),
@@ -835,7 +847,7 @@ async def test_outspend_must_reference_the_selected_input(monkeypatch) -> None:
     assert result["research"]["boundaries"][-1]["reason"] == "outspend_identity_unresolved"
 
 
-async def test_shared_byte_allowance_stops_before_reads_and_preserves_metadata(monkeypatch) -> None:
+async def test_shared_byte_allowance_stops_before_reads_and_preserves_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
     rpc = Esplora({f"/address/{OWNER}/txs/chain": [transaction()]})
     install(monkeypatch, rpc)
     result = await collect(byte_limit=18000)
@@ -846,7 +858,9 @@ async def test_shared_byte_allowance_stops_before_reads_and_preserves_metadata(m
     assert result["reconciliation"][0]["closing_quantity"] is None
 
 
-async def test_repeated_page_retains_its_rows_and_unavailable_anchor_is_provisional(monkeypatch) -> None:
+async def test_repeated_page_retains_its_rows_and_unavailable_anchor_is_provisional(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     page = [transaction(f"tx-{i}", inputs=[spend(f"parent-{i}")]) for i in range(25)]
     rpc = Esplora({f"/address/{OWNER}/txs/chain": page, f"/address/{OWNER}/txs/chain/tx-24": page})
     install(monkeypatch, rpc)
@@ -860,7 +874,7 @@ async def test_repeated_page_retains_its_rows_and_unavailable_anchor_is_provisio
     assert unavailable["resumable"] is True
 
 
-async def test_generic_external_research_never_asserts_owner(monkeypatch) -> None:
+async def test_generic_external_research_never_asserts_owner(monkeypatch: pytest.MonkeyPatch) -> None:
     rpc = Esplora({f"/address/{OWNER}/txs/chain": [transaction()]})
     install(monkeypatch, rpc)
     result = await collect(research=True)
@@ -869,7 +883,7 @@ async def test_generic_external_research_never_asserts_owner(monkeypatch) -> Non
     assert current(result)["owned_quantity"]["known_delta_raw_units"] == "0"
 
 
-async def test_successful_prevout_reads_survive_later_budget_stop(monkeypatch) -> None:
+async def test_successful_prevout_reads_survive_later_budget_stop(monkeypatch: pytest.MonkeyPatch) -> None:
     payload = transaction()
     payload["vin"][0]["prevout"] = None
     rpc = Esplora(
@@ -884,7 +898,9 @@ async def test_successful_prevout_reads_survive_later_budget_stop(monkeypatch) -
     assert rpc.calls.count("/tx/funding-A") == 1
 
 
-async def test_projection_keeps_long_addressless_scripts_and_does_not_charge_fee_twice(monkeypatch) -> None:
+async def test_projection_keeps_long_addressless_scripts_and_does_not_charge_fee_twice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from app.services.onchain_history import project_observations
 
     script = "51" * 300
@@ -912,7 +928,7 @@ async def test_projection_keeps_long_addressless_scripts_and_does_not_charge_fee
     assert current(archive)["legs"][2]["derivation"]["outpoint"] == "send-A:1"
 
 
-async def test_two_claimed_settled_competitors_never_both_count(monkeypatch) -> None:
+async def test_two_claimed_settled_competitors_never_both_count(monkeypatch: pytest.MonkeyPatch) -> None:
     rpc = Esplora({f"/address/{OWNER}/txs/chain": [transaction("competitor-A"), transaction("competitor-B")]})
     install(monkeypatch, rpc)
     archive = await collect()
@@ -921,7 +937,7 @@ async def test_two_claimed_settled_competitors_never_both_count(monkeypatch) -> 
     assert archive["reconciliation"][0]["known_settled_change_raw_units"] == "0"
 
 
-async def test_missing_mempool_transaction_is_not_replacement_or_drop(monkeypatch) -> None:
+async def test_missing_mempool_transaction_is_not_replacement_or_drop(monkeypatch: pytest.MonkeyPatch) -> None:
     rpc = Esplora({f"/address/{OWNER}/txs/mempool": [transaction(confirmed=False)]})
     install(monkeypatch, rpc)
     archive = await collect()
@@ -934,7 +950,7 @@ async def test_missing_mempool_transaction_is_not_replacement_or_drop(monkeypatc
     assert missing["transactions"]["bitcoin:send-A"]["retrieval_gap"] == "payload_unavailable"
 
 
-async def test_expired_shared_deadline_starts_no_read(monkeypatch) -> None:
+async def test_expired_shared_deadline_starts_no_read(monkeypatch: pytest.MonkeyPatch) -> None:
     rpc = Esplora()
     install(monkeypatch, rpc)
     archive = await collect(deadline=time.monotonic() - 1)
@@ -944,13 +960,13 @@ async def test_expired_shared_deadline_starts_no_read(monkeypatch) -> None:
 
 
 async def test_bitcoin_http_archive_export_replay_and_unchanged_financial_rows(
-    client,
-    auth_headers,
-    viewer_auth_headers,
-    session,
-    test_workspace,
-    test_user,
-    monkeypatch,
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    viewer_auth_headers: dict[str, str],
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from sqlalchemy import func, select
 
@@ -1095,7 +1111,7 @@ async def test_bitcoin_http_archive_export_replay_and_unchanged_financial_rows(
     assert account.balance == Decimal("19.25")
 
 
-async def test_nested_research_remaining_allowance_is_enforced_and_bound(monkeypatch) -> None:
+async def test_nested_research_remaining_allowance_is_enforced_and_bound(monkeypatch: pytest.MonkeyPatch) -> None:
     rpc = Esplora({"/tx/root": transaction("root")})
     install(monkeypatch, rpc)
     result = await history.continue_bitcoin_history(

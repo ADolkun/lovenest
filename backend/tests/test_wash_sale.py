@@ -278,7 +278,7 @@ async def _holding(
 
 @pytest.mark.asyncio
 async def test_a_buy_in_the_ira_warns_against_selling_the_taxable_holding(
-    session: AsyncSession, test_workspace, test_user: User
+    session: AsyncSession, test_workspace: Workspace, test_user: User
 ) -> None:
     taxable = await _wallet(session, test_user, test_workspace, "Individual", "taxable")
     ira = await _wallet(session, test_user, test_workspace, "ROTH IRA", "roth")
@@ -314,7 +314,7 @@ async def test_a_buy_in_the_ira_warns_against_selling_the_taxable_holding(
 
 @pytest.mark.asyncio
 async def test_the_same_buy_outside_the_window_does_not_warn(
-    session: AsyncSession, test_workspace, test_user: User
+    session: AsyncSession, test_workspace: Workspace, test_user: User
 ) -> None:
     taxable = await _wallet(session, test_user, test_workspace, "Individual", "taxable")
     ira = await _wallet(session, test_user, test_workspace, "ROTH IRA", "roth")
@@ -346,7 +346,7 @@ async def test_the_same_buy_outside_the_window_does_not_warn(
 
 @pytest.mark.asyncio
 async def test_a_repurchase_in_the_selling_wallet_warns_too(
-    session: AsyncSession, test_workspace, test_user: User
+    session: AsyncSession, test_workspace: Workspace, test_user: User
 ) -> None:
     taxable = await _wallet(session, test_user, test_workspace, "Individual", "taxable")
     selling = await _holding(
@@ -370,7 +370,7 @@ async def test_a_repurchase_in_the_selling_wallet_warns_too(
 
 @pytest.mark.asyncio
 async def test_buys_either_side_of_a_split_are_reported_in_todays_units(
-    session: AsyncSession, test_workspace, test_user: User
+    session: AsyncSession, test_workspace: Workspace, test_user: User
 ) -> None:
     """A buy before a 1 -> 2 split and one after it are counted in the units
     the holdings hold now, so the two can be compared with each other and with
@@ -424,7 +424,7 @@ async def test_buys_either_side_of_a_split_are_reported_in_todays_units(
 
 @pytest.mark.asyncio
 async def test_a_synced_holding_in_the_generic_bucket_is_covered(
-    session: AsyncSession, test_workspace, test_user: User
+    session: AsyncSession, test_workspace: Workspace, test_user: User
 ) -> None:
     """Every provider-synced holding is created as `investment`, so this is the
     shape the warning has to reach in practice.
@@ -458,7 +458,9 @@ async def test_a_synced_holding_in_the_generic_bucket_is_covered(
 
 
 @pytest.mark.asyncio
-async def test_crypto_held_in_two_wallets_does_not_warn(session: AsyncSession, test_workspace, test_user: User) -> None:
+async def test_crypto_held_in_two_wallets_does_not_warn(
+    session: AsyncSession, test_workspace: Workspace, test_user: User
+) -> None:
     taxable = await _wallet(session, test_user, test_workspace, "Individual", "taxable")
     exchange = await _wallet(session, test_user, test_workspace, "Coinbase", "taxable")
     selling = await _holding(
@@ -490,7 +492,7 @@ async def test_crypto_held_in_two_wallets_does_not_warn(session: AsyncSession, t
 
 @pytest.mark.asyncio
 async def test_a_candidate_price_above_average_is_not_a_loss(
-    session: AsyncSession, test_workspace, test_user: User
+    session: AsyncSession, test_workspace: Workspace, test_user: User
 ) -> None:
     taxable = await _wallet(session, test_user, test_workspace, "Individual", "taxable")
     selling = await _holding(
@@ -510,7 +512,9 @@ async def test_a_candidate_price_above_average_is_not_a_loss(
 
 
 @pytest.mark.asyncio
-async def test_no_basis_is_adjusted_by_the_check(session: AsyncSession, test_workspace, test_user: User) -> None:
+async def test_no_basis_is_adjusted_by_the_check(
+    session: AsyncSession, test_workspace: Workspace, test_user: User
+) -> None:
     """Exposure is reported, never accounted for (#47, Out of Scope)."""
     taxable = await _wallet(session, test_user, test_workspace, "Individual", "taxable")
     ira = await _wallet(session, test_user, test_workspace, "ROTH IRA", "roth")
@@ -546,7 +550,7 @@ async def test_no_basis_is_adjusted_by_the_check(session: AsyncSession, test_wor
 
 @pytest.mark.asyncio
 async def test_another_workspaces_holding_of_the_same_ticker_is_invisible(
-    session: AsyncSession, test_workspace, test_user: User
+    session: AsyncSession, test_workspace: Workspace, test_user: User
 ) -> None:
     other = Workspace(id=uuid.uuid4(), name="Other", kind="personal", created_by_user_id=test_user.id)
     session.add(other)
@@ -577,13 +581,13 @@ async def test_another_workspaces_holding_of_the_same_ticker_is_invisible(
 
 
 @pytest.mark.asyncio
-async def test_missing_asset_is_not_found(session: AsyncSession, test_workspace) -> None:
+async def test_missing_asset_is_not_found(session: AsyncSession, test_workspace: Workspace) -> None:
     assert await wash_sale_exposure(session, uuid.uuid4(), test_workspace.id) is None
 
 
 @pytest.mark.asyncio
 async def test_a_contract_above_its_premium_is_not_a_loss(
-    session: AsyncSession, test_workspace, test_user: User
+    session: AsyncSession, test_workspace: Workspace, test_user: User
 ) -> None:
     """Average Price is per contract where a quote is per share, so the two
     only compare once the quote is scaled. Unscaled, $5.00 reads as far below
@@ -612,7 +616,7 @@ async def test_a_contract_above_its_premium_is_not_a_loss(
 
 @pytest.mark.asyncio
 async def test_buying_a_written_contract_back_dearer_is_the_loss(
-    session: AsyncSession, test_workspace, test_user: User
+    session: AsyncSession, test_workspace: Workspace, test_user: User
 ) -> None:
     """A written contract is closed by buying it back, so it loses when the
     buy-back costs more than the premium it was opened for.

@@ -2,15 +2,19 @@
 
 import importlib.util
 import uuid
+from collections.abc import AsyncIterator
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
 import pytest_asyncio
 from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.rule import Rule
 from app.models.transaction import Transaction
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.services import rule_engine
 from app.services.rule_engine import evaluate_conditions
 
@@ -31,14 +35,14 @@ TRANSACTIONS = [
 
 
 @pytest_asyncio.fixture
-async def session(postgres_sessions):
+async def session(postgres_sessions: async_sessionmaker[AsyncSession]) -> AsyncIterator[AsyncSession]:
     async with postgres_sessions() as session:
         yield session
         await session.rollback()
 
 
 @pytest.fixture
-def clean_db(postgres_sessions) -> None:
+def clean_db(postgres_sessions: async_sessionmaker[AsyncSession]) -> None:
     """The reused user fixture starts in a fresh per-test PostgreSQL schema."""
 
 
@@ -81,7 +85,11 @@ def _rule(user_id, workspace_id, conditions, *, conditions_op="and", source=None
 
 
 async def test_upgrade_signs_debit_rules_and_downgrade_restores_them(
-    session, test_user, test_workspace, monkeypatch, caplog
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     band = [
         DEBIT,

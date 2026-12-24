@@ -2,6 +2,7 @@
 
 import asyncio
 import uuid
+from collections.abc import AsyncIterator
 from datetime import date
 from decimal import Decimal
 from typing import Never
@@ -11,12 +12,15 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.account import Account
 from app.models.asset import Asset
 from app.models.bank_connection import BankConnection
 from app.models.fx_rate import FxRate
 from app.models.transaction import Transaction
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.providers.base import (
     AccountData,
     ConnectionData,
@@ -31,14 +35,14 @@ pytestmark = pytest.mark.asyncio
 
 
 @pytest_asyncio.fixture
-async def session(postgres_sessions):
+async def session(postgres_sessions: async_sessionmaker[AsyncSession]) -> AsyncIterator[AsyncSession]:
     async with postgres_sessions() as session:
         yield session
         await session.rollback()
 
 
 @pytest.fixture
-def clean_db(postgres_sessions) -> None:
+def clean_db(postgres_sessions: async_sessionmaker[AsyncSession]) -> None:
     """Each PostgreSQL fixture owns a fresh schema."""
 
 
@@ -73,10 +77,10 @@ def _provider():
 
 
 async def test_reconnect_waits_for_sync_and_refreshes_cached_state(
-    session,
-    postgres_sessions,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    postgres_sessions: async_sessionmaker[AsyncSession],
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     connection = await _connection(session, test_user, test_workspace)
     connection_id, user_id, workspace_id = connection.id, test_user.id, test_workspace.id
@@ -133,10 +137,10 @@ async def test_reconnect_waits_for_sync_and_refreshes_cached_state(
 
 
 async def test_reconnect_waits_for_failed_sync_status_commit(
-    session,
-    postgres_sessions,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    postgres_sessions: async_sessionmaker[AsyncSession],
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     connection = await _connection(session, test_user, test_workspace)
     connection_id, user_id, workspace_id = connection.id, test_user.id, test_workspace.id
@@ -198,10 +202,10 @@ async def test_reconnect_waits_for_failed_sync_status_commit(
 
 
 async def test_waiting_expired_failure_is_not_lost_after_processing_failure(
-    session,
-    postgres_sessions,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    postgres_sessions: async_sessionmaker[AsyncSession],
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     connection = await _connection(session, test_user, test_workspace)
     connection_id, user_id, workspace_id = connection.id, test_user.id, test_workspace.id
@@ -332,9 +336,9 @@ async def test_stale_failure_guard_keeps_newer_committed_result(
 
 
 async def test_user_action_refresh_commits_metadata_and_status_once(
-    session,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     connection = await _connection(session, test_user, test_workspace)
     connection_id = connection.id
@@ -645,10 +649,10 @@ async def test_connection_mutation_times_out_without_disturbing_sync(
 
 
 async def test_bounded_connection_lock_restores_previous_timeout(
-    session,
-    postgres_sessions,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    postgres_sessions: async_sessionmaker[AsyncSession],
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     connection = await _connection(session, test_user, test_workspace)
     connection_id, workspace_id = connection.id, test_workspace.id
@@ -715,10 +719,10 @@ async def test_lock_timeout_inside_a_callers_transaction_keeps_its_writes(
 
 
 async def test_delete_waits_for_sync_and_archives_its_new_holdings(
-    session,
-    postgres_sessions,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    postgres_sessions: async_sessionmaker[AsyncSession],
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     connection = await _connection(session, test_user, test_workspace)
     connection.settings = {"sync_assets": True}
@@ -783,9 +787,9 @@ async def test_delete_waits_for_sync_and_archives_its_new_holdings(
 
 
 async def test_bounded_connection_lock_does_not_mask_other_database_errors(
-    session,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     async def fail_read(*args, **kwargs) -> None:
         await session.execute(text("SELECT 1 / 0"))

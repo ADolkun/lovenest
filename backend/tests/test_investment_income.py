@@ -19,6 +19,7 @@ from app.models.asset_group import AssetGroup
 from app.models.asset_transaction import AssetTransaction
 from app.models.transaction import Transaction
 from app.models.user import User
+from app.models.workspace import Workspace
 from app.providers.base import INCOME_AT_RECEIPT_NOTE
 from app.services.investment_income import (
     KIND_DIVIDEND,
@@ -165,7 +166,7 @@ def _credit(user, workspace, account, *, description: str, amount: str, when: da
 
 @pytest.mark.asyncio
 async def test_a_payout_paid_in_the_asset_is_read_off_the_ledger(
-    session: AsyncSession, test_workspace, test_user: User
+    session: AsyncSession, test_workspace: Workspace, test_user: User
 ) -> None:
     wallet = await _wallet(session, test_user, test_workspace, "Coinbase")
     asset = await _holding(session, test_user, test_workspace, ticker="USDC", group_id=wallet.id)
@@ -211,7 +212,7 @@ async def test_a_payout_paid_in_the_asset_is_read_off_the_ledger(
 
 @pytest.mark.asyncio
 async def test_a_dividend_credit_reaches_the_holding_its_description_names(
-    session: AsyncSession, test_workspace, test_user: User
+    session: AsyncSession, test_workspace: Workspace, test_user: User
 ) -> None:
     account = await _account(session, test_user, test_workspace, external_id="ACT-1")
     spaxx = await _holding(session, test_user, test_workspace, ticker="SPAXX", account_external_id="ACT-1")
@@ -246,7 +247,7 @@ async def test_a_dividend_credit_reaches_the_holding_its_description_names(
 
 @pytest.mark.asyncio
 async def test_income_naming_no_ticker_belongs_to_the_account_not_a_holding(
-    session: AsyncSession, test_workspace, test_user: User
+    session: AsyncSession, test_workspace: Workspace, test_user: User
 ) -> None:
     account = await _account(session, test_user, test_workspace, external_id="ACT-1")
     asset = await _holding(session, test_user, test_workspace, ticker="SPAXX", account_external_id="ACT-1")
@@ -270,7 +271,9 @@ async def test_income_naming_no_ticker_belongs_to_the_account_not_a_holding(
 
 
 @pytest.mark.asyncio
-async def test_a_purchase_credit_is_not_income(session: AsyncSession, test_workspace, test_user: User) -> None:
+async def test_a_purchase_credit_is_not_income(
+    session: AsyncSession, test_workspace: Workspace, test_user: User
+) -> None:
     account = await _account(session, test_user, test_workspace, external_id="ACT-1")
     asset = await _holding(session, test_user, test_workspace, ticker="SPAXX", account_external_id="ACT-1")
     session.add(
@@ -291,7 +294,7 @@ async def test_a_purchase_credit_is_not_income(session: AsyncSession, test_works
 
 @pytest.mark.asyncio
 async def test_a_holding_that_received_nothing_is_absent_rather_than_zero(
-    session: AsyncSession, test_workspace, test_user: User
+    session: AsyncSession, test_workspace: Workspace, test_user: User
 ) -> None:
     asset = await _holding(session, test_user, test_workspace, ticker="VOO")
 
@@ -308,7 +311,7 @@ async def test_a_holding_that_received_nothing_is_absent_rather_than_zero(
 
 @pytest.mark.asyncio
 async def test_only_taxable_wallets_reach_the_reportable_figures(
-    session: AsyncSession, test_workspace, test_user: User
+    session: AsyncSession, test_workspace: Workspace, test_user: User
 ) -> None:
     account = await _account(session, test_user, test_workspace, external_id="ACT-1")
     taxable = await _wallet(session, test_user, test_workspace, "Individual", "taxable")
@@ -347,7 +350,7 @@ async def test_only_taxable_wallets_reach_the_reportable_figures(
 
 @pytest.mark.asyncio
 async def test_a_reward_is_ordinary_income_not_interest_or_a_dividend(
-    session: AsyncSession, test_workspace, test_user: User
+    session: AsyncSession, test_workspace: Workspace, test_user: User
 ) -> None:
     wallet = await _wallet(session, test_user, test_workspace, "Coinbase")
     asset = await _holding(session, test_user, test_workspace, ticker="BTC", group_id=wallet.id)
@@ -378,7 +381,7 @@ async def test_a_reward_is_ordinary_income_not_interest_or_a_dividend(
 
 @pytest.mark.asyncio
 async def test_the_year_end_is_exclusive_so_no_payout_lands_in_two_years(
-    session: AsyncSession, test_workspace, test_user: User
+    session: AsyncSession, test_workspace: Workspace, test_user: User
 ) -> None:
     account = await _account(session, test_user, test_workspace, external_id="ACT-1")
     wallet = await _wallet(session, test_user, test_workspace, "Individual", "taxable")

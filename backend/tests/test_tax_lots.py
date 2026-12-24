@@ -16,6 +16,7 @@ from app.models.asset import Asset
 from app.models.asset_group import AssetGroup
 from app.models.asset_transaction import AssetTransaction
 from app.models.user import User
+from app.models.workspace import Workspace
 from app.services.asset_transaction_service import _recompute
 from app.services.tax_lots import (
     _serialise,
@@ -509,7 +510,7 @@ async def _holding(session, test_user, test_workspace, group_id, *, ticker: str,
 
 
 @pytest.mark.asyncio
-async def test_taxable_wallet_lists_its_lots(session: AsyncSession, test_workspace, test_user: User) -> None:
+async def test_taxable_wallet_lists_its_lots(session: AsyncSession, test_workspace: Workspace, test_user: User) -> None:
     wallet = await _wallet(session, test_user, test_workspace, "Brokerage", "taxable")
     asset = await _holding(
         session,
@@ -536,7 +537,7 @@ async def test_taxable_wallet_lists_its_lots(session: AsyncSession, test_workspa
 @pytest.mark.asyncio
 @pytest.mark.parametrize("treatment", ["roth", "traditional", "hsa", "other"])
 async def test_non_taxable_wallet_surfaces_no_lots(
-    session: AsyncSession, test_workspace, test_user: User, treatment: str
+    session: AsyncSession, test_workspace: Workspace, test_user: User, treatment: str
 ) -> None:
     wallet = await _wallet(session, test_user, test_workspace, treatment, treatment)
     asset = await _holding(
@@ -560,7 +561,7 @@ async def test_non_taxable_wallet_surfaces_no_lots(
 
 @pytest.mark.asyncio
 async def test_holding_in_no_wallet_has_no_tax_character(
-    session: AsyncSession, test_workspace, test_user: User
+    session: AsyncSession, test_workspace: Workspace, test_user: User
 ) -> None:
     asset = await _holding(
         session,
@@ -584,7 +585,7 @@ async def test_holding_in_no_wallet_has_no_tax_character(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("treatment", ["taxable", "roth"])
 async def test_a_holding_in_a_wallet_is_not_flagged_wallet_less(
-    session: AsyncSession, test_workspace, test_user: User, treatment: str
+    session: AsyncSession, test_workspace: Workspace, test_user: User, treatment: str
 ) -> None:
     wallet = await _wallet(session, test_user, test_workspace, "Brokerage", treatment)
     asset = await _holding(
@@ -604,7 +605,7 @@ async def test_a_holding_in_a_wallet_is_not_flagged_wallet_less(
 
 @pytest.mark.asyncio
 async def test_snapshot_holding_is_flagged_rather_than_dated(
-    session: AsyncSession, test_workspace, test_user: User
+    session: AsyncSession, test_workspace: Workspace, test_user: User
 ) -> None:
     wallet = await _wallet(session, test_user, test_workspace, "Synced", "taxable")
     asset = await _holding(session, test_user, test_workspace, wallet.id, ticker="SCHD", ledger=[])
@@ -619,5 +620,5 @@ async def test_snapshot_holding_is_flagged_rather_than_dated(
 
 
 @pytest.mark.asyncio
-async def test_missing_asset_is_not_found(session: AsyncSession, test_workspace, test_user: User) -> None:
+async def test_missing_asset_is_not_found(session: AsyncSession, test_workspace: Workspace, test_user: User) -> None:
     assert await asset_tax_lots(session, uuid.uuid4(), test_workspace.id) is None

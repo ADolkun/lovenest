@@ -2,6 +2,7 @@ import importlib.util
 from pathlib import Path
 from unittest.mock import Mock
 
+import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 
@@ -12,7 +13,7 @@ def test_migrations_have_single_head() -> None:
     assert len(script.get_heads()) == 1
 
 
-def test_invoice_attachment_downgrade_skips_numbers_that_overflow_integer(monkeypatch) -> None:
+def test_invoice_attachment_downgrade_skips_numbers_that_overflow_integer(monkeypatch: pytest.MonkeyPatch) -> None:
     path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "093_invoice_attachments.py"
     spec = importlib.util.spec_from_file_location("invoice_attachment_migration", path)
     assert spec is not None

@@ -23,7 +23,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.account import Account
 from app.models.budget import Budget
@@ -47,7 +47,9 @@ EXPENSES = 630.0
 
 
 @pytest.fixture
-async def month_of_cases(session: AsyncSession, test_user, test_workspace, test_categories) -> None:
+async def month_of_cases(
+    session: AsyncSession, test_user: User, test_workspace: Workspace, test_categories: list[Category]
+) -> None:
     food, transport, salary = test_categories
     ws = test_workspace.id
 
@@ -208,7 +210,9 @@ async def test_cashflow_forecast_burn(session, test_workspace, month_of_cases) -
     assert forecast.daily_trajectory[1].discretionary_burn == expected
 
 
-async def test_the_statement_and_burn_queries_run_on_postgresql(postgres_sessions) -> None:
+async def test_the_statement_and_burn_queries_run_on_postgresql(
+    postgres_sessions: async_sessionmaker[AsyncSession],
+) -> None:
     """SQLite accepts correlated subqueries PostgreSQL may refuse under
     GROUP BY; plan both queries there.
     """

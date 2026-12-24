@@ -18,6 +18,8 @@ from app.models.account import Account
 from app.models.category import Category
 from app.models.recurring_transaction import RecurringTransaction
 from app.models.transaction import Transaction
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.schemas.budget import BudgetCreate
 from app.services import admin_service, reimbursement_service
 from app.services.budget_service import create_budget, get_budget_vs_actual
@@ -117,8 +119,8 @@ async def pending_refund(session: AsyncSession, user_id) -> tuple[date, Category
 @pytest.mark.asyncio
 async def test_a_pending_refund_reduces_its_category_instead_of_adding_income(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     month, dining = await pending_refund(session, test_user.id)
     await create_budget(
@@ -150,8 +152,8 @@ async def test_a_pending_refund_reduces_its_category_instead_of_adding_income(
 @pytest.mark.asyncio
 async def test_a_linked_card_charge_not_yet_due_conserves_projected_net(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     await admin_service.set_app_setting(session, "credit_card_accounting_mode", "accrual")
     today = app_today()
@@ -256,8 +258,8 @@ async def test_a_pending_row_counts_exactly_as_it_will_once_posted(
 @pytest.mark.asyncio
 async def test_a_recurring_credit_follows_its_category(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     today = app_today()
     month = today.replace(day=1)

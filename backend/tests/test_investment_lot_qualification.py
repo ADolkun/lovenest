@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from sqlalchemy import event, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.asset import Asset
 from app.models.asset_group import AssetGroup
@@ -18,6 +19,8 @@ from app.models.investment_evidence import (
     InvestmentObservation,
     InvestmentObservationLink,
 )
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.providers.base import HoldingData, PartialHoldings
 from app.schemas.investment_evidence import EvidenceLegInput
 from app.services.connection_service import _sync_holdings, _upsert_asset_from_holding
@@ -183,7 +186,9 @@ async def test_retained_or_unavailable_quantities_cannot_certify_inventory(
     assert result["lots"][0]["quantity"] == 10
 
 
-async def test_snapshot_and_oversell_zero_never_certify_a_complete_history(session, test_user, test_workspace) -> None:
+async def test_snapshot_and_oversell_zero_never_certify_a_complete_history(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+) -> None:
     _, _, asset = await _portfolio(session, test_user, test_workspace, "10", ledger=False)
     result = await asset_tax_lots(session, asset.id, test_workspace.id)
     assert result is not None
@@ -307,9 +312,9 @@ async def test_refresh_does_not_carry_reviewed_identity_across_conflicts(
 
 
 async def test_sparse_quantity_and_failed_refresh_preserve_position_but_invalidate_comparison(
-    session,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     connection, _, asset = await _portfolio(session, test_user, test_workspace, "10")
     assert asset.external_id is not None
@@ -451,10 +456,10 @@ async def test_movement_read_keeps_missing_basis_and_settlement_qualification(
 
 
 async def test_retained_sources_contribute_coverage_without_becoming_another_ledger(
-    session, test_user, test_workspace
+    session: AsyncSession, test_user: User, test_workspace: Workspace
 ) -> None:
     _, group, asset = await _portfolio(session, test_user, test_workspace, "10")
-    tx = await session.scalar(select(AssetTransaction).where(AssetTransaction.asset_id == asset.id))
+    tx = (await session.scalars(select(AssetTransaction).where(AssetTransaction.asset_id == asset.id))).one()
     source = InvestmentObservation(
         id=uuid.uuid4(),
         workspace_id=test_workspace.id,

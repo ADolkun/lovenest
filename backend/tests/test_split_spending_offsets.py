@@ -213,8 +213,8 @@ async def _dining_with_more_back_than_spent_and_a_viewer_share(
 @pytest.mark.asyncio
 async def test_owner_nets_only_their_share_of_a_shared_refund(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     checking = await _account(session, test_user.id)
     dining = await _category(session, test_user.id, "Dining")
@@ -256,8 +256,8 @@ async def test_owner_nets_only_their_share_of_a_shared_refund(
 @pytest.mark.asyncio
 async def test_shared_refund_on_unshared_spend_still_counts_toward_owner(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     """The category nets to zero before split offsets, so it must not be
     dropped before the friend's half of the refund is taken back out.
@@ -280,8 +280,8 @@ async def test_shared_refund_on_unshared_spend_still_counts_toward_owner(
 @pytest.mark.asyncio
 async def test_shared_income_credit_still_reduces_income(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     checking = await _account(session, test_user.id)
     salary = await _category(session, test_user.id, "Salary", is_income=True)
@@ -301,8 +301,8 @@ async def test_shared_income_credit_still_reduces_income(
 @pytest.mark.asyncio
 async def test_viewer_nets_their_share_of_a_refunded_shared_expense(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     owner = await _other_user(session)
     checking = await _account(session, owner.id)
@@ -327,8 +327,8 @@ async def test_viewer_nets_their_share_of_a_refunded_shared_expense(
 @pytest.mark.asyncio
 async def test_category_with_more_money_back_than_spend_stays_visible(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     checking = await _account(session, test_user.id)
     dining = await _category(session, test_user.id, "Dining")
@@ -355,8 +355,8 @@ async def test_category_with_more_money_back_than_spend_stays_visible(
 @pytest.mark.asyncio
 async def test_budget_keeps_owner_share_of_a_refund_that_nets_the_category_to_zero(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     """The owner's own rows net Hotel to zero; the friend's half of the refund
     is spend left with the owner, as this month and as the previous month.
@@ -381,8 +381,8 @@ async def test_budget_keeps_owner_share_of_a_refund_that_nets_the_category_to_ze
 @pytest.mark.asyncio
 async def test_viewer_share_nets_against_a_month_with_more_back_than_spent(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     dining = await _dining_with_more_back_than_spent_and_a_viewer_share(session, test_user.id)
 
@@ -403,8 +403,8 @@ async def test_viewer_share_nets_against_a_month_with_more_back_than_spent(
 @pytest.mark.asyncio
 async def test_budget_projection_nets_pending_spend_against_money_back(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     checking = await _account(session, test_user.id)
     dining = await _category(session, test_user.id, "Dining")
@@ -427,8 +427,8 @@ async def test_budget_projection_nets_pending_spend_against_money_back(
 @pytest.mark.asyncio
 async def test_monthly_trend_keeps_a_month_with_more_back_than_spent_signed(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     checking = await _account(session, test_user.id)
     dining = await _category(session, test_user.id, "Dining")

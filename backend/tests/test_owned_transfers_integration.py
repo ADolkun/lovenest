@@ -8,13 +8,17 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
+from httpx import AsyncClient
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.asset import Asset
 from app.models.asset_group import AssetGroup
 from app.models.asset_transaction import AssetTransaction
 from app.models.investment_evidence import InvestmentLeg, InvestmentObservation
 from app.models.owned_transfer import InvestmentOwnedTransfer
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.schemas.investment_evidence import EvidenceLegInput, EvidenceObservationInput
 from app.services import investment_evidence_service as evidence
 from tests.test_investment_evidence_integration import (
@@ -1136,12 +1140,12 @@ async def test_overlapping_source_account_names_cannot_double_apply_one_physical
 
 
 async def test_actual_collector_outputs_confirm_with_fee_and_reobserve_to_unresolved(
-    session,
-    test_workspace,
-    test_user,
-    client,
-    auth_headers,
-    monkeypatch,
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from app.models.account import Account
     from app.models.bank_connection import BankConnection
@@ -1154,7 +1158,7 @@ async def test_actual_collector_outputs_confirm_with_fee_and_reobserve_to_unreso
     for name in "AB":
         address = name * 44
         asset = await make_holding(session, test_workspace.id, test_user.id, name)
-        group = await session.get(AssetGroup, asset.group_id)
+        group = await session.get_one(AssetGroup, asset.group_id)
         connection = BankConnection(
             workspace_id=test_workspace.id,
             user_id=test_user.id,

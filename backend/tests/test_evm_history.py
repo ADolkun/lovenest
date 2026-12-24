@@ -314,7 +314,7 @@ def test_failed_principal_and_reverted_descendants_keep_payer_fee(chain) -> None
     assert any(item.get("ancestor_reverted") for item in result["attempted"])
 
 
-async def test_self_mint_burn_zero_approval_nft_and_unknown_decimals(monkeypatch) -> None:
+async def test_self_mint_burn_zero_approval_nft_and_unknown_decimals(monkeypatch: pytest.MonkeyPatch) -> None:
     approval, nft = transfer(5, 7), transfer(6, 8)
     approval["topics"][0] = word(999)
     nft["topics"].append(word(8))
@@ -403,7 +403,9 @@ def test_base_fee_components_unknowns_and_conflicts(mutation, complete) -> None:
     )
 
 
-async def test_log_splits_empty_unavailable_and_repeated_streams_preserve_siblings(monkeypatch) -> None:
+async def test_log_splits_empty_unavailable_and_repeated_streams_preserve_siblings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     rpc = RPC()
     rpc.log_span = 3
     rpc.overrides["internal-transactions"] = RuntimeError("synthetic unavailable")
@@ -427,7 +429,7 @@ async def test_log_splits_empty_unavailable_and_repeated_streams_preserve_siblin
     assert (await collect())["streams"]["ordinary"]["stop_reason"] == "repeated_cursor"
 
 
-async def test_attempt_deadline_byte_limits_retain_pending_raw(monkeypatch) -> None:
+async def test_attempt_deadline_byte_limits_retain_pending_raw(monkeypatch: pytest.MonkeyPatch) -> None:
     rpc = RPC()
     install(monkeypatch, rpc)
     archive = await collect(budget=RequestBudget(5))
@@ -477,7 +479,7 @@ async def test_finality_null_reorg_and_resume_binding(monkeypatch, chain) -> Non
         await collect(chain, state=changed)
 
 
-async def test_base_context_and_external_research_ownership(monkeypatch) -> None:
+async def test_base_context_and_external_research_ownership(monkeypatch: pytest.MonkeyPatch) -> None:
     rpc = RPC({TX: bundle(logs=[])})
     install(monkeypatch, rpc)
     without = current(await collect("base"))
@@ -489,7 +491,7 @@ async def test_base_context_and_external_research_ownership(monkeypatch) -> None
     assert all(leg["source_owner"] is None and leg["destination_owner"] is None for leg in current(external)["legs"])
 
 
-async def test_inclusive_ties_unknown_time_and_uint256(monkeypatch) -> None:
+async def test_inclusive_ties_unknown_time_and_uint256(monkeypatch: pytest.MonkeyPatch) -> None:
     rpc = RPC({TX: bundle(logs=[transfer(0, 2**255)])})
     rpc.overrides["eth_call"] = None
     install(monkeypatch, rpc)
@@ -525,7 +527,7 @@ def test_server_policy_setting_validation() -> None:
             Settings(_env_file=None, evm_history_policies=invalid)
 
 
-async def test_cancellation_limited_bytes_and_zero_leg_payload(monkeypatch) -> None:
+async def test_cancellation_limited_bytes_and_zero_leg_payload(monkeypatch: pytest.MonkeyPatch) -> None:
     import asyncio
 
     rpc = RPC({TX: bundle(logs=[])})
@@ -551,7 +553,9 @@ async def test_cancellation_limited_bytes_and_zero_leg_payload(monkeypatch) -> N
     assert result["execution"] == "unknown"
 
 
-async def test_same_inclusion_conflicting_facts_and_log_disagreement_invalidate(monkeypatch) -> None:
+async def test_same_inclusion_conflicting_facts_and_log_disagreement_invalidate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     rpc = RPC({TX: bundle(logs=[])})
     install(monkeypatch, rpc)
     original = await collect()
@@ -571,7 +575,7 @@ async def test_same_inclusion_conflicting_facts_and_log_disagreement_invalidate(
     assert "index_receipt_transaction_disagreement" in result["gaps"]
 
 
-async def test_101_logs_segment_losslessly_and_reconciliation_is_qualified(monkeypatch) -> None:
+async def test_101_logs_segment_losslessly_and_reconciliation_is_qualified(monkeypatch: pytest.MonkeyPatch) -> None:
     import uuid
 
     from app.services.onchain_history import project_observations
@@ -614,7 +618,7 @@ def test_operator_fork_formulas_and_blob_fees(formula, expected) -> None:
     assert result["fee_components"][-1]["raw_units"] == "6"
 
 
-async def test_log_page_limit_resumes_each_pending_range_and_pinned_anchor(monkeypatch) -> None:
+async def test_log_page_limit_resumes_each_pending_range_and_pinned_anchor(monkeypatch: pytest.MonkeyPatch) -> None:
     rpc = RPC({TX: bundle(logs=[])})
     rpc.log_span = 0
     install(monkeypatch, rpc)
@@ -866,7 +870,9 @@ def test_indexed_trace_identity_reverted_parent_missing_parent_and_root_overlap(
     assert "unsupported_transaction_type" in unsupported["gaps"]
 
 
-async def test_interrupted_payload_replay_reuses_success_and_missing_finality_is_not_complete(monkeypatch) -> None:
+async def test_interrupted_payload_replay_reuses_success_and_missing_finality_is_not_complete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     rpc = RPC({TX: bundle(logs=[])})
     rpc.overrides["debug_traceTransaction"] = OnchainDeadlineExceeded()
     install(monkeypatch, rpc)
@@ -891,7 +897,7 @@ async def test_interrupted_payload_replay_reuses_success_and_missing_finality_is
     assert current(await collect("base"))["settlement"] == "provisional"
 
 
-async def test_later_discovery_cannot_mutate_retained_payload_digests(monkeypatch) -> None:
+async def test_later_discovery_cannot_mutate_retained_payload_digests(monkeypatch: pytest.MonkeyPatch) -> None:
     rpc = RPC({TX: bundle(logs=[])})
     rpc.overrides["transactions"] = lambda params: {
         "items": [{"hash": TX, "provider_row_id": str(params)}],
@@ -912,7 +918,9 @@ async def test_later_discovery_cannot_mutate_retained_payload_digests(monkeypatc
     assert len({leg["key"] for leg in version["legs"]}) == len(version["legs"])
 
 
-async def test_unavailable_receipt_keeps_successful_sibling_and_only_retries_missing(monkeypatch) -> None:
+async def test_unavailable_receipt_keeps_successful_sibling_and_only_retries_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     rpc = RPC()
     rpc.overrides["eth_getTransactionReceipt"] = lambda params: rpc.payloads[TX]["receipt"] if params[0] == TX else None
     install(monkeypatch, rpc, policies={"ethereum": policy()})
@@ -959,7 +967,9 @@ def test_deep_call_paths_and_malformed_logs_remain_bounded_and_explicit() -> Non
     assert "malformed_receipt_log" in malformed["gaps"]
 
 
-async def test_unordered_index_rows_and_unknown_time_preserve_inclusive_boundaries(monkeypatch) -> None:
+async def test_unordered_index_rows_and_unknown_time_preserve_inclusive_boundaries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     rpc = RPC()
     for part in ("transaction", "receipt"):
         rpc.payloads[INTERNAL_TX][part].update(blockNumber="0x9", blockHash=block(9)["hash"])
@@ -1024,7 +1034,9 @@ def test_unknown_indexed_ancestor_blocks_descendants_but_known_enrichment_is_com
     assert all(after[key] == value for key, value in before.items())
 
 
-async def test_indexed_internal_conflicts_invalidate_overlapping_collections_and_reobserve(monkeypatch) -> None:
+async def test_indexed_internal_conflicts_invalidate_overlapping_collections_and_reobserve(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from app.services.onchain_history import _transaction_conflicts, qualify_archive
 
     rpc = RPC({TX: bundle(logs=[])})

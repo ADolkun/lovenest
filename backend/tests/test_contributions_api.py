@@ -10,8 +10,12 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
+from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.asset import Asset
+from app.models.user import User
+from app.models.workspace import Workspace
 
 TODAY = date.today()
 
@@ -38,7 +42,9 @@ async def _contribute(client, headers, group_id, **overrides):
 
 
 @pytest.mark.asyncio
-async def test_a_contribution_and_a_distribution_can_each_be_recorded(client, auth_headers) -> None:
+async def test_a_contribution_and_a_distribution_can_each_be_recorded(
+    client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
     wallet = await _wallet(client, auth_headers, "Brokerage")
 
     created = await _contribute(client, auth_headers, wallet, amount=5000)
@@ -55,7 +61,9 @@ async def test_a_contribution_and_a_distribution_can_each_be_recorded(client, au
 
 
 @pytest.mark.asyncio
-async def test_net_contribution_falls_when_a_distribution_is_recorded(client, auth_headers) -> None:
+async def test_net_contribution_falls_when_a_distribution_is_recorded(
+    client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
     wallet = await _wallet(client, auth_headers, "Roth IRA", tax_treatment="roth")
     await _contribute(client, auth_headers, wallet, amount=7000)
 
@@ -69,7 +77,9 @@ async def test_net_contribution_falls_when_a_distribution_is_recorded(client, au
 
 
 @pytest.mark.asyncio
-async def test_the_summary_carries_the_employer_and_vesting_split(client, auth_headers) -> None:
+async def test_the_summary_carries_the_employer_and_vesting_split(
+    client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
     wallet = await _wallet(client, auth_headers, "401(k)", tax_treatment="traditional")
     await _contribute(client, auth_headers, wallet, amount=10000)
     await _contribute(
@@ -89,7 +99,9 @@ async def test_the_summary_carries_the_employer_and_vesting_split(client, auth_h
 
 
 @pytest.mark.asyncio
-async def test_a_year_a_contribution_counts_against_can_differ_from_its_date(client, auth_headers) -> None:
+async def test_a_year_a_contribution_counts_against_can_differ_from_its_date(
+    client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
     """A prior-year total typed in today still belongs to that year."""
     wallet = await _wallet(client, auth_headers, "Roth IRA", tax_treatment="roth")
     await _contribute(client, auth_headers, wallet, amount=5500, tax_year=2019)
@@ -103,14 +115,14 @@ async def test_a_year_a_contribution_counts_against_can_differ_from_its_date(cli
 
 
 @pytest.mark.asyncio
-async def test_a_tax_year_defaults_to_the_year_it_was_paid(client, auth_headers) -> None:
+async def test_a_tax_year_defaults_to_the_year_it_was_paid(client: AsyncClient, auth_headers: dict[str, str]) -> None:
     wallet = await _wallet(client, auth_headers, "Brokerage")
     created = await _contribute(client, auth_headers, wallet, date="2024-06-01")
     assert created.json()["tax_year"] == 2024
 
 
 @pytest.mark.asyncio
-async def test_combinations_that_mean_nothing_are_refused(client, auth_headers) -> None:
+async def test_combinations_that_mean_nothing_are_refused(client: AsyncClient, auth_headers: dict[str, str]) -> None:
     wallet = await _wallet(client, auth_headers, "Brokerage")
 
     employer_paying_out = await _contribute(client, auth_headers, wallet, kind="distribution", party="employer")
@@ -124,7 +136,7 @@ async def test_combinations_that_mean_nothing_are_refused(client, auth_headers) 
 
 
 @pytest.mark.asyncio
-async def test_editing_a_row_keeps_the_same_rules(client, auth_headers) -> None:
+async def test_editing_a_row_keeps_the_same_rules(client: AsyncClient, auth_headers: dict[str, str]) -> None:
     wallet = await _wallet(client, auth_headers, "Brokerage")
     row = (await _contribute(client, auth_headers, wallet, amount=1000)).json()
 
@@ -141,7 +153,9 @@ async def test_editing_a_row_keeps_the_same_rules(client, auth_headers) -> None:
 
 
 @pytest.mark.asyncio
-async def test_moving_a_date_moves_the_year_it_counts_against_with_it(client, auth_headers) -> None:
+async def test_moving_a_date_moves_the_year_it_counts_against_with_it(
+    client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
     wallet = await _wallet(client, auth_headers, "Brokerage")
     row = (await _contribute(client, auth_headers, wallet, date="2024-06-01")).json()
 
@@ -157,7 +171,7 @@ async def test_moving_a_date_moves_the_year_it_counts_against_with_it(client, au
 
 
 @pytest.mark.asyncio
-async def test_a_deleted_row_stops_counting(client, auth_headers) -> None:
+async def test_a_deleted_row_stops_counting(client: AsyncClient, auth_headers: dict[str, str]) -> None:
     wallet = await _wallet(client, auth_headers, "Brokerage")
     row = (await _contribute(client, auth_headers, wallet, amount=1000)).json()
 
@@ -169,7 +183,7 @@ async def test_a_deleted_row_stops_counting(client, auth_headers) -> None:
 
 @pytest.mark.asyncio
 async def test_another_workspace_neither_sees_nor_writes_these_rows(
-    client, auth_headers, other_workspace_headers
+    client: AsyncClient, auth_headers: dict[str, str], other_workspace_headers: dict[str, str]
 ) -> None:
     wallet = await _wallet(client, auth_headers, "Brokerage")
     row = (await _contribute(client, auth_headers, wallet, amount=1000)).json()
@@ -190,7 +204,9 @@ async def test_another_workspace_neither_sees_nor_writes_these_rows(
 
 
 @pytest.mark.asyncio
-async def test_a_viewer_may_read_the_figures_but_not_change_them(client, auth_headers, viewer_auth_headers) -> None:
+async def test_a_viewer_may_read_the_figures_but_not_change_them(
+    client: AsyncClient, auth_headers: dict[str, str], viewer_auth_headers: dict[str, str]
+) -> None:
     wallet = await _wallet(client, auth_headers, "Brokerage")
     row = (await _contribute(client, auth_headers, wallet, amount=1000)).json()
 
@@ -200,7 +216,9 @@ async def test_a_viewer_may_read_the_figures_but_not_change_them(client, auth_he
 
 
 @pytest.mark.asyncio
-async def test_a_movement_can_be_refiled_under_another_wallet(client, auth_headers) -> None:
+async def test_a_movement_can_be_refiled_under_another_wallet(
+    client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
     """The dialog offers the wallet select; the payload has to be honoured, or
     correcting a mis-filed contribution silently does nothing.
     """
@@ -220,7 +238,7 @@ async def test_a_movement_can_be_refiled_under_another_wallet(client, auth_heade
 
 @pytest.mark.asyncio
 async def test_a_movement_cannot_be_refiled_into_another_workspace(
-    client, auth_headers, other_workspace_headers
+    client: AsyncClient, auth_headers: dict[str, str], other_workspace_headers: dict[str, str]
 ) -> None:
     mine = await _wallet(client, auth_headers, "Roth IRA", tax_treatment="roth")
     theirs = await _wallet(client, other_workspace_headers, "Theirs")
@@ -236,7 +254,7 @@ async def test_a_movement_cannot_be_refiled_into_another_workspace(
 
 
 @pytest.mark.asyncio
-async def test_the_summary_reports_the_wallets_own_currency(client, auth_headers) -> None:
+async def test_the_summary_reports_the_wallets_own_currency(client: AsyncClient, auth_headers: dict[str, str]) -> None:
     """A contribution carries no currency of its own — it is in the currency
     of the wallet it was paid into. Comparing it against a balance converted
     to the reader's display currency would subtract euros from dollars, and
@@ -302,11 +320,11 @@ async def test_summary_requires_a_complete_valuation_to_report_return(
 
 @pytest.mark.asyncio
 async def test_a_holding_with_no_fx_rate_still_reports_return_in_its_wallets_currency(
-    session,
-    client,
-    auth_headers,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     # The return compares native amounts in the wallet's own currency, so a
     # missing rate into the reader's currency takes nothing out of it.
@@ -345,7 +363,9 @@ async def test_a_holding_with_no_fx_rate_still_reports_return_in_its_wallets_cur
 
 
 @pytest.mark.asyncio
-async def test_the_feed_uses_the_key_names_the_projection_already_reads(client, auth_headers) -> None:
+async def test_the_feed_uses_the_key_names_the_projection_already_reads(
+    client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
     """The sidecar's engine reads a plain dict; a renamed key is silently
     read as zero, so the contract is the names themselves.
     """
@@ -366,7 +386,7 @@ async def test_the_feed_uses_the_key_names_the_projection_already_reads(client, 
 
 
 @pytest.mark.asyncio
-async def test_the_feed_buckets_wallets_by_tax_character(client, auth_headers) -> None:
+async def test_the_feed_buckets_wallets_by_tax_character(client: AsyncClient, auth_headers: dict[str, str]) -> None:
     roth = await _wallet(client, auth_headers, "Roth IRA", tax_treatment="roth")
     await _wallet(client, auth_headers, "401(k)", tax_treatment="traditional")
     await _contribute(client, auth_headers, roth, amount=7000)
@@ -379,7 +399,9 @@ async def test_the_feed_buckets_wallets_by_tax_character(client, auth_headers) -
 
 
 @pytest.mark.asyncio
-async def test_a_bucket_with_no_wallet_is_not_claimed_as_live(client, auth_headers) -> None:
+async def test_a_bucket_with_no_wallet_is_not_claimed_as_live(
+    client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
     """The zero is this application's, not the user's. Claiming it would
     overwrite a real HSA balance they typed into the planner with 0.
     """
@@ -394,7 +416,9 @@ async def test_a_bucket_with_no_wallet_is_not_claimed_as_live(client, auth_heade
 
 
 @pytest.mark.asyncio
-async def test_a_tracked_bucket_holding_nothing_is_still_claimed(client, auth_headers) -> None:
+async def test_a_tracked_bucket_holding_nothing_is_still_claimed(
+    client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
     """A wallet the user keeps and has not funded is a real zero."""
     await _wallet(client, auth_headers, "HSA", tax_treatment="hsa")
 
@@ -458,11 +482,11 @@ async def test_an_incomplete_wallet_keeps_its_whole_bucket_out_of_live_balances(
 
 @pytest.mark.asyncio
 async def test_a_holding_with_no_fx_rate_keeps_its_bucket_out_of_live_balances(
-    session,
-    client,
-    auth_headers,
-    test_user,
-    test_workspace,
+    session: AsyncSession,
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    test_user: User,
+    test_workspace: Workspace,
 ) -> None:
     # Upstream #1266 leaves such a holding out of `current_value_primary`
     # rather than adding it at 1:1, so the bucket's balance is short by it.
@@ -492,7 +516,9 @@ async def test_a_holding_with_no_fx_rate_keeps_its_bucket_out_of_live_balances(
 
 
 @pytest.mark.asyncio
-async def test_the_feeds_withdrawable_basis_is_the_roth_wallets_net_contribution(client, auth_headers) -> None:
+async def test_the_feeds_withdrawable_basis_is_the_roth_wallets_net_contribution(
+    client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
     roth = await _wallet(client, auth_headers, "Roth IRA", tax_treatment="roth")
     await _contribute(client, auth_headers, roth, amount=7000)
     await _contribute(client, auth_headers, roth, kind="distribution", amount=1000)
@@ -502,7 +528,9 @@ async def test_the_feeds_withdrawable_basis_is_the_roth_wallets_net_contribution
 
 
 @pytest.mark.asyncio
-async def test_one_over_distributed_wallet_does_not_eat_anothers_basis(client, auth_headers) -> None:
+async def test_one_over_distributed_wallet_does_not_eat_anothers_basis(
+    client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
     """The penalty rule is applied account by account, so the floor is too."""
     first = await _wallet(client, auth_headers, "Roth IRA A", tax_treatment="roth")
     second = await _wallet(client, auth_headers, "Roth IRA B", tax_treatment="roth")
@@ -514,7 +542,9 @@ async def test_one_over_distributed_wallet_does_not_eat_anothers_basis(client, a
 
 
 @pytest.mark.asyncio
-async def test_the_feed_counts_employer_money_towards_the_year_even_unvested(client, auth_headers) -> None:
+async def test_the_feed_counts_employer_money_towards_the_year_even_unvested(
+    client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
     """Unvested money still lands in the account and still compounds."""
     plan = await _wallet(client, auth_headers, "401(k)", tax_treatment="traditional")
     await _contribute(client, auth_headers, plan, amount=20000)
@@ -532,7 +562,7 @@ async def test_the_feed_counts_employer_money_towards_the_year_even_unvested(cli
 
 
 @pytest.mark.asyncio
-async def test_the_feed_says_what_it_could_not_bucket(client, auth_headers) -> None:
+async def test_the_feed_says_what_it_could_not_bucket(client: AsyncClient, auth_headers: dict[str, str]) -> None:
     other = await _wallet(client, auth_headers, "Trust", tax_treatment="other")
     await _contribute(client, auth_headers, other, amount=1000)
 
@@ -542,7 +572,9 @@ async def test_the_feed_says_what_it_could_not_bucket(client, auth_headers) -> N
 
 
 @pytest.mark.asyncio
-async def test_the_feed_is_scoped_to_one_workspace(client, auth_headers, other_workspace_headers) -> None:
+async def test_the_feed_is_scoped_to_one_workspace(
+    client: AsyncClient, auth_headers: dict[str, str], other_workspace_headers: dict[str, str]
+) -> None:
     roth = await _wallet(client, auth_headers, "Roth IRA", tax_treatment="roth")
     await _contribute(client, auth_headers, roth, amount=7000)
 

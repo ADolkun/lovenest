@@ -1239,7 +1239,7 @@ def test_classification_is_case_and_whitespace_insensitive() -> None:
 
 
 @pytest.mark.asyncio
-async def test_an_unclassified_type_is_reported_and_reaches_no_ledger(caplog) -> None:
+async def test_an_unclassified_type_is_reported_and_reaches_no_ledger(caplog: pytest.LogCaptureFixture) -> None:
     private_pem, _ = _generate_key()
     accounts = [_account("a1", "XRP", "10")]
     history = {
@@ -1406,7 +1406,7 @@ async def test_a_reward_is_income_at_receipt_and_opens_a_lot() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_disposal_is_never_priced_from_the_spot_table(caplog) -> None:
+async def test_a_disposal_is_never_priced_from_the_spot_table(caplog: pytest.LogCaptureFixture) -> None:
     """The backfill is for income, where there is no execution price to lose.
 
     A reward is worth what the asset was worth when it landed, which is what
@@ -1539,7 +1539,9 @@ async def test_a_clawback_is_not_a_disposal_at_the_day_it_lands() -> None:
 
 
 @pytest.mark.asyncio
-async def test_past_the_lookup_cap_the_backfill_stops_asking_and_keeps_the_rest(caplog) -> None:
+async def test_past_the_lookup_cap_the_backfill_stops_asking_and_keeps_the_rest(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     """Refusing the whole history instead would discard every row that needed
     no lookup at all, and skip the recompute `_sync_trades` runs every sync —
     leaving a holding whose quantity is today's and whose basis is last

@@ -6,11 +6,14 @@ from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account
 from app.models.bank_connection import BankConnection
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.providers.base import AccountData, ConnectionData, TransactionData
 from app.services.connection_service import handle_oauth_callback, sync_connection
 
@@ -85,7 +88,9 @@ async def _external_ids(session: AsyncSession, connection: BankConnection) -> li
 
 
 @pytest.mark.asyncio
-async def test_review_first_connect_imports_nothing(session: AsyncSession, test_user, test_workspace) -> None:
+async def test_review_first_connect_imports_nothing(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+) -> None:
     """The point of the choice: unwanted accounts are never created even once."""
     provider = _provider([_account("acc-1"), _account("acc-2", "Savings")])
 
@@ -97,7 +102,7 @@ async def test_review_first_connect_imports_nothing(session: AsyncSession, test_
 
 @pytest.mark.asyncio
 async def test_review_first_connect_leaves_every_account_pending(
-    client, auth_headers, session: AsyncSession, test_user, test_workspace
+    client: AsyncClient, auth_headers: dict[str, str], session: AsyncSession, test_user: User, test_workspace: Workspace
 ) -> None:
     """The user has been shown nothing yet, so nothing counts as deliberately excluded."""
     accounts = [_account("acc-1"), _account("acc-2", "Savings")]
@@ -112,7 +117,7 @@ async def test_review_first_connect_leaves_every_account_pending(
 
 @pytest.mark.asyncio
 async def test_first_sync_imports_exactly_the_reviewed_selection(
-    client, auth_headers, session: AsyncSession, test_user, test_workspace
+    client: AsyncClient, auth_headers: dict[str, str], session: AsyncSession, test_user: User, test_workspace: Workspace
 ) -> None:
     accounts = [_account("acc-1"), _account("acc-2", "Savings")]
     connection = await _connect(session, test_workspace, test_user, _provider(accounts), account_allowlist=[])
@@ -131,7 +136,9 @@ async def test_first_sync_imports_exactly_the_reviewed_selection(
 
 
 @pytest.mark.asyncio
-async def test_connect_without_review_imports_everything(session: AsyncSession, test_user, test_workspace) -> None:
+async def test_connect_without_review_imports_everything(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+) -> None:
     """Not taking the choice leaves the connection on the legacy default."""
     provider = _provider([_account("acc-1"), _account("acc-2", "Savings")])
 
@@ -143,7 +150,7 @@ async def test_connect_without_review_imports_everything(session: AsyncSession, 
 
 @pytest.mark.asyncio
 async def test_provider_that_cannot_enumerate_falls_back_to_legacy(
-    session: AsyncSession, test_user, test_workspace
+    session: AsyncSession, test_user: User, test_workspace: Workspace
 ) -> None:
     """An empty allowlist plus an empty account list would sync nothing forever."""
     provider = _provider([])
@@ -158,7 +165,9 @@ async def test_provider_that_cannot_enumerate_falls_back_to_legacy(
 
 
 @pytest.mark.asyncio
-async def test_reconnect_does_not_reset_the_allowlist(session: AsyncSession, test_user, test_workspace) -> None:
+async def test_reconnect_does_not_reset_the_allowlist(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+) -> None:
     """Re-authorising is not a re-review — the stored selection stands."""
     connection = BankConnection(
         id=uuid.uuid4(),

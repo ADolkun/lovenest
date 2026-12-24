@@ -10,9 +10,12 @@ from typing import Any, Literal
 
 import pytest
 from fastapi import HTTPException
+from httpx import AsyncClient
 from pydantic import ValidationError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.investment_evidence import InvestmentHistoryCollection
+from app.models.user import User
 from app.models.workspace import Workspace
 from app.providers import solana_history as solana
 from app.schemas.investment_timeline import (
@@ -157,7 +160,13 @@ def test_missing_execution_never_follows_principal(missing) -> None:
 
 @pytest.mark.asyncio
 async def test_collector_preview_continue_source_export_and_permissions(
-    client, auth_headers, viewer_auth_headers, session, test_workspace, test_user, monkeypatch
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    viewer_auth_headers: dict[str, str],
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     connection, _, group = await connected_context(session, test_workspace.id, test_user.id)
     calls, _ = rpc_fixture(monkeypatch)
@@ -208,7 +217,7 @@ async def test_collector_preview_continue_source_export_and_permissions(
     assert (
         await client.post("/api/onchain/investigation/continue", headers=auth_headers, json=continuation)
     ).status_code == 409
-    row = await session.get(InvestmentHistoryCollection, saved.collection_id)
+    row = await session.get_one(InvestmentHistoryCollection, saved.collection_id)
     assert row.payload["inventory"].keys() == {A}
     assert len(row.payload["investigations"]) == 1
     for stored in row.payload["investigations"].values():
@@ -236,7 +245,7 @@ async def test_collector_preview_continue_source_export_and_permissions(
 
 
 @pytest.mark.asyncio
-async def test_external_cancel_drains_and_preserves_successful_payloads(monkeypatch) -> None:
+async def test_external_cancel_drains_and_preserves_successful_payloads(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = []
     entered = asyncio.Event()
     stopped = asyncio.Event()
@@ -327,13 +336,13 @@ def bridge_observation(
 
 @pytest.mark.asyncio
 async def test_imported_bridge_review_is_reachable_bidirectional_version_qualified_and_nonmutating(
-    client,
-    auth_headers,
-    viewer_auth_headers,
-    session,
-    test_workspace,
-    test_user,
-    monkeypatch,
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    viewer_auth_headers: dict[str, str],
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     connection, _, group = await connected_context(session, test_workspace.id, test_user.id)
     rpc_fixture(monkeypatch)
@@ -428,7 +437,7 @@ async def test_imported_bridge_review_is_reachable_bidirectional_version_qualifi
     assert exported.json()["evidence"]["bridge_reviews"][0]["status"] == "confirmed"
     from app.models.investment_evidence import InvestmentObservation
 
-    destination = await session.get(InvestmentObservation, uuid.UUID(candidate["destination_source_id"]))
+    destination = await session.get_one(InvestmentObservation, uuid.UUID(candidate["destination_source_id"]))
     destination.is_current = False
     await session.commit()
     stale = await client.get(f"/api/onchain/history/{saved.collection_id}/export", headers=auth_headers)
@@ -500,7 +509,9 @@ def test_bridge_review_cannot_supply_missing_execution_or_mapping(change, reason
 
 
 @pytest.mark.asyncio
-async def test_changed_solana_anchor_invalidates_interpretation_without_background_collection(monkeypatch) -> None:
+async def test_changed_solana_anchor_invalidates_interpretation_without_background_collection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from tests.test_solana_history import RPC, collect, install, signature, transaction
 
     rpc = RPC(pages={("owner-A", None): [signature("synthetic-send")]}, payloads={"synthetic-send": transaction()})
@@ -629,7 +640,12 @@ async def test_actual_solana_wrap_swap_outputs_cross_assets_inside_one_transacti
 
 @pytest.mark.asyncio
 async def test_research_workspace_quota_and_changed_binding_fail_before_rpc(
-    client, auth_headers, session, test_workspace, test_user, monkeypatch
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     connection, _, _ = await connected_context(session, test_workspace.id, test_user.id)
     calls, _ = rpc_fixture(monkeypatch)
@@ -677,7 +693,7 @@ async def test_research_workspace_quota_and_changed_binding_fail_before_rpc(
 
 
 @pytest.mark.asyncio
-async def test_shared_attempt_and_byte_limits_keep_completed_siblings(monkeypatch) -> None:
+async def test_shared_attempt_and_byte_limits_keep_completed_siblings(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.providers.onchain_transport import RequestBudget
     from tests.test_solana_history import RPC, install, signature, transaction
 
@@ -725,7 +741,9 @@ def test_chain_and_internal_execution_fingerprints_are_independently_qualified()
 
 
 @pytest.mark.asyncio
-async def test_postgres_two_external_resumes_converge_once(postgres_sessions, monkeypatch) -> None:
+async def test_postgres_two_external_resumes_converge_once(
+    postgres_sessions: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
     from fastapi import HTTPException
 
     from app.models.user import User
@@ -774,7 +792,7 @@ async def test_postgres_two_external_resumes_converge_once(postgres_sessions, mo
     results = await asyncio.gather(resume(), resume())
     assert sum(item == 409 for item in results) == 1
     async with postgres_sessions() as session:
-        row = await session.get(InvestmentHistoryCollection, saved.collection_id)
+        row = await session.get_one(InvestmentHistoryCollection, saved.collection_id)
         assert len(row.payload["investigations"]) == 1
 
 
@@ -1063,7 +1081,7 @@ async def test_exchange_acquisition_conversion_owned_move_and_external_payment_a
 
 
 @pytest.mark.asyncio
-async def test_bridge_candidate_limit_applies_after_selected_event_filter(monkeypatch) -> None:
+async def test_bridge_candidate_limit_applies_after_selected_event_filter(monkeypatch: pytest.MonkeyPatch) -> None:
     from unittest.mock import AsyncMock
 
     events = {}
@@ -1256,7 +1274,12 @@ def test_indexed_known_path_fields_conflict_only_on_overlapping_facts() -> None:
 
 @pytest.mark.asyncio
 async def test_nested_external_conflict_qualifies_event_source_and_export(
-    client, auth_headers, session, test_workspace, test_user, monkeypatch
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import copy
 
@@ -1448,7 +1471,12 @@ async def test_bitcoin_api_navigates_retained_grandchild_without_financial_chang
 
 @pytest.mark.asyncio
 async def test_saved_external_evidence_reused_from_second_owned_start(
-    client, auth_headers, session, test_workspace, test_user, monkeypatch
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from app.providers import solana_history as sol
     from tests.test_bitcoin_history import STAMP

@@ -11,9 +11,10 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
+from httpx import AsyncClient
 from sqlalchemy import func, select, text
 from sqlalchemy.engine import make_url
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.auth import get_jwt_strategy
 from app.core.database import get_async_session
@@ -761,11 +762,11 @@ async def test_preview_is_readonly_stale_review_rejects_and_source_versions_are_
 
 
 async def test_postgres_http_retention_preserves_long_decimals_and_nulls(
-    postgres_sessions,
-    client,
-    test_user,
-    test_workspace,
-    auth_headers,
+    postgres_sessions: async_sessionmaker[AsyncSession],
+    client: AsyncClient,
+    test_user: User,
+    test_workspace: Workspace,
+    auth_headers: dict[str, str],
 ) -> None:
     from types import SimpleNamespace
 

@@ -598,7 +598,9 @@ async def test_missing_group_retains_unmapped_crosswalk_without_financial_mappin
 
 
 @pytest.mark.asyncio
-async def test_summary_listing_hashes_payloads_once_without_reconciling_raw_archives(monkeypatch) -> None:
+async def test_summary_listing_hashes_payloads_once_without_reconciling_raw_archives(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     rows = []
     for collection in range(100):
         archive: dict[str, Any] = {
