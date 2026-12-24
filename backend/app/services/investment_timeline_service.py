@@ -35,6 +35,7 @@ from app.services import investment_evidence_service as evidence
 from app.services import onchain_history as history
 from app.services import owned_transfer_service as transfers
 from app.services import recovery_evidence_service as recovery
+from app.services.investment_source_review_service import attach_timeline_reviews
 
 
 class _ArchiveRow(Protocol):
@@ -71,7 +72,7 @@ def _asset(item: dict[str, Any], source: TimelineSource, holding: Asset | None =
     chain = item.get("chain") or explicit.get("chain") or metadata.get("chain")
     token = item.get("token_address") or explicit.get("token_address") or metadata.get("token_contract")
     if not token and chain and metadata.get("watch_only") and not metadata.get("token_contract"):
-        token = "native"
+        token = "native"  # noqa: S105 -- the marker for a native coin, not a password
     program = item.get("token_program") or explicit.get("token_program") or metadata.get("token_program")
     asset_id = str(holding.id) if holding else str(item["asset_id"]) if item.get("asset_id") else None
     known = {
@@ -83,8 +84,8 @@ def _asset(item: dict[str, Any], source: TimelineSource, holding: Asset | None =
     }
     if any(item.get(key) and value and item[key] != value for key, value in known.items()):
         asset_id = None
-    if chain and token and (chain != "solana" or token == "native" or program):
-        identity, status = ["chain", chain, token, program if token != "native" else None], "canonical"
+    if chain and token and (chain != "solana" or token == "native" or program):  # noqa: S105 -- the marker for a native coin, not a password
+        identity, status = ["chain", chain, token, program if token != "native" else None], "canonical"  # noqa: S105 -- the marker for a native coin, not a password
     elif not chain and (item.get("isin") or explicit.get("isin")):
         identity, status = ["isin", item.get("isin") or explicit["isin"]], "canonical"
     elif not chain and (item.get("provider_asset_id") or explicit.get("provider_asset_id")):
@@ -401,9 +402,7 @@ def archive_source(
     return source, payload
 
 
-def archive_leg(
-    part: dict[str, Any], source: TimelineSource, owner: str | None, state: dict[str, Any]
-) -> tuple[TimelineLeg, TimelineAsset]:
+def archive_leg(part: dict[str, Any], source: TimelineSource, owner: str | None) -> tuple[TimelineLeg, TimelineAsset]:
     identity = part.get("asset", {})
     source_owned = part.get("source_owner") == owner or part.get("source") == owner
     destination_owned = part.get("destination_owner") == owner or part.get("destination") == owner
@@ -775,7 +774,7 @@ async def project_timeline(  # noqa: C901, PLR0912, PLR0915 -- only renamed; a s
                     if len(mechanics) == 1:
                         event.kind = next(iter(mechanics))
                 for part in version.get("legs", []):
-                    leg, asset = archive_leg(part, source, archive.get("owner"), state)
+                    leg, asset = archive_leg(part, source, archive.get("owner"))
                     leg.leg_id = "archive-leg:" + evidence.content_digest(
                         [identifier, archive_leg_identity(version, part, source)]
                     )
@@ -904,9 +903,9 @@ async def project_timeline(  # noqa: C901, PLR0912, PLR0915 -- only renamed; a s
                         review_url=_review_url(group_id, "recovery"),
                     )
                 )
-    for identifier in aliases:
+    for identifier, first in aliases.items():
         seen = {identifier}
-        target = aliases[identifier]
+        target = first
         while target in aliases and target not in seen:
             seen.add(target)
             target = aliases[target]
@@ -985,7 +984,6 @@ async def project_timeline(  # noqa: C901, PLR0912, PLR0915 -- only renamed; a s
                         unknown_basis_quantity=read.unknown_basis_quantity,
                         reason_codes=read.reason_codes,
                     )
-    from app.services.investment_source_review_service import attach_timeline_reviews
 
     attach_timeline_reviews(state, result, details, displayed_leg_ids)
     revision = evidence.content_digest(
@@ -1256,7 +1254,7 @@ async def get_timeline_source(
     event_id: str | None = None,
 ) -> TimelineSourceDetail:
     if source_id.startswith("research:"):
-        from app.services.onchain_investigation import read_research_source
+        from app.services.onchain_investigation import read_research_source  # noqa: PLC0415 -- onchain_investigation imports this module
 
         return await read_research_source(
             session, workspace_id, source_id, group_id=group_id, collection_id=collection_id, event_id=event_id

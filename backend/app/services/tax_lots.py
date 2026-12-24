@@ -34,6 +34,7 @@ from app.models.asset_transaction import AssetTransaction
 from app.models.bank_connection import BankConnection
 from app.models.investment_evidence import InvestmentLeg, InvestmentObservation
 from app.schemas.asset_group import REPORTABLE_TAX_TREATMENTS
+from app.services import owned_transfer_service
 from app.services.asset_service import split_units
 from app.services.asset_transaction_service import (
     _d,
@@ -43,6 +44,8 @@ from app.services.asset_transaction_service import (
     _split_trade,
     _units_after_split,
 )
+from app.services.connection_service import LEDGER_RECONCILE_TOLERANCE
+from app.services.movement_replay import replay
 from app.services.option_contract import is_option, multiplier_for
 
 # Per-unit prices are carried at the scale `Asset.average_price` is stored at,
@@ -72,7 +75,7 @@ def days_until_long_term(acquired: date, as_of: date) -> int:
     return max((long_term_on(acquired) - as_of).days, 0)
 
 
-def _lot_view(acquired: date, quantity: Decimal, unit_price: Decimal, as_of: date, written: bool) -> dict[str, Any]:
+def _lot_view(acquired: date, quantity: Decimal, unit_price: Decimal, as_of: date, *, written: bool) -> dict[str, Any]:
     return {
         "acquired": acquired,
         "quantity": quantity,
@@ -105,8 +108,8 @@ def _split_lots(open_lots: list[dict[str, Any]], tx: AssetTransaction) -> list[d
     dust rounded to nothing hands its cost to the lot after it rather than
     letting the cost leave the holding.
     """
-    assert tx.old_units is not None
-    assert tx.new_units is not None
+    assert tx.old_units is not None  # noqa: S101 -- a split row carries both counts, by a table constraint
+    assert tx.new_units is not None  # noqa: S101 -- a split row carries both counts, by a table constraint
     split: list[dict[str, Any]] = []
     before = after = carried = Decimal("0")
     for lot in open_lots:
@@ -170,14 +173,14 @@ def build_lots(transactions: list[AssetTransaction], *, as_of: date, asset_type:
 
         if closing or traded == 0:
             sold_on, gain = realised[len(sales)]
-            assert sold_on == tx.date, "ledger and lot replay disagree on sell order"
+            assert sold_on == tx.date, "ledger and lot replay disagree on sell order"  # noqa: S101 -- stop before a sale is priced on the wrong date
 
             remaining = closing
             long_qty = Decimal("0")
             short_qty = Decimal("0")
             while remaining > 0 and open_lots:
                 lot = open_lots[0]
-                taken = lot["quantity"] if lot["quantity"] <= remaining else remaining
+                taken = min(lot["quantity"], remaining)
                 # §1234 again: a written lot never ages into the long column,
                 # however many anniversaries it sat through.
                 if not lot["written"] and is_long_term(lot["acquired"], tx.date):
@@ -222,7 +225,10 @@ def build_lots(transactions: list[AssetTransaction], *, as_of: date, asset_type:
             )
             position += side * opening
 
-    lots = [_lot_view(lot["acquired"], lot["quantity"], lot["unit_price"], as_of, lot["written"]) for lot in open_lots]
+    lots = [
+        _lot_view(lot["acquired"], lot["quantity"], lot["unit_price"], as_of, written=lot["written"])
+        for lot in open_lots
+    ]
     return {
         "as_of": as_of,
         "lots": lots,
@@ -322,7 +328,6 @@ def _exact_serialise(value: object) -> object:
 
 
 def _movement_lots(transactions: list[AssetTransaction], as_of: date) -> dict[str, Any]:
-    from app.services.movement_replay import replay
 
     pos = replay(transactions)
 
@@ -408,8 +413,6 @@ def _quantity_qualification(
     Agreement supports this quantity equation only. Neither a collection receipt
     nor matching quantities establishes current ownership or complete tax history.
     """
-    from app.services.connection_service import LEDGER_RECONCILE_TOLERANCE
-
     reasons = {"lifetime_history_unverified"}
     metadata = asset.external_metadata or {}
     observation = metadata.get("provider_quantity_observation")
@@ -516,9 +519,7 @@ async def asset_tax_lots(
     treatment to gate on, so it falls into the same silent branch as a
     Tax-Advantaged one while meaning something else entirely.
     """
-    from app.services.owned_transfer_service import prepare_replay
-
-    await prepare_replay(session, workspace_id, if_movements=True)
+    await owned_transfer_service.prepare_replay(session, workspace_id, if_movements=True)
     row = (
         await session.execute(
             select(Asset, AssetGroup.tax_treatment)

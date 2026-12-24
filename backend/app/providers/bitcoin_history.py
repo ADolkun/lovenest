@@ -144,9 +144,9 @@ def _compact_size(value: int) -> bytes:
 def _transaction_hashes(payload: dict[str, Any]) -> tuple[str, str] | tuple[None, None]:
     """Reconstruct Esplora wire fields; never call txid a witness hash."""
 
-    def number(value: object, size: int, signed: bool = False) -> bytes:
+    def number(value: object, size: int, *, signed: bool = False) -> bytes:
         if isinstance(value, bool) or not isinstance(value, int):
-            raise ValueError("Missing wire integer")
+            raise ValueError("Missing wire integer")  # noqa: TRY004 -- caught below as ValueError
         return value.to_bytes(size, "little", signed=signed)
 
     def blob(value: object) -> bytes:
@@ -335,13 +335,13 @@ def decode_bitcoin_transaction(
         lookup = prevouts.get(outpoint, {})
         if lookup:
             candidate = lookup.get("output", {})
-            for field in ("value", "scriptpubkey", "scriptpubkey_address"):
-                if (
-                    resolved.get(field) is not None
-                    and candidate.get(field) is not None
-                    and resolved[field] != candidate[field]
-                ):
-                    gaps.append("prevout_conflict")
+            gaps.extend(
+                "prevout_conflict"
+                for field in ("value", "scriptpubkey", "scriptpubkey_address")
+                if resolved.get(field) is not None
+                and candidate.get(field) is not None
+                and resolved[field] != candidate[field]
+            )
             resolved = {**candidate, **{key: value for key, value in resolved.items() if value is not None}}
         units = _satoshis(resolved.get("value"))
         owned = _owned(resolved, inventory)
@@ -396,8 +396,8 @@ def decode_bitcoin_transaction(
                 },
             }
         )
-    for index, original in enumerate(outputs):
-        original = original if isinstance(original, dict) else {}
+    for index, output in enumerate(outputs):
+        original = output if isinstance(output, dict) else {}
         units, script = _satoshis(original.get("value")), _hex(original.get("scriptpubkey"))
         owned = _owned(original, inventory)
         if units is None:

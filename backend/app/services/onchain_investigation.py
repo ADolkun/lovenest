@@ -20,6 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.investment_evidence import InvestmentHistoryCollection
 from app.models.workspace import Workspace
+from app.providers import bitcoin_history, evm_history, solana_history
+from app.providers.bitcoin_history import continue_bitcoin_history
 from app.providers.onchain_transport import RequestBudget
 from app.schemas.investment_timeline import (
     TimelineAccount,
@@ -164,11 +166,16 @@ def walk_evidence(
         for relation in event.mechanics:
             if relation.get("kind") in {"swap", "wrap", "unwrap"} and leg.key in relation.get("legs", []):
                 for sibling in event.legs:
-                    if sibling.key in relation["legs"] and sibling.leg_id != leg.leg_id and _qualified(sibling):
-                        if (request.direction == "out" and sibling.direction == "in") or (
-                            request.direction == "in" and sibling.direction == "out"
-                        ):
-                            queue.append((event, sibling, depth + 1, relation["kind"], since, until))
+                    if (
+                        sibling.key in relation["legs"]
+                        and sibling.leg_id != leg.leg_id
+                        and _qualified(sibling)
+                        and (
+                            (request.direction == "out" and sibling.direction == "in")
+                            or (request.direction == "in" and sibling.direction == "out")
+                        )
+                    ):
+                        queue.append((event, sibling, depth + 1, relation["kind"], since, until))
         if event.kind == "bridge" or any(item.get("kind") == "bridge" for item in event.mechanics):
             bridges = _bridge_targets(event, leg, events, request.direction)
             if not bridges:
@@ -402,7 +409,7 @@ def research_events(
                         if relation not in event.mechanics:
                             event.mechanics.append(relation)
                 for part in version.get("legs", []):
-                    leg, asset = timeline.archive_leg(part, source, archive.get("owner"), state)
+                    leg, asset = timeline.archive_leg(part, source, archive.get("owner"))
                     # Source owners remain observed metadata; none are asserted to belong to this workspace.
                     identity = timeline.archive_leg_identity(version, part, source)
                     leg.leg_id = "research-leg:" + _digest([event_id, identity])
@@ -485,8 +492,6 @@ def _completed_frontier(
     frontier: dict[str, Any],
 ) -> bool:
     """Reuse completed compatible reads without moving another root's writer binding."""
-    from app.providers import bitcoin_history, evm_history, solana_history
-
     decoder = (
         bitcoin_history
         if frontier["chain"] == "bitcoin"
@@ -625,8 +630,6 @@ async def continue_investigation(
         }
         try:
             if chosen["chain"] == "bitcoin":
-                from app.providers.bitcoin_history import continue_bitcoin_history
-
                 # The selected producer leg supplies the outpoint; client text never does.
                 event = events[chosen["event_id"]]
                 leg = next(item for item in event.legs if item.leg_id == chosen["leg_id"])
@@ -690,7 +693,6 @@ async def continue_investigation(
             "coverage": archive.get("coverage", {}),
             "gaps": archive.get("gaps", []),
         }
-        return result
     except DBAPIError as exc:
         await session.rollback()
         if getattr(exc.orig, "sqlstate", None) == "55P03":
@@ -701,6 +703,8 @@ async def continue_investigation(
     except BaseException:
         await session.rollback()
         raise
+    else:
+        return result
 
 
 async def read_research_source(

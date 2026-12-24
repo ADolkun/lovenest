@@ -12,6 +12,14 @@ from typing import Any, Literal
 from pydantic import TypeAdapter, ValidationError
 
 from app.schemas.investment_evidence import EvidenceLegInput, EvidenceObservationInput
+from app.services.asset_import_service import (
+    _COLUMN_CANDIDATES,
+    _classify_kind,
+    _date_formats,
+    _decode,
+    _normalize_header,
+)
+from app.services.import_service import _sniff_csv_dialect, infer_date_order, normalize_amount
 
 
 def evidence_time(
@@ -30,7 +38,7 @@ def evidence_time(
     except ValueError:
         for fmt in formats:
             try:
-                parsed = datetime.strptime(value, fmt)
+                parsed = datetime.strptime(value, fmt)  # noqa: DTZ007 -- a stamp without a zone is kept as one, not read as an instant
                 break
             except ValueError:
                 continue
@@ -62,9 +70,8 @@ def evidence_decimal(raw: object) -> Decimal | None:
     if raw is None or raw == "":
         return None
     if isinstance(raw, (float, bool)):
-        raise ValueError("Financial amounts must not pass through floats")
+        raise ValueError("Financial amounts must not pass through floats")  # noqa: TRY004 -- callers catch ValueError for a bad amount
     # Reuse the established decimal/thousands separator convention.
-    from app.services.import_service import normalize_amount
 
     value = str(raw).strip()
     value = re.sub(r"^[\$€£¥]\s*", "", value)
@@ -160,15 +167,6 @@ def parse_observations_csv(
     Empty mappings explicitly unmap a field. The returned mapping and unused
     headers let a person correct a valid but wrongly detected mapping too.
     """
-    from app.services.asset_import_service import (
-        _COLUMN_CANDIDATES,
-        _classify_kind,
-        _date_formats,
-        _decode,
-        _normalize_header,
-    )
-    from app.services.import_service import _sniff_csv_dialect, infer_date_order
-
     validated_kind = TypeAdapter(
         Literal[
             "primary_activity",
@@ -393,10 +391,10 @@ def parse_observations_csv(
                 )
             )
         except ValidationError as exc:
-            for error in exc.errors(include_input=False, include_url=False):
-                errors.append(
-                    {"row": index, "reason": "invalid_source_field", "field": ".".join(map(str, error["loc"]))}
-                )
+            errors.extend(
+                {"row": index, "reason": "invalid_source_field", "field": ".".join(map(str, error["loc"]))}
+                for error in exc.errors(include_input=False, include_url=False)
+            )
     return {
         "observations": observations,
         "errors": errors,

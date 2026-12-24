@@ -25,6 +25,8 @@ from app.models.investment_evidence import (
     InvestmentObservation,
     InvestmentObservationLink,
 )
+from app.models.owned_transfer import InvestmentMovementApplication
+from app.models.recovery_evidence import InvestmentRecoveryEntry
 from app.models.workspace import Workspace
 from app.providers.base import INCOME_AT_RECEIPT_NOTE, HoldingData, TradeData
 from app.schemas.asset_import import AssetOrderImport
@@ -44,7 +46,10 @@ from app.schemas.investment_evidence import (
     EvidenceTarget,
 )
 from app.services import asset_import_service, asset_transaction_service
+from app.services.asset_group_service import ensure_group_for_connection
+from app.services.connection_service import _ledger_reconciles, _wallet_external_id
 from app.services.option_contract import OPTION_TYPE, is_option_symbol, multiplier_for
+from app.services.owned_transfer_service import guard_asset_mutation, lock_workspace, physical_movement_key
 
 
 def _sum_exact(values: Iterable[Decimal]) -> Decimal:
@@ -127,8 +132,6 @@ async def group_scope(
     lock: bool = False,
 ) -> tuple[AssetGroup, uuid.UUID | None]:
     if lock:
-        from app.services.owned_transfer_service import lock_workspace
-
         await lock_workspace(session, workspace_id)
     group = await session.scalar(
         select(AssetGroup).where(
@@ -410,9 +413,11 @@ def holding_conflicts(item: EvidenceLegInput, asset: Asset) -> list[str]:
     fields = []
     if item.asset_symbol and asset.ticker and item.asset_symbol.upper() != asset.ticker.upper():
         fields.append("asset_symbol")
-    for field in ("chain", "token_address", "provider_asset_id"):
-        if getattr(item, field) and getattr(item, field) != identity.get(field):
-            fields.append(field if identity.get(field) else "unverified_holding_identity")
+    fields.extend(
+        field if identity.get(field) else "unverified_holding_identity"
+        for field in ("chain", "token_address", "provider_asset_id")
+        if getattr(item, field) and getattr(item, field) != identity.get(field)
+    )
     if item.isin and item.isin != asset.isin:
         fields.append("isin")
     return list(dict.fromkeys(fields))
@@ -566,13 +571,12 @@ async def preview_evidence(
     observations: Sequence[EvidenceObservationInput] = (),
     *,
     connection_id: uuid.UUID | None = None,
-    decisions: Sequence[EvidenceDecision] = (),
     opening_boundary: EvidenceOpeningBoundary | None = None,
 ) -> EvidencePreview:
     group, cid = await group_scope(session, workspace_id, group_id, connection_id)
     state = await load_state(session, workspace_id, group_id)
     saved, events, legs, links, assets, txs = state
-    from app.services.investment_source_review_service import active_corrections, correction_claims, review_rows
+    from app.services.investment_source_review_service import active_corrections, correction_claims, review_rows  # noqa: PLC0415 -- investment_source_review_service imports this module
 
     correction_reviews = await review_rows(session, workspace_id)
     corrected_transactions = {row.payload["effects"]["after"]["id"] for row in active_corrections(correction_reviews)}
@@ -580,7 +584,6 @@ async def preview_evidence(
         (claim["sources"][0]["identity_key"], claim["sources"][0]["leg_key"]): claim
         for claim in correction_claims(correction_reviews)
     }
-    from app.models.recovery_evidence import InvestmentRecoveryEntry
 
     recovery_observations = set(
         (
@@ -628,8 +631,6 @@ async def preview_evidence(
                     raise HTTPException(422, "Asset identity contradicts the selected holding")
     families, conflicting_sources = source_families(inputs, identities)
     leg_families = {leg.id: (families[str(leg.observation_id)], leg.source_leg_key) for leg in legs}
-    from app.models.owned_transfer import InvestmentMovementApplication
-    from app.services.owned_transfer_service import physical_movement_key
 
     movement_legs = (
         await session.scalars(
@@ -699,7 +700,7 @@ async def preview_evidence(
             if any(str(part.asset_transaction_id) in corrected_transactions for part in application_legs):
                 reasons.append("canonical_acquisition_corrected")
             candidates = []
-            for lid, eid, other, other_leg, canonical in pool:
+            for lid, eid, other, other_leg, _ in pool:
                 if other.reference == observation.reference or lid in {link.leg_id for link in related}:
                     continue
                 if _candidate(observation, item, other, other_leg, boundaries):
@@ -949,8 +950,6 @@ async def preview_evidence(
         raise HTTPException(404, "Workspace not found")
     account_id = group.account_id
     if account_id is None and group.connection_id:
-        from app.services.connection_service import _wallet_external_id
-
         connection = await session.get(BankConnection, group.connection_id)
         accounts = list(
             (
@@ -1002,7 +1001,7 @@ def _reconciliation(
             # Only fully compatible scoped families share a key. Preserve
             # source payloads; fill their identity gaps for grouping alone.
             family_identities[family_key] = tuple(
-                value if value is not None else prior for value, prior in zip(reported, known)
+                value if value is not None else prior for value, prior in zip(reported, known, strict=True)
             )
     scopes = {}
     by_record = {(record.observation_ref, record.leg_key): record for record in records}
@@ -1056,8 +1055,6 @@ def _reconciliation(
         ]
         boundaries = {content_digest(event.opening_boundary) for event in relevant_events}
         if boundary is None and len(boundaries) == 1:
-            from app.schemas.investment_evidence import EvidenceOpeningBoundary
-
             boundary = EvidenceOpeningBoundary.model_validate(relevant_events[0].opening_boundary)
         opening = None
         missing = {"lifetime_history_unverified"}
@@ -1130,7 +1127,7 @@ def _reconciliation(
         closing = _sum_exact([opening, signed]) if opening is not None else None
         result.append(
             EvidenceReconciliation(
-                **dict(zip(identity_fields, identity)),
+                **dict(zip(identity_fields, identity, strict=True)),
                 opening_quantity=opening,
                 opening_assumption=boundary.assumption if boundary else "unknown",
                 opening_as_of=boundary.as_of if boundary else None,
@@ -1286,7 +1283,7 @@ async def _link(
     group_id: uuid.UUID,
     log: ImportLog | None = None,
 ) -> int:
-    from app.services.investment_source_review_service import active_corrections, correction_claims, review_rows
+    from app.services.investment_source_review_service import active_corrections, correction_claims, review_rows  # noqa: PLC0415 -- investment_source_review_service imports this module
 
     source_reviews = await review_rows(session, workspace_id)
     if any(
@@ -1512,8 +1509,6 @@ async def _apply(
     if asset and asset.currency != item.execution_currency:
         raise HTTPException(422, "Valuation currency differs from the holding currency")
     if asset:
-        from app.services.owned_transfer_service import guard_asset_mutation
-
         await guard_asset_mutation(session, workspace_id, {asset.id}, before_date=observation.event_date)
     price = _price(observation, item, opening_boundary, asset)
     if price is None or observation.event_date is None:
@@ -1597,8 +1592,6 @@ async def _apply(
         event.opening_boundary = opening_boundary.model_dump(mode="json")
     await session.flush()
     if asset.connection_id:
-        from app.services.connection_service import _ledger_reconciles
-
         if await _ledger_reconciles(session, asset):
             await asset_transaction_service.recompute_and_cache(session, asset)
     else:
@@ -1792,7 +1785,6 @@ async def undo_evidence_import(session: AsyncSession, workspace_id: uuid.UUID, l
         ).all()
     )
     assets = {tx.asset_id: await session.get_one(Asset, tx.asset_id) for tx in transactions}
-    from app.services.owned_transfer_service import guard_asset_mutation
 
     await guard_asset_mutation(session, workspace_id, set(assets), transaction_ids={tx.id for tx in transactions})
     for group_id in sorted({asset.group_id for asset in assets.values() if asset.group_id}, key=str):
@@ -1853,11 +1845,13 @@ async def undo_evidence_import(session: AsyncSession, workspace_id: uuid.UUID, l
                 )
             ).all()
         )
-        if asset.connection_id:
-            # The provider's balance is independent evidence. An undo that
-            # would disagree with it needs an explicit later correction.
-            if asset_transaction_service._recompute(remaining, asset_type=asset.type)["units"] != asset.units:
-                raise HTTPException(409, "Undo would invalidate the provider balance; review dependent activity first")
+        # The provider's balance is independent evidence. An undo that
+        # would disagree with it needs an explicit later correction.
+        if (
+            asset.connection_id
+            and asset_transaction_service._recompute(remaining, asset_type=asset.type)["units"] != asset.units
+        ):
+            raise HTTPException(409, "Undo would invalidate the provider balance; review dependent activity first")
         asset_transaction_service._raise_if_oversell(remaining, asset_type=asset.type)
     for tx, leg in removable:
         if leg:
@@ -1892,8 +1886,6 @@ async def sync_evidence(
     The caller owns the connection lock and transaction, and retains the
     existing snapshot reconciliation after this function returns.
     """
-    from app.services.connection_service import _wallet_external_id
-
     touched: dict[uuid.UUID, Asset] = {}
     grouped: dict[uuid.UUID, list[EvidenceObservationInput]] = {}
     for observation in observations:
@@ -1922,8 +1914,6 @@ async def sync_evidence(
                 )
             )
             if account is not None:
-                from app.services.asset_group_service import ensure_group_for_connection
-
                 group = await ensure_group_for_connection(
                     session,
                     user_id=connection.user_id,

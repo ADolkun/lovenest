@@ -905,11 +905,12 @@ def _validate_review(
         raise HTTPException(422, "An acquisition correspondence remains a candidate pending provenance review")
     if data.relation_kind == "owned_transfer_reference" and not data.owned_transfer_id:
         raise HTTPException(422, "Use an existing confirmed owned transfer")
-    if state["observations"][entry.observation_id].group_id != state["observations"][
-        target.observation_id
-    ].group_id and data.relation_kind in {"receipt_disposition", "owned_transfer_reference"}:
-        if not data.owned_transfer_id:
-            raise HTTPException(422, "A cross-account disposition requires a supported owned-transfer link")
+    if (
+        state["observations"][entry.observation_id].group_id != state["observations"][target.observation_id].group_id
+        and data.relation_kind in {"receipt_disposition", "owned_transfer_reference"}
+        and not data.owned_transfer_id
+    ):
+        raise HTTPException(422, "A cross-account disposition requires a supported owned-transfer link")
     if data.relation_kind in {"receipt_disposition", "owned_transfer_reference"}:
         receipt = movements.movement_application(state, entry.leg_id)
         if (
@@ -1024,9 +1025,9 @@ async def review_recovery(
         raise
 
 
-def export_recovery(package: RecoveryPackage, format: Literal["json", "csv"], filters: dict[str, Any]) -> str:
+def export_recovery(package: RecoveryPackage, file_format: Literal["json", "csv"], filters: dict[str, Any]) -> str:
     payload: dict[str, Any] = {"schema_version": 1, "filters": filters, "package": package.model_dump(mode="json")}
-    if format == "json":
+    if file_format == "json":
         return json.dumps(payload, ensure_ascii=False, indent=2)
     output = io.StringIO(newline="")
     writer = csv.writer(output)

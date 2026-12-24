@@ -109,6 +109,7 @@ async def _persist_state(
     row: Transaction,
     old_metadata: str | None,
     state: dict[str, Any],
+    *,
     ignored: bool,
 ) -> None:
     """Compare-and-swap: never replace ownership written after this read.
@@ -183,7 +184,7 @@ async def reconcile_pending(
             state.pop("pending_missing_since", None)
             state.pop("pending_last_missing_at", None)
             if state != (row.sync_metadata or {}) or ignored != row.is_ignored:
-                await _persist_state(session, row, old_metadata, state, ignored)
+                await _persist_state(session, row, old_metadata, state, ignored=ignored)
             continue
         if row.is_ignored or coverage is None or not pending_matches_bank_evidence(row):
             continue
@@ -204,4 +205,4 @@ async def reconcile_pending(
             state["pending_retired_at"] = coverage.observed_at.isoformat()
             state["pending_retirement_reason"] = "absent_from_complete_provider_windows"
         state["pending_last_missing_at"] = coverage.observed_at.isoformat()
-        await _persist_state(session, row, old_metadata, state, ignored)
+        await _persist_state(session, row, old_metadata, state, ignored=ignored)

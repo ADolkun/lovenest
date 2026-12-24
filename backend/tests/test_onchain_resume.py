@@ -309,7 +309,7 @@ async def test_hop_supersession_preserves_other_reasons_and_complete_observation
     capped = trace._Pending(C, 2, window.since, window.until, done=True, reasons=["max_hops", other_reason])
     completed = trace._Pending(C, 1, moment(5), None, done=True, coverage=coverage)
     state = trace.TraceState(result=trace.TraceResult(node.id, "out", nodes=[node]), work=[capped, completed])
-    trace._summarize(state, onchain.CHAINS["solana"], 2)
+    trace._summarize(state, 2)
     assert node.stop_reasons == [other_reason]
     assert node.unfinished_windows == [trace.UnfinishedWindow(window.since, None, other_reason)]
     assert node.window_coverages == [coverage]
@@ -351,7 +351,7 @@ async def test_unsuccessful_obligation_cannot_supersede_a_hop_gap(obstruction: s
         candidate.reasons = [obstruction]
         coverage.gap(obstruction)
     state = trace.TraceState(result=trace.TraceResult(node.id, "out", nodes=[node]), work=[capped, candidate])
-    trace._summarize(state, onchain.CHAINS["solana"], 2)
+    trace._summarize(state, 2)
     assert "max_hops" in node.stop_reasons
     assert trace.UnfinishedWindow(moment(10), None, "max_hops") in node.unfinished_windows
     assert state.result is not None

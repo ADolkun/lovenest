@@ -14,7 +14,7 @@ from app.core.database import get_async_session
 from app.core.rate_limit import onchain_trace_rate_limit
 from app.core.workspace_context import WorkspaceContext, current_workspace, current_writable_workspace
 from app.models.bank_connection import BankConnection
-from app.providers.base import ProviderNotConfiguredError, ProviderRateLimited
+from app.providers.base import ProviderNotConfiguredError, ProviderRateLimited, ProviderUserActionRequired
 from app.providers.onchain import (
     CHAINS,
     OnchainRateLimited,
@@ -147,7 +147,7 @@ async def list_watched_addresses(
         for entry in entries:
             try:
                 parsed: WatchedAddress = parse_addresses(str(entry))[0]
-            except Exception:
+            except ProviderUserActionRequired:
                 logger.warning("Connection %s holds an unreadable address", connection.id)
                 continue
             watched.append(
@@ -250,6 +250,7 @@ async def trace_address(
             },
             headers={"Retry-After": str(retry_after)} if retry_after is not None else None,
         ) from exc
+    token = checkpoints.new_token()
     response = TraceRead(
         **asdict(result),
         complete=result.complete,
@@ -259,7 +260,7 @@ async def trace_address(
         retrieved_at=datetime.now(UTC),
         continuation=TraceContinuationRead(
             status="unavailable" if state.reads.get("limited") else ("available" if state.resumable else "not_needed"),
-            token=checkpoints.new_token(),
+            token=token,
             expires_at=expires_at,
             reason="retention_limit" if state.reads.get("limited") else None,
         ),
@@ -275,8 +276,7 @@ async def trace_address(
         "state": _state_adapter.dump_python(state, mode="json"),
     }
     try:
-        assert response.continuation.token is not None
-        await checkpoints.save(workspace_id, response.continuation.token, snapshot)
+        await checkpoints.save(workspace_id, token, snapshot)
     except checkpoints.CheckpointError as exc:
         response.continuation = TraceContinuationRead(status="unavailable", reason=exc.reason)
     return response
@@ -318,11 +318,12 @@ async def _load_checkpoint(workspace_id: str, token: str | None) -> dict[str, An
         # trust imported download fields as a financial result or workspace.
         if str(canonical.workspace_id) != workspace_id:
             raise checkpoints.CheckpointError("missing_or_expired")
-        return snapshot
     except checkpoints.CheckpointError as exc:
         raise _checkpoint_error(exc) from exc
     except (ValidationError, ValueError, TypeError) as exc:
         raise _checkpoint_error(checkpoints.CheckpointError("incompatible")) from exc
+    else:
+        return snapshot
 
 
 @router.get("/trace/checkpoint", response_model=TraceRead)
