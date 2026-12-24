@@ -36,11 +36,6 @@ paths = ["backend/tests/test_reimbursement_links.py"]
 reason = "Upstream has reimbursements from v0.28, so the update to it rewrites this file: not typed before that."
 
 [[off]]
-rules = ["B017"]
-paths = ["backend/tests/test_providers_onchain.py"]
-reason = "Two sync-failure tests accept any exception; naming it changes what they check, so it is not typing work."
-
-[[off]]
 rules = ["C901", "PLR0912"]
 paths = [
   "backend/tests/test_evm_history.py",

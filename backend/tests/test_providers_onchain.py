@@ -21,6 +21,7 @@ import pytest
 
 from app.providers import onchain
 from app.providers.base import (
+    PartialHoldings,
     ProviderNotConfiguredError,
     ProviderRateLimited,
     ProviderUserActionRequired,
@@ -1256,7 +1257,7 @@ async def test_an_address_the_node_cannot_answer_for_fails_the_sync_rather_than_
         _settings(),
         _patched_client(handler),
         patch("app.providers.onchain.usd_spot_prices", fake_prices),
-        pytest.raises(Exception),
+        pytest.raises(PartialHoldings),
     ):
         await provider.get_holdings({"addresses": [f"solana:{A}"]})
 
@@ -1277,7 +1278,7 @@ async def test_a_token_index_outage_fails_the_sync_rather_than_emptying_the_wall
         _settings(),
         _patched_client(handler),
         patch.object(onchain, "usd_spot_prices", return_value={"SOL": Decimal("100")}),
-        pytest.raises(Exception),
+        pytest.raises(PartialHoldings),
     ):
         await OnChainProvider().get_holdings({"addresses": [f"solana:{A}"]})
 
