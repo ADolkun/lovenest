@@ -138,6 +138,7 @@ if [[ "$if_needed" == true ]]; then
   fi
 fi
 
+# shellcheck disable=SC2154 # output_init, in output.sh, sets the color variables
 deploy() {
   : > "$state/needs-deploy"
   log_event "Building commit $revision"

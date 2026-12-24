@@ -118,8 +118,9 @@ dispatcher: the `deploy-lovenest` job in `lefthook.yml` runs the tracked guard o
 every merge. A later `lefthook install` over the native hook moves it to
 `post-merge.old`, which lefthook does not run, and the same job takes over.
 `status` names the dispatcher, and fails when lefthook's hook cannot find lefthook
-(after it was uninstalled, or reinstalled under another Python), since that hook
-then does nothing.
+(`uv` is missing, or `tools/.venv` cannot be installed), since pulls would then
+deploy nothing. `tools/dev/sync-deps.sh` followed by
+`uv run --locked --project tools lefthook install` repairs it.
 
 Lovenest's hooks no longer use prek. A host that had them installed must run
 `prek uninstall -t pre-commit -t post-checkout -t post-merge -t post-rewrite` once:

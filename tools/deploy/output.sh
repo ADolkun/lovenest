@@ -14,6 +14,7 @@ output_init() {
   fi
   phase='' phase_started=0 progress_pid='' progress_kind=''
   progress_parser="$(dirname "${BASH_SOURCE[0]}")/progress.awk"
+  # shellcheck disable=SC2154 # log is set by the caller
   progress_plain_file="${log%.log}.progress-plain"
   printf '%sLovenest deployment%s\n' "$color_heading" "$color_reset" >&3
 }
@@ -100,6 +101,7 @@ progress_draw() {
 
 # Animate four times a second, but parse activity only once a second. Plain
 # output remains one real elapsed-time update every five seconds. No ETA.
+# shellcheck disable=SC2154 # child is assigned by the loop inside the trap string
 progress_watch() {
   # This is only a reader. Never inherit the deployer's EXIT cleanup in a child.
   trap - EXIT

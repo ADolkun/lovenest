@@ -76,7 +76,7 @@ A rule loads into every session that touches a matching file, so it holds only w
 
 ## Development Commands
 
-Run from the repository root. All Python goes through `uv run --no-sync` after a locked sync; `CONTRIBUTING.md` has the full list.
+Run from the repository root. All Python goes through `uv run --no-sync` after a locked sync (the hooks and CI use `uv run --locked`); `CONTRIBUTING.md` has the full list.
 
 ```bash
 (cd backend && uv sync --locked --group dev)        # install
@@ -92,17 +92,19 @@ uvx -p 3.14 'stack-intel[locked]@latest' capture --if-stale  # backend/scripts/l
 docker compose up -d                                # dev stack
 ```
 
-Keep each checkout's installs in step with its lockfiles after a branch switch, pull, rebase or `git worktree add`. Hooks are per clone (its worktrees share them), and nothing runs until they are installed. `lefthook.yml` defines them. A clone that had the earlier prek hooks must remove them first: their config is gone, so they fail every commit. Then install lefthook once, and the hooks from the repository root:
+Keep each checkout's installs in step with its lockfiles after a branch switch, pull, rebase or `git worktree add`. Hooks are per clone (its worktrees share them), and nothing runs until they are installed. `lefthook.yml` defines them. Pre-commit lints staged files and pre-push runs the `check` group, the same list CI's `Checks` job runs. A clone that had the earlier prek hooks must remove them first: their config is gone, so they fail every commit. Then, once per clone from the repository root (also a clone whose hooks came from a lefthook on PATH), install the hooks with the lefthook locked in `tools/uv.lock`:
+
+A branch cut before the hooks came from `tools/uv.lock` needs `lovenest` merged in before it can commit.
 
 ```bash
 prek uninstall -t pre-commit -t post-checkout -t post-merge -t post-rewrite  # only if prek's hooks were installed
-uv tool install lefthook
-lefthook install
+tools/dev/sync-deps.sh
+uv run --locked --project tools lefthook install
 ```
 
 Claude Code runs the hooks in `.claude/settings.json` and enables the `stack-intel` MCP server once you trust the folder.
 
-`tools/dev/sync-deps.sh` runs `uv sync --locked` in `backend/` and `extras/tax/`, and `npm ci` in `frontend/` when its manifest or lockfile changed. Run it by hand after a fresh clone, or skip it for one command with `LEFTHOOK_EXCLUDE=sync-deps git checkout <branch>`. `lefthook.yml` extends `.stack-intel/lefthook.yml`, which `stack-intel init` writes: its pre-commit hook runs `doc-impact`, which fails on a doc reference the staged change breaks, and its pre-push hook runs `doc-check`. `backend/scripts/lock.sh` refreshes `.stack-intel/library-capture.json` after a re-lock; run `capture --if-stale` by hand after a change to a library `include_router(...)` or a captured binding.
+`tools/dev/sync-deps.sh` runs `uv sync --locked` in `backend/`, `extras/tax/` and `tools/`, and `npm ci` in `frontend/` when its manifest or lockfile changed. Run it by hand after a fresh clone, or skip it for one command with `LEFTHOOK_EXCLUDE=sync-deps git checkout <branch>`. `lefthook.yml` extends `.stack-intel/lefthook.yml`, which `stack-intel init` writes: its pre-commit hook runs `doc-impact`, which fails on a doc reference the staged change breaks, and its pre-push hook runs `doc-check`. `backend/scripts/lock.sh` refreshes `.stack-intel/library-capture.json` after a re-lock; run `capture --if-stale` by hand after a change to a library `include_router(...)` or a captured binding.
 
 `docker-compose.yml` and `docker-compose.prod.yml` both use the project name `securo`, the live stack. Do not bring a stack up from a worktree while the live one is running.
 
@@ -125,8 +127,9 @@ Before a PR, run the smallest relevant check and report it clearly:
 
 ```bash
 docker compose -f docker-compose.prod.yml config --quiet
-(cd backend && ruff check . && pytest --cov=app --cov-report=term-missing --cov-fail-under=60)  # backend checks
-(cd frontend && npm run lint && npm run build)  # frontend checks
+uv run --locked --project tools lefthook run check  # lint, types, lock files, docs, workflows, shell
+(cd backend && uv run --no-sync pytest --cov=app --cov-report=term-missing --cov-fail-under=60)  # backend tests
+(cd frontend && npm run build)  # frontend build
 ```
 
 <!-- stack-intel:begin agents -->

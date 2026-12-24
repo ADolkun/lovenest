@@ -108,6 +108,8 @@ fail_under = 60
 # pyrefly is both the CI/pre-commit type gate and the editor/agent language server.
 [tool.pyrefly]
 python-version = "3.14"
+# Without this any `# type: ignore[x]` hides every pyrefly error on its line.
+enabled-ignores = ["pyrefly"]
 
 [tool.pyrefly.errors]
 unused-ignore = "error"
