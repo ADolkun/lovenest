@@ -21,4 +21,4 @@ Recurring entries, bill cycles and "this month" depend on what day it is, and a 
 
 ## Enforced by
 
-`tests/test_app_timezone.py`, `tests/test_invoice_schedule_timezone.py`. Nothing forbids `date.today()` in services.
+`tests/test_app_timezone.py`, `tests/test_invoice_schedule_timezone.py`; ruff refuses `date.today()` outside tests (`backend/pyproject.toml`).

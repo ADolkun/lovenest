@@ -975,7 +975,7 @@ async def propose_create_transaction(
             return checked
         lines_payload, lines_preview = checked["payload"], checked["preview"]
 
-    target_date = parse_date(date) or _today()
+    target_date = parse_date(date) or app_today()
     proposed: dict[str, Any] = {
         "description": description.strip(),
         "amount": float(amount),
@@ -1147,7 +1147,7 @@ async def propose_create_recurring_transaction(
             return checked
         lines_payload, lines_preview = checked["payload"], checked["preview"]
 
-    target_start = parse_date(start_date) or _today()
+    target_start = parse_date(start_date) or app_today()
     target_end = parse_date(end_date) if end_date else None
     resolved_currency = (currency or acc.currency or "USD").upper()
     preview = {
@@ -1637,12 +1637,6 @@ async def propose_update_goal(
         return {**preview, "applied": True, "id": str(updated.id)}
 
     return preview
-
-
-def _today():
-    from datetime import date as _d
-
-    return _d.today()
 
 
 @tool(

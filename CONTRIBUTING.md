@@ -129,8 +129,8 @@ uv run --locked --project tools lefthook install
 
 `uv run --locked --project tools lefthook run check` runs what the push hook and
 CI's `Checks` job run. A clone whose hooks came from a `lefthook` on your PATH
-runs the install command once more. A branch cut before `tools/uv.lock` existed
-needs `lovenest` merged in before it can commit.
+runs the install command once more. A `lovenest` work branch cut before
+`tools/uv.lock` existed needs `lovenest` merged in before it can commit.
 
 In Claude Code, trust the folder once: that enables the `stack-intel` MCP server and
 the hooks in `.claude/settings.json`.
