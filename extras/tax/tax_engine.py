@@ -1114,7 +1114,7 @@ def project_retirement(inp: dict[str, Any]) -> dict[str, Any]:
     annual_conversion = _g(inp, "annual_conversion")
 
     def _gross_withdraw(
-        source: float, net_needed: float, taxed: bool, penalized: bool
+        source: float, net_needed: float, *, taxed: bool, penalized: bool
     ) -> tuple[float, float, float, float]:
         """Gross up a withdrawal so the after-tax/after-penalty net covers the
         need. Returns (net_delivered, tax, penalty, remaining_source).
@@ -1193,7 +1193,7 @@ def project_retirement(inp: dict[str, Any]) -> dict[str, Any]:
             need -= take
 
             if need > 1e-9 and trad > 0:
-                net, tax_amt, pen_amt, trad = _gross_withdraw(trad, need, True, age < penalty_free_age)
+                net, tax_amt, pen_amt, trad = _gross_withdraw(trad, need, taxed=True, penalized=age < penalty_free_age)
                 need -= net
                 year_tax += tax_amt
                 year_penalty += pen_amt
@@ -1206,7 +1206,7 @@ def project_retirement(inp: dict[str, Any]) -> dict[str, Any]:
                     roth -= take
                     need -= take  # qualified Roth: tax- and penalty-free
                 else:
-                    net, tax_amt, pen_amt, roth = _gross_withdraw(roth, need, True, True)
+                    net, tax_amt, pen_amt, roth = _gross_withdraw(roth, need, taxed=True, penalized=True)
                     need -= net
                     year_tax += tax_amt
                     year_penalty += pen_amt

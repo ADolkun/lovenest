@@ -530,7 +530,7 @@ def _tx_fingerprint(tx: AssetTransaction) -> str:
 
 
 def _prefix(
-    state: dict[str, Any], asset_id: UUID, leg_id: UUID, ordering_reviewed: bool = False
+    state: dict[str, Any], asset_id: UUID, leg_id: UUID, *, ordering_reviewed: bool = False
 ) -> tuple[list[AssetTransaction], bool]:
     _, observation, _ = _facts(state, leg_id)
     when = observation.payload.get("event_date")
@@ -564,7 +564,9 @@ def _qualify(state: dict[str, Any]) -> None:
             "missing_links": reasons,
             "invalid_root_transaction_ids": [],
         }
-        prefix, _ = _prefix(state, row.asset_id, row.leg_id, row.payload["request"].get("ordering_reviewed", False))
+        prefix, _ = _prefix(
+            state, row.asset_id, row.leg_id, ordering_reviewed=row.payload["request"].get("ordering_reviewed", False)
+        )
         existing_prefix = {str(tx.id) for tx in prefix if tx.id != row.transaction_id}
         if existing_prefix != set(row.payload.get("dependency_transactions", {})):
             qualification[row.id]["basis_complete"] = False
@@ -711,10 +713,10 @@ def _has_split(state: dict[str, Any], asset_id: UUID) -> bool:
 
 
 def _selection(
-    state: dict[str, Any], selection: MovementSelection, ordering_reviewed: bool = False
+    state: dict[str, Any], selection: MovementSelection, *, ordering_reviewed: bool = False
 ) -> tuple[list[str], dict[str, Any], list[dict[str, Any]], Decimal | None, list[AssetTransaction]]:
 
-    rows, ambiguous = _prefix(state, selection.asset_id, selection.leg_id, ordering_reviewed)
+    rows, ambiguous = _prefix(state, selection.asset_id, selection.leg_id, ordering_reviewed=ordering_reviewed)
     split = _has_split(state, selection.asset_id)
     pos = movement_replay.replay([] if split else rows)
     _, _, item = _facts(state, selection.leg_id)
@@ -772,7 +774,7 @@ async def available_lots(
     if _has_split(state, asset_id):
         return LotsRead(revision=state["revision"], asset_id=asset_id, lots=[], missing_links=["split_in_ledger"])
     rows = (
-        _prefix(state, asset_id, before_leg_id, True)[0]
+        _prefix(state, asset_id, before_leg_id, ordering_reviewed=True)[0]
         if before_leg_id
         else [tx for tx in state["transactions"].values() if tx.asset_id == asset_id]
     )
@@ -800,7 +802,7 @@ def _preview_transfer_exact(state: dict[str, Any], data: TransferPreviewRequest)
         allocations=data.allocations,
         reason=data.reason,
     )
-    reasons, pos, lots, perf, _ = _selection(state, selection, data.ordering_reviewed)
+    reasons, pos, lots, perf, _ = _selection(state, selection, ordering_reviewed=data.ordering_reviewed)
     reasons += _movement_reasons(state, data.in_leg_id) + _ownership_reasons(
         state, data.destination_ownership_id, data.destination_asset_id, data.in_leg_id
     )
@@ -843,7 +845,7 @@ def _preview_transfer_exact(state: dict[str, Any], data: TransferPreviewRequest)
         fee_reads.append(fee_read)
         if fee_read.quantity_role == "principal" or fee_read.direction != "out":
             reasons.append("fee_role_conflict")
-        fee_reasons, *_ = _selection(state, fee, data.ordering_reviewed)
+        fee_reasons, *_ = _selection(state, fee, ordering_reviewed=data.ordering_reviewed)
         reasons.extend(fee_reasons)
     selected_fee_keys = {_key(state, fee.leg_id) for fee in data.fees}
     if len(selected_fee_keys) != len(data.fees):
@@ -952,7 +954,7 @@ def _preview_row(
     if old and old.transaction_id:
         state["transactions"].pop(old.transaction_id, None)
     predecessors: list[str] = (
-        [str(tx.id) for tx in _prefix(state, selection.asset_id, selection.leg_id, True)[0]]
+        [str(tx.id) for tx in _prefix(state, selection.asset_id, selection.leg_id, ordering_reviewed=True)[0]]
         if ordering_reviewed
         else []
     )
@@ -989,7 +991,7 @@ async def preview_movement(
     session: AsyncSession, workspace_id: uuid.UUID, data: MovementPreviewRequest
 ) -> MovementPreview:
     state = await prepare_replay(session, workspace_id)
-    reasons, pos, selected, *_ = _selection(state, data, data.ordering_reviewed)
+    reasons, pos, selected, *_ = _selection(state, data, ordering_reviewed=data.ordering_reviewed)
     old = _application(state, data.leg_id)
     if old:
         reasons.append("application_reversed" if old.reversed_at else "already_applied")
@@ -1104,7 +1106,7 @@ async def _write_application(
         ]:
             raise _error(409, "allocation_conflict", "This movement already has a different recorded lot selection")
         return old, False
-    reasons, _, lots, perf, prefix = _selection(state, selection, ordering_reviewed)
+    reasons, _, lots, perf, prefix = _selection(state, selection, ordering_reviewed=ordering_reviewed)
     if reasons:
         raise _error(
             422,
@@ -1297,7 +1299,7 @@ async def confirm_transfer(
             allocations=data.allocations,
             reason=data.reason,
         )
-        _, _, selected, perf, _ = _selection(state, outgoing, data.ordering_reviewed)
+        _, _, selected, perf, _ = _selection(state, outgoing, ordering_reviewed=data.ordering_reviewed)
         out_app, out_created = await _write_application(
             session, state, user_id, outgoing, ordering_reviewed=data.ordering_reviewed
         )

@@ -144,7 +144,7 @@ def _compact_size(value: int) -> bytes:
 def _transaction_hashes(payload: dict[str, Any]) -> tuple[str, str] | tuple[None, None]:
     """Reconstruct Esplora wire fields; never call txid a witness hash."""
 
-    def number(value: object, size: int, signed: bool = False) -> bytes:
+    def number(value: object, size: int, *, signed: bool = False) -> bytes:
         if isinstance(value, bool) or not isinstance(value, int):
             raise ValueError("Missing wire integer")  # noqa: TRY004 -- caught below as ValueError
         return value.to_bytes(size, "little", signed=signed)

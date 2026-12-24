@@ -464,7 +464,7 @@ class TransferCoverage:
             self.observed_oldest = min(self.observed_oldest or moment, moment)
             self.observed_newest = max(self.observed_newest or moment, moment)
 
-    def finish(self, exhausted: bool | None) -> None:
+    def finish(self, *, exhausted: bool | None) -> None:
         self.provider_exhausted = exhausted
         # Malformed or reordered history cannot prove a continuous boundary
         # from its timestamp extrema; explicit source exhaustion is separate.
@@ -1177,7 +1177,7 @@ async def _solana_transfers(
         coverage.gap("provider_page_limit")
         if page_limit >= MAX_HISTORY_PAGES:
             coverage.gap("retention_limit")
-    coverage.finish(exhausted)
+    coverage.finish(exhausted=exhausted)
     if saturated:
         return Transfers(items=[], saturated=saturated, coverage=coverage)
     in_window = sorted(
@@ -1518,7 +1518,7 @@ async def _evm_history(
                     ):
                         raise
                     stream.gap(reads.interruption if reads and reads.interruption else "provider_unavailable")
-                    stream.finish(False)
+                    stream.finish(exhausted=False)
                     break
                 rows.extend(page)
                 times = [int(t.timestamp()) for r in page if (t := _history_time(r.get("timeStamp"))) is not None]
@@ -1636,7 +1636,7 @@ async def _blockscout_history(
             )
         except ReadPending:
             coverage.gap(reads.interruption if reads and reads.interruption else "provider_unavailable")
-            coverage.finish(False)
+            coverage.finish(exhausted=False)
             return rows, verdict, True
         except ProviderRateLimited, OnchainDeadlineExceeded:
             raise
@@ -1645,12 +1645,12 @@ async def _blockscout_history(
                 raise
             logger.warning("Blockscout stopped paging %s on %s", path, chain.key, exc_info=True)
             coverage.gap("provider_unavailable")
-            coverage.finish(False)
+            coverage.finish(exhausted=False)
             return rows, verdict, True
         items = payload.get("items") if isinstance(payload, dict) else None
         if not isinstance(items, list):
             coverage.gap("invalid_page")
-            coverage.finish(None)
+            coverage.finish(exhausted=None)
             return rows, verdict, True
         body = cast("dict[str, Any]", payload)
         coverage.pages_read += 1
@@ -1682,19 +1682,19 @@ async def _blockscout_history(
         )
         if verdict == SATURATED_POOLED:
             coverage.gap("high_activity")
-            coverage.finish(False)
+            coverage.finish(exhausted=False)
             return rows, verdict, False
         if "next_page_params" not in body:
             coverage.gap("invalid_page")
-            coverage.finish(None)
+            coverage.finish(exhausted=None)
             return rows, verdict, True
         following = body["next_page_params"]
         if following is None:
-            coverage.finish(True)
+            coverage.finish(exhausted=True)
             return rows, verdict, False
         if not isinstance(following, dict):
             coverage.gap("invalid_page")
-            coverage.finish(None)
+            coverage.finish(exhausted=None)
             return rows, verdict, True
         if (
             since is not None
@@ -1702,21 +1702,21 @@ async def _blockscout_history(
             and not coverage.stop_reasons
             and min(r["timeStamp"] for r in page) < since.timestamp()
         ):
-            coverage.finish(False)
+            coverage.finish(exhausted=False)
             return rows, verdict, False
         # A null in the cursor is Blockscout saying there is no value for that
         # key, not a value to send back — httpx would serialise it as "None".
         next_params = {key: value for key, value in following.items() if value is not None}
         if not next_params or next_params == params:
             coverage.gap("nonadvancing_cursor")
-            coverage.finish(False)
+            coverage.finish(exhausted=False)
             return rows, verdict, True
         params = next_params
         coverage.next_cursor = json.dumps(params, sort_keys=True)
     coverage.gap("provider_page_limit")
     if page_limit >= MAX_HISTORY_PAGES:
         coverage.gap("retention_limit")
-    coverage.finish(False)
+    coverage.finish(exhausted=False)
     return rows, verdict, True
 
 
@@ -1833,13 +1833,13 @@ async def _etherscan_page(
                 coverage.gap("missing_timestamp")
             else:
                 coverage.observe(moment)
-        coverage.finish(len(result) < EVM_HISTORY_PAGE)
+        coverage.finish(exhausted=len(result) < EVM_HISTORY_PAGE)
         if not coverage.provider_exhausted and not coverage.since_reached:
             coverage.gap("provider_page_limit")
         return rows
     if _etherscan_empty(payload):
         coverage.pages_read += 1
-        coverage.finish(True)
+        coverage.finish(exhausted=True)
         return []
     raise RuntimeError(f"Etherscan returned an unexpected payload for {chain.key}")
 
@@ -1953,11 +1953,11 @@ async def _bitcoin_history(
             )
         except ReadPending:
             coverage.gap(reads.interruption if reads and reads.interruption else "provider_unavailable")
-            coverage.finish(False)
+            coverage.finish(exhausted=False)
             return rows, False
         if not isinstance(page, list):
             coverage.gap("invalid_page")
-            coverage.finish(None)
+            coverage.finish(exhausted=None)
             return rows, False
         coverage.pages_read += 1
         coverage.rows_read += len(page)
@@ -1981,7 +1981,7 @@ async def _bitcoin_history(
                 seen_transactions.add(tx["txid"])
             valid.append(tx)
         if not page:
-            coverage.finish(True)
+            coverage.finish(exhausted=True)
             return rows, True
         rows.extend(valid)
         # The first page also carries unconfirmed transactions, so it can be
@@ -1992,23 +1992,23 @@ async def _bitcoin_history(
             if isinstance(tx, dict) and isinstance(tx.get("status"), dict) and tx["status"].get("confirmed") is True
         ]
         if len(confirmed) < BITCOIN_HISTORY_PAGE:
-            coverage.finish(True)
+            coverage.finish(exhausted=True)
             return rows, True
         cursor = str(confirmed[-1].get("txid") or "")
         coverage.next_cursor = cursor
         if not cursor or cursor in seen_cursors:
             coverage.gap("nonadvancing_cursor")
-            coverage.finish(False)
+            coverage.finish(exhausted=False)
             return rows, False
         seen_cursors.add(cursor)
         oldest = _bitcoin_time(confirmed[-1])
         if since is not None and oldest is not None and oldest.timestamp() < since.timestamp():
-            coverage.finish(False)
+            coverage.finish(exhausted=False)
             return rows, True
     coverage.gap("provider_page_limit")
     if page_limit >= MAX_HISTORY_PAGES:
         coverage.gap("retention_limit")
-    coverage.finish(False)
+    coverage.finish(exhausted=False)
     return rows, False
 
 

@@ -75,7 +75,7 @@ def days_until_long_term(acquired: date, as_of: date) -> int:
     return max((long_term_on(acquired) - as_of).days, 0)
 
 
-def _lot_view(acquired: date, quantity: Decimal, unit_price: Decimal, as_of: date, written: bool) -> dict[str, Any]:
+def _lot_view(acquired: date, quantity: Decimal, unit_price: Decimal, as_of: date, *, written: bool) -> dict[str, Any]:
     return {
         "acquired": acquired,
         "quantity": quantity,
@@ -225,7 +225,10 @@ def build_lots(transactions: list[AssetTransaction], *, as_of: date, asset_type:
             )
             position += side * opening
 
-    lots = [_lot_view(lot["acquired"], lot["quantity"], lot["unit_price"], as_of, lot["written"]) for lot in open_lots]
+    lots = [
+        _lot_view(lot["acquired"], lot["quantity"], lot["unit_price"], as_of, written=lot["written"])
+        for lot in open_lots
+    ]
     return {
         "as_of": as_of,
         "lots": lots,

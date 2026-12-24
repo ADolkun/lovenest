@@ -304,6 +304,7 @@ def decode_evm_transaction(
         units: int | None,
         contract: str | None = None,
         decimals: int | None = 18,
+        *,
         unresolved: bool = False,
     ) -> dict[str, Any]:
         identity = key if len(key) <= 128 else "trace-path-sha256:" + _digest(key)
@@ -561,7 +562,7 @@ def decode_evm_transaction(
         if not qualified:
             gaps.extend(evidence.get("gaps", []) or ["token_semantics_uncorroborated"])
         role = "mint" if source == ZERO else "burn" if destination == ZERO else "principal"
-        leg = add("log:" + str(ordinal), role, source, destination, value, contract, decimals, not qualified)
+        leg = add("log:" + str(ordinal), role, source, destination, value, contract, decimals, unresolved=not qualified)
         leg["source_log_index"] = ordinal
         leg["receipt_local_ordinal"] = next(i for i, item in enumerate(logs) if item is log)
     for observed in payload.get("discovered_logs", []):
