@@ -7,9 +7,11 @@ account. No database: the arithmetic is where this feature is wrong or right.
 
 from datetime import date
 from decimal import Decimal
+from typing import cast
 
 import pytest
 
+from app.models.asset_contribution import AssetContribution
 from app.services import contribution_service as cs
 
 # The action strings below are the vocabulary a real Fidelity account-history
@@ -26,7 +28,7 @@ from app.services import contribution_service as cs
         ("RMD DISTRIBUTION", Decimal("-1200"), "distribution"),
     ],
 )
-def test_money_crossing_the_boundary_is_classified(action, amount, expected) -> None:
+def test_money_crossing_the_boundary_is_classified(action: str, amount: Decimal, expected: str) -> None:
     assert cs.classify_flow(action, amount) == expected
 
 
@@ -45,7 +47,7 @@ def test_money_crossing_the_boundary_is_classified(action, amount, expected) -> 
         ("WIRE TRANSFER FEE", Decimal("-25")),
     ],
 )
-def test_money_that_never_left_the_account_is_not_a_flow(action, amount) -> None:
+def test_money_that_never_left_the_account_is_not_a_flow(action: str, amount: Decimal) -> None:
     assert cs.classify_flow(action, amount) is None
 
 
@@ -67,7 +69,7 @@ def test_the_two_sides_of_one_transfer_are_read_from_the_sign_not_the_wording() 
 
 
 @pytest.mark.parametrize("amount", [None, Decimal("0")])
-def test_a_row_with_no_amount_is_not_classified(amount) -> None:
+def test_a_row_with_no_amount_is_not_classified(amount: Decimal | None) -> None:
     assert cs.classify_flow("CASH CONTRIBUTION CURRENT YEAR", amount) is None
 
 
@@ -93,12 +95,20 @@ def test_a_contribution_designated_for_the_prior_year_counts_against_that_year()
 TODAY = date(2026, 8, 25)
 
 
-def _row(kind, amount, *, party="self", when=None, tax_year=None, vested_on=None):
+def _row(
+    kind: str,
+    amount: int | str,
+    *,
+    party: str = "self",
+    when: date | None = None,
+    tax_year: int | None = None,
+    vested_on: date | None = None,
+) -> AssetContribution:
     """An unpersisted stand-in for AssetContribution — `summarise` reads
     attributes, not a session.
     """
     when = when or date(2026, 3, 1)
-    return type(
+    row = type(
         "Row",
         (),
         {
@@ -110,6 +120,7 @@ def _row(kind, amount, *, party="self", when=None, tax_year=None, vested_on=None
             "vested_on": vested_on,
         },
     )()
+    return cast("AssetContribution", row)
 
 
 def test_net_contribution_is_contributions_minus_distributions() -> None:

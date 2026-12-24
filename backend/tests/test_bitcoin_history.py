@@ -5,7 +5,8 @@ import copy
 import hashlib
 import json
 import time
-from collections.abc import Callable
+from asyncio.timeouts import Timeout
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, cast
@@ -23,14 +24,16 @@ OWNER = "owned-A"
 STAMP = 1_800_000_000
 
 
-def output(value, address=OWNER, script="51") -> dict[str, Any]:
+def output(value: int, address: str | None = OWNER, script: str = "51") -> dict[str, Any]:
     item: dict[str, Any] = {"value": value, "scriptpubkey": script, "scriptpubkey_type": "unknown"}
     if address is not None:
         item["scriptpubkey_address"] = address
     return item
 
 
-def spend(previous="funding-A", index=0, value=1000, address=OWNER, script="51") -> dict[str, Any]:
+def spend(
+    previous: str = "funding-A", index: int = 0, value: int = 1000, address: str | None = OWNER, script: str = "51"
+) -> dict[str, Any]:
     return {
         "txid": previous,
         "vout": index,
@@ -43,9 +46,15 @@ def spend(previous="funding-A", index=0, value=1000, address=OWNER, script="51")
 
 
 def transaction(
-    reference="send-A", *, inputs=None, outputs=None, height=95, stamp=STAMP, confirmed=True
+    reference: str = "send-A",
+    *,
+    inputs: list[dict[str, Any]] | None = None,
+    outputs: list[dict[str, Any]] | None = None,
+    height: int = 95,
+    stamp: int = STAMP,
+    confirmed: bool = True,
 ) -> dict[str, Any]:
-    status = {"confirmed": confirmed}
+    status: dict[str, object] = {"confirmed": confirmed}
     if confirmed:
         status.update(block_height=height, block_hash=f"block-{height}", block_time=stamp)
     return {
@@ -58,7 +67,9 @@ def transaction(
     }
 
 
-def decode(payload, *, supplied=(), height=100, active=True):
+def decode(
+    payload: dict[str, Any], *, supplied: Iterable[dict[str, Any]] = (), height: int = 100, active: bool | None = True
+) -> dict[str, Any]:
     return history.decode_bitcoin_transaction(
         payload["txid"],
         payload,
@@ -71,13 +82,13 @@ def decode(payload, *, supplied=(), height=100, active=True):
 
 
 class Esplora:
-    def __init__(self, routes=None) -> None:
+    def __init__(self, routes: dict[str, Any] | None = None) -> None:
         self.routes = routes or {}
-        self.calls = []
+        self.calls: list[str] = []
         self.tip = 100
         self.orphaned = set()
 
-    async def __call__(self, client, method, url, **kwargs):
+    async def __call__(self, client: AsyncClient, method: str, url: str, **kwargs: Any) -> object:
         assert method == "GET"
         assert kwargs["deadline"] is not None
         assert kwargs["concurrency"] <= 5
@@ -85,7 +96,7 @@ class Esplora:
         path = url.removeprefix(kwargs["endpoint"])
         self.calls.append(path)
         if path in self.routes:
-            result = self.routes[path]
+            result: object = self.routes[path]
         elif path == "/blocks":
             result = [{"height": self.tip, "id": f"block-{self.tip}", "timestamp": STAMP + 100}]
         elif path.startswith("/block/"):
@@ -95,7 +106,7 @@ class Esplora:
             else:
                 result = {"id": blockhash, "height": int(blockhash.removeprefix("block-")), "timestamp": STAMP}
         elif "/txs/" in path:
-            result = []
+            result = list[object]()
         else:
             result = None
         if callable(result):
@@ -107,16 +118,16 @@ class Esplora:
         return copy.deepcopy(result)
 
 
-def install(monkeypatch, rpc) -> None:
+def install(monkeypatch: pytest.MonkeyPatch, rpc: Callable[..., object]) -> None:
     monkeypatch.setattr(history, "request_json", rpc)
     monkeypatch.setattr(history.onchain, "rpc_url", lambda chain: "https://synthetic.invalid/credential-not-for-export")
 
 
-async def collect(**kwargs):
+async def collect(**kwargs: Any) -> dict[str, Any]:
     return await history.collect_bitcoin_history(OWNER, source_identity="bitcoin:synthetic-config", **kwargs)
 
 
-def current(archive, reference="send-A"):
+def current(archive: dict[str, Any], reference: str = "send-A") -> dict[str, Any]:
     tx = archive["transactions"]["bitcoin:" + reference]
     return next(v for v in tx["versions"] if v["version_id"] == tx["canonical_version"])
 
@@ -206,7 +217,7 @@ def test_six_active_confirmations_and_wire_witness_identity() -> None:
     )
     tail = bytes(4)
 
-    def hashed(raw):
+    def hashed(raw: bytes) -> str:
         return hashlib.sha256(hashlib.sha256(raw).digest()).digest()[::-1].hex()
 
     txid = hashed(head + body + tail)
@@ -274,7 +285,9 @@ async def test_prevout_lookup_preserves_source_and_resume_does_not_duplicate(mon
 @pytest.mark.parametrize(
     ("field", "changed"), [("value", 2000), ("scriptpubkey", "52"), ("scriptpubkey_address", "external-A")]
 )
-async def test_known_prevout_conflicts_qualify_local_and_peer_archives(monkeypatch, recovered, field, changed) -> None:
+async def test_known_prevout_conflicts_qualify_local_and_peer_archives(
+    monkeypatch: pytest.MonkeyPatch, recovered: bool, field: str, changed: int | str
+) -> None:
     from app.services import onchain_history as shared
 
     payload = transaction()
@@ -323,7 +336,9 @@ async def test_known_prevout_conflicts_qualify_local_and_peer_archives(monkeypat
 
 
 @pytest.mark.parametrize("field", ["value", "scriptpubkey", "scriptpubkey_address"])
-async def test_missing_prevout_field_enriches_without_conflict_or_false_zero(monkeypatch, field) -> None:
+async def test_missing_prevout_field_enriches_without_conflict_or_false_zero(
+    monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
     from app.services import onchain_history as shared
 
     complete = transaction(inputs=[spend(value=0)], outputs=[output(0)])
@@ -388,7 +403,9 @@ async def test_contradictory_embedded_and_recovered_prevout_never_qualifies(monk
 
 @pytest.mark.parametrize("peer_owner", [OWNER, "owned-B"])
 @pytest.mark.parametrize("nested", [False, True])
-async def test_cross_archive_settled_spends_never_qualify(monkeypatch, peer_owner, nested) -> None:
+async def test_cross_archive_settled_spends_never_qualify(
+    monkeypatch: pytest.MonkeyPatch, peer_owner: str, nested: bool
+) -> None:
     from app.services import onchain_history as shared
 
     archives = []
@@ -425,7 +442,9 @@ async def test_cross_archive_settled_spends_never_qualify(monkeypatch, peer_owne
 @pytest.mark.parametrize(
     ("field", "changed"), [("value", 2000), ("scriptpubkey", "52"), ("scriptpubkey_address", "external")]
 )
-async def test_retained_parent_output_conflicts_with_child_prevout(monkeypatch, placement, field, changed) -> None:
+async def test_retained_parent_output_conflicts_with_child_prevout(
+    monkeypatch: pytest.MonkeyPatch, placement: str, field: str, changed: int | str
+) -> None:
     from app.services import onchain_history as shared
 
     parent = transaction("parent", inputs=[spend("older", value=1010)], outputs=[output(1000)])
@@ -436,7 +455,7 @@ async def test_retained_parent_output_conflicts_with_child_prevout(monkeypatch, 
     rpc = Esplora({f"/address/{OWNER}/txs/chain": [parent, child] if placement == "local" else [child]})
     install(monkeypatch, rpc)
     archive = await collect()
-    peers = []
+    peers: list[tuple[str, dict[str, Any]]] = []
     if placement != "local":
         rpc.routes[f"/address/{OWNER}/txs/chain"] = [parent]
         peer = await collect()
@@ -452,7 +471,9 @@ async def test_retained_parent_output_conflicts_with_child_prevout(monkeypatch, 
 
 
 @pytest.mark.parametrize("field", ["value", "scriptpubkey", "scriptpubkey_address"])
-async def test_retained_parent_missing_field_allows_compatible_prevout_enrichment(monkeypatch, field) -> None:
+async def test_retained_parent_missing_field_allows_compatible_prevout_enrichment(
+    monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
     from app.services import onchain_history as shared
 
     parent = transaction("parent", inputs=[spend("older", value=10)], outputs=[output(0)])
@@ -517,7 +538,9 @@ async def test_retained_settled_conflicts_block_new_spend_until_positive_reorg(m
 
 
 @pytest.mark.parametrize("reobservation", ["reorg", "null", "unavailable"])
-async def test_cross_root_reorg_retires_only_the_contradicted_inclusion(monkeypatch, reobservation) -> None:
+async def test_cross_root_reorg_retires_only_the_contradicted_inclusion(
+    monkeypatch: pytest.MonkeyPatch, reobservation: str
+) -> None:
     from app.services import onchain_history as shared
 
     rpc = Esplora({f"/address/{OWNER}/txs/chain": [transaction("old-spend")]})
@@ -660,7 +683,9 @@ async def test_page_cap_request_budget_and_inclusive_time_bounds_keep_tail(monke
     ("page", "reason"),
     [(None, "malformed_page"), ([None], "malformed_page"), (RuntimeError("private endpoint"), "provider_unavailable")],
 )
-async def test_unreadable_stream_is_not_empty_complete(monkeypatch, page, reason) -> None:
+async def test_unreadable_stream_is_not_empty_complete(
+    monkeypatch: pytest.MonkeyPatch, page: list[None] | RuntimeError | None, reason: str
+) -> None:
     rpc = Esplora({f"/address/{OWNER}/txs/chain": page})
     install(monkeypatch, rpc)
     archive = await collect()
@@ -694,7 +719,7 @@ async def test_byte_cap_and_cancel_retain_success_and_drain_reads(monkeypatch: p
     active_timeout = []
     original_timeout = asyncio.timeout_at
 
-    def capture_timeout(deadline):
+    def capture_timeout(deadline: float | None) -> Timeout:
         timeout = original_timeout(deadline)
         active_timeout.append(timeout)
         return timeout
@@ -1140,7 +1165,9 @@ async def test_nested_research_remaining_allowance_is_enforced_and_bound(monkeyp
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("research", [False, True])
-async def test_external_cancellation_returns_retained_siblings_and_drains(monkeypatch, research) -> None:
+async def test_external_cancellation_returns_retained_siblings_and_drains(
+    monkeypatch: pytest.MonkeyPatch, research: bool
+) -> None:
     entered, drained = asyncio.Event(), asyncio.Event()
 
     async def blocked() -> None:

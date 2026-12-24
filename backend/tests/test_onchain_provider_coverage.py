@@ -1,12 +1,15 @@
 """Native history coverage: synthetic pages only, no network or account data."""
 
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
+from typing import Any, cast
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from app.providers import onchain
+from app.providers.onchain_transport import JsonValue
 from tests.test_providers_onchain import (
     BASE,
     BTC,
@@ -30,11 +33,13 @@ DAY = 86400
 AT = datetime.fromtimestamp(JAN23, UTC)
 
 
-async def _solana(pages, txs=None, **window):
+async def _solana(
+    pages: Sequence[JsonValue], txs: Mapping[str, dict[str, Any]] | None = None, **window: Any
+) -> tuple[onchain.Transfers, list[tuple[str, list[Any], dict[str, Any]]]]:
     calls = []
     remaining = iter(pages)
 
-    async def rpc(chain, method, params, **kwargs):
+    async def rpc(chain: onchain.Chain, method: str, params: list[Any], **kwargs: Any) -> JsonValue:
         calls.append((method, params, kwargs))
         if method == "getSignaturesForAddress":
             return next(remaining)
@@ -46,7 +51,7 @@ async def _solana(pages, txs=None, **window):
     return result, calls
 
 
-def _payloads(rows):
+def _payloads(rows: Sequence[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return {row["signature"]: _tx(row["blockTime"], {A: -COIN, B: COIN}) for row in rows}
 
 
@@ -108,7 +113,7 @@ async def test_dense_solana_page_before_floor_keeps_the_inclusive_payment() -> N
 
 
 @pytest.mark.parametrize("newest", [0, 1])
-async def test_dense_solana_page_touching_floor_keeps_activity_stop(newest) -> None:
+async def test_dense_solana_page_touching_floor_keeps_activity_stop(newest: int) -> None:
     first = [_sig(f"new-{i}", JAN23 + (6 - 2 * i) * DAY) for i in range(3)]
     dense = [_sig(f"dense-{i}", JAN23 + newest - i) for i in range(3)]
     result, calls = await _solana([first, dense], since=AT)
@@ -143,7 +148,7 @@ async def test_four_page_limit_keeps_cursor_and_unreached_ceiling() -> None:
 
 
 @pytest.mark.parametrize("page", [None, {}, "bad", 3, [None], [{"blockTime": JAN23}]])
-async def test_malformed_signature_pages_cannot_prove_empty_history(page) -> None:
+async def test_malformed_signature_pages_cannot_prove_empty_history(page: JsonValue) -> None:
     result, _ = await _solana([page])
     assert result.coverage is not None
     assert result.items == []
@@ -152,8 +157,8 @@ async def test_malformed_signature_pages_cannot_prove_empty_history(page) -> Non
 
 
 @pytest.mark.parametrize("stamp", [None, True, "unknown", float("inf"), 10**30])
-async def test_unknown_signature_time_survives_short_page_exhaustion(stamp) -> None:
-    result, _ = await _solana([[_sig("unknown", stamp)]])
+async def test_unknown_signature_time_survives_short_page_exhaustion(stamp: object) -> None:
+    result, _ = await _solana([[_sig("unknown", cast("int | None", stamp))]])
     assert result.coverage is not None
     assert not result.complete
     assert result.coverage.provider_exhausted is True
@@ -182,7 +187,7 @@ async def test_full_page_with_unknown_timestamp_keeps_gap_despite_exhaustion() -
         ],
     ],
 )
-async def test_reordered_or_oversized_signature_data_retains_invalid_gap(pages) -> None:
+async def test_reordered_or_oversized_signature_data_retains_invalid_gap(pages: list[list[dict[str, Any]]]) -> None:
     result, _ = await _solana(pages, until=AT)
     assert result.coverage is not None
     assert not result.complete
@@ -298,7 +303,7 @@ async def test_etherscan_one_unfinished_stream_keeps_aggregate_partial() -> None
 
 
 @pytest.mark.parametrize("payload", [{}, {"items": None}, {"items": "bad"}, {"items": [], "next_page_params": 1}])
-async def test_blockscout_malformed_page_is_not_complete(payload) -> None:
+async def test_blockscout_malformed_page_is_not_complete(payload: dict[str, Any]) -> None:
     with _settings(), patch.object(onchain, "_get_json", AsyncMock(return_value=payload)):
         result = await onchain.transfers(BASE, EVM, limit=25)
     assert result.coverage is not None
@@ -308,7 +313,7 @@ async def test_blockscout_malformed_page_is_not_complete(payload) -> None:
 
 
 async def test_blockscout_missing_timestamp_is_not_confirmed_absence() -> None:
-    payload = {"items": [{"timestamp": None}], "next_page_params": None}
+    payload: dict[str, Any] = {"items": [{"timestamp": None}], "next_page_params": None}
     with _settings(), patch.object(onchain, "_get_json", AsyncMock(return_value=payload)):
         result = await onchain.transfers(BASE, EVM, limit=25)
     assert result.coverage is not None
@@ -339,7 +344,9 @@ async def test_blockscout_decoded_transfer_limit_has_transfer_units() -> None:
 
 @pytest.mark.parametrize("offsets", [[[-2, 2, 0], [1]], [[2, 0], [1, -2]]])
 @pytest.mark.parametrize("exhausted", [False, True])
-async def test_blockscout_disorder_keeps_later_evidence_without_false_boundary(offsets, exhausted) -> None:
+async def test_blockscout_disorder_keeps_later_evidence_without_false_boundary(
+    offsets: list[list[int]], exhausted: bool
+) -> None:
     pages = [
         {
             "items": [
@@ -387,7 +394,9 @@ async def test_blockscout_disorder_keeps_later_evidence_without_false_boundary(o
         ([0], {"block_number": 1}, False),
     ],
 )
-async def test_blockscout_inclusive_ties_need_strict_crossing_or_exhaustion(second, following, complete) -> None:
+async def test_blockscout_inclusive_ties_need_strict_crossing_or_exhaustion(
+    second: list[int], following: dict[str, int] | None, complete: bool
+) -> None:
     pages = [
         {
             "items": [
@@ -467,7 +476,7 @@ async def test_bitcoin_nonpooled_page_budget_is_not_lost() -> None:
 
 
 @pytest.mark.parametrize("value", [None, "unknown", -1, True])
-async def test_bitcoin_malformed_inline_values_are_unknown_not_zero(value) -> None:
+async def test_bitcoin_malformed_inline_values_are_unknown_not_zero(value: object) -> None:
     row = _btc_tx("bad-value", JAN23, [(BTC_A, COIN)], [(BTC_B, value)])
     with patch.object(onchain, "_esplora", AsyncMock(return_value=[row])):
         result = await onchain.transfers(BTC, BTC_A, limit=25)
@@ -492,7 +501,7 @@ async def test_bitcoin_repeated_page_does_not_duplicate_transfers() -> None:
 
 
 @pytest.mark.parametrize("error", [False, True, 0, [], {}, ""])
-async def test_invalid_signature_error_is_a_gap_with_usable_siblings(error) -> None:
+async def test_invalid_signature_error_is_a_gap_with_usable_siblings(error: object) -> None:
     rows = [_sig("good", JAN23), _sig("bad", JAN23 - DAY, err=error)]
     result, _ = await _solana([rows], _payloads(rows))
     assert result.coverage is not None
@@ -502,7 +511,7 @@ async def test_invalid_signature_error_is_a_gap_with_usable_siblings(error) -> N
 
 
 @pytest.mark.parametrize("error", [False, True, 0, [], {}, ""])
-async def test_invalid_payload_error_is_unreadable_with_usable_siblings(error) -> None:
+async def test_invalid_payload_error_is_unreadable_with_usable_siblings(error: object) -> None:
     rows = [_sig("good", JAN23), _sig("bad", JAN23 - DAY)]
     txs = _payloads(rows)
     txs["bad"]["meta"]["err"] = error
@@ -533,7 +542,7 @@ async def test_missing_signature_and_payload_error_fields_are_gaps() -> None:
         {"status": "0", "result": []},
     ],
 )
-async def test_empty_etherscan_list_without_success_envelope_is_unavailable(envelope) -> None:
+async def test_empty_etherscan_list_without_success_envelope_is_unavailable(envelope: dict[str, Any]) -> None:
     with _settings(etherscan_api_key="synthetic"), patch.object(onchain, "_get_json", AsyncMock(return_value=envelope)):
         with pytest.raises(RuntimeError, match="unexpected payload"):
             await onchain.transfers(BASE, EVM, limit=25)
@@ -585,7 +594,7 @@ async def test_unrelated_evm_row_cannot_invent_a_transfer_to_the_requested_addre
 
 
 @pytest.mark.parametrize("party", [None, "", {}, []])
-async def test_bitcoin_unsupported_party_cannot_prove_no_movement(party) -> None:
+async def test_bitcoin_unsupported_party_cannot_prove_no_movement(party: object) -> None:
     bad = _btc_tx("bad-party", JAN23, [(BTC_A, COIN)], [(party, COIN)])
     good = _btc_tx("good", JAN23 - DAY, [(BTC_A, COIN)], [(BTC_B, COIN)])
     with patch.object(onchain, "_esplora", AsyncMock(return_value=[bad, good])):
@@ -597,7 +606,9 @@ async def test_bitcoin_unsupported_party_cannot_prove_no_movement(party) -> None
 
 
 @pytest.mark.parametrize(("value", "complete"), [(0, True), (1, False), (None, False), ("0", False), (False, False)])
-async def test_bitcoin_payment_with_zero_value_op_return_keeps_its_native_transfer(value, complete) -> None:
+async def test_bitcoin_payment_with_zero_value_op_return_keeps_its_native_transfer(
+    value: object, complete: bool
+) -> None:
     row = _btc_tx("payment-with-data", JAN23, [(BTC_A, COIN)], [(BTC_B, COIN)])
     row["vout"].append(
         {

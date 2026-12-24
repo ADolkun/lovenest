@@ -2,10 +2,11 @@
 
 import uuid
 from decimal import Decimal
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from httpx import AsyncClient
+from httpx import AsyncClient, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account
@@ -32,18 +33,20 @@ def _provider(accounts: list[AccountData]) -> AsyncMock:
     return provider
 
 
-async def _list_accounts(client: AsyncClient, headers: dict, connection_id, provider):
+async def _list_accounts(
+    client: AsyncClient, headers: dict[str, Any], connection_id: uuid.UUID, provider: AsyncMock
+) -> Response:
     with patch("app.services.connection_service.get_provider", return_value=provider):
         return await client.get(f"/api/connections/{connection_id}/provider-accounts", headers=headers)
 
 
-async def _set_settings(session: AsyncSession, connection: BankConnection, settings: dict) -> None:
+async def _set_settings(session: AsyncSession, connection: BankConnection, settings: dict[str, Any]) -> None:
     connection.settings = settings
     session.add(connection)
     await session.commit()
 
 
-def _by_id(payload: list[dict]) -> dict[str, dict]:
+def _by_id(payload: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return {row["external_id"]: row for row in payload}
 
 
@@ -323,7 +326,7 @@ async def test_non_member_gets_404(
     assert resp.status_code == 404
 
 
-async def _pending_count(client: AsyncClient, headers: dict) -> int:
+async def _pending_count(client: AsyncClient, headers: dict[str, Any]) -> int:
     resp = await client.get("/api/connections", headers=headers)
     assert resp.status_code == 200
     return resp.json()[0]["pending_account_count"]

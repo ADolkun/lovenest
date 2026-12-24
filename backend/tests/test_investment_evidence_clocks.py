@@ -1,6 +1,7 @@
 """Synthetic clock/version regressions for independently applicable source revisions."""
 
 import uuid
+from collections.abc import Iterator
 from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
@@ -8,12 +9,19 @@ from typing import cast
 from unittest.mock import AsyncMock
 
 import pytest
+from httpx import AsyncClient
 from sqlalchemy import event, select
+from sqlalchemy.engine import Connection
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Mapper
 
 from app.models.asset import Asset
+from app.models.asset_group import AssetGroup
 from app.models.asset_transaction import AssetTransaction
 from app.models.bank_connection import BankConnection
 from app.models.investment_evidence import InvestmentObservation
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.providers.base import INCOME_AT_RECEIPT_NOTE, HoldingData, InvestmentActivity, TradeData
 from app.schemas.investment_evidence import EvidenceDecision
 from app.services import investment_evidence_service as service
@@ -25,10 +33,10 @@ pytestmark = pytest.mark.asyncio
 
 
 @pytest.fixture
-def observation_ids():
-    ids = {}
+def observation_ids() -> Iterator[dict[str, uuid.UUID]]:
+    ids: dict[str, uuid.UUID] = {}
 
-    def assign_id(mapper, connection, row) -> None:
+    def assign_id(mapper: Mapper[InvestmentObservation], connection: Connection, row: InvestmentObservation) -> None:
         if row.payload["reference"] in ids:
             row.id = ids[row.payload["reference"]]
 
@@ -42,15 +50,15 @@ def observation_ids():
 @pytest.mark.parametrize("reverse_order", [False, True])
 @pytest.mark.parametrize("complete_sorts_first", [False, True])
 async def test_clock_enrichment_selects_independently_eligible_revision(
-    session,
-    test_workspace,
-    test_user,
-    wallet,
-    observation_ids,
-    gap,
-    persist,
-    reverse_order,
-    complete_sorts_first,
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
+    wallet: AssetGroup,
+    observation_ids: dict[str, uuid.UUID],
+    gap: str,
+    persist: bool,
+    reverse_order: bool,
+    complete_sorts_first: bool,
 ) -> None:
     complete = observation("a-complete" if complete_sorts_first else "z-complete")
     incomplete = complete.model_copy(deep=True)
@@ -107,7 +115,14 @@ async def test_clock_enrichment_selects_independently_eligible_revision(
 @pytest.mark.parametrize("reverse_order", [False, True])
 @pytest.mark.parametrize("kind", ["date_only_alias", "unknown_fee_reward"])
 async def test_sync_clock_enrichment_uses_actual_writer_readiness(
-    session, test_workspace, test_user, wallet, monkeypatch, observation_ids, reverse_order, kind
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
+    wallet: AssetGroup,
+    monkeypatch: pytest.MonkeyPatch,
+    observation_ids: dict[str, uuid.UUID],
+    reverse_order: bool,
+    kind: str,
 ) -> None:
     connection = BankConnection(
         workspace_id=test_workspace.id,
@@ -193,7 +208,12 @@ async def test_sync_clock_enrichment_uses_actual_writer_readiness(
 @pytest.mark.parametrize("persist", [False, True])
 @pytest.mark.parametrize("classification", ["transfer", "income"])
 async def test_compatible_nonmanual_movements_count_once(
-    session, test_workspace, test_user, wallet, persist, classification
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
+    wallet: AssetGroup,
+    persist: bool,
+    classification: str,
 ) -> None:
     first = observation("source-movement")
     first.legs[0].classification, first.legs[0].fee = classification, None
@@ -211,7 +231,7 @@ async def test_compatible_nonmanual_movements_count_once(
 
 
 async def test_saved_source_family_keeps_its_original_connection_namespace(
-    session, test_workspace, test_user, wallet
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet: AssetGroup
 ) -> None:
     original = observation("same-source")
     await save(session, test_workspace, test_user, wallet, [original])
@@ -234,7 +254,7 @@ async def test_saved_source_family_keeps_its_original_connection_namespace(
 
 
 async def test_incompatible_source_family_movements_remain_unresolved(
-    session, test_workspace, test_user, wallet
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet: AssetGroup
 ) -> None:
     unknown = observation("movement-source")
     unknown.legs[0].classification = "transfer"
@@ -252,7 +272,7 @@ async def test_incompatible_source_family_movements_remain_unresolved(
 
 @pytest.mark.parametrize("reverse_order", [False, True])
 async def test_compatible_transfer_identity_enrichment_and_sparse_link_target_share_scope(
-    session, test_workspace, test_user, wallet, reverse_order
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet: AssetGroup, reverse_order: bool
 ) -> None:
     from app.schemas.investment_evidence import EvidenceAllocation
 
@@ -306,7 +326,13 @@ async def test_compatible_transfer_identity_enrichment_and_sparse_link_target_sh
 
 @pytest.mark.parametrize("support", ["active", "reversed", "none", "conflicting", "other_leg"])
 async def test_reviewed_old_alias_support_follows_actual_writer_and_http_undo(
-    session, test_workspace, test_user, wallet, client, auth_headers, support
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
+    wallet: AssetGroup,
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    support: str,
 ) -> None:
     from app.models.investment_evidence import InvestmentLeg, InvestmentObservationLink
     from app.schemas.investment_evidence import EvidenceAllocation
@@ -332,6 +358,7 @@ async def test_reviewed_old_alias_support_follows_actual_writer_and_http_undo(
                 InvestmentLeg.source_leg_key == target_key,
             )
         )
+        assert target_id is not None
         linked = await service.confirm_evidence(
             session,
             test_workspace.id,
@@ -381,7 +408,7 @@ async def test_reviewed_old_alias_support_follows_actual_writer_and_http_undo(
             r.reason_codes for r in preview.records if r.observation_ref == writer and r.leg_key == "amount"
         )
     if link_id:
-        link = await session.get(InvestmentObservationLink, link_id)
+        link = await session.get_one(InvestmentObservationLink, link_id)
         assert link.leg_id == target_id
         assert (link.reversed_at is not None) == (support == "reversed")
     preview = await service.preview_evidence(session, test_workspace.id, wallet.id)

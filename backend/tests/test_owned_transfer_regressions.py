@@ -2,10 +2,12 @@
 
 from datetime import date
 from decimal import Decimal, localcontext
+from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.asset import Asset
 from app.models.asset_transaction import AssetTransaction
@@ -33,8 +35,11 @@ from tests.test_owned_transfers_postgres import (
 from tests.test_owned_transfers_postgres import transfer_pg_context as transfer_pg_context
 
 
-async def retain_revision(session, v, leg, **changes):
-    original = await session.get(InvestmentObservation, leg.observation_id)
+async def retain_revision(
+    session: AsyncSession, v: SimpleNamespace, leg: InvestmentLeg, **changes: object
+) -> InvestmentLeg:
+    original = await session.get_one(InvestmentObservation, leg.observation_id)
+    assert original.group_id is not None
     revision = EvidenceObservationInput.model_validate(
         {
             **original.payload,
@@ -46,7 +51,7 @@ async def retain_revision(session, v, leg, **changes):
     await evidence.import_evidence(
         session, v.workspace.id, v.user.id, original.group_id, [revision], expected_revision=preview.revision
     )
-    return await session.scalar(
+    revised = await session.scalar(
         select(InvestmentLeg)
         .join(InvestmentObservation)
         .where(
@@ -55,6 +60,8 @@ async def retain_revision(session, v, leg, **changes):
             InvestmentLeg.source_leg_key == leg.source_leg_key,
         )
     )
+    assert revised is not None
+    return revised
 
 
 @pytest.mark.parametrize(
@@ -67,7 +74,7 @@ async def retain_revision(session, v, leg, **changes):
     ids=["endpoint", "asset", "quantity"],
 )
 async def test_conflicting_source_version_invalidates_original_and_blocks_new_movement(
-    transfer_pg_context, changes
+    transfer_pg_context: SimpleNamespace, changes: dict[str, str] | dict[str, str | None]
 ) -> None:
     v = transfer_pg_context
     request = await reviewed(v, await pg_request(v, v.b, "synthetic-revision", "3"))
@@ -116,7 +123,7 @@ async def test_conflicting_source_version_invalidates_original_and_blocks_new_mo
 )
 @pytest.mark.parametrize("reverse_first", [False, True])
 async def test_conflicting_source_cannot_bypass_either_writer_or_reversal(
-    transfer_pg_context, writer, next_writer, reverse_first
+    transfer_pg_context: SimpleNamespace, writer: str, next_writer: str, reverse_first: bool
 ) -> None:
     v = transfer_pg_context
     async with v.sessions() as session:
@@ -137,6 +144,7 @@ async def test_conflicting_source_cannot_bypass_either_writer_or_reversal(
             fee="0",
             fee_currency="USD",
         )
+        assert leg is not None
         if writer == "economic":
             preview = await evidence.preview_evidence(session, v.workspace.id, asset.group_id)
             applied = await evidence.confirm_evidence(
@@ -231,7 +239,7 @@ async def test_conflicting_source_cannot_bypass_either_writer_or_reversal(
         assert list((await session.execute(pointers)).all()) == before_pointers
 
 
-async def test_compatible_source_enrichment_preserves_confirmed_transfer(transfer_pg_context) -> None:
+async def test_compatible_source_enrichment_preserves_confirmed_transfer(transfer_pg_context: SimpleNamespace) -> None:
     v = transfer_pg_context
     request = await reviewed(v, await pg_request(v, v.b, "synthetic-compatible", "3"))
     async with v.sessions() as session:
@@ -254,7 +262,7 @@ async def test_compatible_source_enrichment_preserves_confirmed_transfer(transfe
 @pytest.mark.parametrize("quantity", ["10000000000.000000000000000001", "12345678901234567890.123456789012345678"])
 @pytest.mark.parametrize("transfer", [False, True], ids=["standalone", "transfer"])
 async def test_supported_exact_quantity_previews_and_confirms_without_decimal_rounding(
-    transfer_pg_context, quantity, transfer
+    transfer_pg_context: SimpleNamespace, quantity: str, transfer: bool
 ) -> None:
     v = transfer_pg_context
     async with v.sessions() as session:
@@ -277,6 +285,7 @@ async def test_supported_exact_quantity_previews_and_confirms_without_decimal_ro
             raw_units=raw_units,
             decimals=18,
         )
+        assert outgoing is not None
         allocation = [{"lot_id": str(v.acquisition.id), "quantity": quantity}]
         if transfer:
             destination = await session.get(Asset, v.b.id)
@@ -293,6 +302,7 @@ async def test_supported_exact_quantity_previews_and_confirms_without_decimal_ro
                 raw_units=raw_units,
                 decimals=18,
             )
+            assert incoming is not None
             body = TransferPreviewRequest(
                 out_leg_id=outgoing.id,
                 in_leg_id=incoming.id,
@@ -350,7 +360,9 @@ async def test_supported_exact_quantity_previews_and_confirms_without_decimal_ro
 
 @pytest.mark.parametrize("dust", ["-0.000000000000000001", "0.000000000000000001"])
 @pytest.mark.parametrize("sell", [False, True], ids=["buys", "buys-and-sells"])
-async def test_ordinary_provider_trades_keep_dust_tolerant_basis(transfer_pg_context, dust, sell) -> None:
+async def test_ordinary_provider_trades_keep_dust_tolerant_basis(
+    transfer_pg_context: SimpleNamespace, dust: str, sell: bool
+) -> None:
     v = transfer_pg_context
     async with v.sessions() as session:
         asset = await session.get(Asset, v.a.id)
@@ -400,7 +412,7 @@ async def test_ordinary_provider_trades_keep_dust_tolerant_basis(transfer_pg_con
     ids=["exact", "negative-dust", "positive-dust", "unqualified-exact-replay"],
 )
 async def test_movement_provider_snapshot_still_requires_exact_qualified_replay(
-    transfer_pg_context, settled, snapshot
+    transfer_pg_context: SimpleNamespace, settled: bool, snapshot: str
 ) -> None:
     v = transfer_pg_context
     request = await reviewed(v, await pg_request(v, v.b, "synthetic-snapshot", "3"))
@@ -435,7 +447,9 @@ async def test_movement_provider_snapshot_still_requires_exact_qualified_replay(
             assert asset.purchase_price is asset.average_price is asset.realized_gain is None
 
 
-async def test_external_sponsor_fee_cannot_become_owned_through_account_metadata(transfer_pg_context) -> None:
+async def test_external_sponsor_fee_cannot_become_owned_through_account_metadata(
+    transfer_pg_context: SimpleNamespace,
+) -> None:
     v = transfer_pg_context
     request = await reviewed(v, await pg_request(v, v.b, "synthetic-sponsored", "3"))
     async with v.sessions() as session:
@@ -465,6 +479,7 @@ async def test_external_sponsor_fee_cannot_become_owned_through_account_metadata
             fee_payer="E" * 44,
             fee_semantics="separate",
         )
+        assert fee is not None
         observation = await session.get(InvestmentObservation, fee.observation_id)
         item = EvidenceObservationInput.model_validate(
             {
@@ -524,7 +539,9 @@ async def test_external_sponsor_fee_cannot_become_owned_through_account_metadata
         assert list(await session.scalars(select(AssetTransaction.id).where(AssetTransaction.kind == "fee"))) == []
 
 
-async def test_transfer_detail_preserves_exact_partial_known_cost_subtotal(transfer_pg_context) -> None:
+async def test_transfer_detail_preserves_exact_partial_known_cost_subtotal(
+    transfer_pg_context: SimpleNamespace,
+) -> None:
     v = transfer_pg_context
     known_cost = Decimal("12345678901.123456789012345678")
     async with v.sessions() as session:

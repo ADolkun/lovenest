@@ -1,6 +1,7 @@
 """Synthetic producer -> persisted observation -> account/wallet API contracts."""
 
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
@@ -22,6 +23,7 @@ from app.providers.coinbase import CoinbaseProvider
 from app.providers.onchain import OnChainProvider
 from app.providers.simplefin import SimpleFinProvider
 from app.schemas.account import AccountCreate
+from app.schemas.investment_evidence import EvidenceObservationInput
 from app.services import account_service, asset_group_service
 from app.services.connection_service import (
     _record_balance_observation,
@@ -32,7 +34,14 @@ from app.services.connection_service import (
 T0 = datetime(2024, 2, 3, 12, tzinfo=UTC)
 
 
-async def _portfolio(session, user, workspace, *, balance="120", values=("70", "20")):
+async def _portfolio(
+    session: AsyncSession,
+    user: User,
+    workspace: Workspace,
+    *,
+    balance: str | None = "120",
+    values: Sequence[str | None] = ("70", "20"),
+) -> tuple[Account, AssetGroup, BankConnection, list[Asset]]:
     raw = {
         "id": "synthetic-account",
         "name": "Synthetic investment",
@@ -169,13 +178,13 @@ async def test_same_contract_from_account_list_detail_and_wallet(
     ],
 )
 async def test_unknown_zero_and_nonnegative_residual(
-    session,
-    test_user,
-    test_workspace,
-    balance,
-    values,
-    expected,
-    coverage,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    balance: str,
+    values: tuple[str, str] | tuple[None, None] | tuple[str, None],
+    expected: int | None,
+    coverage: str,
 ) -> None:
     account, group, _, _ = await _portfolio(session, test_user, test_workspace, balance=balance, values=values)
     read = await asset_group_service.get_group(session, group.id, test_workspace.id, test_user.id)
@@ -205,11 +214,11 @@ async def test_unknown_zero_and_nonnegative_residual(
     ],
 )
 async def test_incompatible_scopes_never_derive_cash(
-    session,
-    test_user,
-    test_workspace,
-    change,
-    reason,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    change: str,
+    reason: str,
 ) -> None:
     _, group, connection, holdings = await _portfolio(session, test_user, test_workspace)
     if change == "time":
@@ -297,10 +306,11 @@ async def test_retained_onchain_value_keeps_original_collection_time(
     data = AccountData(
         external_id=account.external_id, name="Synthetic", type="investment", balance=account.balance, currency="BRL"
     )
+    reasons: list[str] = []
     provider.holdings_observation = provider.account_holdings_observation = {
         "observed_at": T0.isoformat(),
         "complete": True,
-        "reasons": [],
+        "reasons": reasons,
         "unreadable_count": 0,
     }
     _record_balance_observation(connection, [data], provider, persisted_account_ids={data.external_id})
@@ -331,10 +341,10 @@ async def test_retained_onchain_value_keeps_original_collection_time(
 
 @pytest.mark.parametrize("raw", [None, "invalid", ""])
 async def test_unusable_provider_balance_does_not_certify_default_zero(
-    session,
-    test_user,
-    test_workspace,
-    raw,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    raw: str | None,
 ) -> None:
     account, _, _, _ = await _portfolio(session, test_user, test_workspace, balance=raw, values=())
     [read] = await account_service.get_accounts(session, test_workspace.id, account_id=account.id)
@@ -344,10 +354,10 @@ async def test_unusable_provider_balance_does_not_certify_default_zero(
 
 @pytest.mark.parametrize("balance", ["120", "121"])
 async def test_account_write_without_holdings_cannot_reuse_old_reconciliation(
-    session,
-    test_user,
-    test_workspace,
-    balance,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    balance: str,
 ) -> None:
     account, group, connection, _ = await _portfolio(session, test_user, test_workspace)
     account.balance = Decimal(balance)
@@ -519,7 +529,7 @@ async def test_coinbase_all_unpriced_reports_omitted_values_not_known_zero(monke
 
 
 @pytest.mark.parametrize("timestamp", [None, True, "invalid", 0, -1, 10**100])
-def test_missing_or_invalid_source_epoch_is_unknown(timestamp) -> None:
+def test_missing_or_invalid_source_epoch_is_unknown(timestamp: int | str | None) -> None:
     _, [account] = SimpleFinProvider._parse_accounts(
         {
             "accounts": [
@@ -574,10 +584,10 @@ async def test_cross_workspace_same_names_and_external_ids_do_not_leak(
     ],
 )
 async def test_unproved_non_ticker_source_clock_stays_unknown(
-    session,
-    test_user,
-    test_workspace,
-    observation,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    observation: EvidenceObservationInput,
 ) -> None:
     _, group, _, holdings = await _portfolio(session, test_user, test_workspace)
     holdings[1].external_metadata = {"valuation_observation": observation}
@@ -640,7 +650,12 @@ async def test_unknown_source_currency_is_not_the_provider_fallback(
     ("source_balance", "expected_amount"), [(None, None), ("", None), ("invalid", None), ("0", 0), ("120", 120)]
 )
 async def test_real_sync_invalid_balance_without_successful_holdings(
-    session, test_user, test_workspace, sync_assets, source_balance, expected_amount
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    sync_assets: bool,
+    source_balance: str | None,
+    expected_amount: int | None,
 ) -> None:
     from app.services.connection_service import sync_connection
 
@@ -677,7 +692,9 @@ async def test_real_sync_invalid_balance_without_successful_holdings(
 
 
 @pytest.mark.parametrize("source_balance", ["-120", "120", "0"])
-async def test_real_simplefin_card_observation_binding(session, test_user, test_workspace, source_balance) -> None:
+async def test_real_simplefin_card_observation_binding(
+    session: AsyncSession, test_user: User, test_workspace: Workspace, source_balance: str
+) -> None:
     from app.services.connection_service import sync_connection
 
     account, _, connection, _ = await _portfolio(session, test_user, test_workspace, values=())
@@ -717,11 +734,11 @@ async def test_real_simplefin_card_observation_binding(session, test_user, test_
 @pytest.mark.parametrize("sync_assets", [False, True])
 @pytest.mark.parametrize("recovered_balance", ["0", "120"])
 async def test_account_validity_recovers_without_confirming_holdings(
-    session,
-    test_user,
-    test_workspace,
-    sync_assets,
-    recovered_balance,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    sync_assets: bool,
+    recovered_balance: str,
 ) -> None:
     from app.services.connection_service import sync_connection
 
@@ -769,10 +786,10 @@ async def test_account_validity_recovers_without_confirming_holdings(
 
 @pytest.mark.parametrize("balance", ["120", "130"])
 async def test_rejected_current_currency_survives_retained_snapshot_binding(
-    session,
-    test_user,
-    test_workspace,
-    balance,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    balance: str,
 ) -> None:
     from app.services.connection_service import sync_connection
 

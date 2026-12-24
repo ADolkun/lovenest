@@ -5,13 +5,19 @@ import os
 import uuid
 from collections import Counter
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
 import redis.asyncio as redis
+from httpx import AsyncClient
+from httpx._models import Response
 from redis.exceptions import RedisError
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.providers import onchain_reads
 from app.services import onchain_checkpoint as checkpoints
 from app.services import onchain_trace
@@ -34,10 +40,12 @@ pytestmark = pytest.mark.asyncio
 
 class MemoryRedis:
     def __init__(self) -> None:
-        self.data = {}
-        self.order = {}
+        self.data: dict[str, str] = {}
+        self.order: dict[str, list[str]] = {}
 
-    async def eval(self, script, numkeys, key, index, raw, ttl, now, count, index_ttl) -> int:
+    async def eval(
+        self, script: str, numkeys: int, key: str, index: str, raw: str, ttl: str, now: str, count: str, index_ttl: str
+    ) -> int:
         self.data[key] = raw
         order = self.order.setdefault(index, [])
         order.append(key)
@@ -45,18 +53,18 @@ class MemoryRedis:
             self.data.pop(order.pop(0), None)
         return 1
 
-    async def get(self, key):
+    async def get(self, key: str) -> str | None:
         return self.data.get(key)
 
 
 @pytest.fixture
-def checkpoint_store(monkeypatch):
+def checkpoint_store(monkeypatch: pytest.MonkeyPatch) -> MemoryRedis:
     store = MemoryRedis()
     monkeypatch.setattr(checkpoints.redis_store, "get_redis", AsyncMock(return_value=store))
     return store
 
 
-def snapshot(workspace_id="synthetic-workspace"):
+def snapshot(workspace_id: str = "synthetic-workspace") -> dict[str, Any]:
     started = datetime.now(UTC)
     return {
         "version": checkpoints.VERSION,
@@ -70,7 +78,7 @@ def snapshot(workspace_id="synthetic-workspace"):
     }
 
 
-async def test_checkpoint_checks_workspace_expiry_decoder_and_size(checkpoint_store) -> None:
+async def test_checkpoint_checks_workspace_expiry_decoder_and_size(checkpoint_store: MemoryRedis) -> None:
     body = snapshot()
     token = checkpoints.new_token()
     await checkpoints.save(body["workspace_id"], token, body)
@@ -140,11 +148,11 @@ async def test_real_redis_same_expiry_keeps_newest_and_bounds_retention(monkeypa
     ],
 )
 async def test_api_continue_reuses_reads_preserves_branches_and_observation_times(
-    client,
-    auth_headers,
-    checkpoint_store,
-    settings,
-    canonical_settings,
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    checkpoint_store: MemoryRedis,
+    settings: dict[str, str | None],
+    canonical_settings: dict[str, str],
 ) -> None:
     recovered = False
     calls = []
@@ -152,7 +160,7 @@ async def test_api_continue_reuses_reads_preserves_branches_and_observation_time
     larger = _tx(JAN23 + 1, {A: -9 * 10**9, C: 9 * 10**9})
     signatures = {A: [_sig("late-larger", JAN23 + 1), _sig("good", JAN23)], B: [_sig("good", JAN23)]}
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         body = json.loads(request.content)
         calls.append((body["method"], body["params"][0]))
         return _solana_handler(
@@ -238,11 +246,11 @@ async def test_api_continue_reuses_reads_preserves_branches_and_observation_time
 )
 @pytest.mark.parametrize("movement", [True, False])
 async def test_api_failed_internal_stream_keeps_completed_history_and_retries_only_failure(
-    client,
-    auth_headers,
-    checkpoint_store,
-    bad,
-    movement,
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    checkpoint_store: MemoryRedis,
+    bad: dict[str, str] | None,
+    movement: bool,
 ) -> None:
     calls = Counter()
     recovered = False
@@ -256,7 +264,7 @@ async def test_api_failed_internal_stream_keeps_completed_history_and_retries_on
         "isError": "0",
     }
 
-    def handler(request):
+    def handler(request: httpx.Request) -> Response:
         action = request.url.params.get("action")
         calls[action] += 1
         if action == "txlist":
@@ -316,10 +324,11 @@ async def test_api_failed_internal_stream_keeps_completed_history_and_retries_on
 
 
 async def test_api_refuses_foreign_changed_expired_and_unavailable_checkpoints_without_rpc(
-    client,
-    auth_headers,
-    other_workspace_headers,
-    checkpoint_store,
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    other_workspace_headers: dict[str, str],
+    checkpoint_store: MemoryRedis,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     with _settings(), _patched_client(_solana_handler()):
         started = await client.post("/api/onchain/trace", headers=auth_headers, json={"chain": "solana", "address": A})
@@ -363,7 +372,7 @@ async def test_api_refuses_foreign_changed_expired_and_unavailable_checkpoints_w
             checkpoint_store.data[key] = json.dumps(saved)
             expired = await client.post("/api/onchain/trace", headers=auth_headers, json=request)
             assert expired.status_code == 409
-            checkpoint_store.get = AsyncMock(side_effect=RedisError("private-error-sentinel"))
+            monkeypatch.setattr(checkpoint_store, "get", AsyncMock(side_effect=RedisError("private-error-sentinel")))
             unavailable = await client.get(
                 "/api/onchain/trace/checkpoint", headers={**auth_headers, "X-Trace-Continuation": token}
             )
@@ -373,8 +382,10 @@ async def test_api_refuses_foreign_changed_expired_and_unavailable_checkpoints_w
             trace.assert_not_called()
 
 
-async def test_cache_save_failure_keeps_downloadable_root_evidence(client, auth_headers, checkpoint_store) -> None:
-    checkpoint_store.eval = AsyncMock(side_effect=RedisError("private-error-sentinel"))
+async def test_cache_save_failure_keeps_downloadable_root_evidence(
+    client: AsyncClient, auth_headers: dict[str, str], checkpoint_store: MemoryRedis, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(checkpoint_store, "eval", AsyncMock(side_effect=RedisError("private-error-sentinel")))
     handler = _solana_handler(
         signatures={A: [_sig("retained", JAN23), _sig("missing", JAN23)]},
         txs={"retained": _tx(JAN23, {A: -(10**9), B: 10**9})},
@@ -395,12 +406,12 @@ async def test_cache_save_failure_keeps_downloadable_root_evidence(client, auth_
 
 
 async def test_reopen_rechecks_membership_and_never_trusts_saved_access(
-    client,
-    auth_headers,
-    session,
-    test_workspace,
-    test_user,
-    checkpoint_store,
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
+    checkpoint_store: MemoryRedis,
 ) -> None:
     from sqlalchemy import delete
 
@@ -437,9 +448,9 @@ async def test_reopen_rechecks_membership_and_never_trusts_saved_access(
 
 
 async def test_retention_cap_offers_restart_and_never_continues_the_limited_state(
-    client,
-    auth_headers,
-    checkpoint_store,
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    checkpoint_store: MemoryRedis,
 ) -> None:
     from app.providers import onchain_reads
 

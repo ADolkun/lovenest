@@ -7,6 +7,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from sqlalchemy import event, select
+from sqlalchemy.engine import Connection, ExecutionContext
+from sqlalchemy.engine.interfaces import DBAPICursor
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.asset import Asset
@@ -30,7 +32,9 @@ from app.services.tax_lots import asset_tax_lots
 IDENTITY = {"chain": "solana", "token_address": "native", "provider_asset_id": "synthetic-currency"}
 
 
-async def _portfolio(session, user, workspace, quantity="0", ledger=True):
+async def _portfolio(
+    session: AsyncSession, user: User, workspace: Workspace, quantity: str | None = "0", ledger: bool = True
+) -> tuple[BankConnection, AssetGroup, Asset]:
     now = datetime.now(UTC).isoformat()
     connection = BankConnection(
         id=uuid.uuid4(),
@@ -103,17 +107,24 @@ async def _portfolio(session, user, workspace, quantity="0", ledger=True):
     ],
 )
 async def test_quantity_comparison_preserves_historical_lots_and_does_not_write(
-    session,
-    test_user,
-    test_workspace,
-    reported,
-    status,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    reported: str | None,
+    status: str,
 ) -> None:
     _, _, asset = await _portfolio(session, test_user, test_workspace, reported)
     before = {c.name: getattr(asset, c.name) for c in Asset.__table__.columns}
     statements = []
 
-    def capture(conn, cursor, statement, parameters, context, many) -> None:
+    def capture(
+        conn: Connection,
+        cursor: DBAPICursor,
+        statement: str,
+        parameters: object,
+        context: ExecutionContext | None,
+        many: bool,
+    ) -> None:
         statements.append(statement.strip().split()[0].upper())
 
     event.listen(session.bind.sync_engine, "before_cursor_execute", capture)
@@ -153,11 +164,11 @@ async def test_quantity_comparison_preserves_historical_lots_and_does_not_write(
     ],
 )
 async def test_retained_or_unavailable_quantities_cannot_certify_inventory(
-    session,
-    test_user,
-    test_workspace,
-    case,
-    reason,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    case: str,
+    reason: str,
 ) -> None:
     connection, _, asset = await _portfolio(session, test_user, test_workspace, "10")
     if case == "archived":
@@ -227,10 +238,10 @@ async def test_snapshot_and_oversell_zero_never_certify_a_complete_history(
 
 @pytest.mark.parametrize("withdrawn", [False, True])
 async def test_active_and_withdrawn_refresh_preserve_reviewed_identity_only(
-    session,
-    test_user,
-    test_workspace,
-    withdrawn,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    withdrawn: bool,
 ) -> None:
     connection, _, asset = await _portfolio(session, test_user, test_workspace)
     assert asset.external_id is not None
@@ -275,10 +286,10 @@ async def test_active_and_withdrawn_refresh_preserve_reviewed_identity_only(
 
 @pytest.mark.parametrize("case", ["provider_id", "token", "ticker", "account", "workspace", "unproven_reconnect"])
 async def test_refresh_does_not_carry_reviewed_identity_across_conflicts(
-    session,
-    test_user,
-    test_workspace,
-    case,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    case: str,
 ) -> None:
     connection, _, asset = await _portfolio(session, test_user, test_workspace)
     assert asset.external_id is not None
@@ -305,7 +316,7 @@ async def test_refresh_does_not_carry_reviewed_identity_across_conflicts(
     if case == "workspace":
         wid = uuid.uuid4()
     if case == "unproven_reconnect":
-        cid, holding.metadata = uuid.uuid4(), {}
+        cid, holding.metadata = uuid.uuid4(), dict[str, str]()
     await _upsert_asset_from_holding(session, asset, holding, test_user.id, cid, "coinbase", wid)
     assert asset.external_metadata is not None
     assert "evidence_asset_identity" not in asset.external_metadata
@@ -351,7 +362,9 @@ async def test_sparse_quantity_and_failed_refresh_preserve_position_but_invalida
 
 
 @pytest.mark.parametrize("treatment", ["roth", "traditional", "hsa", "other", None])
-async def test_reportability_and_workspace_boundaries(session, test_user, test_workspace, treatment) -> None:
+async def test_reportability_and_workspace_boundaries(
+    session: AsyncSession, test_user: User, test_workspace: Workspace, treatment: str | None
+) -> None:
     _connection, group, asset = await _portfolio(session, test_user, test_workspace, "10")
     if treatment is None:
         asset.group_id = None
@@ -373,7 +386,9 @@ async def test_reportability_and_workspace_boundaries(session, test_user, test_w
         ("option", "sell", "-2"),
     ],
 )
-async def test_exact_api_qualification_preserves_decimal_precision_and_written_sign(asset_type, kind, quantity) -> None:
+async def test_exact_api_qualification_preserves_decimal_precision_and_written_sign(
+    asset_type: str, kind: str, quantity: str
+) -> None:
     wid, aid, cid, gid = [uuid.uuid4() for _ in range(4)]
     now = datetime.now(UTC).isoformat()
     asset = Asset(
@@ -407,7 +422,7 @@ async def test_exact_api_qualification_preserves_decimal_precision_and_written_s
     session, asset_rows, tx_rows, source_rows = AsyncMock(), MagicMock(), MagicMock(), MagicMock()
     asset_rows.first.return_value = (asset, "taxable")
     tx_rows.scalars.return_value.all.return_value = [tx]
-    source_rows.all.return_value = []
+    source_rows.all.return_value = list[object]()
     session.execute.side_effect = [asset_rows, tx_rows, source_rows]
     session.scalar.return_value = conn
     with patch("app.services.owned_transfer_service.prepare_replay", new=AsyncMock()):
@@ -423,7 +438,7 @@ async def test_exact_api_qualification_preserves_decimal_precision_and_written_s
 
 @pytest.mark.parametrize("settled", [True, False])
 async def test_movement_read_keeps_missing_basis_and_settlement_qualification(
-    session, test_user, test_workspace, settled
+    session: AsyncSession, test_user: User, test_workspace: Workspace, settled: bool
 ) -> None:
     _, _, asset = await _portfolio(session, test_user, test_workspace, "15")
     session.add(
@@ -515,7 +530,7 @@ async def test_retained_sources_contribute_coverage_without_becoming_another_led
     ],
 )
 async def test_sync_adopts_reviewed_identity_only_with_real_scoped_proof(
-    session, test_user, test_workspace, case
+    session: AsyncSession, test_user: User, test_workspace: Workspace, case: str
 ) -> None:
     connection, group, asset = await _portfolio(session, test_user, test_workspace, "10")
     assert asset.external_id is not None

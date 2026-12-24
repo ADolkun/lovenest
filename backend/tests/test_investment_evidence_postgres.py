@@ -1,24 +1,33 @@
 """Real row-lock checks in a disposable schema; set POSTGRES_TEST_URL."""
 
 import asyncio
+import uuid
 from decimal import Decimal
 
 import pytest
 import pytest_asyncio
 from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.asset_group import AssetGroup
 from app.models.asset_transaction import AssetTransaction
 from app.models.user import User
 from app.models.workspace import Workspace
-from app.schemas.investment_evidence import EvidenceAllocation, EvidenceDecision
+from app.schemas.investment_evidence import (
+    EvidenceAllocation,
+    EvidenceCandidate,
+    EvidenceDecision,
+    EvidenceResult,
+)
 from app.services import investment_evidence_service as service
 from tests.test_investment_evidence import observation
 
 
 @pytest_asyncio.fixture
-async def pg_context(postgres_sessions):
+async def pg_context(
+    postgres_sessions: async_sessionmaker[AsyncSession],
+) -> tuple[async_sessionmaker[AsyncSession], uuid.UUID, uuid.UUID, uuid.UUID]:
     async with postgres_sessions() as session:
         user = User(email="synthetic-evidence@example.invalid", hashed_password="synthetic-unused")
         session.add(user)
@@ -33,7 +42,9 @@ async def pg_context(postgres_sessions):
 
 
 @pytest.mark.asyncio
-async def test_concurrent_apply_is_once_and_decimal_roundtrip_is_exact(pg_context) -> None:
+async def test_concurrent_apply_is_once_and_decimal_roundtrip_is_exact(
+    pg_context: tuple[async_sessionmaker[AsyncSession], uuid.UUID, uuid.UUID, uuid.UUID],
+) -> None:
     sessions, workspace_id, user_id, group_id = pg_context
     item = observation(quantity="0.123456789012345678")
     async with sessions() as session:
@@ -45,7 +56,7 @@ async def test_concurrent_apply_is_once_and_decimal_roundtrip_is_exact(pg_contex
         observation_ref=saved.evidence.observations[0].reference, leg_key="amount", action="apply"
     )
 
-    async def confirm():
+    async def confirm() -> EvidenceResult:
         async with sessions() as session:
             return await service.confirm_evidence(
                 session, workspace_id, user_id, group_id, [decision], saved.evidence.revision, allow_unpriced=True
@@ -72,7 +83,9 @@ async def test_concurrent_apply_is_once_and_decimal_roundtrip_is_exact(pg_contex
 
 
 @pytest.mark.asyncio
-async def test_competing_links_cannot_both_confirm_the_same_observation(pg_context) -> None:
+async def test_competing_links_cannot_both_confirm_the_same_observation(
+    pg_context: tuple[async_sessionmaker[AsyncSession], uuid.UUID, uuid.UUID, uuid.UUID],
+) -> None:
     sessions, workspace_id, user_id, group_id = pg_context
     async with sessions() as session:
         items = [observation("execution-A", execution="A"), observation("execution-B", execution="B")]
@@ -101,7 +114,7 @@ async def test_competing_links_cannot_both_confirm_the_same_observation(pg_conte
         record = next(r for r in saved.evidence.records if r.application_status != "already_applied")
         assert len(record.candidate_legs) == 2
 
-    async def link(target):
+    async def link(target: EvidenceCandidate) -> EvidenceResult | int:
         async with sessions() as session:
             try:
                 return await service.confirm_evidence(
