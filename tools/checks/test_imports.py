@@ -99,13 +99,20 @@ class ImportContractTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_a_directory_without_a_package_marker_fails(self):
-        path = self.root / "backend/app/services/unmarked/thing.py"
-        path.parent.mkdir(exist_ok=True)
-        path.write_text("import fastapi\n")
-        self.addCleanup(shutil.rmtree, path.parent)
-        result = self.run_contracts()
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("app/services/unmarked", result.stderr)
+        unmarked = self.root / "backend/app/services/unmarked"
+        for name, module in (("holds Python", "thing.py"), ("holds only a package", "deep/thing.py")):
+            with self.subTest(name):
+                path = unmarked / module
+                path.parent.mkdir(parents=True)
+                path.write_text("import fastapi\n")
+                if path.parent != unmarked:
+                    (path.parent / "__init__.py").touch()
+                try:
+                    result = self.run_contracts()
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn("app/services/unmarked\n", result.stderr)
+                finally:
+                    shutil.rmtree(unmarked)
 
 
 if __name__ == "__main__":
