@@ -14,7 +14,7 @@ from app.core.database import get_async_session
 from app.core.rate_limit import onchain_trace_rate_limit
 from app.core.workspace_context import WorkspaceContext, current_workspace, current_writable_workspace
 from app.models.bank_connection import BankConnection
-from app.providers.base import ProviderNotConfiguredError, ProviderRateLimited
+from app.providers.base import ProviderNotConfiguredError, ProviderRateLimited, ProviderUserActionRequired
 from app.providers.onchain import (
     CHAINS,
     OnchainRateLimited,
@@ -147,7 +147,7 @@ async def list_watched_addresses(
         for entry in entries:
             try:
                 parsed: WatchedAddress = parse_addresses(str(entry))[0]
-            except Exception:
+            except ProviderUserActionRequired:
                 logger.warning("Connection %s holds an unreadable address", connection.id)
                 continue
             watched.append(
