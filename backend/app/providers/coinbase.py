@@ -38,7 +38,7 @@ import time
 from collections import Counter
 from datetime import UTC, date, datetime
 from decimal import Decimal, DivisionByZero, InvalidOperation
-from typing import Any, Never
+from typing import Any, Never, override
 from urllib.parse import urlsplit
 
 import httpx
@@ -356,6 +356,7 @@ class CoinbaseProvider(BankProvider):
         return "coinbase"
 
     @property
+    @override
     def flow_type(self) -> str:
         return "token"
 
@@ -659,6 +660,7 @@ class CoinbaseProvider(BankProvider):
             positions.append((raw, code, quantity, price))
         return positions
 
+    @override
     async def get_holdings(self, credentials: dict[str, Any]) -> list[HoldingData]:
         """One holding per crypto wallet, valued in USD at sync time.
 
@@ -874,10 +876,12 @@ class CoinbaseProvider(BankProvider):
             notes=_trade_notes(tx_type, tx_class),
         )
 
+    @override
     async def get_trades(self, credentials: dict[str, Any]) -> list[TradeData]:
         """Compatibility view of the same complete investment history read."""
         return (await self.get_investment_activity(credentials)).trades
 
+    @override
     async def get_investment_activity(self, credentials: dict[str, Any]) -> InvestmentActivity:
         """Everything that moved a holding's basis, one wallet's history at a time.
 
@@ -1113,6 +1117,7 @@ class CoinbaseProvider(BankProvider):
             legs=[leg],
         )
 
+    @override
     async def get_transactions(
         self,
         credentials: dict[str, Any],

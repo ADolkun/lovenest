@@ -402,7 +402,7 @@ def research_events(
                         if relation not in event.mechanics:
                             event.mechanics.append(relation)
                 for part in version.get("legs", []):
-                    leg, asset = timeline._archive_leg(part, source, archive.get("owner"), state)
+                    leg, asset = timeline._archive_leg(part, source, archive.get("owner"))
                     # Source owners remain observed metadata; none are asserted to belong to this workspace.
                     identity = timeline._archive_leg_identity(version, part, source)
                     leg.leg_id = "research-leg:" + _digest([event_id, identity])

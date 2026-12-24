@@ -400,9 +400,7 @@ def _archive_source(
     return source, payload
 
 
-def _archive_leg(
-    part: dict[str, Any], source: TimelineSource, owner: str | None, state: dict[str, Any]
-) -> tuple[TimelineLeg, TimelineAsset]:
+def _archive_leg(part: dict[str, Any], source: TimelineSource, owner: str | None) -> tuple[TimelineLeg, TimelineAsset]:
     identity = part.get("asset", {})
     source_owned = part.get("source_owner") == owner or part.get("source") == owner
     destination_owned = part.get("destination_owner") == owner or part.get("destination") == owner
@@ -774,7 +772,7 @@ async def _project(
                     if len(mechanics) == 1:
                         event.kind = next(iter(mechanics))
                 for part in version.get("legs", []):
-                    leg, asset = _archive_leg(part, source, archive.get("owner"), state)
+                    leg, asset = _archive_leg(part, source, archive.get("owner"))
                     leg.leg_id = "archive-leg:" + evidence._digest(
                         [identifier, _archive_leg_identity(version, part, source)]
                     )

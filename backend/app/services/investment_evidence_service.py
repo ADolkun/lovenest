@@ -566,7 +566,6 @@ async def preview_evidence(
     observations: Sequence[EvidenceObservationInput] = (),
     *,
     connection_id: uuid.UUID | None = None,
-    decisions: Sequence[EvidenceDecision] = (),
     opening_boundary: EvidenceOpeningBoundary | None = None,
 ) -> EvidencePreview:
     group, cid = await _scope(session, workspace_id, group_id, connection_id)

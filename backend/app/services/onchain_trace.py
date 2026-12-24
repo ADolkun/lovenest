@@ -344,7 +344,7 @@ async def trace(
         for work in queue:
             if not work.done and work.depth < hops and reason not in work.reasons:
                 work.reasons.append(reason)
-    _summarize(state, chain, hops)
+    _summarize(state, hops)
     return result
 
 
@@ -448,7 +448,7 @@ def _consume_page(
         work.reasons.append("branch_limit")
 
 
-def _summarize(state: TraceState, chain: Chain, hops: int) -> None:
+def _summarize(state: TraceState, hops: int) -> None:
     result = state.result
     assert result is not None
     for node in result.nodes:

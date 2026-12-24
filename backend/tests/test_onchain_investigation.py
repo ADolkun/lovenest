@@ -1735,7 +1735,7 @@ def test_bitcoin_trail_uses_exact_outpoints_through_pooled_transaction(
             settlement_status="settled",
             detail_url="/synthetic",
         )
-        parts = [research.timeline._archive_leg(part, source, OWNER, {}) for part in decode(payload)["legs"]]
+        parts = [research.timeline._archive_leg(part, source, OWNER) for part in decode(payload)["legs"]]
         events[payload["txid"]] = TimelineEvent(
             event_id=payload["txid"],
             kind="transfer",

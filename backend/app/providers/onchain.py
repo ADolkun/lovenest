@@ -34,7 +34,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from functools import partial
-from typing import Any, TypeIs, cast
+from typing import Any, TypeIs, cast, override
 
 import httpx
 
@@ -2530,6 +2530,7 @@ class OnChainProvider(BankProvider):
         return "onchain"
 
     @property
+    @override
     def flow_type(self) -> str:
         return "token"
 
@@ -2550,6 +2551,7 @@ class OnChainProvider(BankProvider):
         self._watched(credentials)
         return credentials
 
+    @override
     async def get_transactions(
         self,
         credentials: dict[str, Any],
@@ -2587,6 +2589,7 @@ class OnChainProvider(BankProvider):
             )
         ]
 
+    @override
     async def get_holdings(self, credentials: dict[str, Any]) -> list[HoldingData]:
         """Reuse one compatible account observation, preserving its gaps."""
         memo, self._holdings_memo = self._holdings_memo, None

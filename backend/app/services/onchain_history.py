@@ -540,8 +540,6 @@ def qualify_archive(
 async def _peer_archives(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    connection_id: uuid.UUID | None,
-    owner: str,
     collection_id: uuid.UUID | None = None,
 ) -> list[tuple[uuid.UUID, dict[str, Any]]]:
     query = select(InvestmentHistoryCollection).where(
@@ -665,7 +663,7 @@ def history_read(row: InvestmentHistoryCollection, evidence: dict[str, Any] | No
 
 async def read_history(session: AsyncSession, workspace_id: uuid.UUID, collection_id: uuid.UUID) -> HistoryRead:
     row = await load_history(session, workspace_id, collection_id)
-    peers = await _peer_archives(session, workspace_id, row.connection_id, row.request["address"], row.id)
+    peers = await _peer_archives(session, workspace_id, row.id)
     # revision binds the retained continuation state; current qualification also
     # considers later source conflicts, without mutating a read/export request.
     qualified = qualify_archive(row.payload, peers)
@@ -811,7 +809,7 @@ async def collect_history(
                 "scope": "declared address only; historical token ownership requires source evidence",
             },
         )
-        peers = await _peer_archives(session, workspace_id, connection.id, address, row.id if row else None)
+        peers = await _peer_archives(session, workspace_id, row.id if row else None)
         evidence = qualify_archive(evidence, peers)
         evidence["storage"] = {
             "collection_limit_bytes": MAX_COLLECTION_BYTES,
