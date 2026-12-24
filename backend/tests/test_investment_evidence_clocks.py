@@ -27,7 +27,7 @@ pytestmark = pytest.mark.asyncio
 def observation_ids():
     ids = {}
 
-    def assign_id(mapper, connection, row):
+    def assign_id(mapper, connection, row) -> None:
         if row.payload["reference"] in ids:
             row.id = ids[row.payload["reference"]]
 
@@ -50,7 +50,7 @@ async def test_clock_enrichment_selects_independently_eligible_revision(
     persist,
     reverse_order,
     complete_sorts_first,
-):
+) -> None:
     complete = observation("a-complete" if complete_sorts_first else "z-complete")
     incomplete = complete.model_copy(deep=True)
     incomplete.reference = "z-incomplete" if complete_sorts_first else "a-incomplete"
@@ -107,7 +107,7 @@ async def test_clock_enrichment_selects_independently_eligible_revision(
 @pytest.mark.parametrize("kind", ["date_only_alias", "unknown_fee_reward"])
 async def test_sync_clock_enrichment_uses_actual_writer_readiness(
     session, test_workspace, test_user, wallet, monkeypatch, observation_ids, reverse_order, kind
-):
+) -> None:
     connection = BankConnection(
         workspace_id=test_workspace.id,
         user_id=test_user.id,
@@ -178,19 +178,22 @@ async def test_sync_clock_enrichment_uses_actual_writer_readiness(
     await _sync_trades(session, connection, {}, {"portfolio-A"})
     await session.commit()
     rows = list(await session.scalars(select(AssetTransaction)))
-    assert len(rows) == 1 and rows[0].quantity == 12 and rows[0].price == 7
+    assert len(rows) == 1
+    assert rows[0].quantity == 12
+    assert rows[0].price == 7
     if kind == "unknown_fee_reward":
         from app.services.investment_income import collect_payouts
 
         payouts = await collect_payouts(session, test_workspace.id, since=date(2025, 1, 1), until=date(2026, 1, 1))
-        assert len(payouts) == 1 and payouts[0].amount == 84
+        assert len(payouts) == 1
+        assert payouts[0].amount == 84
 
 
 @pytest.mark.parametrize("persist", [False, True])
 @pytest.mark.parametrize("classification", ["transfer", "income"])
 async def test_compatible_nonmanual_movements_count_once(
     session, test_workspace, test_user, wallet, persist, classification
-):
+) -> None:
     first = observation("source-movement")
     first.legs[0].classification, first.legs[0].fee = classification, None
     later = first.model_copy(deep=True)
@@ -206,7 +209,9 @@ async def test_compatible_nonmanual_movements_count_once(
     assert not list(await session.scalars(select(AssetTransaction)))
 
 
-async def test_saved_source_family_keeps_its_original_connection_namespace(session, test_workspace, test_user, wallet):
+async def test_saved_source_family_keeps_its_original_connection_namespace(
+    session, test_workspace, test_user, wallet
+) -> None:
     original = observation("same-source")
     await save(session, test_workspace, test_user, wallet, [original])
     connection = BankConnection(
@@ -227,7 +232,9 @@ async def test_saved_source_family_keeps_its_original_connection_namespace(sessi
     assert saved.evidence.reconciliation[0].settled_movement_quantity == 24
 
 
-async def test_incompatible_source_family_movements_remain_unresolved(session, test_workspace, test_user, wallet):
+async def test_incompatible_source_family_movements_remain_unresolved(
+    session, test_workspace, test_user, wallet
+) -> None:
     unknown = observation("movement-source")
     unknown.legs[0].classification = "transfer"
     unknown.legs[0].quantity = None
@@ -245,7 +252,7 @@ async def test_incompatible_source_family_movements_remain_unresolved(session, t
 @pytest.mark.parametrize("reverse_order", [False, True])
 async def test_compatible_transfer_identity_enrichment_and_sparse_link_target_share_scope(
     session, test_workspace, test_user, wallet, reverse_order
-):
+) -> None:
     from app.schemas.investment_evidence import EvidenceAllocation
 
     sparse = observation("sparse-execution")
@@ -299,7 +306,7 @@ async def test_compatible_transfer_identity_enrichment_and_sparse_link_target_sh
 @pytest.mark.parametrize("support", ["active", "reversed", "none", "conflicting", "other_leg"])
 async def test_reviewed_old_alias_support_follows_actual_writer_and_http_undo(
     session, test_workspace, test_user, wallet, client, auth_headers, support
-):
+) -> None:
     from app.models.investment_evidence import InvestmentLeg, InvestmentObservationLink
     from app.schemas.investment_evidence import EvidenceAllocation
 
@@ -362,7 +369,9 @@ async def test_reviewed_old_alias_support_follows_actual_writer_and_http_undo(
     assert response.status_code == (409 if support == "conflicting" else 204), response.text
     rows = list(await session.scalars(select(AssetTransaction)))
     if support in {"active", "conflicting"}:
-        assert len(rows) == 1 and rows[0].quantity == 12 and rows[0].fee == 3
+        assert len(rows) == 1
+        assert rows[0].quantity == 12
+        assert rows[0].fee == 3
         assert rows[0].import_id == (applied.import_log_id if support == "conflicting" else None)
     else:
         assert not rows

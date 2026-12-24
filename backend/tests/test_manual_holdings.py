@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from typing import Never
 
 import pytest
 from fastapi import HTTPException
@@ -46,7 +47,7 @@ async def _claim(session: AsyncSession, workspace, user, **kwargs):
 
 
 @pytest.mark.asyncio
-async def test_hand_set_value_survives_a_market_refresh(session: AsyncSession, test_user: User, test_workspace):
+async def test_hand_set_value_survives_a_market_refresh(session: AsyncSession, test_user: User, test_workspace) -> None:
     """The scheduled refresh does not reach a holding the user values."""
     claim = await _claim(session, test_workspace, test_user, current_value=Decimal("4200"))
 
@@ -64,7 +65,7 @@ async def test_hand_set_value_survives_a_market_refresh(session: AsyncSession, t
 @pytest.mark.asyncio
 async def test_a_refresh_does_not_rewrite_a_hand_set_value_as_its_own(
     session: AsyncSession, test_user: User, test_workspace
-):
+) -> None:
     """Even where a quote does exist, today's hand-set row is not the row the
     refresh overwrites — it writes its own alongside and leaves the user's
     figure with its `manual` provenance intact."""
@@ -110,7 +111,7 @@ async def test_a_refresh_does_not_rewrite_a_hand_set_value_as_its_own(
 @pytest.mark.asyncio
 async def test_a_hand_valued_holding_cannot_be_created_with_a_ticker(
     session: AsyncSession, test_user: User, test_workspace
-):
+) -> None:
     """`USA` is a Solana memecoin and a New York closed-end equity fund. A
     ticker the refresh resolves invites it to quote the wrong one over the
     user's figure, so it is refused outright."""
@@ -128,7 +129,7 @@ async def test_a_hand_valued_holding_cannot_be_created_with_a_ticker(
 
 
 @pytest.mark.asyncio
-async def test_a_symbol_nothing_quotes_stays_a_label(session: AsyncSession, test_user: User, test_workspace):
+async def test_a_symbol_nothing_quotes_stays_a_label(session: AsyncSession, test_user: User, test_workspace) -> None:
     """The rule is about resolvability, not about tickers. An unlisted token
     keeps the symbol its exchange used — which is what
     `asset_import_service._new_holding` already does for an unpriced order,
@@ -146,11 +147,13 @@ async def test_a_symbol_nothing_quotes_stays_a_label(session: AsyncSession, test
 
 
 @pytest.mark.asyncio
-async def test_a_provider_outage_does_not_refuse_the_holding(session: AsyncSession, test_user: User, test_workspace):
+async def test_a_provider_outage_does_not_refuse_the_holding(
+    session: AsyncSession, test_user: User, test_workspace
+) -> None:
     """Failing to reach Yahoo is not evidence the symbol resolves."""
 
     class _Broken(FakeMarketProvider):
-        async def get_quote(self, symbol):
+        async def get_quote(self, symbol) -> Never:
             raise RuntimeError("yahoo is down")
 
     holding = await _claim(
@@ -166,7 +169,7 @@ async def test_a_provider_outage_does_not_refuse_the_holding(session: AsyncSessi
 @pytest.mark.asyncio
 async def test_a_hand_valued_holding_cannot_be_given_a_ticker_later(
     session: AsyncSession, test_user: User, test_workspace
-):
+) -> None:
     claim = await _claim(session, test_workspace, test_user)
 
     with pytest.raises(HTTPException) as exc:
@@ -194,7 +197,9 @@ async def test_a_hand_valued_holding_cannot_be_given_a_ticker_later(
 
 
 @pytest.mark.asyncio
-async def test_a_market_priced_holding_keeps_its_ticker_on_edit(session: AsyncSession, test_user: User, test_workspace):
+async def test_a_market_priced_holding_keeps_its_ticker_on_edit(
+    session: AsyncSession, test_user: User, test_workspace
+) -> None:
     """The guard is about the hand-valued method, not about tickers."""
     provider = FakeMarketProvider({"AAPL": _quote("AAPL", 180.0)})
     created = await asset_service.create_asset(
@@ -223,7 +228,9 @@ async def test_a_market_priced_holding_keeps_its_ticker_on_edit(session: AsyncSe
 
 
 @pytest.mark.asyncio
-async def test_a_hand_set_value_reports_when_it_was_entered(session: AsyncSession, test_user: User, test_workspace):
+async def test_a_hand_set_value_reports_when_it_was_entered(
+    session: AsyncSession, test_user: User, test_workspace
+) -> None:
     """The day a figure is *about* is not the day it was typed: a balance
     entered today for last month must still read as entered today."""
     claim = await _claim(session, test_workspace, test_user)
@@ -245,7 +252,7 @@ async def test_a_hand_set_value_reports_when_it_was_entered(session: AsyncSessio
 @pytest.mark.asyncio
 async def test_re_entering_a_day_corrects_it_rather_than_doubling_it(
     session: AsyncSession, test_user: User, test_workspace
-):
+) -> None:
     """One hand-set figure per day. A second entry is the user correcting
     themselves, and the freshness stamp moves with it."""
     claim = await _claim(session, test_workspace, test_user)
@@ -257,7 +264,8 @@ async def test_re_entering_a_day_corrects_it_rather_than_doubling_it(
     second = await asset_service.add_asset_value(
         session, claim.id, test_workspace.id, AssetValueCreate(amount=Decimal("4500"), date=today)
     )
-    assert first is not None and second is not None
+    assert first is not None
+    assert second is not None
     assert second.id == first.id
     assert second.recorded_at >= first.recorded_at
 
@@ -271,7 +279,9 @@ async def test_re_entering_a_day_corrects_it_rather_than_doubling_it(
 
 
 @pytest.mark.asyncio
-async def test_the_newest_row_wins_when_two_share_a_date(session: AsyncSession, test_user: User, test_workspace):
+async def test_the_newest_row_wins_when_two_share_a_date(
+    session: AsyncSession, test_user: User, test_workspace
+) -> None:
     """Regression: the tiebreak used to be `ORDER BY id DESC` on a random
     UUID4, so which of two same-day rows read as current was a coin flip that
     could land differently on the next request."""

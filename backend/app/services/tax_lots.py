@@ -103,7 +103,8 @@ def _split_lots(open_lots: list[dict], tx: AssetTransaction) -> list[dict]:
     dust rounded to nothing hands its cost to the lot after it rather than
     letting the cost leave the holding.
     """
-    assert tx.old_units is not None and tx.new_units is not None
+    assert tx.old_units is not None
+    assert tx.new_units is not None
     split: list[dict] = []
     before = after = carried = Decimal("0")
     for lot in open_lots:

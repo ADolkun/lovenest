@@ -52,7 +52,7 @@ pytestmark = pytest.mark.asyncio
         ),
     ],
 )
-async def test_continue_reads_converging_window_without_dropping_edges_or_duplicate_payloads(direction, moves):
+async def test_continue_reads_converging_window_without_dropping_edges_or_duplicate_payloads(direction, moves) -> None:
     serve = history(moves)
     calls = []
 
@@ -65,7 +65,8 @@ async def test_continue_reads_converging_window_without_dropping_edges_or_duplic
     with _settings(), _patched_client(handler):
         result = await trace.trace("solana", A, direction=direction, max_hops=4, state=state)
         initial_edges = asdict(result)["edges"]
-        assert state.resumable and not result.complete
+        assert state.resumable
+        assert not result.complete
         # Exercise the same JSON serialization used by the Redis/API boundary.
         adapter = TypeAdapter(trace.TraceState)
         state = adapter.validate_json(adapter.dump_json(state))
@@ -73,7 +74,8 @@ async def test_continue_reads_converging_window_without_dropping_edges_or_duplic
     assert all(edge in asdict(final)["edges"] for edge in initial_edges)
     assert {edge.reference for edge in final.edges} == {move[0] for move in moves}
     assert len(final.edges) == len({(edge.reference, edge.source, edge.target) for edge in final.edges})
-    assert final.complete and not state.resumable
+    assert final.complete
+    assert not state.resumable
     node = next(node for node in final.nodes if node.address == B)
     assert len(node.window_coverages) == 2
     assert node.window_coverages[0] == node.coverage
@@ -82,7 +84,7 @@ async def test_continue_reads_converging_window_without_dropping_edges_or_duplic
     assert calls.count(("getTransaction", "converge")) == 1
 
 
-async def test_return_to_root_continues_its_own_wider_window_and_stays_bounded():
+async def test_return_to_root_continues_its_own_wider_window_and_stays_bounded() -> None:
     state = trace.TraceState()
     with (
         _settings(),
@@ -100,11 +102,12 @@ async def test_return_to_root_continues_its_own_wider_window_and_stays_bounded()
         result = await trace.trace("solana", A, since=moment(10), until=moment(10), max_hops=6, state=state)
     assert {edge.reference for edge in result.edges} == {"start", "return", "later"}
     assert result.root_window == trace.TraceWindow(moment(10), moment(10))
-    assert len(result.nodes) == 3 and len(state.work) <= 4
+    assert len(result.nodes) == 3
+    assert len(state.work) <= 4
     assert result.complete
 
 
-async def test_deadline_materializes_a_successful_sibling_and_leaves_no_task_alive():
+async def test_deadline_materializes_a_successful_sibling_and_leaves_no_task_alive() -> None:
     pending = 0
     calls = []
     serve = _solana_handler(
@@ -130,14 +133,16 @@ async def test_deadline_materializes_a_successful_sibling_and_leaves_no_task_ali
     assert [edge.reference for edge in result.edges] == ["good"]
     assert result.interruption is not None
     assert result.interruption.code == "deadline_exceeded"
-    assert not result.complete and state.resumable
-    assert pending == 0 and "getBalance" not in calls
+    assert not result.complete
+    assert state.resumable
+    assert pending == 0
+    assert "getBalance" not in calls
     coverage = result.nodes[0].coverage
     assert coverage is not None
     assert coverage.pending_payloads + coverage.failed_payloads >= 1
 
 
-async def test_root_throttle_after_signature_read_retains_checkpoint_even_without_edges():
+async def test_root_throttle_after_signature_read_retains_checkpoint_even_without_edges() -> None:
     async def rpc(chain, method, params, **kwargs):
         if method == "getSignaturesForAddress":
             return [_sig("pending-only", JAN23)]
@@ -146,15 +151,17 @@ async def test_root_throttle_after_signature_read_retains_checkpoint_even_withou
     state = trace.TraceState()
     with _settings(), patch.object(onchain, "_json_rpc", rpc):
         result = await trace.trace("solana", A, state=state)
-    assert not result.edges and not result.complete
+    assert not result.edges
+    assert not result.complete
     assert result.interruption is not None
     assert result.interruption.code == "upstream_rate_limited"
     coverage = result.nodes[0].coverage
-    assert coverage is not None and coverage.pages_read == 1
+    assert coverage is not None
+    assert coverage.pages_read == 1
     assert state.resumable
 
 
-async def test_generic_unavailable_child_preserves_earlier_edges_and_remains_retryable():
+async def test_generic_unavailable_child_preserves_earlier_edges_and_remains_retryable() -> None:
     serve = _solana_handler(
         signatures={A: [_sig("good", JAN23)]},
         txs={"good": _tx(JAN23, {A: -(10**9), B: 10**9})},
@@ -171,12 +178,14 @@ async def test_generic_unavailable_child_preserves_earlier_edges_and_remains_ret
         result = await trace.trace("solana", A, state=state)
     child = next(node for node in result.nodes if node.address == B)
     assert child.terminal_reason == "unavailable"
-    assert result.edges and state.resumable and not result.complete
+    assert result.edges
+    assert state.resumable
+    assert not result.complete
 
 
 @pytest.mark.parametrize("direction", ["out", "in"])
 @pytest.mark.parametrize("recovery", ["complete", "partial", "noncontaining", "branch_limit"])
-async def test_shallower_recovery_retires_only_a_completed_containing_hop_gap(direction, recovery):
+async def test_shallower_recovery_retires_only_a_completed_containing_hop_gap(direction, recovery) -> None:
     moves = [
         ("long-start", A, B, 10, 10),
         ("long-end", B, C, 20, 9),
@@ -213,8 +222,10 @@ async def test_shallower_recovery_retires_only_a_completed_containing_hop_gap(di
         )
         original = asdict(first)
         child = next(node for node in first.nodes if node.address == C)
-        assert child.depth == 2 and child.stop_reasons == ["max_hops"]
-        assert not first.complete and state.resumable
+        assert child.depth == 2
+        assert child.stop_reasons == ["max_hops"]
+        assert not first.complete
+        assert state.resumable
         recovered = True
         for _ in range(2):
             # The API stores this JSON-compatible adapter output in its checkpoint.
@@ -286,7 +297,7 @@ async def test_shallower_recovery_retires_only_a_completed_containing_hop_gap(di
         "node_limit",
     ],
 )
-async def test_hop_supersession_preserves_other_reasons_and_complete_observations(other_reason):
+async def test_hop_supersession_preserves_other_reasons_and_complete_observations(other_reason) -> None:
     window = trace.TraceWindow(moment(10), None)
     coverage = onchain.TransferCoverage(moment(5), provider_exhausted=True)
     node = trace.TraceNode("solana:" + C, "solana", C, 1, "SOL", effective_window=window)
@@ -296,9 +307,11 @@ async def test_hop_supersession_preserves_other_reasons_and_complete_observation
     trace._summarize(state, onchain.CHAINS["solana"], 2)
     assert node.stop_reasons == [other_reason]
     assert node.unfinished_windows == [trace.UnfinishedWindow(window.since, None, other_reason)]
-    assert node.window_coverages == [coverage] and node.coverage is coverage
+    assert node.window_coverages == [coverage]
+    assert node.coverage is coverage
     assert state.work == [capped, completed]
-    assert state.result is not None and not state.result.complete
+    assert state.result is not None
+    assert not state.result.complete
 
 
 @pytest.mark.parametrize(
@@ -314,7 +327,7 @@ async def test_hop_supersession_preserves_other_reasons_and_complete_observation
         "node_limit",
     ],
 )
-async def test_unsuccessful_obligation_cannot_supersede_a_hop_gap(obstruction):
+async def test_unsuccessful_obligation_cannot_supersede_a_hop_gap(obstruction) -> None:
     coverage = onchain.TransferCoverage(moment(5), provider_exhausted=True)
     node = trace.TraceNode("solana:" + C, "solana", C, 1, "SOL")
     capped = trace._Pending(C, 2, moment(10), None, done=True, reasons=["max_hops"])
@@ -336,4 +349,5 @@ async def test_unsuccessful_obligation_cannot_supersede_a_hop_gap(obstruction):
     trace._summarize(state, onchain.CHAINS["solana"], 2)
     assert "max_hops" in node.stop_reasons
     assert trace.UnfinishedWindow(moment(10), None, "max_hops") in node.unfinished_windows
-    assert state.result is not None and not state.result.complete
+    assert state.result is not None
+    assert not state.result.complete

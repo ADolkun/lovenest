@@ -112,7 +112,8 @@ async def correction_case(session, test_workspace, test_user, wallet, request):
     if "programs" in options:
         source.legs[0].chain, source.legs[0].token_address = "solana", "synthetic-mint"
         source.legs[0].token_program = options["programs"][1]
-    assert source.event_at is not None and source.event_date is not None
+    assert source.event_at is not None
+    assert source.event_date is not None
     source.event_at += timedelta(seconds=10)
     if options.get("next_day"):
         source.event_date += timedelta(days=1)
@@ -174,19 +175,21 @@ def correction(case, association_id, **changes):
 
 
 @pytest.mark.asyncio
-async def test_documentary_association_keeps_conflicts_and_zero_financial_effect(session, correction_case):
+async def test_documentary_association_keeps_conflicts_and_zero_financial_effect(session, correction_case) -> None:
     c = correction_case
     before = service._image(c["tx"])
     preview, data = await confirm(session, c["workspace"].id, c["request"])
     assert list(await session.scalars(select(InvestmentSourceReview))) == []
     assert preview.effects["units_delta"] == "0"
-    assert preview.sources[0]["leg"]["total"] == "120" and preview.sources[0]["leg"]["fee"] is None
+    assert preview.sources[0]["leg"]["total"] == "120"
+    assert preview.sources[0]["leg"]["fee"] is None
     assert preview.sources[0]["semantics"]["clock_role"] == "posted"
     await service.confirm_review(session, c["workspace"].id, c["user"].id, data)
     assert service._image(c["tx"]) == before
     view = await evidence.preview_evidence(session, c["workspace"].id, c["wallet"].id)
     record = next(row for row in view.records if row.observation_ref == str(c["source_row"].id))
-    assert record.match_status == "conflicting" and "event_at" in record.conflicting_fields
+    assert record.match_status == "conflicting"
+    assert "event_at" in record.conflicting_fields
     assert record.application_status == "blocked"
     with pytest.raises(HTTPException) as error:
         await evidence.confirm_evidence(
@@ -209,7 +212,7 @@ async def test_documentary_association_keeps_conflicts_and_zero_financial_effect
 
 
 @pytest.mark.asyncio
-async def test_correct_preview_cancel_apply_replay_reverse_and_tombstone(session, correction_case):
+async def test_correct_preview_cancel_apply_replay_reverse_and_tombstone(session, correction_case) -> None:
     c = correction_case
     association_id = await associate(session, c)
     request = correction(c, association_id)
@@ -221,7 +224,9 @@ async def test_correct_preview_cancel_apply_replay_reverse_and_tombstone(session
     assert preview.effects["fee_treatment"] == "included_no_additional_fee"
     assert c["tx"].price == 7  # Preview/cancel do not write.
     package = await service.confirm_review(session, c["workspace"].id, c["user"].id, data)
-    assert c["tx"].price == 10 and c["tx"].quantity == 12 and c["tx"].fee == 0
+    assert c["tx"].price == 10
+    assert c["tx"].quantity == 12
+    assert c["tx"].fee == 0
     assert len(list(await session.scalars(select(AssetTransaction)))) == 1
     assert len((await service.confirm_review(session, c["workspace"].id, c["user"].id, data)).reviews) == 2
     current = await evidence.preview_evidence(session, c["workspace"].id, c["wallet"].id)
@@ -256,7 +261,7 @@ async def test_correct_preview_cancel_apply_replay_reverse_and_tombstone(session
 
 
 @pytest.mark.asyncio
-async def test_active_correction_blocks_edit_undo_but_later_sale_blocks_reversal(session, correction_case):
+async def test_active_correction_blocks_edit_undo_but_later_sale_blocks_reversal(session, correction_case) -> None:
     c = correction_case
     association_id = await associate(session, c)
     _, data = await confirm(session, c["workspace"].id, correction(c, association_id))
@@ -282,11 +287,12 @@ async def test_active_correction_blocks_edit_undo_but_later_sale_blocks_reversal
     preview = await service.preview_review(
         session, c["workspace"].id, correction(c, package.reviews[-1].id, action="reverse", request_key="reverse")
     )
-    assert not preview.supported and "dependent_disposal_or_movement" in preview.blockers
+    assert not preview.supported
+    assert "dependent_disposal_or_movement" in preview.blockers
 
 
 @pytest.mark.asyncio
-async def test_request_key_collision_and_stale_preview_fail_without_a_write(session, correction_case):
+async def test_request_key_collision_and_stale_preview_fail_without_a_write(session, correction_case) -> None:
     c = correction_case
     workspace_id, user_id = c["workspace"].id, c["user"].id
     association_id = await associate(session, c)
@@ -314,7 +320,7 @@ async def test_request_key_collision_and_stale_preview_fail_without_a_write(sess
     ],
 )
 @pytest.mark.asyncio
-async def test_unsupported_meanings_remain_associations(session, correction_case, change, blocker):
+async def test_unsupported_meanings_remain_associations(session, correction_case, change, blocker) -> None:
     c = correction_case
     if "field" in change:
         c["request"].source_semantics = SourceSemantics(
@@ -324,14 +330,15 @@ async def test_unsupported_meanings_remain_associations(session, correction_case
         c["request"].same_execution_reviewed = change["same_execution"]
     association_id = await associate(session, c)
     preview = await service.preview_review(session, c["workspace"].id, correction(c, association_id))
-    assert not preview.supported and blocker in preview.blockers
+    assert not preview.supported
+    assert blocker in preview.blockers
     assert c["tx"].price == 7
 
 
 @pytest.mark.asyncio
 async def test_http_roles_scope_exact_export_and_changed_preview(
     session, correction_case, client, auth_headers, viewer_auth_headers
-):
+) -> None:
     c = correction_case
     wid, gid = c["workspace"].id, c["wallet"].id
     request = c["request"].model_dump(mode="json")
@@ -364,7 +371,7 @@ async def test_http_roles_scope_exact_export_and_changed_preview(
 @pytest.mark.asyncio
 async def test_quantity_correction_lots_and_timeline_use_current_entry_with_original_sources(
     session, correction_case, client, auth_headers
-):
+) -> None:
     c = correction_case
     aid = await associate(session, c)
     preview, data = await confirm(session, c["workspace"].id, correction(c, aid))
@@ -405,19 +412,21 @@ async def test_quantity_correction_lots_and_timeline_use_current_entry_with_orig
     indirect=["correction_case"],
 )
 @pytest.mark.asyncio
-async def test_unsupported_clock_settlement_and_exact_representation(session, correction_case, blocker):
+async def test_unsupported_clock_settlement_and_exact_representation(session, correction_case, blocker) -> None:
     c = correction_case
     aid = await associate(session, c)
     preview = await service.preview_review(session, c["workspace"].id, correction(c, aid))
-    assert not preview.supported and blocker in preview.blockers
-    assert c["tx"].quantity == 12 and c["tx"].price == 7
+    assert not preview.supported
+    assert blocker in preview.blockers
+    assert c["tx"].quantity == 12
+    assert c["tx"].price == 7
 
 
 @pytest.mark.parametrize(
     "correction_case", [{"provider": True}, {"provider": True, "reported_quantity": "5"}], indirect=True
 )
 @pytest.mark.asyncio
-async def test_provider_correction_never_recomputes_snapshot_or_chart(session, correction_case):
+async def test_provider_correction_never_recomputes_snapshot_or_chart(session, correction_case) -> None:
     c = correction_case
     asset = await session.get(Asset, c["tx"].asset_id)
     before = {
@@ -437,7 +446,9 @@ async def test_provider_correction_never_recomputes_snapshot_or_chart(session, c
 
 
 @pytest.mark.asyncio
-async def test_generic_undo_cannot_remove_active_correction_and_revocation_cannot_free_source(session, correction_case):
+async def test_generic_undo_cannot_remove_active_correction_and_revocation_cannot_free_source(
+    session, correction_case
+) -> None:
     from app.models.import_log import ImportLog
 
     c = correction_case
@@ -456,7 +467,7 @@ async def test_generic_undo_cannot_remove_active_correction_and_revocation_canno
 
 
 @pytest.mark.asyncio
-async def test_independent_applied_owner_and_recovery_dependencies_are_blocked(session, correction_case):
+async def test_independent_applied_owner_and_recovery_dependencies_are_blocked(session, correction_case) -> None:
     from app.models.recovery_evidence import InvestmentRecoveryEntry
 
     c = correction_case
@@ -494,7 +505,7 @@ async def test_independent_applied_owner_and_recovery_dependencies_are_blocked(s
 
 @pytest.mark.parametrize("correction_case", [{"programs": ("program-a", "program-b", "program-a")}], indirect=True)
 @pytest.mark.asyncio
-async def test_program_conflict_rejects_association_and_retained_legacy_review(session, correction_case):
+async def test_program_conflict_rejects_association_and_retained_legacy_review(session, correction_case) -> None:
     c = correction_case
     wid, uid, gid = c["workspace"].id, c["user"].id, c["wallet"].id
     before = await service._load(session, wid, gid)
@@ -566,7 +577,8 @@ async def test_program_conflict_rejects_association_and_retained_legacy_review(s
             else:
                 await service.preview_review(session, wid, request)
     state = await service._load(session, wid, gid)
-    assert state["revision"] == retained_revision and len(state["reviews"]) == 1
+    assert state["revision"] == retained_revision
+    assert len(state["reviews"]) == 1
     assert state["transactions"][0].price == 7
     assert {row.id: row.payload for row in state["observations"]} == c["sources_before"]
 
@@ -582,14 +594,15 @@ async def test_program_conflict_rejects_association_and_retained_legacy_review(s
     indirect=True,
 )
 @pytest.mark.asyncio
-async def test_correction_checks_all_known_programs_without_financial_or_audit_writes(session, correction_case):
+async def test_correction_checks_all_known_programs_without_financial_or_audit_writes(session, correction_case) -> None:
     c = correction_case
     wid, uid, gid = c["workspace"].id, c["user"].id, c["wallet"].id
     aid = await associate(session, c)
     before = await service._load(session, wid, gid)
     request = correction(c, aid)
     preview = await service.preview_review(session, wid, request)
-    assert not preview.supported and "token_program_conflict" in preview.blockers
+    assert not preview.supported
+    assert "token_program_conflict" in preview.blockers
     with pytest.raises(HTTPException) as error:
         await service.confirm_review(
             session,
@@ -618,7 +631,9 @@ async def test_correction_checks_all_known_programs_without_financial_or_audit_w
     indirect=True,
 )
 @pytest.mark.asyncio
-async def test_matching_or_missing_programs_allow_correction_replay_and_exact_reversal(session, correction_case):
+async def test_matching_or_missing_programs_allow_correction_replay_and_exact_reversal(
+    session, correction_case
+) -> None:
     c = correction_case
     wid, uid = c["workspace"].id, c["user"].id
     before = service._image(c["tx"])
@@ -647,7 +662,7 @@ async def test_matching_or_missing_programs_allow_correction_replay_and_exact_re
 
 @pytest.mark.parametrize("correction_case", [{"programs": ("program-a", "program-a", "program-a")}], indirect=True)
 @pytest.mark.asyncio
-async def test_current_holding_program_drift_revalidates_before_confirm(session, correction_case):
+async def test_current_holding_program_drift_revalidates_before_confirm(session, correction_case) -> None:
     c = correction_case
     wid, uid, gid = c["workspace"].id, c["user"].id, c["wallet"].id
     aid = await associate(session, c)
@@ -663,7 +678,8 @@ async def test_current_holding_program_drift_revalidates_before_confirm(session,
         await service.confirm_review(session, wid, uid, data)
     assert stale.value.status_code == 409
     preview = await service.preview_review(session, wid, request)
-    assert not preview.supported and "token_program_conflict" in preview.blockers
+    assert not preview.supported
+    assert "token_program_conflict" in preview.blockers
     with pytest.raises(HTTPException) as refused:
         await service.confirm_review(
             session,

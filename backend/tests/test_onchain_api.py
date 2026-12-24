@@ -33,7 +33,7 @@ def _traces(result_or_error):
 @pytest.mark.asyncio
 async def test_the_onchain_provider_is_offered_as_a_paste_a_token_connection(
     client: AsyncClient, auth_headers, monkeypatch
-):
+) -> None:
     from app.core.config import get_settings
     from app.services import provider_settings
 
@@ -51,7 +51,7 @@ async def test_the_onchain_provider_is_offered_as_a_paste_a_token_connection(
 
 
 @pytest.mark.asyncio
-async def test_chains_report_whether_this_deployment_can_trace_them(client: AsyncClient, auth_headers):
+async def test_chains_report_whether_this_deployment_can_trace_them(client: AsyncClient, auth_headers) -> None:
     """Every shipped chain has a keyless history source, so all of them trace.
 
     The flag is not decoration: it disables a chain in the picker, so a chain
@@ -78,7 +78,7 @@ async def test_chains_report_whether_this_deployment_can_trace_them(client: Asyn
 @pytest.mark.asyncio
 async def test_watched_addresses_come_back_labelled_for_one_click_tracing(
     client: AsyncClient, auth_headers, session: AsyncSession, test_user: User, test_workspace
-):
+) -> None:
     session.add(
         BankConnection(
             id=uuid.uuid4(),
@@ -104,7 +104,7 @@ async def test_watched_addresses_come_back_labelled_for_one_click_tracing(
 
 
 @pytest.mark.asyncio
-async def test_a_trace_returns_its_hops_and_its_endpoints(client: AsyncClient, auth_headers):
+async def test_a_trace_returns_its_hops_and_its_endpoints(client: AsyncClient, auth_headers) -> None:
     result = onchain_trace.TraceResult(
         root=f"solana:{A}",
         direction="out",
@@ -147,7 +147,7 @@ async def test_a_trace_returns_its_hops_and_its_endpoints(client: AsyncClient, a
 
 
 @pytest.mark.asyncio
-async def test_an_unknown_chain_is_a_bad_request_not_a_server_error(client: AsyncClient, auth_headers):
+async def test_an_unknown_chain_is_a_bad_request_not_a_server_error(client: AsyncClient, auth_headers) -> None:
     with _traces(ValueError("Unknown chain 'dogecoin'.")):
         response = await client.post(
             "/api/onchain/trace",
@@ -159,7 +159,9 @@ async def test_an_unknown_chain_is_a_bad_request_not_a_server_error(client: Asyn
 
 
 @pytest.mark.asyncio
-async def test_a_missing_explorer_key_is_reported_as_unconfigured_not_as_no_activity(client: AsyncClient, auth_headers):
+async def test_a_missing_explorer_key_is_reported_as_unconfigured_not_as_no_activity(
+    client: AsyncClient, auth_headers
+) -> None:
     with _traces(ProviderNotConfiguredError("needs ETHERSCAN_API_KEY")):
         response = await client.post(
             "/api/onchain/trace",
@@ -171,7 +173,7 @@ async def test_a_missing_explorer_key_is_reported_as_unconfigured_not_as_no_acti
 
 
 @pytest.mark.asyncio
-async def test_a_throttled_node_surfaces_as_429_with_the_fix_named(client: AsyncClient, auth_headers):
+async def test_a_throttled_node_surfaces_as_429_with_the_fix_named(client: AsyncClient, auth_headers) -> None:
     with _traces(ProviderRateLimited("throttled")):
         response = await client.post(
             "/api/onchain/trace",
@@ -194,7 +196,7 @@ async def test_a_throttled_node_surfaces_as_429_with_the_fix_named(client: Async
     ],
 )
 @pytest.mark.asyncio
-async def test_the_hop_and_branch_caps_are_enforced_by_the_schema(client: AsyncClient, auth_headers, overrides):
+async def test_the_hop_and_branch_caps_are_enforced_by_the_schema(client: AsyncClient, auth_headers, overrides) -> None:
     response = await client.post(
         "/api/onchain/trace",
         headers=auth_headers,
@@ -211,7 +213,7 @@ async def test_a_workspace_never_sees_another_workspace_s_watched_addresses(
     session: AsyncSession,
     test_user: User,
     test_workspace,
-):
+) -> None:
     """Wallet addresses are workspace data, and the boundary is absolute."""
     session.add(
         BankConnection(
@@ -233,7 +235,7 @@ async def test_a_workspace_never_sees_another_workspace_s_watched_addresses(
 
 
 @pytest.mark.asyncio
-async def test_a_trace_that_ran_out_of_budget_says_it_is_incomplete(client: AsyncClient, auth_headers):
+async def test_a_trace_that_ran_out_of_budget_says_it_is_incomplete(client: AsyncClient, auth_headers) -> None:
     """`truncated` is the only signal that the trail continues past the view."""
     result = onchain_trace.TraceResult(
         root=f"solana:{A}",
@@ -262,7 +264,7 @@ async def test_a_trace_that_ran_out_of_budget_says_it_is_incomplete(client: Asyn
 
 
 @pytest.mark.asyncio
-async def test_a_node_that_could_not_be_read_never_carries_the_upstream_url(client: AsyncClient, auth_headers):
+async def test_a_node_that_could_not_be_read_never_carries_the_upstream_url(client: AsyncClient, auth_headers) -> None:
     """The URL of a keyed RPC endpoint must not reach the response body."""
     result = onchain_trace.TraceResult(
         root=f"solana:{A}",
@@ -290,7 +292,7 @@ async def test_a_node_that_could_not_be_read_never_carries_the_upstream_url(clie
 
 
 @pytest.mark.asyncio
-async def test_a_malformed_address_is_rejected_before_any_node_is_contacted(client: AsyncClient, auth_headers):
+async def test_a_malformed_address_is_rejected_before_any_node_is_contacted(client: AsyncClient, auth_headers) -> None:
     response = await client.post(
         "/api/onchain/trace",
         headers=auth_headers,
@@ -300,7 +302,7 @@ async def test_a_malformed_address_is_rejected_before_any_node_is_contacted(clie
 
 
 @pytest.mark.asyncio
-async def test_tracing_requires_a_session(client: AsyncClient):
+async def test_tracing_requires_a_session(client: AsyncClient) -> None:
     response = await client.post("/api/onchain/trace", json={"chain": "solana", "address": A})
     assert response.status_code in (401, 403)
 
@@ -309,7 +311,7 @@ async def test_tracing_requires_a_session(client: AsyncClient):
 async def test_upstream_retry_guidance_is_structured_and_never_quotes_the_provider(
     client: AsyncClient,
     auth_headers,
-):
+) -> None:
     from app.providers.onchain import OnchainRateLimited
 
     with _traces(OnchainRateLimited("https://synthetic.invalid/secret-sentinel raw-sentinel", 10)):
@@ -327,7 +329,7 @@ async def test_deployment_admission_is_distinct_and_does_not_start_a_trace(
     client: AsyncClient,
     auth_headers,
     _mock_redis,
-):
+) -> None:
     from unittest.mock import AsyncMock
 
     _mock_redis.pipeline().execute.return_value = [0, 10, True, True]
@@ -344,7 +346,7 @@ async def test_deployment_admission_is_distinct_and_does_not_start_a_trace(
 async def test_unavailable_configuration_does_not_echo_raw_exception_text(
     client: AsyncClient,
     auth_headers,
-):
+) -> None:
     with _traces(ProviderNotConfiguredError("https://synthetic.invalid/secret-sentinel")):
         response = await client.post("/api/onchain/trace", headers=auth_headers, json={"chain": "solana", "address": A})
     assert response.status_code == 503
@@ -358,7 +360,7 @@ async def test_budget_response_identifies_whether_history_or_only_balance_contex
     client: AsyncClient,
     auth_headers,
     phase,
-):
+) -> None:
     result = onchain_trace.TraceResult(
         root=f"solana:{A}",
         direction="out",
@@ -396,7 +398,7 @@ async def test_budget_response_identifies_whether_history_or_only_balance_contex
         ("2025-01-23T01:00:00+01:00", "2025-01-22T23:59:59.999999Z"),
     ],
 )
-async def test_inverted_trace_dates_are_rejected_before_the_service(client, auth_headers, since, until):
+async def test_inverted_trace_dates_are_rejected_before_the_service(client, auth_headers, since, until) -> None:
     with patch.object(onchain_trace, "trace", AsyncMock()) as walk:
         response = await client.post(
             "/api/onchain/trace",
@@ -425,7 +427,7 @@ async def test_api_normalizes_naive_and_offset_dates_and_keeps_inclusive_boundar
     auth_headers,
     since,
     until,
-):
+) -> None:
     from tests.test_providers_onchain import JAN23, _patched_client, _settings, _sig, _solana_handler, _tx
 
     handler = _solana_handler(
@@ -450,12 +452,13 @@ async def test_api_normalizes_naive_and_offset_dates_and_keeps_inclusive_boundar
     assert body["scope"] == "native_coin"
     assert body["root_window"] == {"since": "2025-01-23T23:00:08Z", "until": "2025-01-23T23:00:08Z"}
     assert [edge["reference"] for edge in body["edges"]] == ["at-boundary"]
-    assert body["complete"] and not body["truncated"]
+    assert body["complete"]
+    assert not body["truncated"]
     assert body["nodes"][1]["effective_window"] == {"since": "2025-01-23T23:00:08Z", "until": None}
 
 
 @pytest.mark.asyncio
-async def test_provider_service_and_api_preserve_partial_native_evidence(client, auth_headers):
+async def test_provider_service_and_api_preserve_partial_native_evidence(client, auth_headers) -> None:
     from tests.test_providers_onchain import JAN23, _patched_client, _settings, _sig, _solana_handler, _tx
 
     handler = _solana_handler(
@@ -467,7 +470,8 @@ async def test_provider_service_and_api_preserve_partial_native_evidence(client,
     assert response.status_code == 200
     body = response.json()
     assert body["scope"] == "native_coin"
-    assert body["truncated"] and not body["complete"]
+    assert body["truncated"]
+    assert not body["complete"]
     root = body["nodes"][0]
     assert root["terminal_reason"] is None
     assert root["effective_window"] == {"since": None, "until": None}
@@ -486,7 +490,9 @@ async def test_provider_service_and_api_preserve_partial_native_evidence(client,
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("pooled,reason", [(False, "provider_page_limit"), (True, "high_activity")])
-async def test_api_keeps_cursor_and_unreached_or_high_activity_history_facts(client, auth_headers, pooled, reason):
+async def test_api_keeps_cursor_and_unreached_or_high_activity_history_facts(
+    client, auth_headers, pooled, reason
+) -> None:
     from app.providers import onchain
     from tests.test_providers_onchain import JAN23, _patched_client, _settings, _sig, _solana_handler
 
@@ -517,7 +523,9 @@ async def test_api_keeps_cursor_and_unreached_or_high_activity_history_facts(cli
     assert response.status_code == 200
     body = response.json()
     root = body["nodes"][0]
-    assert not body["edges"] and not body["complete"] and body["truncated"]
+    assert not body["edges"]
+    assert not body["complete"]
+    assert body["truncated"]
     assert root["terminal_reason"] != "no_movement"
     assert reason in root["stop_reasons"]
     assert root["coverage"]["next_cursor"] == "synthetic-cursor"

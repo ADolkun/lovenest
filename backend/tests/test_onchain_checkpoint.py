@@ -33,11 +33,11 @@ pytestmark = pytest.mark.asyncio
 
 
 class MemoryRedis:
-    def __init__(self):
+    def __init__(self) -> None:
         self.data = {}
         self.order = {}
 
-    async def eval(self, script, numkeys, key, index, raw, ttl, now, count, index_ttl):
+    async def eval(self, script, numkeys, key, index, raw, ttl, now, count, index_ttl) -> int:
         self.data[key] = raw
         order = self.order.setdefault(index, [])
         order.append(key)
@@ -70,7 +70,7 @@ def snapshot(workspace_id="synthetic-workspace"):
     }
 
 
-async def test_checkpoint_checks_workspace_expiry_decoder_and_size(checkpoint_store):
+async def test_checkpoint_checks_workspace_expiry_decoder_and_size(checkpoint_store) -> None:
     body = snapshot()
     token = checkpoints.new_token()
     await checkpoints.save(body["workspace_id"], token, body)
@@ -100,7 +100,7 @@ async def test_checkpoint_checks_workspace_expiry_decoder_and_size(checkpoint_st
 
 
 @pytest.mark.usefixtures("isolated_redis")
-async def test_real_redis_same_expiry_keeps_newest_and_bounds_retention(monkeypatch):
+async def test_real_redis_same_expiry_keeps_newest_and_bounds_retention(monkeypatch) -> None:
     client = redis.from_url(os.environ["REDIS_TEST_URL"], decode_responses=True)
     monkeypatch.setattr(checkpoints.redis_store, "get_redis", AsyncMock(return_value=client))
     workspace = str(uuid.uuid4())
@@ -145,7 +145,7 @@ async def test_api_continue_reuses_reads_preserves_branches_and_observation_time
     checkpoint_store,
     settings,
     canonical_settings,
-):
+) -> None:
     recovered = False
     calls = []
     good = _tx(JAN23, {A: -(10**9), B: 10**9})
@@ -242,7 +242,7 @@ async def test_api_failed_internal_stream_keeps_completed_history_and_retries_on
     checkpoint_store,
     bad,
     movement,
-):
+) -> None:
     calls = Counter()
     recovered = False
     recipient = "0x" + "cd" * 20
@@ -281,13 +281,15 @@ async def test_api_failed_internal_stream_keeps_completed_history_and_retries_on
         assert root["coverage"]["rows_read"] == int(movement)
         assert root["coverage"]["provider_exhausted"] is False
         assert "provider_unavailable" in root["stop_reasons"]
-        assert not initial["complete"] and initial["continuation"]["status"] == "available"
+        assert not initial["complete"]
+        assert initial["continuation"]["status"] == "available"
         assert calls["txlist"] == calls["txlistinternal"] == 1
         token = initial["continuation"]["token"]
         headers = {**auth_headers, "X-Trace-Continuation": token}
         previous_calls = calls.copy()
         reopened = await client.get("/api/onchain/trace/checkpoint", headers=headers)
-        assert reopened.status_code == 200 and reopened.json() == initial
+        assert reopened.status_code == 200
+        assert reopened.json() == initial
         # This saved JSON is also the evidence serialized by Download.
         assert calls == previous_calls
         recovered = True
@@ -307,7 +309,8 @@ async def test_api_failed_internal_stream_keeps_completed_history_and_retries_on
         assert latest["nodes"][0]["coverage"]["fetched_at"] == root["coverage"]["fetched_at"]
         assert "provider_unavailable" not in latest["nodes"][0]["stop_reasons"]
         assert latest["continuation"]["status"] == "not_needed"
-        assert calls["txlist"] == 1 and calls["txlistinternal"] == 2
+        assert calls["txlist"] == 1
+        assert calls["txlistinternal"] == 2
         assert (await client.get("/api/onchain/trace/checkpoint", headers=headers)).json() == initial
 
 
@@ -316,7 +319,7 @@ async def test_api_refuses_foreign_changed_expired_and_unavailable_checkpoints_w
     auth_headers,
     other_workspace_headers,
     checkpoint_store,
-):
+) -> None:
     with _settings(), _patched_client(_solana_handler()):
         started = await client.post("/api/onchain/trace", headers=auth_headers, json={"chain": "solana", "address": A})
         body = started.json()
@@ -369,7 +372,7 @@ async def test_api_refuses_foreign_changed_expired_and_unavailable_checkpoints_w
             trace.assert_not_called()
 
 
-async def test_cache_save_failure_keeps_downloadable_root_evidence(client, auth_headers, checkpoint_store):
+async def test_cache_save_failure_keeps_downloadable_root_evidence(client, auth_headers, checkpoint_store) -> None:
     checkpoint_store.eval = AsyncMock(side_effect=RedisError("private-error-sentinel"))
     handler = _solana_handler(
         signatures={A: [_sig("retained", JAN23), _sig("missing", JAN23)]},
@@ -379,7 +382,8 @@ async def test_cache_save_failure_keeps_downloadable_root_evidence(client, auth_
         response = await client.post("/api/onchain/trace", headers=auth_headers, json={"chain": "solana", "address": A})
     assert response.status_code == 200
     body = response.json()
-    assert len(body["edges"]) == 1 and not body["complete"]
+    assert len(body["edges"]) == 1
+    assert not body["complete"]
     assert body["continuation"] == {
         "status": "unavailable",
         "token": None,
@@ -396,7 +400,7 @@ async def test_reopen_rechecks_membership_and_never_trusts_saved_access(
     test_workspace,
     test_user,
     checkpoint_store,
-):
+) -> None:
     from sqlalchemy import delete
 
     from app.models.workspace import WorkspaceMember
@@ -435,7 +439,7 @@ async def test_retention_cap_offers_restart_and_never_continues_the_limited_stat
     client,
     auth_headers,
     checkpoint_store,
-):
+) -> None:
     from app.providers import onchain_reads
 
     handler = _solana_handler(
@@ -464,5 +468,6 @@ async def test_retention_cap_offers_restart_and_never_continues_the_limited_stat
             reopened = await client.get(
                 "/api/onchain/trace/checkpoint", headers={**auth_headers, "X-Trace-Continuation": token}
             )
-            assert reopened.status_code == 200 and reopened.json() == result
+            assert reopened.status_code == 200
+            assert reopened.json() == result
             trace.assert_not_called()

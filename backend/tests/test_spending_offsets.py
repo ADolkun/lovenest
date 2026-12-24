@@ -98,7 +98,7 @@ async def test_reimbursement_into_checking_nets_against_its_category(
     session: AsyncSession,
     test_user,
     test_workspace,
-):
+) -> None:
     checking = await _account(session, test_user.id, "Checking")
     dining = await _category(session, test_user.id, "Dining & Drinks")
     await _txn(session, test_user.id, checking, "120", "debit", category=dining)
@@ -123,7 +123,7 @@ async def test_credit_in_an_income_category_is_income_not_an_offset(
     session: AsyncSession,
     test_user,
     test_workspace,
-):
+) -> None:
     checking = await _account(session, test_user.id, "Checking")
     salary = await _category(session, test_user.id, "Salary", is_income=True)
     groceries = await _category(session, test_user.id, "Groceries")
@@ -141,7 +141,7 @@ async def test_uncategorized_credit_into_checking_stays_income(
     session: AsyncSession,
     test_user,
     test_workspace,
-):
+) -> None:
     checking = await _account(session, test_user.id, "Checking")
     groceries = await _category(session, test_user.id, "Groceries")
     await _txn(session, test_user.id, checking, "60", "debit", category=groceries)
@@ -157,7 +157,7 @@ async def test_uncategorized_card_refund_still_offsets(
     session: AsyncSession,
     test_user,
     test_workspace,
-):
+) -> None:
     card = await _account(session, test_user.id, "Card", acc_type="credit_card")
     await _txn(session, test_user.id, card, "100", "debit")
     await _txn(session, test_user.id, card, "30", "credit", description="MERCHANT REFUND")
@@ -175,7 +175,7 @@ async def test_card_credit_filed_under_an_income_category_is_income(
     session: AsyncSession,
     test_user,
     test_workspace,
-):
+) -> None:
     card = await _account(session, test_user.id, "Card", acc_type="credit_card")
     rewards = await _category(session, test_user.id, "Card Rewards", is_income=True)
     await _txn(session, test_user.id, card, "100", "debit")
@@ -191,7 +191,7 @@ async def test_list_footer_uses_the_same_rule(
     session: AsyncSession,
     test_user,
     test_workspace,
-):
+) -> None:
     checking = await _account(session, test_user.id, "Checking")
     subscriptions = await _category(session, test_user.id, "Subscription")
     salary = await _category(session, test_user.id, "Salary", is_income=True)
@@ -219,7 +219,7 @@ async def test_list_pnl_group_expenses_returns_debits_and_offsets_for_a_category
     auth_headers,
     session: AsyncSession,
     test_user,
-):
+) -> None:
     checking = await _account(session, test_user.id, "Checking")
     dining = await _category(session, test_user.id, "Dining & Drinks")
     debit = await _txn(session, test_user.id, checking, "120", "debit", category=dining)
@@ -249,7 +249,7 @@ async def test_list_pnl_group_income_keeps_income_credits(
     session: AsyncSession,
     test_user,
     test_workspace,
-):
+) -> None:
     checking = await _account(session, test_user.id, "Checking")
     salary = await _category(session, test_user.id, "Salary", is_income=True)
     dining = await _category(session, test_user.id, "Dining & Drinks")
@@ -274,7 +274,7 @@ async def test_budget_actual_matches_category_spending(
     session: AsyncSession,
     test_user,
     test_workspace,
-):
+) -> None:
     checking = await _account(session, test_user.id, "Checking")
     dining = await _category(session, test_user.id, "Dining & Drinks")
     side_gig = await _category(session, test_user.id, "Side Gig", is_income=True)
@@ -307,7 +307,7 @@ async def test_default_salary_category_is_seeded_as_income(
     session: AsyncSession,
     test_user,
     test_workspace,
-):
+) -> None:
     categories = await create_default_categories(session, test_user.id, lang="en", workspace_id=test_workspace.id)
 
     assert {c.name for c in categories if c.is_income} == {"Salary & Income"}
@@ -318,7 +318,7 @@ async def test_category_api_round_trips_is_income(
     client: AsyncClient,
     auth_headers,
     test_user,
-):
+) -> None:
     created = await client.post(
         "/api/categories",
         headers=auth_headers,
@@ -347,7 +347,8 @@ _spec = importlib.util.spec_from_file_location(
     "migration_115",
     Path(__file__).resolve().parents[1] / "alembic" / "versions" / "115_category_is_income.py",
 )
-assert _spec is not None and _spec.loader is not None
+assert _spec is not None
+assert _spec.loader is not None
 migration_115 = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(migration_115)
 
@@ -356,7 +357,7 @@ _spec.loader.exec_module(migration_115)
 async def test_migration_flags_income_group_members_and_salary_defaults(
     session: AsyncSession,
     test_user,
-):
+) -> None:
     income_group = CategoryGroup(id=uuid.uuid4(), user_id=test_user.id, name="Income")
     other_group = CategoryGroup(id=uuid.uuid4(), user_id=test_user.id, name="Outros")
     session.add_all([income_group, other_group])

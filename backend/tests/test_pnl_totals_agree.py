@@ -47,7 +47,7 @@ EXPENSES = 630.0
 
 
 @pytest.fixture
-async def month_of_cases(session: AsyncSession, test_user, test_workspace, test_categories):
+async def month_of_cases(session: AsyncSession, test_user, test_workspace, test_categories) -> None:
     food, transport, salary = test_categories
     ws = test_workspace.id
 
@@ -153,13 +153,13 @@ async def month_of_cases(session: AsyncSession, test_user, test_workspace, test_
     await session.commit()
 
 
-async def test_dashboard_card(session, test_user, test_workspace, month_of_cases):
+async def test_dashboard_card(session, test_user, test_workspace, month_of_cases) -> None:
     summary = await dashboard_service.get_summary(session, test_workspace.id, test_user.id, MONTH)
     assert summary.monthly_income_primary == pytest.approx(INCOME)
     assert summary.monthly_expenses_primary == pytest.approx(EXPENSES)
 
 
-async def test_income_expense_report(session, test_user, test_workspace, month_of_cases):
+async def test_income_expense_report(session, test_user, test_workspace, month_of_cases) -> None:
     if session.bind.dialect.name == "sqlite":
         # The report buckets by `to_char(date, 'YYYY-MM')`; PostgreSQL has it.
         connection = await session.connection()
@@ -181,7 +181,7 @@ async def test_income_expense_report(session, test_user, test_workspace, month_o
     assert totals["expenses"] == pytest.approx(EXPENSES)
 
 
-async def test_category_statement(session, test_user, test_workspace, month_of_cases):
+async def test_category_statement(session, test_user, test_workspace, month_of_cases) -> None:
     statement = await get_category_statement(
         session,
         test_workspace.id,
@@ -194,7 +194,7 @@ async def test_category_statement(session, test_user, test_workspace, month_of_c
     assert statement.expenses.totals == [pytest.approx(-EXPENSES)]
 
 
-async def test_cashflow_forecast_burn(session, test_workspace, month_of_cases):
+async def test_cashflow_forecast_burn(session, test_workspace, month_of_cases) -> None:
     """The burn is the spending of the 90 days before the reference date,
     which hold only this month."""
     forecast = await generate_cashflow_forecast(
@@ -207,7 +207,7 @@ async def test_cashflow_forecast_burn(session, test_workspace, month_of_cases):
     assert forecast.daily_trajectory[1].discretionary_burn == expected
 
 
-async def test_the_statement_and_burn_queries_run_on_postgresql(postgres_sessions):
+async def test_the_statement_and_burn_queries_run_on_postgresql(postgres_sessions) -> None:
     """SQLite accepts correlated subqueries PostgreSQL may refuse under
     GROUP BY; plan both queries there."""
     from sqlalchemy import select
@@ -224,7 +224,8 @@ async def test_the_statement_and_burn_queries_run_on_postgresql(postgres_session
             months=1,
             primary_currency="BRL",
         )
-    assert statement.income.rows == [] and statement.expenses.rows == []
+    assert statement.income.rows == []
+    assert statement.expenses.rows == []
 
 
 # The payer pays 120 on Dining, split 60 / 40 / 20 between payer, member and
@@ -424,7 +425,7 @@ def _expected(readers: dict, expenses: float) -> dict:
 
 @pytest.mark.parametrize("creator", ["payer", "member"])
 @pytest.mark.parametrize("seat", list(SPLIT_EXPENSES))
-async def test_a_split_reads_the_viewers_part_in_every_reader(session, clean_db, seat, creator):
+async def test_a_split_reads_the_viewers_part_in_every_reader(session, clean_db, seat, creator) -> None:
     connection = await session.connection()
     await connection.run_sync(
         lambda conn: conn.connection.dbapi_connection.create_function(
@@ -441,7 +442,7 @@ async def test_a_split_reads_the_viewers_part_in_every_reader(session, clean_db,
 async def test_a_split_reads_the_viewers_part_in_every_reader_on_postgresql(
     postgres_sessions,
     creator,
-):
+) -> None:
     async with postgres_sessions() as session:
         seats = await _shared_workspace_split(session, creator)
     for seat, expenses in SPLIT_EXPENSES.items():

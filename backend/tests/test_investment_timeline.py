@@ -5,6 +5,7 @@ import json
 import uuid
 from datetime import datetime
 from decimal import Decimal
+from typing import Never
 
 import pytest
 from sqlalchemy import event as sqlalchemy_event
@@ -69,7 +70,7 @@ async def test_candidates_remain_distinct_reviewed_sources_group_and_read_is_non
     test_workspace,
     test_user,
     wallet,
-):
+) -> None:
     first = observation("source-A", source="coinbase_api")
     second = observation("source-B", source="csv")
     retained = await save(session, test_workspace, test_user, wallet, [first, second])
@@ -102,13 +103,15 @@ async def test_candidates_remain_distinct_reviewed_sources_group_and_read_is_non
     event = response.json()["events"][0]
     assert len(response.json()["events"]) == 1
     assert event["linkage"] == "confirmed"
-    assert len(event["sources"]) == 2 and len(event["legs"]) == 1
+    assert len(event["sources"]) == 2
+    assert len(event["legs"]) == 1
     assert event["legs"][0]["quantity"] == "12"
     assert any(link["quantity"] == "12" for link in event["relationships"])
     detail = await client.get(f"{PREFIX}/{event['event_id']}", headers=auth_headers)
     assert detail.status_code == 200
     source = await client.get(event["sources"][0]["detail_url"], headers=auth_headers)
-    assert source.status_code == 200 and source.json()["observation"]["legs"][0]["quantity"] == "12"
+    assert source.status_code == 200
+    assert source.json()["observation"]["legs"][0]["quantity"] == "12"
     assert response.headers["cache-control"] == source.headers["cache-control"] == "no-store"
     assert await _financial_state(session) == before
 
@@ -121,7 +124,7 @@ async def test_collector_timeline_retains_archive_mechanics_fees_exact_payload_a
     test_workspace,
     test_user,
     monkeypatch,
-):
+) -> None:
     connection, _, group = await connected_context(session, test_workspace.id, test_user.id)
     calls, _ = rpc_fixture(monkeypatch)
     response = await client.post(
@@ -146,14 +149,16 @@ async def test_collector_timeline_retains_archive_mechanics_fees_exact_payload_a
     assert sum(len(event["legs"]) for event in data["events"]) == 4
     event_ids = {event["event_id"] for event in data["events"]}
     fees = [leg for event in data["events"] for leg in event["legs"] if leg["classification"] == "fee"]
-    assert len(fees) == 2 and sum(leg["non_additive"] for leg in fees) == 1
+    assert len(fees) == 2
+    assert sum(leg["non_additive"] for leg in fees) == 1
     source = next(
         source for event in data["events"] for source in event["sources"] if source["source_id"].startswith("archive:")
     )
     detail = await client.get(source["detail_url"], headers=auth_headers)
     assert detail.status_code == 200, detail.text
     assert json.loads(detail.json()["raw_payload"]["json"])["response"]["result"]["meta"]["preBalances"]
-    assert len(calls) == call_count and await _financial_state(session) == before
+    assert len(calls) == call_count
+    assert await _financial_state(session) == before
     response = await client.post(
         "/api/onchain/history",
         headers=auth_headers,
@@ -198,7 +203,7 @@ async def test_dates_unknown_window_distinct_tokens_archived_asset_and_paginatio
     test_workspace,
     test_user,
     wallet,
-):
+) -> None:
     items = []
     for index in range(61):
         item = observation(f"source-{index}", execution=f"execution-{index}")
@@ -216,7 +221,9 @@ async def test_dates_unknown_window_distinct_tokens_archived_asset_and_paginatio
     response = await client.get(PREFIX, headers=auth_headers, params={"limit": 20})
     assert response.status_code == 200, response.text
     data = response.json()
-    assert data["total"] == 61 and len(data["assets"]) == 2 and data["has_more"]
+    assert data["total"] == 61
+    assert len(data["assets"]) == 2
+    assert data["has_more"]
     first_ids = {event["event_id"] for event in data["events"]}
     second = await client.get(
         PREFIX, headers=auth_headers, params={"limit": 20, "offset": 20, "expected_revision": data["revision"]}
@@ -231,7 +238,9 @@ async def test_dates_unknown_window_distinct_tokens_archived_asset_and_paginatio
         for event in filtered.json()["events"]
     )
     empty = await client.get(PREFIX, headers=auth_headers, params={"kind": "swap"})
-    assert empty.json()["events"] == [] and len(empty.json()["assets"]) == 2 and empty.json()["coverage"]
+    assert empty.json()["events"] == []
+    assert len(empty.json()["assets"]) == 2
+    assert empty.json()["coverage"]
     window = await client.get(
         PREFIX,
         headers=auth_headers,
@@ -245,7 +254,8 @@ async def test_dates_unknown_window_distinct_tokens_archived_asset_and_paginatio
     response = await client.get(
         PREFIX, headers=auth_headers, params={"offset": 20, "expected_revision": data["revision"]}
     )
-    assert response.status_code == 409 and response.json()["detail"]["code"] == "timeline_scope_changed"
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "timeline_scope_changed"
 
 
 @pytest.mark.asyncio
@@ -256,7 +266,7 @@ async def test_archive_zero_legs_segmentation_and_missing_payload_preserve_event
     test_workspace,
     test_user,
     monkeypatch,
-):
+) -> None:
     connection, _, group = await connected_context(session, test_workspace.id, test_user.id)
     rpc_fixture(monkeypatch)
     response = await client.post(
@@ -293,7 +303,8 @@ async def test_archive_zero_legs_segmentation_and_missing_payload_preserve_event
     assert "no_decoded_legs" in zero["reason_codes"]
     missing = next(source for source in zero["sources"] if source["availability"] == "unavailable")
     source = await client.get(missing["detail_url"], headers=auth_headers)
-    assert source.status_code == 200 and source.json()["raw_payload"] is None
+    assert source.status_code == 200
+    assert source.json()["raw_payload"] is None
     assert source.json()["source"]["unavailable_reason"] == "raw_payload_unavailable"
 
 
@@ -305,7 +316,7 @@ async def test_source_conflicts_and_failed_principal_keep_original_facts(
     test_workspace,
     test_user,
     wallet,
-):
+) -> None:
     a = observation("same-source")
     b = observation("same-source", quantity="13")
     await save(session, test_workspace, test_user, wallet, [a])
@@ -322,7 +333,8 @@ async def test_source_conflicts_and_failed_principal_keep_original_facts(
     data = (await client.get(PREFIX, headers=auth_headers)).json()
     conflict = next(event for event in data["events"] if "source_version" in event["conflicting_fields"])
     assert {leg["quantity"] for leg in conflict["legs"]} == {"12", "13"}
-    assert "source_version" in conflict["conflicting_fields"] and len(conflict["sources"]) == 2
+    assert "source_version" in conflict["conflicting_fields"]
+    assert len(conflict["sources"]) == 2
     attempt = next(event for event in data["events"] if event["status"] == "failed")
     assert any(leg["quantity"] == "0.03" for leg in attempt["legs"])
     assert attempt["tax_treatment"] == "unresolved"
@@ -337,7 +349,7 @@ async def test_workspace_collection_source_detail_and_validation_boundaries(
     test_user,
     wallet,
     monkeypatch,
-):
+) -> None:
     await save(session, test_workspace, test_user, wallet, [observation()])
     collection = Collection(
         workspace_id=test_workspace.id, user_id=test_user.id, name="Synthetic empty", accounts=[], asset_groups=[]
@@ -371,17 +383,18 @@ async def test_workspace_collection_source_detail_and_validation_boundaries(
         await timeline.get_timeline_source(session, other.id, event["sources"][0]["source_id"])
     assert denied.value.status_code == 404
 
-    async def unavailable(*args, **kwargs):
+    async def unavailable(*args, **kwargs) -> Never:
         raise HTTPException(404, "Source preview unavailable")
 
     monkeypatch.setattr(evidence, "preview_evidence", unavailable)
     data = (await client.get(PREFIX, headers=auth_headers)).json()
-    assert len(data["events"]) == 1 and data["errors"][0]["code"] == "evidence_preview_unavailable"
+    assert len(data["events"]) == 1
+    assert data["errors"][0]["code"] == "evidence_preview_unavailable"
     assert data["all_available_records_loaded"] is False
 
 
 @pytest.mark.asyncio
-async def test_confirmed_owned_transfer_groups_both_accounts_and_fees_then_unqualifies(transfers):
+async def test_confirmed_owned_transfer_groups_both_accounts_and_fees_then_unqualifies(transfers) -> None:
     v = transfers
     request = await select_lots(v, await pair(v, v.a, v.b))
     distinct = checked(await v.client.get(PREFIX, headers=v.headers))
@@ -421,7 +434,8 @@ async def test_confirmed_owned_transfer_groups_both_accounts_and_fees_then_unqua
     data = checked(await v.client.get(PREFIX, headers=v.headers))
     grouped = next(event for event in data["events"] if event["event_id"] == "owned-transfer:" + transfer["id"])
     assert grouped["linkage"] == "confirmed" and len(grouped["legs"]) == 3, grouped
-    assert len(grouped["accounts"]) == 2 and grouped["basis"]["state"] == "known"
+    assert len(grouped["accounts"]) == 2
+    assert grouped["basis"]["state"] == "known"
     assert sum(leg["classification"] == "fee" for leg in grouped["legs"]) == 1
     assert len(data["events"]) == 2  # Original acquisition + one transfer, no movement-ledger duplicates.
     other_source = next(source for source in grouped["sources"] if source["account"]["group_id"] == str(v.b.group_id))
@@ -451,7 +465,7 @@ async def test_confirmed_owned_transfer_groups_both_accounts_and_fees_then_unqua
 
 
 @pytest.mark.asyncio
-async def test_zero_cost_known_lots_plus_unknown_quantity_stay_partial(transfers):
+async def test_zero_cost_known_lots_plus_unknown_quantity_stay_partial(transfers) -> None:
     v = transfers
     await add_acquisition(v.session, v.b, quantity="2", price="0")
     unknown = await retain_movement(
@@ -480,7 +494,7 @@ async def test_zero_cost_known_lots_plus_unknown_quantity_stay_partial(transfers
 
 
 @pytest.mark.asyncio
-async def test_recovery_receipt_transfer_sale_remain_nonadditive_and_read_only(transfers):
+async def test_recovery_receipt_transfer_sale_remain_nonadditive_and_read_only(transfers) -> None:
     v = transfers
     await receipt_journey(v)
     before = await _financial_state(v.session)
@@ -488,14 +502,18 @@ async def test_recovery_receipt_transfer_sale_remain_nonadditive_and_read_only(t
     assert len(data["events"]) == 4  # Acquisition, recovery receipt, owned transfer and disposal.
     assert any(event["kind"] == "disposal" for event in data["events"])
     receipt = next(event for event in data["events"] if event["recovery"])
-    assert len(receipt["legs"]) == 1 and Decimal(receipt["legs"][0]["quantity"]) == 4
-    assert receipt["basis"]["state"] == "unknown" and receipt["tax_treatment"] == "unresolved"
+    assert len(receipt["legs"]) == 1
+    assert Decimal(receipt["legs"][0]["quantity"]) == 4
+    assert receipt["basis"]["state"] == "unknown"
+    assert receipt["tax_treatment"] == "unresolved"
     assert any(link["kind"] == "notice_receipt" for link in receipt["relationships"])
     assert await _financial_state(v.session) == before
 
 
 @pytest.mark.asyncio
-async def test_one_observation_allocation_does_not_collapse_two_events(session, test_workspace, test_user, wallet):
+async def test_one_observation_allocation_does_not_collapse_two_events(
+    session, test_workspace, test_user, wallet
+) -> None:
     a = observation("part-A", quantity="4", execution="A")
     b = observation("part-B", quantity="6", execution="B")
     aggregate = observation("aggregate", source="coinbase_api", quantity="10", execution="aggregate")
@@ -521,7 +539,8 @@ async def test_one_observation_allocation_does_not_collapse_two_events(session, 
         retained.evidence.revision,
     )
     result = await timeline.list_timeline(session, test_workspace.id)
-    assert len(result.events) == 2 and {event.legs[0].quantity for event in result.events} == {
+    assert len(result.events) == 2
+    assert {event.legs[0].quantity for event in result.events} == {
         Decimal("4"),
         Decimal("6"),
     }
@@ -543,7 +562,7 @@ async def test_legacy_onchain_holding_resolves_only_qualified_owned_identity(
     test_user,
     monkeypatch,
     ambiguity,
-):
+) -> None:
     from app.models.asset_group import AssetGroup
     from app.providers import solana_history
 
@@ -626,10 +645,12 @@ async def test_legacy_onchain_holding_resolves_only_qualified_owned_identity(
         assert result["events"] == []
         assert any(error["code"] == "holding_identity_unresolved" for error in result["errors"])
     else:
-        assert len(result["events"]) == 1 and len(result["events"][0]["legs"]) == 2
+        assert len(result["events"]) == 1
+        assert len(result["events"][0]["legs"]) == 2
         assert "resolved_from_retained_owned_identity" in result["events"][0]["reason_codes"]
         selected = [asset for asset in result["assets"] if str(token.id) in asset["asset_ids"]]
-        assert len(selected) == 1 and selected[0]["token_program"] == TOKEN
+        assert len(selected) == 1
+        assert selected[0]["token_program"] == TOKEN
     native = Asset(
         id=uuid.uuid4(),
         workspace_id=test_workspace.id,
@@ -649,9 +670,8 @@ async def test_legacy_onchain_holding_resolves_only_qualified_owned_identity(
     session.add(native)
     await session.commit()
     native_read = checked(await client.get(PREFIX, headers=auth_headers, params={"asset_id": str(native.id)}))
-    assert native_read["events"] and any(
-        leg["asset_symbol"] == "SOL" for event in native_read["events"] for leg in event["legs"]
-    )
+    assert native_read["events"]
+    assert any(leg["asset_symbol"] == "SOL" for event in native_read["events"] for leg in event["legs"])
 
 
 @pytest.mark.asyncio
@@ -663,7 +683,7 @@ async def test_unavailable_sibling_preview_does_not_change_selected_wallet_compl
     test_user,
     wallet,
     monkeypatch,
-):
+) -> None:
     from fastapi import HTTPException
 
     from app.models.asset_group import AssetGroup
@@ -681,11 +701,12 @@ async def test_unavailable_sibling_preview_does_not_change_selected_wallet_compl
 
     monkeypatch.setattr(evidence, "preview_evidence", preview)
     read = checked(await client.get(PREFIX, headers=auth_headers, params={"group_id": str(wallet.id)}))
-    assert read["errors"] == [] and read["all_available_records_loaded"] is True
+    assert read["errors"] == []
+    assert read["all_available_records_loaded"] is True
     assert read["history_complete"] is False
 
 
-def test_exact_sort_day_uses_utc_without_changing_original_timestamp():
+def test_exact_sort_day_uses_utc_without_changing_original_timestamp() -> None:
     from app.schemas.investment_timeline import TimelineEvent, TimelineTime
 
     event = TimelineEvent(
@@ -700,7 +721,9 @@ def test_exact_sort_day_uses_utc_without_changing_original_timestamp():
 
 
 @pytest.mark.parametrize("reverse_order", [False, True])
-async def test_shared_transaction_retains_each_selected_transfer_fee_and_unrelated_leg(transfers, reverse_order):
+async def test_shared_transaction_retains_each_selected_transfer_fee_and_unrelated_leg(
+    transfers, reverse_order
+) -> None:
     v = transfers
     ref, at = "synthetic-batch-transfer", datetime.fromisoformat("2025-02-03T12:00:00+00:00")
     principals = [
@@ -826,12 +849,14 @@ async def test_shared_transaction_retains_each_selected_transfer_fee_and_unrelat
             event for event in data["events"] if any(part["id"] == confirmed[-1]["id"] for part in event["transfers"])
         )
         assert grouped["kind"] == "unknown"  # The unrelated swap is not a transfer.
-        assert grouped["basis"]["state"] == "unknown" and grouped["basis"]["acquisition_cost"] is None
+        assert grouped["basis"]["state"] == "unknown"
+        assert grouped["basis"]["acquisition_cost"] is None
         assert grouped["basis"]["reason_codes"] == ["transfer_basis_scoped_to_selected_legs"]
     before = await _financial_state(v.session)
     data = checked(await v.client.get(PREFIX, headers=v.headers))
     grouped = next(event for event in data["events"] if event["transfers"])
-    assert len(grouped["legs"]) == 7 and len(grouped["sources"]) == 3
+    assert len(grouped["legs"]) == 7
+    assert len(grouped["sources"]) == 3
     assert {leg["leg_id"] for leg in grouped["legs"]} == {
         leg["leg_id"] for event in original["events"] if event["event_id"] in original_ids for leg in event["legs"]
     }
@@ -860,7 +885,7 @@ async def test_shared_transaction_retains_each_selected_transfer_fee_and_unrelat
 @pytest.mark.parametrize("reverse_order", [False, True])
 async def test_compatible_complementary_enrichment_preserves_exact_known_facts(
     session, test_workspace, test_user, wallet, reverse_order
-):
+) -> None:
     sparse = observation("synthetic-enrichment", quantity="3")
     leg = sparse.legs[0]
     leg.quantity = leg.unit_price = leg.subtotal = leg.total = leg.fee = None
@@ -871,7 +896,7 @@ async def test_compatible_complementary_enrichment_preserves_exact_known_facts(
     costs.legs[0].fee = costs.legs[0].acquisition_basis = Decimal("0")
     costs.legs[0].unit_price_origin = "reported"
 
-    def fixed_ids(mapper, connection, row):
+    def fixed_ids(mapper, connection, row) -> None:
         row.id = uuid.UUID(
             int=101
             if row.payload["fee"] is None and row.payload["quantity"] is None
@@ -890,16 +915,20 @@ async def test_compatible_complementary_enrichment_preserves_exact_known_facts(
     result = await timeline.list_timeline(session, test_workspace.id)
     assert len(result.events) == 1
     event = result.events[0]
-    assert len(event.sources) == 3 and len(event.legs) == 1
+    assert len(event.sources) == 3
+    assert len(event.legs) == 1
     projected = event.legs[0]
     assert projected.quantity == quantity.legs[0].quantity
-    assert projected.fee == 0 and projected.unit_price is None and projected.unit_price_origin == "reported"
-    assert event.basis.state == "known" and event.basis.acquisition_cost == 0
+    assert projected.fee == 0
+    assert projected.unit_price is None
+    assert projected.unit_price_origin == "reported"
+    assert event.basis.state == "known"
+    assert event.basis.acquisition_cost == 0
     assert set(projected.source_ids) == {source.source_id for source in event.sources}
     assert await _financial_state(session) == before
 
 
-async def test_superseded_recovery_review_is_historical_only(transfers):
+async def test_superseded_recovery_review_is_historical_only(transfers) -> None:
     v = transfers
     await receipt_journey(v)
     saved = await package(v)
@@ -917,7 +946,8 @@ async def test_superseded_recovery_review_is_historical_only(transfers):
     )
     revised = await review(v, [replacement])
     prior = next(item for item in revised["reviews"] if item["id"] == old["id"])
-    assert prior["is_current"] is False and prior["blockers"] == []
+    assert prior["is_current"] is False
+    assert prior["blockers"] == []
     before = await _financial_state(v.session)
     data = checked(await v.client.get(PREFIX, headers=v.headers))
     assert not any(link["review_id"] == old["id"] for event in data["events"] for link in event["relationships"])
@@ -933,7 +963,7 @@ async def test_superseded_recovery_review_is_historical_only(transfers):
 
 
 @pytest.mark.parametrize("invalidation", ["reverse", "conflict"])
-async def test_reversed_transfer_keeps_independent_reported_zero_basis(transfers, invalidation):
+async def test_reversed_transfer_keeps_independent_reported_zero_basis(transfers, invalidation) -> None:
     v = transfers
     request = await pair(v, v.a, v.b)
     incoming = await v.session.get(InvestmentLeg, uuid.UUID(request["in_leg_id"]))
@@ -952,7 +982,8 @@ async def test_reversed_transfer_keeps_independent_reported_zero_basis(transfers
     assert all(
         part["status"] == ("reversed" if invalidation == "reverse" else "unresolved") for part in event["transfers"]
     )
-    assert event["basis"]["state"] == "known" and Decimal(event["basis"]["acquisition_cost"]) == 0
+    assert event["basis"]["state"] == "known"
+    assert Decimal(event["basis"]["acquisition_cost"]) == 0
     assert event["basis"]["reason_codes"] == ["reported_acquisition_basis"]
     assert await _financial_state(v.session) == before
 
@@ -966,7 +997,7 @@ async def test_collector_transfer_preserves_archive_ids_and_exact_pair_basis(
     auth_headers,
     monkeypatch,
     overlapping,
-):
+) -> None:
     original_confirm, observed = transfer_producer.confirm_transfer, []
 
     async def confirm_and_inspect(v, request):
@@ -988,7 +1019,8 @@ async def test_collector_transfer_preserves_archive_ids_and_exact_pair_basis(
         assert len({leg["leg_id"] for leg in event["legs"]}) == len(event["legs"])
         if overlapping:
             assert all(len(leg["source_ids"]) == 2 for leg in event["legs"])
-        assert event["basis"]["state"] == "known" and Decimal(event["basis"]["acquisition_cost"]) == 60
+        assert event["basis"]["state"] == "known"
+        assert Decimal(event["basis"]["acquisition_cost"]) == 60
         for leg_id in (request["out_leg_id"], request["in_leg_id"], *(fee["leg_id"] for fee in request["fees"])):
             raw = await session.get(InvestmentLeg, uuid.UUID(leg_id))
             assert any(leg["key"] == raw.source_leg_key for leg in event["legs"])
@@ -1022,7 +1054,7 @@ async def test_bitcoin_collector_timeline_deduplicates_only_compatible_anchor_fa
     test_user,
     monkeypatch,
     repeat,
-):
+) -> None:
     from tests.test_bitcoin_history import Esplora, install, output, spend, transaction
 
     # Base58Check of a synthetic fixture hash; every Esplora request is mocked.
@@ -1068,7 +1100,8 @@ async def test_bitcoin_collector_timeline_deduplicates_only_compatible_anchor_fa
     versions = []
     for source in sources:
         detail = checked(await client.get(source["detail_url"], headers=auth_headers))
-        assert detail["raw_payload"] and detail["transaction"]
+        assert detail["raw_payload"]
+        assert detail["transaction"]
         version = json.loads(detail["transaction"]["json"])["versions"][0]
         assert version["payload_digest"] == source["payload_digest"]
         versions.append(version)
@@ -1090,12 +1123,15 @@ async def test_bitcoin_collector_timeline_deduplicates_only_compatible_anchor_fa
         assert all(leg["is_current"] and leg["settlement_status"] == "settled" for leg in event["legs"])
         assert all(set(leg["source_ids"]) == {source["source_id"] for source in sources} for leg in event["legs"])
         if coinbase:
-            assert event["legs"][0]["raw_units"] == "990" and not event["legs"][0]["non_additive"]
+            assert event["legs"][0]["raw_units"] == "990"
+            assert not event["legs"][0]["non_additive"]
         else:
             fee = next(leg for leg in event["legs"] if leg["classification"] == "fee")
-            assert fee["raw_units"] == "10" and fee["non_additive"]
+            assert fee["raw_units"] == "10"
+            assert fee["non_additive"]
             assert Decimal(fee["quantity"]) == Decimal("0.0000001")
-    assert len(rpc.calls) == call_count and await _financial_state(session) == before
+    assert len(rpc.calls) == call_count
+    assert await _financial_state(session) == before
     assert {
         row.id: row.payload
         for row in await session.scalars(

@@ -36,7 +36,7 @@ pytestmark = pytest.mark.asyncio
 
 @pytest.mark.parametrize("failure", ["throttle", "timeout", "null", "malformed"])
 @pytest.mark.parametrize("movement", [True, False])
-async def test_successful_sibling_survives_and_only_failed_payload_is_retried(failure, movement):
+async def test_successful_sibling_survives_and_only_failed_payload_is_retried(failure, movement) -> None:
     state = {}
     recovered = False
     good_returned = asyncio.Event()
@@ -66,7 +66,8 @@ async def test_successful_sibling_survives_and_only_failed_payload_is_retried(fa
     with _settings(), _patched_client(handler), patch.object(onchain, "RPC_RETRY_BACKOFF_SECONDS", 0):
         first = await onchain.transfers(SOL, A, limit=25, read_state=state)
         assert len(first.items) == int(movement)
-        assert not first.complete and first.resumable
+        assert not first.complete
+        assert first.resumable
         assert first.coverage is not None
         assert first.coverage.failed_payloads == 1
         assert first.coverage.pending_payloads == 0
@@ -86,7 +87,7 @@ async def test_successful_sibling_survives_and_only_failed_payload_is_retried(fa
     assert calls["getTransaction", "synthetic-bad"] == (4 if failure == "throttle" else 2)
 
 
-async def test_sender_recipient_share_payload_but_balances_remain_live():
+async def test_sender_recipient_share_payload_but_balances_remain_live() -> None:
     state = {}
     calls = Counter()
     serve = _solana_handler(
@@ -109,7 +110,7 @@ async def test_sender_recipient_share_payload_but_balances_remain_live():
 
 
 @pytest.mark.parametrize("external_cancel", [True, False])
-async def test_cancellation_retains_completed_read_and_starts_no_later_batch(external_cancel):
+async def test_cancellation_retains_completed_read_and_starts_no_later_batch(external_cancel) -> None:
     state = {}
     calls = []
     started = asyncio.Event()
@@ -162,10 +163,11 @@ async def test_cancellation_retains_completed_read_and_starts_no_later_batch(ext
     assert retained.coverage.pending_payloads + retained.coverage.failed_payloads == 8
     if external_cancel:
         assert retained.coverage.pending_payloads == 8
-    assert retained.interruption == "deadline_exceeded" and retained.resumable
+    assert retained.interruption == "deadline_exceeded"
+    assert retained.resumable
 
 
-async def test_exhausted_throttle_cancels_inflight_and_does_not_start_next_group():
+async def test_exhausted_throttle_cancels_inflight_and_does_not_start_next_group() -> None:
     state = {}
     calls = Counter()
     started = asyncio.Event()
@@ -195,15 +197,18 @@ async def test_exhausted_throttle_cancels_inflight_and_does_not_start_next_group
         result = await onchain.transfers(SOL, A, limit=25, read_state=state)
         before = dict(calls)
         await asyncio.sleep(0)
-    assert dict(calls) == before and blocked == 0
-    assert len(result.items) == 1 and result.interruption == "upstream_rate_limited"
+    assert dict(calls) == before
+    assert blocked == 0
+    assert len(result.items) == 1
+    assert result.interruption == "upstream_rate_limited"
     assert result.coverage is not None
-    assert result.coverage.failed_payloads == 1 and result.coverage.pending_payloads == 7
+    assert result.coverage.failed_payloads == 1
+    assert result.coverage.pending_payloads == 7
     assert calls["getTransaction", "synthetic-1"] == 3
     assert all(calls["getTransaction", f"synthetic-{i}"] == 0 for i in range(5, 9))
 
 
-async def test_continuation_pages_from_cursor_without_refreshing_the_head():
+async def test_continuation_pages_from_cursor_without_refreshing_the_head() -> None:
     state = {}
     calls = []
     signatures = [_sig(f"synthetic-new-{i}", JAN23 + (6 - i * 2) * 86400) for i in range(3)]
@@ -223,16 +228,20 @@ async def test_continuation_pages_from_cursor_without_refreshing_the_head():
     ):
         bound = datetime.fromtimestamp(JAN23, UTC)
         first = await onchain.transfers(SOL, A, limit=25, until=bound, read_state=state)
-        assert not first.items and first.resumable
+        assert not first.items
+        assert first.resumable
         second = await onchain.transfers(SOL, A, limit=25, until=bound, read_state=state)
-    assert len(second.items) == 1 and second.complete
+    assert len(second.items) == 1
+    assert second.complete
     pages = [params[1] for method, params in calls if method == "getSignaturesForAddress"]
-    assert len(pages) == 2 and "before" not in pages[0] and pages[1]["before"] == "synthetic-new-2"
+    assert len(pages) == 2
+    assert "before" not in pages[0]
+    assert pages[1]["before"] == "synthetic-new-2"
     assert [method for method, _ in calls].count("getTransaction") == 1
 
 
 @pytest.mark.parametrize("source", ["etherscan", "blockscout", "bitcoin"])
-async def test_inline_history_retains_completed_page_or_stream_on_later_failure(source):
+async def test_inline_history_retains_completed_page_or_stream_on_later_failure(source) -> None:
     state = {}
     recovered = False
     calls = Counter()
@@ -284,16 +293,19 @@ async def test_inline_history_retains_completed_page_or_stream_on_later_failure(
     ):
         chain, address = (BTC, BTC_A) if source == "bitcoin" else (BASE, EVM)
         first = await onchain.transfers(chain, address, limit=25, read_state=state)
-        assert len(first.items) == 1 and first.resumable and not first.complete
+        assert len(first.items) == 1
+        assert first.resumable
+        assert not first.complete
         first_key = next(iter(calls))
         recovered = True
         second = await onchain.transfers(chain, address, limit=25, read_state=json.loads(json.dumps(state)))
-    assert second.items == first.items and second.complete
+    assert second.items == first.items
+    assert second.complete
     assert calls[first_key] == 1
 
 
 @pytest.mark.parametrize("source", ["solana", "etherscan", "blockscout", "bitcoin"])
-async def test_replay_keeps_useful_mixed_rows_and_their_explicit_gap(source):
+async def test_replay_keeps_useful_mixed_rows_and_their_explicit_gap(source) -> None:
     state = {}
     good_returned = asyncio.Event()
     calls = Counter()
@@ -371,8 +383,11 @@ async def test_replay_keeps_useful_mixed_rows_and_their_explicit_gap(source):
         chain, address = (SOL, A) if source == "solana" else (BTC, BTC_A) if source == "bitcoin" else (BASE, EVM)
         first = await onchain.transfers(chain, address, limit=25, read_state=state)
         assert onchain.retained_transfers(chain, address, limit=25, read_state=json.loads(json.dumps(state))) == first
-    assert len(first.items) == 1 and first.resumable and not first.complete
-    assert first.coverage is not None and "invalid_row" in first.coverage.stop_reasons
+    assert len(first.items) == 1
+    assert first.resumable
+    assert not first.complete
+    assert first.coverage is not None
+    assert "invalid_row" in first.coverage.stop_reasons
     assert first.interruption == "provider_unavailable"
     assert all(count == 1 for count in calls.values())
 
@@ -418,7 +433,7 @@ async def test_replay_keeps_useful_mixed_rows_and_their_explicit_gap(source):
         pytest.param({"message": "No transactions found", "result": []}, False, id="empty-marker-without-status"),
     ],
 )
-async def test_etherscan_empty_response_reuse_matches_decoder_across_serialized_continue(payload, accepted):
+async def test_etherscan_empty_response_reuse_matches_decoder_across_serialized_continue(payload, accepted) -> None:
     state = {}
     calls = Counter()
     recovered = False
@@ -435,20 +450,25 @@ async def test_etherscan_empty_response_reuse_matches_decoder_across_serialized_
     with _settings(etherscan_api_key="synthetic-key"), _patched_client(handler):
         if accepted:
             first = await onchain.transfers(BASE, EVM, limit=25, read_state=state)
-            assert first.resumable and not first.complete and not first.items
-            assert first.coverage is not None and first.coverage.pages_read == 1
+            assert first.resumable
+            assert not first.complete
+            assert not first.items
+            assert first.coverage is not None
+            assert first.coverage.pages_read == 1
         else:
             with pytest.raises(RuntimeError):
                 await onchain.transfers(BASE, EVM, limit=25, read_state=state)
             assert all(not history["pages"] for history in state["histories"].values())
         recovered = True
         second = await onchain.transfers(BASE, EVM, limit=25, read_state=json.loads(json.dumps(state)))
-    assert second.complete and not second.items
-    assert second.coverage is not None and second.coverage.pages_read == 2
+    assert second.complete
+    assert not second.items
+    assert second.coverage is not None
+    assert second.coverage.pages_read == 2
     assert calls == {"txlist": 1 if accepted else 2, "txlistinternal": 2 if accepted else 1}
 
 
-async def test_invalid_version_source_and_bounded_storage_cannot_silently_reuse():
+async def test_invalid_version_source_and_bounded_storage_cannot_silently_reuse() -> None:
     state = {}
     serve = _solana_handler(
         signatures={A: [_sig("synthetic", JAN23)]}, txs={"synthetic": _tx(JAN23, {A: -COIN, B: COIN})}
@@ -463,13 +483,16 @@ async def test_invalid_version_source_and_bounded_storage_cannot_silently_reuse(
                 await onchain.transfers(SOL, A, limit=25, read_state=state)
         with patch.object(onchain_reads, "MAX_READ_BYTES", 1):
             limited = await onchain.transfers(SOL, A, limit=25, read_state={})
-    assert not limited.resumable and not limited.complete
+    assert not limited.resumable
+    assert not limited.complete
     assert limited.coverage is not None
     assert "retention_limit" in limited.coverage.stop_reasons
 
 
 @pytest.mark.parametrize("failed_execution", [True, False])
-async def test_valid_finalized_failed_or_unsupported_transaction_is_reused_without_inventing_transfer(failed_execution):
+async def test_valid_finalized_failed_or_unsupported_transaction_is_reused_without_inventing_transfer(
+    failed_execution,
+) -> None:
     state = {}
     calls = Counter()
     # All fields are readable, but opposing deltas cannot be attributed.
@@ -494,7 +517,7 @@ async def test_valid_finalized_failed_or_unsupported_transaction_is_reused_witho
     assert calls == {"getSignaturesForAddress": 1, "getTransaction": 1}
 
 
-async def test_total_page_and_window_caps_do_not_offer_ineffective_continuation():
+async def test_total_page_and_window_caps_do_not_offer_ineffective_continuation() -> None:
     state = {}
     calls = Counter()
     serve = _solana_handler(signatures={A: [_sig(f"synthetic-{i}", JAN23 + i * 2 * 86400) for i in range(3)]})
@@ -515,7 +538,8 @@ async def test_total_page_and_window_caps_do_not_offer_ineffective_continuation(
         bound = datetime.fromtimestamp(JAN23 - 1, UTC)
         first = await onchain.transfers(SOL, A, limit=25, until=bound, read_state=state)
         second = await onchain.transfers(SOL, A, limit=25, until=bound, read_state=state)
-        assert not first.resumable and not second.resumable
+        assert not first.resumable
+        assert not second.resumable
         assert second.coverage is not None
         assert "retention_limit" in second.coverage.stop_reasons
         with pytest.raises(ValueError, match="window limit"):

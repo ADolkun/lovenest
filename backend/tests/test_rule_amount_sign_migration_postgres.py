@@ -16,7 +16,8 @@ from app.services.rule_engine import evaluate_conditions
 
 _MIGRATION_PATH = Path(__file__).resolve().parent.parent / "alembic" / "versions" / "140_sign_debit_rule_amounts.py"
 _SPEC = importlib.util.spec_from_file_location("sign_debit_rule_amounts", _MIGRATION_PATH)
-assert _SPEC is not None and _SPEC.loader is not None
+assert _SPEC is not None
+assert _SPEC.loader is not None
 migration = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(migration)
 
@@ -37,7 +38,7 @@ async def session(postgres_sessions):
 
 
 @pytest.fixture
-def clean_db(postgres_sessions):
+def clean_db(postgres_sessions) -> None:
     """The reused user fixture starts in a fresh per-test PostgreSQL schema."""
 
 
@@ -54,7 +55,7 @@ async def _run(session, monkeypatch, step: str) -> None:
     # The migration's raw SQL bypasses schema_translate_map.
     await conn.execute(text(f'SET LOCAL search_path TO "{schema}"'))
 
-    def run(sync_conn):
+    def run(sync_conn) -> None:
         monkeypatch.setattr(migration.op, "get_bind", lambda: sync_conn)
         getattr(migration, step)()
 
@@ -81,7 +82,7 @@ def _rule(user_id, workspace_id, conditions, *, conditions_op="and", source=None
 
 async def test_upgrade_signs_debit_rules_and_downgrade_restores_them(
     session, test_user, test_workspace, monkeypatch, caplog
-):
+) -> None:
     band = [
         DEBIT,
         {"field": "amount", "op": "gte", "value": "20"},

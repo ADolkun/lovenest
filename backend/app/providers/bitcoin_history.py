@@ -74,7 +74,7 @@ def _endpoint(output):
     return "scripthash:" + hashlib.sha256(bytes.fromhex(script)).digest()[::-1].hex() if script is not None else None
 
 
-def _outpoint(txid, index):
+def _outpoint(txid, index) -> str:
     return f"{txid}:{index}"
 
 
@@ -612,7 +612,7 @@ class _BitcoinCollection:
         deadline,
         research=False,
         byte_limit=None,
-    ):
+    ) -> None:
         for bound in (since, until):
             if bound is not None and bound.utcoffset() is None:
                 raise ValueError("History bounds require a timezone")
@@ -763,7 +763,7 @@ class _BitcoinCollection:
         except Exception:
             return None, None
 
-    async def anchor(self, client):
+    async def anchor(self, client) -> None:
         if self.archive["anchor"] is None or self.reobserve:
             blocks, ref = await self.optional(client, "/blocks")
             tip = blocks[0] if isinstance(blocks, list) and blocks and isinstance(blocks[0], dict) else {}
@@ -827,7 +827,7 @@ class _BitcoinCollection:
 
     async def transaction(
         self, client, txid, *, payload=None, digest=None, payload_path=None, discovery=None, force=False
-    ):
+    ) -> bool:
         transaction = self.archive["transactions"].setdefault(
             "bitcoin:" + txid,
             {
@@ -972,7 +972,7 @@ class _BitcoinCollection:
         self.processed.add(txid)
         return not (unresolved_prevout or unresolved_status)
 
-    async def stream(self, client, key, entry, kind):
+    async def stream(self, client, key, entry, kind) -> None:
         stream_key = key + ":" + kind
         stream = self.archive["streams"].setdefault(
             stream_key,
@@ -1071,7 +1071,7 @@ class _BitcoinCollection:
                 return
         stream["stop_reason"] = "page_limit"
 
-    async def pending(self, client, stream):
+    async def pending(self, client, stream) -> None:
         for item in list(stream["pending"]):
             source = self.archive["payloads"][item["payload_digest"]]["response"]
             if await self.transaction(
@@ -1089,7 +1089,7 @@ class _BitcoinCollection:
             ):
                 stream["pending"].remove(item)
 
-    def conflicts(self):
+    def conflicts(self) -> None:
         spends = {}
         for key, transaction in self.archive["transactions"].items():
             transaction["conflicts"] = []
@@ -1183,7 +1183,7 @@ class _BitcoinCollection:
         ]
         return archive
 
-    async def research(self, client, outpoint, direction, limits):
+    async def research(self, client, outpoint, direction, limits) -> None:
         research = self.archive.setdefault(
             "research",
             {

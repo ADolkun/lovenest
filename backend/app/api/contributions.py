@@ -76,7 +76,7 @@ async def delete_contribution(
     contribution_id: uuid.UUID,
     ctx: WorkspaceContext = Depends(current_writable_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> None:
     deleted = await contribution_service.delete_contribution(session, contribution_id, ctx.workspace.id)
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Contribution not found")

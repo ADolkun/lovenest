@@ -144,12 +144,12 @@ def _new_event(identifier):
     return TimelineEvent(event_id=identifier, kind="unknown", status="unknown")
 
 
-def _put_source(event, source):
+def _put_source(event, source) -> None:
     if source.source_id not in {item.source_id for item in event.sources}:
         event.sources.append(source)
 
 
-def _put_leg(event, item, identifier, source, state, *, current=True, non_additive=False):
+def _put_leg(event, item, identifier, source, state, *, current=True, non_additive=False) -> None:
     holding = state["assets"].get(uuid.UUID(str(item["asset_id"]))) if item.get("asset_id") else None
     asset = _asset(item, source, holding)
     event.assets.append(asset)
@@ -198,7 +198,7 @@ def _merge_assets(items):
     return sorted(result.values(), key=lambda item: (item.asset_symbol or "", item.canonical_asset_key))
 
 
-def _finish(event):
+def _finish(event) -> None:
     event.assets = _merge_assets(event.assets)
     event.accounts = list(
         {(s.account.group_id, s.account.account_id, s.account.connection_id): s.account for s in event.sources}.values()
@@ -957,7 +957,7 @@ async def _selected_groups(session, state, workspace_id, group_id, collection_id
     return {str(identifier) if identifier else None for identifier in selected}
 
 
-def _within_window(event, since, until):
+def _within_window(event, since, until) -> bool:
     if not since and not until:
         return True
     for source in event.sources:

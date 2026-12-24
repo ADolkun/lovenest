@@ -35,7 +35,7 @@ async def test_manual_portfolio_link_is_explicit_and_preserves_cash(
     auth_headers,
     test_user,
     test_workspace,
-):
+) -> None:
     account = _account(test_user, test_workspace)
     session.add(account)
     await session.commit()
@@ -83,7 +83,7 @@ async def test_manual_portfolio_rejects_invalid_account_links(
     test_user,
     test_workspace,
     invalid,
-):
+) -> None:
     account = _account(test_user, test_workspace)
     if invalid == "other_workspace":
         other = Workspace(id=uuid.uuid4(), name="Other", kind="personal", created_by_user_id=test_user.id)
@@ -123,7 +123,7 @@ async def test_an_account_can_only_be_linked_once_and_synced_wallets_cannot_be_r
     auth_headers,
     test_user,
     test_workspace,
-):
+) -> None:
     account = _account(test_user, test_workspace)
     session.add(account)
     await session.commit()
@@ -157,7 +157,7 @@ async def test_provider_account_identity_uses_attribution_and_blocks_manual_dupl
     auth_headers,
     test_user,
     test_workspace,
-):
+) -> None:
     # A legacy/orphan provider wallet can still resolve a manually retained account.
     account = _account(test_user, test_workspace, external_id="provider-account")
     group = AssetGroup(
@@ -191,7 +191,7 @@ async def test_database_prevents_two_portfolios_linking_the_same_account(
     session,
     test_user,
     test_workspace,
-):
+) -> None:
     account = _account(test_user, test_workspace)
     session.add(account)
     await session.flush()
@@ -214,7 +214,7 @@ async def test_saved_link_survives_account_lifecycle_changes(
     test_user,
     test_workspace,
     change,
-):
+) -> None:
     account = _account(test_user, test_workspace)
     session.add(account)
     await session.commit()
@@ -240,7 +240,7 @@ async def test_unknown_and_zero_portfolio_values_are_distinct(
     session,
     test_user,
     test_workspace,
-):
+) -> None:
     for name, price, missing in (("Unknown", None, 1), ("Zero", Decimal("0"), 0)):
         group = AssetGroup(
             id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id, name=name, source="manual"
@@ -275,7 +275,7 @@ async def test_portfolio_uses_current_quotes_and_reports_unvalued_holdings(
     test_user,
     test_workspace,
     monkeypatch,
-):
+) -> None:
     group = AssetGroup(
         id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id, source="manual", name="Valuations"
     )

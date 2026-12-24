@@ -114,7 +114,7 @@ def policy():
 
 
 class RPC:
-    def __init__(self, payloads=None):
+    def __init__(self, payloads=None) -> None:
         self.payloads = (
             payloads
             if payloads is not None
@@ -125,7 +125,8 @@ class RPC:
 
     async def __call__(self, client, method, url, **kwargs):
         kwargs["budget"].consume()
-        assert kwargs["deadline"] is not None and kwargs["concurrency"] <= 5
+        assert kwargs["deadline"] is not None
+        assert kwargs["concurrency"] <= 5
         body = kwargs.get("json_body")
         name = body["method"] if body else kwargs.get("params", {}).get("action") or url.rsplit("/", 1)[-1]
         params = body["params"] if body else kwargs["params"]
@@ -229,7 +230,7 @@ class RPC:
         return {"result": copy.deepcopy(result)}
 
 
-def install(monkeypatch, rpc, *, key="", policies=None):
+def install(monkeypatch, rpc, *, key="", policies=None) -> None:
     monkeypatch.setattr(history, "request_json", rpc)
     monkeypatch.setattr(onchain, "rpc_url", lambda chain: "https://rpc.synthetic.invalid/private-token?apikey=hidden")
     monkeypatch.setattr(
@@ -248,7 +249,7 @@ def current(archive, reference=TX):
 
 @pytest.mark.parametrize("chain", ["ethereum", "base", "polygon"])
 @pytest.mark.parametrize("indexed", [False, True])
-async def test_networks_ordinary_internal_tokens_fees_replay_and_retention(monkeypatch, chain, indexed):
+async def test_networks_ordinary_internal_tokens_fees_replay_and_retention(monkeypatch, chain, indexed) -> None:
     rpc = RPC()
     install(monkeypatch, rpc, key="synthetic-index-key" if indexed else "", policies={chain: policy()})
     archive = await collect(chain)
@@ -273,7 +274,8 @@ async def test_networks_ordinary_internal_tokens_fees_replay_and_retention(monke
     assert any(leg["destination"] == OWNER and leg["raw_units"] == "5" for leg in internal["legs"])
     assert all(leg["source_owner"] is None for leg in internal["legs"] if leg["role"] == "network_fee")
     serialized = json.dumps(archive)
-    assert "private-token" not in serialized and "synthetic-index-key" not in serialized
+    assert "private-token" not in serialized
+    assert "synthetic-index-key" not in serialized
     assert json.loads(serialized) == archive
     first_count = len(rpc.calls)
     resumed = await collect(chain, state=archive)
@@ -282,12 +284,13 @@ async def test_networks_ordinary_internal_tokens_fees_replay_and_retention(monke
 
 
 @pytest.mark.parametrize("chain", ["ethereum", "base", "polygon"])
-def test_failed_principal_and_reverted_descendants_keep_payer_fee(chain):
+def test_failed_principal_and_reverted_descendants_keep_payer_fee(chain) -> None:
     payload = bundle(failed=True, payer=OTHER)
     result = history.decode_evm_transaction(
         TX, payload, chain=chain, owner=OWNER, payload_digest="synthetic", policy=policy()
     )
-    assert result["execution"] == "failed" and result["attempted"]
+    assert result["execution"] == "failed"
+    assert result["attempted"]
     assert all(
         leg["role"] == "network_fee" and leg["source"] == OTHER and leg["source_owner"] is None
         for leg in result["legs"]
@@ -311,7 +314,7 @@ def test_failed_principal_and_reverted_descendants_keep_payer_fee(chain):
     assert any(item.get("ancestor_reverted") for item in result["attempted"])
 
 
-async def test_self_mint_burn_zero_approval_nft_and_unknown_decimals(monkeypatch):
+async def test_self_mint_burn_zero_approval_nft_and_unknown_decimals(monkeypatch) -> None:
     approval, nft = transfer(5, 7), transfer(6, 8)
     approval["topics"][0] = word(999)
     nft["topics"].append(word(8))
@@ -353,7 +356,7 @@ async def test_self_mint_burn_zero_approval_nft_and_unknown_decimals(monkeypatch
         ("unreviewed", "token_historical_semantics_unreviewed"),
     ],
 )
-async def test_token_events_never_force_exact_economics(monkeypatch, mutation, reason):
+async def test_token_events_never_force_exact_economics(monkeypatch, mutation, reason) -> None:
     rpc = RPC({TX: bundle()})
     if mutation == "balance":
         rpc.overrides["eth_call"] = lambda params: word(6) if params[0]["data"] == "0x313ce567" else word(123)
@@ -377,7 +380,7 @@ async def test_token_events_never_force_exact_economics(monkeypatch, mutation, r
         ("unknown_fork", False),
     ],
 )
-def test_base_fee_components_unknowns_and_conflicts(mutation, complete):
+def test_base_fee_components_unknowns_and_conflicts(mutation, complete) -> None:
     payload, config = bundle(logs=[]), policy()
     if mutation == "missing_l1":
         payload["receipt"].pop("l1Fee")
@@ -400,7 +403,7 @@ def test_base_fee_components_unknowns_and_conflicts(mutation, complete):
     )
 
 
-async def test_log_splits_empty_unavailable_and_repeated_streams_preserve_siblings(monkeypatch):
+async def test_log_splits_empty_unavailable_and_repeated_streams_preserve_siblings(monkeypatch) -> None:
     rpc = RPC()
     rpc.log_span = 3
     rpc.overrides["internal-transactions"] = RuntimeError("synthetic unavailable")
@@ -416,19 +419,22 @@ async def test_log_splits_empty_unavailable_and_repeated_streams_preserve_siblin
     empty = RPC({})
     install(monkeypatch, empty)
     result = await collect()
-    assert result["transactions"] == {} and result["coverage"]["retrieval"] == "complete"
+    assert result["transactions"] == {}
+    assert result["coverage"]["retrieval"] == "complete"
     empty.overrides["transactions"] = {"items": None, "next_page_params": None}
     assert (await collect())["coverage"]["retrieval"] == "partial"
     empty.overrides["transactions"] = lambda params: {"items": [{"hash": TX}], "next_page_params": {"page": 1}}
     assert (await collect())["streams"]["ordinary"]["stop_reason"] == "repeated_cursor"
 
 
-async def test_attempt_deadline_byte_limits_retain_pending_raw(monkeypatch):
+async def test_attempt_deadline_byte_limits_retain_pending_raw(monkeypatch) -> None:
     rpc = RPC()
     install(monkeypatch, rpc)
     archive = await collect(budget=RequestBudget(5))
-    assert "request_limit" in archive["gaps"] and len(rpc.calls) == 5
-    assert archive["payloads"] and archive["resumable"]
+    assert "request_limit" in archive["gaps"]
+    assert len(rpc.calls) == 5
+    assert archive["payloads"]
+    assert archive["resumable"]
     assert (await collect(state=archive))["transactions"]
     rpc.overrides["debug_traceTransaction"] = OnchainDeadlineExceeded()
     stopped = await collect()
@@ -436,11 +442,12 @@ async def test_attempt_deadline_byte_limits_retain_pending_raw(monkeypatch):
     assert any(payload["method"] == "eth_getTransactionReceipt" for payload in stopped["payloads"].values())
     monkeypatch.setattr(history, "MAX_PAYLOAD_BYTES", 100)
     oversized = await collect()
-    assert "payload_byte_limit" in oversized["gaps"] and oversized["unavailable_payloads"]
+    assert "payload_byte_limit" in oversized["gaps"]
+    assert oversized["unavailable_payloads"]
 
 
 @pytest.mark.parametrize("chain", ["ethereum", "base", "polygon"])
-async def test_finality_null_reorg_and_resume_binding(monkeypatch, chain):
+async def test_finality_null_reorg_and_resume_binding(monkeypatch, chain) -> None:
     rpc = RPC({TX: bundle(logs=[])})
     rpc.overrides["eth_getBlockByNumber"] = lambda params: block(
         5 if params[0] == "finalized" else 20 if params[0] == "latest" else int(params[0], 16)
@@ -454,7 +461,8 @@ async def test_finality_null_reorg_and_resume_binding(monkeypatch, chain):
     assert len(settled["transactions"][chain + ":" + TX]["versions"]) == 2
     rpc.overrides["eth_getTransactionReceipt"] = None
     absent = await collect(chain, state=settled, reobserve=True)
-    assert current(absent)["settlement"] == "settled" and absent["transactions"][chain + ":" + TX]["retrieval_gap"]
+    assert current(absent)["settlement"] == "settled"
+    assert absent["transactions"][chain + ":" + TX]["retrieval_gap"]
     rpc.overrides.pop("eth_getTransactionReceipt")
     rpc.payloads[TX]["receipt"]["blockHash"] = word(9999)
     rpc.payloads[TX]["transaction"]["blockHash"] = word(9999)
@@ -469,17 +477,19 @@ async def test_finality_null_reorg_and_resume_binding(monkeypatch, chain):
         await collect(chain, state=changed)
 
 
-async def test_base_context_and_external_research_ownership(monkeypatch):
+async def test_base_context_and_external_research_ownership(monkeypatch) -> None:
     rpc = RPC({TX: bundle(logs=[])})
     install(monkeypatch, rpc)
     without = current(await collect("base"))
-    assert without["settlement"] == "provisional" and "base_l1_finality_unavailable" in without["gaps"]
+    assert without["settlement"] == "provisional"
+    assert "base_l1_finality_unavailable" in without["gaps"]
     external = await collect("base", policy=policy(), research=True)
-    assert external["inventory"] == {} and external["research_endpoints"] == [OWNER]
+    assert external["inventory"] == {}
+    assert external["research_endpoints"] == [OWNER]
     assert all(leg["source_owner"] is None and leg["destination_owner"] is None for leg in current(external)["legs"])
 
 
-async def test_inclusive_ties_unknown_time_and_uint256(monkeypatch):
+async def test_inclusive_ties_unknown_time_and_uint256(monkeypatch) -> None:
     rpc = RPC({TX: bundle(logs=[transfer(0, 2**255)])})
     rpc.overrides["eth_call"] = None
     install(monkeypatch, rpc)
@@ -489,16 +499,18 @@ async def test_inclusive_ties_unknown_time_and_uint256(monkeypatch):
     assert any(leg["raw_units"] == str(2**255) for leg in current(archive)["legs"])
     assert json.loads(json.dumps(archive)) == archive
     quantity = history._quantity(2**256 - 1, 18)
-    assert quantity is not None and quantity.replace(".", "") == str(2**256 - 1)
+    assert quantity is not None
+    assert quantity.replace(".", "") == str(2**256 - 1)
     rpc.overrides["eth_getBlockByNumber"] = lambda params: {
         **block(20 if params[0] in ("latest", "finalized") else int(params[0], 16)),
         "timestamp": None,
     }
     unknown = current(await collect(since=instant, until=instant))
-    assert unknown["in_requested_window"] is None and "unknown_timestamp" in unknown["gaps"]
+    assert unknown["in_requested_window"] is None
+    assert "unknown_timestamp" in unknown["gaps"]
 
 
-def test_server_policy_setting_validation():
+def test_server_policy_setting_validation() -> None:
     assert Settings(_env_file=None, evm_history_policies="").evm_history_policies == {}
     assert (
         Settings(_env_file=None, evm_history_policies=json.dumps({"base": policy()})).evm_history_policies["base"]
@@ -513,29 +525,33 @@ def test_server_policy_setting_validation():
             Settings(_env_file=None, evm_history_policies=invalid)
 
 
-async def test_cancellation_limited_bytes_and_zero_leg_payload(monkeypatch):
+async def test_cancellation_limited_bytes_and_zero_leg_payload(monkeypatch) -> None:
     import asyncio
 
     rpc = RPC({TX: bundle(logs=[])})
     rpc.overrides["debug_traceTransaction"] = asyncio.CancelledError()
     install(monkeypatch, rpc)
     cancelled = await collect()
-    assert "cancelled" in cancelled["gaps"] and cancelled["resumable"]
+    assert "cancelled" in cancelled["gaps"]
+    assert cancelled["resumable"]
     assert any(item["method"] == "eth_getTransactionReceipt" for item in cancelled["payloads"].values())
     count = len(rpc.calls)
     await asyncio.sleep(0)
     assert len(rpc.calls) == count
     rpc.overrides.clear()
     limited = await collect(byte_limit=20_000)
-    assert "payload_byte_limit" in limited["gaps"] and limited["payloads"]
+    assert "payload_byte_limit" in limited["gaps"]
+    assert limited["payloads"]
     assert len(json.dumps(limited).encode()) < 20_000
     payload = bundle(logs=[])
     payload["receipt"].pop("status")
     result = history.decode_evm_transaction(TX, payload, chain="ethereum", owner=OWNER, payload_digest="synthetic")
-    assert result["legs"] == [] and result["attempted"] and result["execution"] == "unknown"
+    assert result["legs"] == []
+    assert result["attempted"]
+    assert result["execution"] == "unknown"
 
 
-async def test_same_inclusion_conflicting_facts_and_log_disagreement_invalidate(monkeypatch):
+async def test_same_inclusion_conflicting_facts_and_log_disagreement_invalidate(monkeypatch) -> None:
     rpc = RPC({TX: bundle(logs=[])})
     install(monkeypatch, rpc)
     original = await collect()
@@ -546,14 +562,16 @@ async def test_same_inclusion_conflicting_facts_and_log_disagreement_invalidate(
     payload = bundle()
     payload["discovered_logs"] = [transfer(0, 999)]
     result = history.decode_evm_transaction(TX, payload, chain="ethereum", owner=OWNER, payload_digest="synthetic")
-    assert result["settlement"] == "provisional" and "index_receipt_log_disagreement" in result["gaps"]
+    assert result["settlement"] == "provisional"
+    assert "index_receipt_log_disagreement" in result["gaps"]
     payload = bundle(logs=[])
     payload["index_rows"] = [{"value": "2"}]
     result = history.decode_evm_transaction(TX, payload, chain="ethereum", owner=OWNER, payload_digest="synthetic")
-    assert result["settlement"] == "provisional" and "index_receipt_transaction_disagreement" in result["gaps"]
+    assert result["settlement"] == "provisional"
+    assert "index_receipt_transaction_disagreement" in result["gaps"]
 
 
-async def test_101_logs_segment_losslessly_and_reconciliation_is_qualified(monkeypatch):
+async def test_101_logs_segment_losslessly_and_reconciliation_is_qualified(monkeypatch) -> None:
     import uuid
 
     from app.services.onchain_history import project_observations
@@ -567,16 +585,19 @@ async def test_101_logs_segment_losslessly_and_reconciliation_is_qualified(monke
     assert sum(len(item.legs) for item in projected) == 104
     token = next(row for row in archive["reconciliation"] if not row["asset"]["native"])
     native = next(row for row in archive["reconciliation"] if row["asset"]["native"])
-    assert token["status"] == "matched" and token["discrepancy"] == "0.000000"
+    assert token["status"] == "matched"
+    assert token["discrepancy"] == "0.000000"
     assert token["requested_interval_status"] == "unresolved"
-    assert native["status"] == "unknown" and native["opening"] is None and native["closing"] is None
+    assert native["status"] == "unknown"
+    assert native["opening"] is None
+    assert native["closing"] is None
     assert native["known_subtotal_raw_units"] == str(-6 * 10**18 - 21000 * 10**9 + 5)
 
 
 @pytest.mark.parametrize(
     "formula,expected", [("pre_isthmus", 0), ("isthmus", 21002), ("jovian", 21000 * 1_000_000 * 100 + 2)]
 )
-def test_operator_fork_formulas_and_blob_fees(formula, expected):
+def test_operator_fork_formulas_and_blob_fees(formula, expected) -> None:
     payload, config = bundle(logs=[]), policy()
     config["operator_fee_forks"][0]["formula"] = formula
     if formula == "pre_isthmus":
@@ -585,14 +606,15 @@ def test_operator_fork_formulas_and_blob_fees(formula, expected):
     result = history.decode_evm_transaction(
         TX, payload, chain="base", owner=OWNER, payload_digest="synthetic", policy=config
     )
-    assert result["fee_status"] == "complete" and result["fee_components"][-1]["raw_units"] == str(expected)
+    assert result["fee_status"] == "complete"
+    assert result["fee_components"][-1]["raw_units"] == str(expected)
     payload["transaction"]["type"] = "0x3"
     payload["receipt"].update(blobGasUsed="0x2", blobGasPrice="0x3")
     result = history.decode_evm_transaction(TX, payload, chain="ethereum", owner=OWNER, payload_digest="synthetic")
     assert result["fee_components"][-1]["raw_units"] == "6"
 
 
-async def test_log_page_limit_resumes_each_pending_range_and_pinned_anchor(monkeypatch):
+async def test_log_page_limit_resumes_each_pending_range_and_pinned_anchor(monkeypatch) -> None:
     rpc = RPC({TX: bundle(logs=[])})
     rpc.log_span = 0
     install(monkeypatch, rpc)
@@ -603,7 +625,8 @@ async def test_log_page_limit_resumes_each_pending_range_and_pinned_anchor(monke
     result = first
     for _ in range(5):
         result = await collect(end_block=3, state=result)
-    assert result["streams"]["logs_out"]["exhausted"] and result["streams"]["logs_in"]["exhausted"]
+    assert result["streams"]["logs_out"]["exhausted"]
+    assert result["streams"]["logs_in"]["exhausted"]
     rpc.overrides["eth_getBlockByNumber"] = lambda params: {**block(20), "hash": word(999)}
     changed = await collect(end_block=3, state=result)
     assert "anchor_changed_reobserve_required" in changed["gaps"]
@@ -618,7 +641,7 @@ async def test_collector_archive_api_activity_bidirectional_and_no_financial_wri
     test_workspace,
     test_user,
     chain,
-):
+) -> None:
     import uuid
     from decimal import Decimal
 
@@ -687,12 +710,14 @@ async def test_collector_archive_api_activity_bidirectional_and_no_financial_wri
     assert saved["evidence"]["chain"] == chain
     assert saved["evidence"]["coverage"]["interpretation"] == "complete"
     failed = current(saved["evidence"], failed_reference)
-    assert failed["execution"] == "failed" and failed["fee_status"] == "complete"
+    assert failed["execution"] == "failed"
+    assert failed["fee_status"] == "complete"
     assert all(leg["role"] == "network_fee" and leg["source_owner"] is None for leg in failed["legs"])
     assert saved["observations"]
     count = len(rpc.calls)
     source = await client.get(f"/api/onchain/history/{saved['collection_id']}/export", headers=auth_headers)
-    assert source.status_code == 200 and source.headers["cache-control"] == "no-store"
+    assert source.status_code == 200
+    assert source.headers["cache-control"] == "no-store"
     assert json.loads(source.content)["evidence"] == saved["evidence"]
     requests = []
     for direction in ("in", "out"):
@@ -701,7 +726,8 @@ async def test_collector_archive_api_activity_bidirectional_and_no_financial_wri
         )
         assert response.status_code == 200, response.text
         events = response.json()["events"]
-        assert events and all(any(leg["direction"] == direction for leg in event["legs"]) for event in events)
+        assert events
+        assert all(any(leg["direction"] == direction for leg in event["legs"]) for event in events)
         event = events[0]
         leg = next(
             leg
@@ -779,7 +805,9 @@ async def test_collector_archive_api_activity_bidirectional_and_no_financial_wri
         exported = await client.get(f"/api/onchain/history/{saved['collection_id']}/export", headers=auth_headers)
         assert exported.status_code == 200
         retained = json.loads(exported.content)["evidence"]["investigations"][frontier["key"]]["archive"]
-        assert retained["transactions"] and retained["payloads"] and retained["inventory"] == {}
+        assert retained["transactions"]
+        assert retained["payloads"]
+        assert retained["inventory"] == {}
         assert all(
             leg["source_owner"] is None and leg["destination_owner"] is None
             for transaction in retained["transactions"].values()
@@ -800,21 +828,23 @@ async def test_collector_archive_api_activity_bidirectional_and_no_financial_wri
 
 
 @pytest.mark.parametrize("chain", ["ethereum", "base", "polygon"])
-async def test_failed_collector_retains_receipt_gas_and_no_attempted_principal(monkeypatch, chain):
+async def test_failed_collector_retains_receipt_gas_and_no_attempted_principal(monkeypatch, chain) -> None:
     rpc = RPC({TX: bundle(failed=True, payer=OTHER)})
     rpc.overrides["internal-transactions"] = {"items": [], "next_page_params": None}
     install(monkeypatch, rpc, policies={chain: policy()})
     result = await collect(chain)
     version = current(result)
-    assert version["execution"] == "failed" and version["fee_status"] == "complete"
+    assert version["execution"] == "failed"
+    assert version["fee_status"] == "complete"
     assert all(leg["role"] == "network_fee" and leg["source_owner"] is None for leg in version["legs"])
     raw = result["payloads"][version["payload_digest"]]["response"]["result"]
-    assert raw["receipt"]["logs"] and raw["transaction"]["value"]
+    assert raw["receipt"]["logs"]
+    assert raw["transaction"]["value"]
     replay = history.decode_evm_transaction(TX, raw, chain=chain, owner=OWNER, payload_digest=version["payload_digest"])
     assert replay["fee_components"] == version["fee_components"]
 
 
-def test_indexed_trace_identity_reverted_parent_missing_parent_and_root_overlap():
+def test_indexed_trace_identity_reverted_parent_missing_parent_and_root_overlap() -> None:
     payload = bundle(logs=[])
     payload["trace"] = None
     payload["internal_rows"] = [
@@ -827,14 +857,16 @@ def test_indexed_trace_identity_reverted_parent_missing_parent_and_root_overlap(
     version = history.decode_evm_transaction(TX, payload, chain="ethereum", owner=OWNER, payload_digest="synthetic")
     internal = [leg for leg in version["legs"] if ":trace:" in leg["key"]]
     assert [leg["raw_units"] for leg in internal] == ["5", "2"]
-    assert "interpretation" not in internal[0] and internal[1]["interpretation"] == "unresolved"
+    assert "interpretation" not in internal[0]
+    assert internal[1]["interpretation"] == "unresolved"
     assert len([leg for leg in version["legs"] if leg["raw_units"] == str(6 * 10**18)]) == 1
     payload["transaction"]["type"] = "0x7e"
     unsupported = history.decode_evm_transaction(TX, payload, chain="base", owner=OWNER, payload_digest="synthetic")
-    assert unsupported["legs"] == [] and "unsupported_transaction_type" in unsupported["gaps"]
+    assert unsupported["legs"] == []
+    assert "unsupported_transaction_type" in unsupported["gaps"]
 
 
-async def test_interrupted_payload_replay_reuses_success_and_missing_finality_is_not_complete(monkeypatch):
+async def test_interrupted_payload_replay_reuses_success_and_missing_finality_is_not_complete(monkeypatch) -> None:
     rpc = RPC({TX: bundle(logs=[])})
     rpc.overrides["debug_traceTransaction"] = OnchainDeadlineExceeded()
     install(monkeypatch, rpc)
@@ -848,7 +880,8 @@ async def test_interrupted_payload_replay_reuses_success_and_missing_finality_is
     empty.overrides["eth_getBlockByNumber"] = lambda params: None if params[0] == "finalized" else block(20)
     install(monkeypatch, empty)
     unknown = await collect()
-    assert unknown["coverage"]["settlement"] == "partial" and "finalized_anchor_unavailable" in unknown["gaps"]
+    assert unknown["coverage"]["settlement"] == "partial"
+    assert "finalized_anchor_unavailable" in unknown["gaps"]
     rpc = RPC({TX: bundle(logs=[])})
     rpc.overrides["optimism_syncStatus"] = {
         "finalized_l2": {**block(20), "hash": word(999)},
@@ -858,7 +891,7 @@ async def test_interrupted_payload_replay_reuses_success_and_missing_finality_is
     assert current(await collect("base"))["settlement"] == "provisional"
 
 
-async def test_later_discovery_cannot_mutate_retained_payload_digests(monkeypatch):
+async def test_later_discovery_cannot_mutate_retained_payload_digests(monkeypatch) -> None:
     rpc = RPC({TX: bundle(logs=[])})
     rpc.overrides["transactions"] = lambda params: {
         "items": [{"hash": TX, "provider_row_id": str(params)}],
@@ -879,7 +912,7 @@ async def test_later_discovery_cannot_mutate_retained_payload_digests(monkeypatc
     assert len({leg["key"] for leg in version["legs"]}) == len(version["legs"])
 
 
-async def test_unavailable_receipt_keeps_successful_sibling_and_only_retries_missing(monkeypatch):
+async def test_unavailable_receipt_keeps_successful_sibling_and_only_retries_missing(monkeypatch) -> None:
     rpc = RPC()
     rpc.overrides["eth_getTransactionReceipt"] = lambda params: rpc.payloads[TX]["receipt"] if params[0] == TX else None
     install(monkeypatch, rpc, policies={"ethereum": policy()})
@@ -896,7 +929,7 @@ async def test_unavailable_receipt_keeps_successful_sibling_and_only_retries_mis
     )
 
 
-def test_deep_call_paths_and_malformed_logs_remain_bounded_and_explicit():
+def test_deep_call_paths_and_malformed_logs_remain_bounded_and_explicit() -> None:
     import uuid
 
     from app.services.onchain_history import project_observations
@@ -926,7 +959,7 @@ def test_deep_call_paths_and_malformed_logs_remain_bounded_and_explicit():
     assert "malformed_receipt_log" in malformed["gaps"]
 
 
-async def test_unordered_index_rows_and_unknown_time_preserve_inclusive_boundaries(monkeypatch):
+async def test_unordered_index_rows_and_unknown_time_preserve_inclusive_boundaries(monkeypatch) -> None:
     rpc = RPC()
     for part in ("transaction", "receipt"):
         rpc.payloads[INTERNAL_TX][part].update(blockNumber="0x9", blockHash=block(9)["hash"])
@@ -964,14 +997,13 @@ async def test_unordered_index_rows_and_unknown_time_preserve_inclusive_boundari
     install(monkeypatch, rpc, policies={"ethereum": policy()})
     result = await collect(since=datetime.fromtimestamp(STAMP + 9, UTC), until=datetime.fromtimestamp(STAMP + 10, UTC))
     assert set(result["transactions"]) == {"ethereum:" + TX, "ethereum:" + INTERNAL_TX}
-    assert (
-        current(result)["in_requested_window"] is True and current(result, INTERNAL_TX)["in_requested_window"] is True
-    )
+    assert current(result)["in_requested_window"] is True
+    assert current(result, INTERNAL_TX)["in_requested_window"] is True
     assert result["streams"]["ordinary"]["unknown_timestamps"] == 1
     assert result["coverage"]["retrieval"] == "complete"
 
 
-def test_unknown_indexed_ancestor_blocks_descendants_but_known_enrichment_is_compatible():
+def test_unknown_indexed_ancestor_blocks_descendants_but_known_enrichment_is_compatible() -> None:
     payload = bundle(logs=[])
     payload["trace"] = None
     parent = {"traceAddress": [0], "from": OTHER, "to": OWNER, "value": "3", "type": "call"}
@@ -992,7 +1024,7 @@ def test_unknown_indexed_ancestor_blocks_descendants_but_known_enrichment_is_com
     assert all(after[key] == value for key, value in before.items())
 
 
-async def test_indexed_internal_conflicts_invalidate_overlapping_collections_and_reobserve(monkeypatch):
+async def test_indexed_internal_conflicts_invalidate_overlapping_collections_and_reobserve(monkeypatch) -> None:
     from app.services.onchain_history import _transaction_conflicts, qualify_archive
 
     rpc = RPC({TX: bundle(logs=[])})
@@ -1037,7 +1069,7 @@ async def test_indexed_internal_conflicts_invalidate_overlapping_collections_and
 
 @pytest.mark.parametrize("chain", ["ethereum", "base", "polygon"])
 @pytest.mark.parametrize("keep_unaffected", [False, True])
-async def test_cross_archive_conflict_recomputes_supported_subtotals(monkeypatch, chain, keep_unaffected):
+async def test_cross_archive_conflict_recomputes_supported_subtotals(monkeypatch, chain, keep_unaffected) -> None:
     from decimal import Decimal
 
     from app.services.onchain_history import qualify_archive
@@ -1077,7 +1109,7 @@ async def test_owned_transfer_accepts_qualified_chain_archive_and_rejects_confli
     test_workspace,
     test_user,
     chain,
-):
+) -> None:
     from decimal import Decimal
 
     from app.services import owned_transfer_service as owned
@@ -1094,7 +1126,8 @@ async def test_owned_transfer_accepts_qualified_chain_archive_and_rejects_confli
         and row.payload.get("quantity_role") == "principal"
         and Decimal(row.payload.get("quantity") or "0") > 0
     ]
-    assert selected and all(
+    assert selected
+    assert all(
         "archive_principal_unqualified" not in owned._movement_reasons(state, identifier) for identifier in selected
     )
     import uuid

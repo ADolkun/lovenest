@@ -38,7 +38,7 @@ class TraceReads:
     the enclosing checkpoint expires; Restart creates a new dictionary.
     """
 
-    def __init__(self, state: dict[str, Any], chain: str, source: str, window: str):
+    def __init__(self, state: dict[str, Any], chain: str, source: str, window: str) -> None:
         if state and state.get("version") != READ_STATE_VERSION:
             raise ValueError("Trace read state is incompatible; restart the trace.")
         state.setdefault("version", READ_STATE_VERSION)

@@ -599,7 +599,7 @@ def _policy_identity(policy: dict) -> str:
 class _Reads:
     def __init__(
         self, archive: dict[str, Any], budget: RequestBudget, deadline: float, byte_limit: int, *, replay=False
-    ):
+    ) -> None:
         self.archive, self.budget, self.deadline = archive, budget, deadline
         self.byte_limit = byte_limit
         self.cache = {}
@@ -923,7 +923,7 @@ async def collect_evm_history(
     pending: list[str] = []
     processed: set[str] = set()
 
-    def discover(reference, stream, ref, *, row=None, log=None):
+    def discover(reference, stream, ref, *, row=None, log=None) -> None:
         reference = _hex(reference, 32)
         if reference is None:
             stream["gaps"].append("malformed_transaction_reference")
@@ -1096,7 +1096,7 @@ async def collect_evm_history(
                 evidence["semantics"] = "corroborated_standard_erc20"
         return result
 
-    async def transaction_read(client, key):
+    async def transaction_read(client, key) -> None:
         transaction = archive["transactions"][key]
         if key in processed or (transaction["versions"] and not reobserve and not transaction.get("retrieval_gap")):
             return

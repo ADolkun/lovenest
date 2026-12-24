@@ -119,7 +119,7 @@ async def test_a_pending_refund_reduces_its_category_instead_of_adding_income(
     session: AsyncSession,
     test_user,
     test_workspace,
-):
+) -> None:
     month, dining = await pending_refund(session, test_user.id)
     await create_budget(
         session,
@@ -152,7 +152,7 @@ async def test_a_linked_card_charge_not_yet_due_conserves_projected_net(
     session: AsyncSession,
     test_user,
     test_workspace,
-):
+) -> None:
     await admin_service.set_app_setting(session, "credit_card_accounting_mode", "accrual")
     today = app_today()
     month = today.replace(day=1)
@@ -227,7 +227,7 @@ async def test_a_pending_row_counts_exactly_as_it_will_once_posted(
     test_workspace,
     build,
     posted_figures,
-):
+) -> None:
     today = app_today()
     month = today.replace(day=1)
     fields = await build(session, test_user, test_workspace)
@@ -258,7 +258,7 @@ async def test_a_recurring_credit_follows_its_category(
     session: AsyncSession,
     test_user,
     test_workspace,
-):
+) -> None:
     today = app_today()
     month = today.replace(day=1)
     checking = await _account(session, test_user.id, "Checking")

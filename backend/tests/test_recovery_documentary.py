@@ -58,7 +58,7 @@ async def post_review(v, saved, value):
     )
 
 
-async def test_partial_documentary_link_preserves_exact_sources_and_strict_financial_lineage(transfers):
+async def test_partial_documentary_link_preserves_exact_sources_and_strict_financial_lineage(transfers) -> None:
     v = transfers
     exact = "4.123456789012345678901234567890123456789"
     before = await transaction_count(v.session)
@@ -72,14 +72,16 @@ async def test_partial_documentary_link_preserves_exact_sources_and_strict_finan
     assert await transaction_count(v.session) == before
     financial = {**value, "key": "financial", "relation_kind": "receipt_disposition", "documentary_quantity": None}
     response = await post_review(v, saved, financial)
-    assert response.status_code == 422 and "Receipt lineage" in response.text
+    assert response.status_code == 422
+    assert "Receipt lineage" in response.text
     for format in ("json", "csv"):
         response = await v.client.get(
             f"{RECOVERY}/export",
             headers=v.headers,
             params={"group_id": str(v.b.group_id), "format": format, "expected_revision": saved["revision"]},
         )
-        assert response.status_code == 200 and exact in response.text
+        assert response.status_code == 200
+        assert exact in response.text
         assert "documentary_receipt_disposition" in response.text
     replay = await review(v, [value])
     assert len(replay["reviews"]) == 1
@@ -117,7 +119,7 @@ async def test_partial_documentary_link_preserves_exact_sources_and_strict_finan
         "transfer",
     ],
 )
-async def test_documentary_confirmation_rejects_unproven_identity_quantity_and_scope(transfers, problem):
+async def test_documentary_confirmation_rejects_unproven_identity_quantity_and_scope(transfers, problem) -> None:
     v = transfers
     left, right = source("left"), source("right", "disposition", "4")
     if problem in {"ticker_only", "same_unverified_holding", "provider_namespace"}:
@@ -163,7 +165,7 @@ async def test_documentary_confirmation_rejects_unproven_identity_quantity_and_s
 
 
 @pytest.mark.parametrize("role", ["allowed_claim", "recovery_notice"])
-async def test_documentary_equity_origin_keeps_claim_dollars_separate_from_shares(transfers, role):
+async def test_documentary_equity_origin_keeps_claim_dollars_separate_from_shares(transfers, role) -> None:
     v = transfers
     left = entry("left", role, quantity="1000", symbol="USD", details={"claim_amount": "1000", "claim_currency": "USD"})
     right = source("right", "equity_statement", "4")
@@ -181,7 +183,7 @@ async def test_documentary_equity_origin_keeps_claim_dollars_separate_from_share
 
 
 @pytest.mark.parametrize("problem", ["security", "round", "round_asset", "roles"])
-async def test_documentary_equity_confirmation_preserves_security_and_round_boundaries(transfers, problem):
+async def test_documentary_equity_confirmation_preserves_security_and_round_boundaries(transfers, problem) -> None:
     left, right = source("left", "recovery_notice"), source("right", "equity_statement", "4")
     if problem == "security":
         right["observation"]["legs"][0]["isin"] = None
@@ -196,7 +198,7 @@ async def test_documentary_equity_confirmation_preserves_security_and_round_boun
     assert response.status_code == 422
 
 
-async def test_associated_holding_requalifies_without_exposing_moved_workspace_data(transfers):
+async def test_associated_holding_requalifies_without_exposing_moved_workspace_data(transfers) -> None:
     v = transfers
     v.b.isin = ISIN
     v.b.units = Decimal(0)
@@ -232,7 +234,7 @@ async def test_associated_holding_requalifies_without_exposing_moved_workspace_d
     assert saved["reviews"][0]["blockers"]
 
 
-async def test_manual_association_wallet_identity_viewer_and_source_requalification(transfers):
+async def test_manual_association_wallet_identity_viewer_and_source_requalification(transfers) -> None:
     v = transfers
     item = source("wrong-wallet", asset_id=str(v.c.id))
     response = await v.client.post(
@@ -255,7 +257,8 @@ async def test_manual_association_wallet_identity_viewer_and_source_requalificat
     observation.is_current = False
     await v.session.commit()
     saved = await package(v)
-    assert saved["reviews"][0]["blockers"] and not saved["reviews"][0]["ready_for_review"]
+    assert saved["reviews"][0]["blockers"]
+    assert not saved["reviews"][0]["ready_for_review"]
     membership = await v.session.scalar(
         select(WorkspaceMember).where(
             WorkspaceMember.workspace_id == v.workspace.id, WorkspaceMember.user_id == v.user.id
@@ -275,7 +278,7 @@ async def test_manual_association_wallet_identity_viewer_and_source_requalificat
             assert any(row.get("associated_holding") for row in rows)
 
 
-async def test_verified_holding_identity_can_support_both_legs_but_conflicts_requalify(transfers):
+async def test_verified_holding_identity_can_support_both_legs_but_conflicts_requalify(transfers) -> None:
     v = transfers
     v.b.isin = ISIN
     await v.session.commit()
@@ -298,7 +301,7 @@ async def test_verified_holding_identity_can_support_both_legs_but_conflicts_req
     assert holding.model_dump(mode="json")["stored_quantity"] == "0.123456789012345678901234567890123456789"
 
 
-async def test_shared_isin_can_bridge_distinct_provider_identifiers(transfers):
+async def test_shared_isin_can_bridge_distinct_provider_identifiers(transfers) -> None:
     left = source("left", provider_asset_id="provider-a-id")
     right = source("right", "disposition", "4", provider_asset_id="provider-b-id")
     right["observation"]["provider"] = "another-provider"
@@ -307,7 +310,7 @@ async def test_shared_isin_can_bridge_distinct_provider_identifiers(transfers):
     assert saved["reviews"][0]["ready_for_review"]
 
 
-async def test_documentary_sources_cannot_contradict_reviewed_holding_token_program(transfers):
+async def test_documentary_sources_cannot_contradict_reviewed_holding_token_program(transfers) -> None:
     v = transfers
     v.b.external_metadata = {
         "evidence_asset_identity": {"chain": "solana", "token_address": "mint", "token_program": "program-a"}
@@ -320,11 +323,12 @@ async def test_documentary_sources_cannot_contradict_reviewed_holding_token_prog
         )
     saved = await retain(v, items)
     response = await post_review(v, saved, association(saved))
-    assert response.status_code == 422 and "token program" in response.text
+    assert response.status_code == 422
+    assert "token program" in response.text
 
 
 @pytest.mark.parametrize("token_program", ["program-b", None])
-async def test_retained_holding_program_change_qualifies_list_and_exports(transfers, token_program):
+async def test_retained_holding_program_change_qualifies_list_and_exports(transfers, token_program) -> None:
     v = transfers
     identity = {"chain": "solana", "token_address": "synthetic-mint", "token_program": "program-a"}
     v.b.external_metadata = {"evidence_asset_identity": identity}
@@ -372,7 +376,7 @@ async def test_retained_holding_program_change_qualifies_list_and_exports(transf
     assert await transaction_count(v.session) == before
 
 
-async def test_reviewed_holding_provider_id_without_namespace_cannot_fill_source_identity(transfers):
+async def test_reviewed_holding_provider_id_without_namespace_cannot_fill_source_identity(transfers) -> None:
     v = transfers
     # The reviewed holding namespace has an ID but does not record its issuing provider.
     v.b.external_metadata = {"evidence_asset_identity": {"provider_asset_id": "ambiguous-security-id"}}

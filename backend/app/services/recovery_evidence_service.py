@@ -649,7 +649,7 @@ def _documentary_identity(state, row):
     return leg, provider
 
 
-def _validate_review(state, group_id, data, seen=None):
+def _validate_review(state, group_id, data, seen=None) -> None:
     if data.assertion_kind == "filing_assertion" and data.assertion_status == "supported":
         raise HTTPException(422, "filed_record_unverified: recovery evidence cannot verify a filing assertion")
     entry = _get(state, "recovery_entries", data.entry_id)

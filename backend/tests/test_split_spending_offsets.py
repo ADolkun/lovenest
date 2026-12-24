@@ -178,7 +178,7 @@ async def _register_to_char(session: AsyncSession) -> None:
     """The monthly trend buckets with Postgres `to_char`; SQLite needs a stand-in."""
     raw = await session.connection()
 
-    def _install(sync_conn):
+    def _install(sync_conn) -> None:
         sync_conn.connection.dbapi_connection.create_function(
             "to_char",
             2,
@@ -214,7 +214,7 @@ async def test_owner_nets_only_their_share_of_a_shared_refund(
     session: AsyncSession,
     test_user,
     test_workspace,
-):
+) -> None:
     checking = await _account(session, test_user.id)
     dining = await _category(session, test_user.id, "Dining")
     group = await _group(session, test_user.id)
@@ -257,7 +257,7 @@ async def test_shared_refund_on_unshared_spend_still_counts_toward_owner(
     session: AsyncSession,
     test_user,
     test_workspace,
-):
+) -> None:
     """The category nets to zero before split offsets, so it must not be
     dropped before the friend's half of the refund is taken back out."""
     checking = await _account(session, test_user.id)
@@ -280,7 +280,7 @@ async def test_shared_income_credit_still_reduces_income(
     session: AsyncSession,
     test_user,
     test_workspace,
-):
+) -> None:
     checking = await _account(session, test_user.id)
     salary = await _category(session, test_user.id, "Salary", is_income=True)
     group = await _group(session, test_user.id)
@@ -301,7 +301,7 @@ async def test_viewer_nets_their_share_of_a_refunded_shared_expense(
     session: AsyncSession,
     test_user,
     test_workspace,
-):
+) -> None:
     owner = await _other_user(session)
     checking = await _account(session, owner.id)
     dining = await _category(session, owner.id, "Dining")
@@ -327,7 +327,7 @@ async def test_category_with_more_money_back_than_spend_stays_visible(
     session: AsyncSession,
     test_user,
     test_workspace,
-):
+) -> None:
     checking = await _account(session, test_user.id)
     dining = await _category(session, test_user.id, "Dining")
     groceries = await _category(session, test_user.id, "Groceries")
@@ -355,7 +355,7 @@ async def test_budget_keeps_owner_share_of_a_refund_that_nets_the_category_to_ze
     session: AsyncSession,
     test_user,
     test_workspace,
-):
+) -> None:
     """The owner's own rows net Hotel to zero; the friend's half of the refund
     is spend left with the owner, as this month and as the previous month."""
     checking = await _account(session, test_user.id)
@@ -380,7 +380,7 @@ async def test_viewer_share_nets_against_a_month_with_more_back_than_spent(
     session: AsyncSession,
     test_user,
     test_workspace,
-):
+) -> None:
     dining = await _dining_with_more_back_than_spent_and_a_viewer_share(session, test_user.id)
 
     current = await _budget_row(session, test_workspace.id, test_user.id, dining, MONTH)
@@ -402,7 +402,7 @@ async def test_budget_projection_nets_pending_spend_against_money_back(
     session: AsyncSession,
     test_user,
     test_workspace,
-):
+) -> None:
     checking = await _account(session, test_user.id)
     dining = await _category(session, test_user.id, "Dining")
     await _txn(session, test_user.id, checking, "40", "debit", dining)
@@ -426,7 +426,7 @@ async def test_monthly_trend_keeps_a_month_with_more_back_than_spent_signed(
     session: AsyncSession,
     test_user,
     test_workspace,
-):
+) -> None:
     checking = await _account(session, test_user.id)
     dining = await _category(session, test_user.id, "Dining")
     await _txn(session, test_user.id, checking, "50", "debit", dining)

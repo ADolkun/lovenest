@@ -91,7 +91,7 @@ async def _holding(session, test_user, test_workspace, wallet, *, bought: date) 
 
 
 @pytest.mark.asyncio
-async def test_the_projection_feed_reports_the_workspace_day_and_tax_year(client, headers):
+async def test_the_projection_feed_reports_the_workspace_day_and_tax_year(client, headers) -> None:
     feed = (await client.get("/api/assets/projection-feed", headers=headers)).json()
 
     assert feed["as_of"] == WORKSPACE_TODAY.isoformat()
@@ -99,7 +99,7 @@ async def test_the_projection_feed_reports_the_workspace_day_and_tax_year(client
 
 
 @pytest.mark.asyncio
-async def test_contributions_judge_vesting_on_the_workspace_day(client, headers):
+async def test_contributions_judge_vesting_on_the_workspace_day(client, headers) -> None:
     wallet = await client.post(
         "/api/asset-groups",
         json={"name": "401(k)", "tax_treatment": "traditional"},
@@ -145,7 +145,7 @@ async def test_contributions_judge_vesting_on_the_workspace_day(client, headers)
 
 
 @pytest.mark.asyncio
-async def test_open_lots_are_aged_to_the_workspace_day(client, headers, session, test_user, test_workspace):
+async def test_open_lots_are_aged_to_the_workspace_day(client, headers, session, test_user, test_workspace) -> None:
     wallet = await _wallet(session, test_user, test_workspace)
     bought = date(2024, 12, 1)
     asset = await _holding(session, test_user, test_workspace, wallet, bought=bought)
@@ -161,7 +161,7 @@ async def test_open_lots_are_aged_to_the_workspace_day(client, headers, session,
 @pytest.mark.asyncio
 async def test_a_wash_sale_check_defaults_to_selling_on_the_workspace_day(
     client, headers, session, test_user, test_workspace
-):
+) -> None:
     wallet = await _wallet(session, test_user, test_workspace)
     asset = await _holding(session, test_user, test_workspace, wallet, bought=date(2024, 6, 1))
 
@@ -172,7 +172,9 @@ async def test_a_wash_sale_check_defaults_to_selling_on_the_workspace_day(
 
 
 @pytest.mark.asyncio
-async def test_trailing_income_runs_through_the_workspace_day(client, headers, session, test_user, test_workspace):
+async def test_trailing_income_runs_through_the_workspace_day(
+    client, headers, session, test_user, test_workspace
+) -> None:
     wallet = await _wallet(session, test_user, test_workspace)
     asset = Asset(
         id=uuid.uuid4(),

@@ -48,21 +48,24 @@ SAME_MEANING_RULES = [
 
 
 @pytest.mark.parametrize(("conditions_op", "conditions"), SAME_MEANING_RULES)
-def test_signed_rewrite_matches_what_the_magnitude_rule_matched(conditions_op, conditions, monkeypatch):
+def test_signed_rewrite_matches_what_the_magnitude_rule_matched(conditions_op, conditions, monkeypatch) -> None:
     before = matches(conditions_op, conditions, magnitude=True, monkeypatch=monkeypatch)
     assert before, "a rule that matches nothing proves nothing"
 
     result = to_signed_amounts(conditions_op, conditions)
 
-    assert result.changed and not result.unresolved
+    assert result.changed
+    assert not result.unresolved
     assert matches(conditions_op, result.conditions, magnitude=False, monkeypatch=monkeypatch) == before
     again = to_signed_amounts(conditions_op, result.conditions)
-    assert not again.changed and again.conditions == result.conditions
+    assert not again.changed
+    assert again.conditions == result.conditions
     back = to_magnitude_amounts(conditions_op, result.conditions)
-    assert back.changed and back.conditions == conditions
+    assert back.changed
+    assert back.conditions == conditions
 
 
-def test_rewrite_keeps_value_types_and_does_not_mutate_input():
+def test_rewrite_keeps_value_types_and_does_not_mutate_input() -> None:
     conditions = [DEBIT, amount("gte", "50.00"), amount("lt", 100), amount("lte", 2.5), amount("gt", "+7")]
 
     result = to_signed_amounts("and", conditions)
@@ -87,10 +90,11 @@ def test_rewrite_keeps_value_types_and_does_not_mutate_input():
         ("and", [{"field": "type", "op": "equals", "value": "debit"}]),
     ],
 )
-def test_rules_already_meaning_the_same_are_left_alone(conditions_op, conditions):
+def test_rules_already_meaning_the_same_are_left_alone(conditions_op, conditions) -> None:
     result = to_signed_amounts(conditions_op, conditions)
 
-    assert not result.changed and not result.unresolved
+    assert not result.changed
+    assert not result.unresolved
     assert result.conditions == conditions
 
 
@@ -103,14 +107,15 @@ def test_rules_already_meaning_the_same_are_left_alone(conditions_op, conditions
         ("and", [DEBIT, amount("gte", "fifty")]),
     ],
 )
-def test_rules_that_cannot_keep_their_meaning_are_reported_not_rewritten(conditions_op, conditions):
+def test_rules_that_cannot_keep_their_meaning_are_reported_not_rewritten(conditions_op, conditions) -> None:
     result = to_signed_amounts(conditions_op, conditions)
 
-    assert result.unresolved and not result.changed
+    assert result.unresolved
+    assert not result.changed
     assert result.conditions == conditions
 
 
-def test_debit_group_is_rewritten_and_an_unscoped_leaf_gets_its_partner():
+def test_debit_group_is_rewritten_and_an_unscoped_leaf_gets_its_partner() -> None:
     conditions = [
         {"op": "and", "conditions": [DEBIT, amount("gte", "100")]},
         amount("gt", "1000"),
@@ -118,7 +123,8 @@ def test_debit_group_is_rewritten_and_an_unscoped_leaf_gets_its_partner():
 
     result = to_signed_amounts("or", conditions)
 
-    assert result.changed and not result.unresolved
+    assert result.changed
+    assert not result.unresolved
     assert result.conditions == [
         {"op": "and", "conditions": [DEBIT, amount("lte", "-100")]},
         amount("gt", "1000"),
@@ -160,7 +166,7 @@ UNSCOPED_SHAPES = {
 @pytest.mark.parametrize("shape", list(UNSCOPED_SHAPES))
 @pytest.mark.parametrize("op", ["equals", "not_equals", "gt", "gte", "lt", "lte"])
 @pytest.mark.parametrize("value", [0, "50", 50.0, "49.99", "+10"])
-def test_unscoped_amounts_match_what_the_magnitude_rule_matched(shape, op, value, monkeypatch):
+def test_unscoped_amounts_match_what_the_magnitude_rule_matched(shape, op, value, monkeypatch) -> None:
     build, flattened = UNSCOPED_SHAPES[shape]
     conditions_op, conditions = build(amount(op, value))
     before = mixed_matches(conditions_op, conditions, magnitude=True, monkeypatch=monkeypatch)
@@ -177,7 +183,9 @@ def test_unscoped_amounts_match_what_the_magnitude_rule_matched(shape, op, value
     ), "groups must not nest"
 
     again = to_signed_amounts(conditions_op, result.conditions)
-    assert not again.changed and not again.unresolved and again.conditions == result.conditions
+    assert not again.changed
+    assert not again.unresolved
+    assert again.conditions == result.conditions
 
     back = to_magnitude_amounts(conditions_op, result.conditions)
     assert not back.unresolved
@@ -187,7 +195,7 @@ def test_unscoped_amounts_match_what_the_magnitude_rule_matched(shape, op, value
         assert back.conditions == conditions
 
 
-def test_unscoped_amount_from_a_netflix_style_rule_matches_the_debit_again(monkeypatch):
+def test_unscoped_amount_from_a_netflix_style_rule_matches_the_debit_again(monkeypatch) -> None:
     conditions = [SHOP, amount("equals", "50.00")]
 
     result = to_signed_amounts("and", conditions)
@@ -204,20 +212,21 @@ def test_unscoped_amount_from_a_netflix_style_rule_matches_the_debit_again(monke
     assert debits
 
 
-def test_several_leaves_in_one_group_are_copied_once_per_side(monkeypatch):
+def test_several_leaves_in_one_group_are_copied_once_per_side(monkeypatch) -> None:
     conditions = [{"op": "and", "conditions": [SHOP, amount("gt", 5), amount("lt", "60"), amount("equals", 50)]}]
     before = mixed_matches("or", conditions, magnitude=True, monkeypatch=monkeypatch)
 
     result = to_signed_amounts("or", conditions)
 
-    assert result.changed and not result.unresolved
+    assert result.changed
+    assert not result.unresolved
     assert len(result.conditions) == 4
     assert mixed_matches("or", result.conditions, magnitude=False, monkeypatch=monkeypatch) == before
     assert not to_signed_amounts("or", result.conditions).changed
     assert to_magnitude_amounts("or", result.conditions).conditions == conditions
 
 
-def test_unscoped_partners_keep_value_types():
+def test_unscoped_partners_keep_value_types() -> None:
     conditions = [amount("gte", "50.00"), amount("gt", 7), amount("lte", 2.5), amount("equals", "+3")]
 
     result = to_signed_amounts("or", conditions)
@@ -242,10 +251,11 @@ def test_unscoped_partners_keep_value_types():
         ("gte", [{"op": "or", "conditions": [amount("equals", "0.00"), amount("not_equals", "0.00")]}]),
     ],
 )
-def test_a_zero_bound_is_written_with_equality_only(op, expected):
+def test_a_zero_bound_is_written_with_equality_only(op, expected) -> None:
     result = to_signed_amounts("and", [amount(op, "0.00")])
 
-    assert result.changed and not result.unresolved
+    assert result.changed
+    assert not result.unresolved
     assert result.conditions == expected
 
 
@@ -258,13 +268,14 @@ def test_a_zero_bound_is_written_with_equality_only(op, expected):
         ("gte", [DEBIT, {"op": "or", "conditions": [amount("equals", 0), amount("not_equals", 0)]}]),
     ],
 )
-def test_a_debit_zero_bound_is_written_with_equality(op, expected, monkeypatch):
+def test_a_debit_zero_bound_is_written_with_equality(op, expected, monkeypatch) -> None:
     conditions = [DEBIT, amount(op, 0)]
     before = mixed_matches("and", conditions, magnitude=True, monkeypatch=monkeypatch)
 
     result = to_signed_amounts("and", conditions)
 
-    assert result.changed and not result.unresolved
+    assert result.changed
+    assert not result.unresolved
     assert result.conditions == expected
     assert mixed_matches("and", result.conditions, magnitude=False, monkeypatch=monkeypatch) == before
     assert not to_signed_amounts("and", result.conditions).changed
@@ -297,7 +308,7 @@ def test_a_debit_zero_bound_is_written_with_equality(op, expected, monkeypatch):
         ),
     ],
 )
-def test_zero_bounds_beside_other_amounts_settle_and_keep_their_meaning(conditions_op, conditions, monkeypatch):
+def test_zero_bounds_beside_other_amounts_settle_and_keep_their_meaning(conditions_op, conditions, monkeypatch) -> None:
     before = mixed_matches(conditions_op, conditions, magnitude=True, monkeypatch=monkeypatch)
 
     result = to_signed_amounts(conditions_op, conditions)

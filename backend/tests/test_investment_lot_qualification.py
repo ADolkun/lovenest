@@ -105,12 +105,12 @@ async def test_quantity_comparison_preserves_historical_lots_and_does_not_write(
     test_workspace,
     reported,
     status,
-):
+) -> None:
     _, _, asset = await _portfolio(session, test_user, test_workspace, reported)
     before = {c.name: getattr(asset, c.name) for c in Asset.__table__.columns}
     statements = []
 
-    def capture(conn, cursor, statement, parameters, context, many):
+    def capture(conn, cursor, statement, parameters, context, many) -> None:
         statements.append(statement.strip().split()[0].upper())
 
     event.listen(session.bind.sync_engine, "before_cursor_execute", capture)
@@ -131,7 +131,9 @@ async def test_quantity_comparison_preserves_historical_lots_and_does_not_write(
     if reported is not None:
         assert Decimal(q["discrepancy"]) == Decimal("10") - Decimal(reported)
     assert before == {c.name: getattr(asset, c.name) for c in Asset.__table__.columns}
-    assert not session.dirty and not session.new and not session.deleted
+    assert not session.dirty
+    assert not session.new
+    assert not session.deleted
     assert not set(statements) & {"INSERT", "UPDATE", "DELETE"}
 
 
@@ -153,7 +155,7 @@ async def test_retained_or_unavailable_quantities_cannot_certify_inventory(
     test_workspace,
     case,
     reason,
-):
+) -> None:
     connection, _, asset = await _portfolio(session, test_user, test_workspace, "10")
     if case == "archived":
         asset.is_archived = True
@@ -181,11 +183,12 @@ async def test_retained_or_unavailable_quantities_cannot_certify_inventory(
     assert result["lots"][0]["quantity"] == 10
 
 
-async def test_snapshot_and_oversell_zero_never_certify_a_complete_history(session, test_user, test_workspace):
+async def test_snapshot_and_oversell_zero_never_certify_a_complete_history(session, test_user, test_workspace) -> None:
     _, _, asset = await _portfolio(session, test_user, test_workspace, "10", ledger=False)
     result = await asset_tax_lots(session, asset.id, test_workspace.id)
     assert result is not None
-    assert result["snapshot"] is True and result["lots"] == []
+    assert result["snapshot"] is True
+    assert result["lots"] == []
     assert "recorded_transactions_missing" in result["qualification"]["reason_codes"]
     asset.units = Decimal(0)
     assert asset.external_metadata is not None
@@ -212,7 +215,8 @@ async def test_snapshot_and_oversell_zero_never_certify_a_complete_history(sessi
     result = await asset_tax_lots(session, asset.id, test_workspace.id)
     assert result is not None
     q = result["qualification"]
-    assert q["comparison"] == "exact_match" and not q["quantity_supported"]
+    assert q["comparison"] == "exact_match"
+    assert not q["quantity_supported"]
     assert "oversell" in q["reason_codes"]
 
 
@@ -222,7 +226,7 @@ async def test_active_and_withdrawn_refresh_preserve_reviewed_identity_only(
     test_user,
     test_workspace,
     withdrawn,
-):
+) -> None:
     connection, _, asset = await _portfolio(session, test_user, test_workspace)
     assert asset.external_id is not None
     holding = HoldingData(
@@ -270,7 +274,7 @@ async def test_refresh_does_not_carry_reviewed_identity_across_conflicts(
     test_user,
     test_workspace,
     case,
-):
+) -> None:
     connection, _, asset = await _portfolio(session, test_user, test_workspace)
     assert asset.external_id is not None
     holding = HoldingData(
@@ -306,7 +310,7 @@ async def test_sparse_quantity_and_failed_refresh_preserve_position_but_invalida
     session,
     test_user,
     test_workspace,
-):
+) -> None:
     connection, _, asset = await _portfolio(session, test_user, test_workspace, "10")
     assert asset.external_id is not None
     provider = AsyncMock()
@@ -328,7 +332,8 @@ async def test_sparse_quantity_and_failed_refresh_preserve_position_but_invalida
     result = await asset_tax_lots(session, asset.id, test_workspace.id)
     assert result is not None
     q = result["qualification"]
-    assert q["reported_quantity"] is None and q["comparison"] == "not_comparable"
+    assert q["reported_quantity"] is None
+    assert q["comparison"] == "not_comparable"
     provider.get_holdings.side_effect = PartialHoldings([], [asset.external_id])
     await _sync_holdings(session, test_user.id, connection, {}, provider=provider)
     await session.commit()
@@ -336,11 +341,12 @@ async def test_sparse_quantity_and_failed_refresh_preserve_position_but_invalida
     assert result is not None
     q = result["qualification"]
     assert "quantity_observation_stale" in q["reason_codes"]
-    assert asset.units == 10 and not asset.is_archived
+    assert asset.units == 10
+    assert not asset.is_archived
 
 
 @pytest.mark.parametrize("treatment", ["roth", "traditional", "hsa", "other", None])
-async def test_reportability_and_workspace_boundaries(session, test_user, test_workspace, treatment):
+async def test_reportability_and_workspace_boundaries(session, test_user, test_workspace, treatment) -> None:
     connection, group, asset = await _portfolio(session, test_user, test_workspace, "10")
     if treatment is None:
         asset.group_id = None
@@ -349,7 +355,8 @@ async def test_reportability_and_workspace_boundaries(session, test_user, test_w
     await session.commit()
     result = await asset_tax_lots(session, asset.id, test_workspace.id)
     assert result is not None
-    assert result["lots"] == result["sales"] == [] and not result["tax_character"]
+    assert result["lots"] == result["sales"] == []
+    assert not result["tax_character"]
     assert "qualification" not in result
     assert await asset_tax_lots(session, asset.id, uuid.uuid4()) is None
 
@@ -361,7 +368,7 @@ async def test_reportability_and_workspace_boundaries(session, test_user, test_w
         ("option", "sell", "-2"),
     ],
 )
-async def test_exact_api_qualification_preserves_decimal_precision_and_written_sign(asset_type, kind, quantity):
+async def test_exact_api_qualification_preserves_decimal_precision_and_written_sign(asset_type, kind, quantity) -> None:
     wid, aid, cid, gid = [uuid.uuid4() for _ in range(4)]
     now = datetime.now(UTC).isoformat()
     asset = Asset(
@@ -403,7 +410,8 @@ async def test_exact_api_qualification_preserves_decimal_precision_and_written_s
     assert result is not None
     q = result["qualification"]
     assert q["reported_quantity"] == q["replayed_quantity"] == quantity
-    assert q["comparison"] == "exact_match" and q["quantity_supported"]
+    assert q["comparison"] == "exact_match"
+    assert q["quantity_supported"]
     with localcontext(prec=128):
         assert Decimal(q["tolerance"]) == abs(Decimal(quantity)) * Decimal("0.0001")
 
@@ -411,7 +419,7 @@ async def test_exact_api_qualification_preserves_decimal_precision_and_written_s
 @pytest.mark.parametrize("settled", [True, False])
 async def test_movement_read_keeps_missing_basis_and_settlement_qualification(
     session, test_user, test_workspace, settled
-):
+) -> None:
     _, _, asset = await _portfolio(session, test_user, test_workspace, "15")
     session.add(
         AssetTransaction(
@@ -442,7 +450,9 @@ async def test_movement_read_keeps_missing_basis_and_settlement_qualification(
     assert not session.dirty
 
 
-async def test_retained_sources_contribute_coverage_without_becoming_another_ledger(session, test_user, test_workspace):
+async def test_retained_sources_contribute_coverage_without_becoming_another_ledger(
+    session, test_user, test_workspace
+) -> None:
     _, group, asset = await _portfolio(session, test_user, test_workspace, "10")
     tx = await session.scalar(select(AssetTransaction).where(AssetTransaction.asset_id == asset.id))
     source = InvestmentObservation(
@@ -481,7 +491,8 @@ async def test_retained_sources_contribute_coverage_without_becoming_another_led
     result = await asset_tax_lots(session, asset.id, test_workspace.id)
     assert result is not None
     q = result["qualification"]
-    assert q["comparison"] == "exact_match" and not q["quantity_supported"]
+    assert q["comparison"] == "exact_match"
+    assert not q["quantity_supported"]
     assert {"source_activity_unqualified", "source_coverage_incomplete"} <= set(q["reason_codes"])
     assert Decimal(q["replayed_quantity"]) == 10
     assert "private-source-locator" not in str(result)
@@ -498,7 +509,9 @@ async def test_retained_sources_contribute_coverage_without_becoming_another_led
         "foreign_source",
     ],
 )
-async def test_sync_adopts_reviewed_identity_only_with_real_scoped_proof(session, test_user, test_workspace, case):
+async def test_sync_adopts_reviewed_identity_only_with_real_scoped_proof(
+    session, test_user, test_workspace, case
+) -> None:
     connection, group, asset = await _portfolio(session, test_user, test_workspace, "10")
     assert asset.external_id is not None
     external_id = asset.external_id
@@ -571,10 +584,12 @@ async def test_sync_adopts_reviewed_identity_only_with_real_scoped_proof(session
     await _sync_holdings(session, test_user.id, connection, {}, provider=provider)
     await session.commit()
     if case == "verified":
-        assert asset.connection_id == connection.id and asset.external_id == external_id
+        assert asset.connection_id == connection.id
+        assert asset.external_id == external_id
         assert asset.external_metadata is not None
         assert asset.external_metadata["evidence_asset_identity"] == identity
         assert "investment_evidence_created" not in asset.external_metadata
     else:
-        assert asset.connection_id is None and asset.source == "import"
+        assert asset.connection_id is None
+        assert asset.source == "import"
     assert len((await session.scalars(select(Asset).where(Asset.workspace_id == test_workspace.id))).all()) == 1

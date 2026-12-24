@@ -40,7 +40,7 @@ def frozen_clock(monkeypatch):
 )
 async def test_schedule_creation_keeps_the_workspace_first_period(
     client, auth_headers, session, test_workspace, frozen_clock, zone, instant, local_day
-):
+) -> None:
     frozen_clock.instant = instant
     test_workspace.kind = "business"
     test_workspace.timezone = zone
@@ -75,7 +75,7 @@ async def test_schedule_creation_keeps_the_workspace_first_period(
 )
 async def test_schedule_worker_uses_each_workspace_calendar(
     session, test_user, test_workspace, frozen_clock, zone, instant, expected_count
-):
+) -> None:
     frozen_clock.instant = instant
     test_workspace.timezone = zone
     session.add(AppSetting(key="timezone", value="UTC"))
@@ -107,7 +107,7 @@ async def test_schedule_worker_uses_each_workspace_calendar(
 )
 async def test_schedule_worker_reads_past_a_stale_application_timezone(
     session, test_user, test_workspace, frozen_clock, cached_zone, saved_zone, expected_count
-):
+) -> None:
     setting = AppSetting(key="timezone", value=cached_zone)
     session.add(setting)
     schedule = await schedules.create_schedule(
@@ -135,7 +135,7 @@ async def test_schedule_worker_reads_past_a_stale_application_timezone(
     assert schedule.next_sequence == 1 + expected_count
 
 
-async def test_deleting_a_schedule_author_preserves_and_continues_billing(postgres_sessions):
+async def test_deleting_a_schedule_author_preserves_and_continues_billing(postgres_sessions) -> None:
     async with postgres_sessions() as session:
         admin = User(
             id=uuid.uuid4(),
@@ -188,5 +188,6 @@ async def test_deleting_a_schedule_author_preserves_and_continues_billing(postgr
         assert invoice.user_id is None
         assert invoice.workspace_id == workspace.id
         assert invoice.status == "open"
-        assert invoice.sequence == 1 and invoice.total == 100
+        assert invoice.sequence == 1
+        assert invoice.total == 100
         assert schedule.next_sequence == 2

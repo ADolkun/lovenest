@@ -154,7 +154,7 @@ async def venue(session, test_workspace, test_user, client, auth_headers, monkey
     return state
 
 
-async def _sync(v):
+async def _sync(v) -> None:
     await _sync_holdings(v.session, v.user.id, v.connection, v.credentials, {PORTFOLIO})
     await _sync_trades(v.session, v.connection, v.credentials, {PORTFOLIO})
     await v.session.commit()
@@ -257,7 +257,7 @@ def _link_decision(record, allocations=None):
 
 
 @pytest.mark.parametrize("csv_first", [False, True])
-async def test_real_provider_and_csv_api_apply_documented_purchase_once_in_either_order(venue, csv_first):
+async def test_real_provider_and_csv_api_apply_documented_purchase_once_in_either_order(venue, csv_first) -> None:
     v = venue
     if csv_first:
         stored = await _upload(v, [_csv_row()])
@@ -272,19 +272,21 @@ async def test_real_provider_and_csv_api_apply_documented_purchase_once_in_eithe
     assert len(await _rows(v, Asset)) == len(await _rows(v, AssetTransaction)) == 1
     decision = _link_decision(candidate)
     linked = await _confirm(v, preview, [decision])
-    assert linked["imported"] == 0 and linked["linked"] == 1
+    assert linked["imported"] == 0
+    assert linked["linked"] == 1
     assert (await _confirm(v, preview, [decision]))["imported"] == 0
     await _sync(v)
     replayed = await _upload(v, [_csv_row()])
     assert replayed["retained"] == replayed["imported"] == 0
     ledger = await _rows(v, AssetTransaction)
     assert len(ledger) == 1
-    assert ledger[0].quantity == Decimal("12") and ledger[0].price == Decimal("7")
+    assert ledger[0].quantity == Decimal("12")
+    assert ledger[0].price == Decimal("7")
     assert {o.payload["source_local_id"] for o in await _rows(v, InvestmentObservation)} == {"api-trade-A", "csv-row-Q"}
     assert (await _rows(v, Asset))[0].units == Decimal("12")
 
 
-async def test_equal_economics_with_distinct_verified_execution_ids_survive_http_apply(venue):
+async def test_equal_economics_with_distinct_verified_execution_ids_survive_http_apply(venue) -> None:
     v = venue
     stored = await _upload(v, [_csv_row("execution-A"), _csv_row("execution-B")])
     decisions = [_apply_decision(record) for record in stored["evidence"]["records"]]
@@ -294,15 +296,16 @@ async def test_equal_economics_with_distinct_verified_execution_ids_survive_http
     assert (await _rows(v, Asset))[0].units == Decimal("24")
 
 
-async def test_anonymous_equal_executions_remain_candidates_without_financial_application(venue):
+async def test_anonymous_equal_executions_remain_candidates_without_financial_application(venue) -> None:
     stored = await _upload(venue, [_csv_row("", **{"Execution ID": ""}), _csv_row("", **{"Execution ID": ""})])
     records = stored["evidence"]["records"]
-    assert len(records) == 2 and all(r["match_status"] == "candidate" for r in records)
+    assert len(records) == 2
+    assert all(r["match_status"] == "candidate" for r in records)
     await _confirm(venue, stored["evidence"], [_apply_decision(records[0])], status=422)
     assert await _rows(venue, AssetTransaction) == []
 
 
-async def test_reviewed_one_to_many_csv_order_links_to_two_real_api_fills(venue):
+async def test_reviewed_one_to_many_csv_order_links_to_two_real_api_fills(venue) -> None:
     v = venue
     v.history[WALLET] = [
         _api_row(
@@ -326,13 +329,16 @@ async def test_reviewed_one_to_many_csv_order_links_to_two_real_api_fills(venue)
     assert len(record["candidate_legs"]) == 2
     allocations = [{"leg_id": c["leg_id"], "quantity": c["quantity"]} for c in record["candidate_legs"]]
     linked = await _confirm(v, stored["evidence"], [_link_decision(record, allocations)])
-    assert linked["linked"] == 2 and linked["imported"] == 0
+    assert linked["linked"] == 2
+    assert linked["imported"] == 0
     assert len(await _rows(v, AssetTransaction)) == 2
     assert (await _rows(v, Asset))[0].units == Decimal("12")
 
 
 @pytest.mark.parametrize("has_order", [True, False])
-async def test_conversion_keeps_both_real_provider_legs_and_only_documents_grouping_with_order(venue, has_order):
+async def test_conversion_keeps_both_real_provider_legs_and_only_documents_grouping_with_order(
+    venue, has_order
+) -> None:
     v = venue
     second = {
         "id": "synthetic-alt-wallet",
@@ -367,7 +373,7 @@ async def test_conversion_keeps_both_real_provider_legs_and_only_documents_group
         assert any(r["match_status"] == "candidate" for r in preview["records"])
 
 
-async def test_conflicting_total_and_valued_withdrawal_are_retained_without_invented_basis(venue):
+async def test_conflicting_total_and_valued_withdrawal_are_retained_without_invented_basis(venue) -> None:
     v = venue
     stored = await _upload(
         v,
@@ -377,7 +383,8 @@ async def test_conflicting_total_and_valued_withdrawal_are_retained_without_inve
         ],
     )
     mismatch = _record(stored["evidence"], "bad-total")
-    assert mismatch["application_status"] == "blocked" and "total" in mismatch["conflicting_fields"]
+    assert mismatch["application_status"] == "blocked"
+    assert "total" in mismatch["conflicting_fields"]
     await _confirm(v, stored["evidence"], [_apply_decision(mismatch)], status=422)
     withdrawal = next(o for o in stored["evidence"]["observations"] if o["source_local_id"] == "withdrawal")["legs"][0]
     assert Decimal(withdrawal["valuation_amount"]) == Decimal("84")
@@ -386,7 +393,7 @@ async def test_conflicting_total_and_valued_withdrawal_are_retained_without_inve
 
 
 @pytest.mark.parametrize("source_kind", ["remaining_lots", "tax_workpaper"])
-async def test_secondary_lot_or_workpaper_http_import_never_adds_inventory(venue, source_kind):
+async def test_secondary_lot_or_workpaper_http_import_never_adds_inventory(venue, source_kind) -> None:
     await _sync(venue)
     stored = await _upload(venue, [_csv_row("secondary", **{"Cost Basis": "84"})], source_kind=source_kind)
     record = _record(stored["evidence"], "secondary")
@@ -396,7 +403,7 @@ async def test_secondary_lot_or_workpaper_http_import_never_adds_inventory(venue
     assert (await _rows(venue, Asset))[0].units == Decimal("12")
 
 
-async def test_unknown_fee_blocks_a_reported_price_but_preserves_null_fee(venue):
+async def test_unknown_fee_blocks_a_reported_price_but_preserves_null_fee(venue) -> None:
     stored = await _upload(venue, [_csv_row(**{"Fee": ""})])
     record = _record(stored["evidence"], "csv-row-Q")
     assert record["application_status"] == "blocked"
@@ -407,7 +414,9 @@ async def test_unknown_fee_blocks_a_reported_price_but_preserves_null_fee(venue)
 
 
 @pytest.mark.parametrize("different_workspace", [False, True])
-async def test_reused_provider_id_in_another_connection_or_workspace_never_crosslinks(venue, different_workspace):
+async def test_reused_provider_id_in_another_connection_or_workspace_never_crosslinks(
+    venue, different_workspace
+) -> None:
     v = venue
     await _sync(v)
     primary_leg = (await _rows(v, InvestmentLeg))[0]
@@ -469,7 +478,7 @@ async def test_reused_provider_id_in_another_connection_or_workspace_never_cross
         assert response.status_code == 404
 
 
-async def test_reported_asset_identity_conflict_cannot_apply_to_same_ticker_holding(venue):
+async def test_reported_asset_identity_conflict_cannot_apply_to_same_ticker_holding(venue) -> None:
     v = venue
     await _sync(v)
     stored = await _upload(v, [_csv_row("wrong-identity", **{"Asset ID": "different-reported-currency-id"})])
@@ -479,7 +488,7 @@ async def test_reported_asset_identity_conflict_cannot_apply_to_same_ticker_hold
     assert (await _rows(v, Asset))[0].units == Decimal("12")
 
 
-async def test_csv_clock_precision_and_independent_statuses_roundtrip_through_storage(venue):
+async def test_csv_clock_precision_and_independent_statuses_roundtrip_through_storage(venue) -> None:
     v = venue
     stored = await _upload(
         v,
@@ -513,7 +522,7 @@ async def test_csv_clock_precision_and_independent_statuses_roundtrip_through_st
     assert await _rows(v, AssetTransaction) == []
 
 
-async def test_failed_api_transfer_retains_fee_without_settling_attempted_units(venue):
+async def test_failed_api_transfer_retains_fee_without_settling_attempted_units(venue) -> None:
     v = venue
     v.history[WALLET].append(
         _api_row(
@@ -539,7 +548,7 @@ async def test_failed_api_transfer_retains_fee_without_settling_attempted_units(
     assert reconciliation["history_complete"] is reconciliation["basis_complete"] is False
 
 
-async def test_unlink_and_import_undo_preserve_api_primary_and_all_observations(venue):
+async def test_unlink_and_import_undo_preserve_api_primary_and_all_observations(venue) -> None:
     v = venue
     await _sync(v)
     original = (await _rows(v, AssetTransaction))[0].id
@@ -563,7 +572,7 @@ async def test_unlink_and_import_undo_preserve_api_primary_and_all_observations(
     assert len(await _rows(v, InvestmentObservation)) == 2
 
 
-async def test_undo_of_owned_csv_application_cannot_replay_it_into_existence(venue):
+async def test_undo_of_owned_csv_application_cannot_replay_it_into_existence(venue) -> None:
     v = venue
     stored = await _upload(v, [_csv_row()])
     applied = await _confirm(v, stored["evidence"], [_apply_decision(_record(stored["evidence"], "csv-row-Q"))])
@@ -580,7 +589,7 @@ async def test_undo_of_owned_csv_application_cannot_replay_it_into_existence(ven
     assert await _rows(v, AssetTransaction) == []
 
 
-async def test_opening_lots_require_and_persist_server_review_boundary(venue):
+async def test_opening_lots_require_and_persist_server_review_boundary(venue) -> None:
     v = venue
     stored = await _upload(
         v,
@@ -603,11 +612,12 @@ async def test_opening_lots_require_and_persist_server_review_boundary(venue):
     applied = await _confirm(v, preview, [_apply_decision(record)], opening_boundary=boundary)
     assert applied["imported"] == 1
     events = await _rows(v, InvestmentEvent)
-    assert len(events) == 1 and events[0].opening_boundary == boundary
+    assert len(events) == 1
+    assert events[0].opening_boundary == boundary
     assert (await _rows(v, InvestmentObservation))[0].payload["source_kind"] == "remaining_lots"
 
 
-async def test_tax_workpaper_classification_conflict_is_visible_even_when_quantity_matches(venue):
+async def test_tax_workpaper_classification_conflict_is_visible_even_when_quantity_matches(venue) -> None:
     v = venue
     await _sync(v)
     stored = await _upload(v, [_csv_row("workpaper", **{"Kind": "Reward"})], source_kind="tax_workpaper")
@@ -617,7 +627,7 @@ async def test_tax_workpaper_classification_conflict_is_visible_even_when_quanti
     assert len(await _rows(v, AssetTransaction)) == 1
 
 
-async def test_csv_first_without_precise_asset_id_cannot_double_the_portfolio_after_sync(venue):
+async def test_csv_first_without_precise_asset_id_cannot_double_the_portfolio_after_sync(venue) -> None:
     v = venue
     stored = await _upload(v, [_csv_row(**{"Asset ID": ""})])
     record = _record(stored["evidence"], "csv-row-Q")
@@ -634,7 +644,7 @@ async def test_csv_first_without_precise_asset_id_cannot_double_the_portfolio_af
     assert any(record["match_status"] in {"candidate", "conflicting"} for record in preview["records"])
 
 
-async def test_pending_to_completed_api_revision_retains_both_facts_and_applies_once(venue):
+async def test_pending_to_completed_api_revision_retains_both_facts_and_applies_once(venue) -> None:
     v = venue
     v.accounts[0]["balance"]["amount"] = "0"
     v.history[WALLET][0]["status"] = "pending"
@@ -652,7 +662,7 @@ async def test_pending_to_completed_api_revision_retains_both_facts_and_applies_
     assert (await _rows(v, Asset))[0].units == Decimal("12")
 
 
-async def test_viewer_can_preview_source_evidence_but_cannot_retain_or_apply_it(venue, viewer_auth_headers):
+async def test_viewer_can_preview_source_evidence_but_cannot_retain_or_apply_it(venue, viewer_auth_headers) -> None:
     v = SimpleNamespace(**{**vars(venue), "headers": viewer_auth_headers})
     preview = await _preview(v, [_csv_row()])
     response = await v.client.post(
@@ -680,7 +690,7 @@ async def test_viewer_can_preview_source_evidence_but_cannot_retain_or_apply_it(
     assert await _rows(v, InvestmentObservation) == await _rows(v, AssetTransaction) == []
 
 
-async def test_one_to_many_link_refuses_a_source_total_that_disagrees_with_allocated_fills(venue):
+async def test_one_to_many_link_refuses_a_source_total_that_disagrees_with_allocated_fills(venue) -> None:
     v = venue
     v.history[WALLET] = [
         _api_row(
@@ -708,7 +718,7 @@ async def test_one_to_many_link_refuses_a_source_total_that_disagrees_with_alloc
     assert _record(await _evidence(v), "csv-row-Q")["match_status"] != "linked"
 
 
-async def test_nonzero_fee_below_ledger_cent_precision_cannot_silently_become_zero(venue):
+async def test_nonzero_fee_below_ledger_cent_precision_cannot_silently_become_zero(venue) -> None:
     v = venue
     stored = await _upload(
         v,
@@ -745,7 +755,9 @@ async def test_nonzero_fee_below_ledger_cent_precision_cannot_silently_become_ze
         assert ledger[0].quantity * ledger[0].price + ledger[0].fee == Decimal("84.0001")
 
 
-async def test_a_real_api_batch_previews_history_once_per_wallet_and_preserves_every_execution(venue, monkeypatch):
+async def test_a_real_api_batch_previews_history_once_per_wallet_and_preserves_every_execution(
+    venue, monkeypatch
+) -> None:
     from app.services import investment_evidence_service
 
     v = venue
@@ -770,7 +782,7 @@ async def test_a_real_api_batch_previews_history_once_per_wallet_and_preserves_e
     assert len(await _rows(v, InvestmentObservation)) == 24
 
 
-async def test_history_without_any_holding_or_wallet_is_retained_under_current_mapped_account(venue):
+async def test_history_without_any_holding_or_wallet_is_retained_under_current_mapped_account(venue) -> None:
     v = venue
     await v.session.delete(v.group)
     account = Account(
@@ -798,7 +810,8 @@ async def test_history_without_any_holding_or_wallet_is_retained_under_current_m
     assert await _rows(v, Asset) == await _rows(v, AssetTransaction) == []
     groups = await _rows(v, AssetGroup)
     assert len(groups) == 1
-    assert groups[0].connection_id == v.connection.id and groups[0].workspace_id == v.workspace.id
+    assert groups[0].connection_id == v.connection.id
+    assert groups[0].workspace_id == v.workspace.id
     v.group = groups[0]
     preview = await _evidence(v)
     assert preview["target"]["workspace_id"] == str(v.workspace.id)

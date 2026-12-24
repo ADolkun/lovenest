@@ -132,11 +132,11 @@ async def transaction_count(session):
     return await session.scalar(select(func.count()).select_from(AssetTransaction))
 
 
-async def test_four_roles_apply_one_receipt_then_transfer_and_sale_preserve_unknowns(transfers):
+async def test_four_roles_apply_one_receipt_then_transfer_and_sale_preserve_unknowns(transfers) -> None:
     await receipt_journey(transfers)
 
 
-async def receipt_journey(v):
+async def receipt_journey(v) -> None:
     v.b.external_metadata = {"evidence_asset_identity": {"chain": "solana", "token_address": "native"}}
     await v.session.commit()
     baseline = await transaction_count(v.session)
@@ -209,7 +209,8 @@ async def receipt_journey(v):
     assert Decimal(effect(applied, v.b)["quantity"]) == 4
     assert effect(applied, v.b)["performance_basis"] is None
     lot = effect(applied, v.b)["lots"][0]
-    assert lot["acquired"] is None and lot["acquisition_cost"] is None
+    assert lot["acquired"] is None
+    assert lot["acquisition_cost"] is None
     assert await transaction_count(v.session) == baseline + 1
     repeated = checked(
         await v.client.post(
@@ -252,7 +253,7 @@ async def receipt_journey(v):
     assert len((await package(v))["entries"]) == 4
 
 
-async def test_postgres_full_receipt_transfer_sale_journey(transfer_pg_context, client):
+async def test_postgres_full_receipt_transfer_sale_journey(transfer_pg_context, client) -> None:
     v = transfer_pg_context
     async with v.sessions() as session:
         session.add(WorkspaceMember(workspace_id=v.workspace.id, user_id=v.user.id, role="owner"))
@@ -276,7 +277,7 @@ async def test_postgres_full_receipt_transfer_sale_journey(transfer_pg_context, 
         app.dependency_overrides[get_async_session] = previous
 
 
-async def test_rounds_missing_receipt_historical_boundaries_and_offchain_are_nonadditive(transfers):
+async def test_rounds_missing_receipt_historical_boundaries_and_offchain_are_nonadditive(transfers) -> None:
     v = transfers
     baseline = await transaction_count(v.session)
     rows = [
@@ -308,7 +309,8 @@ async def test_rounds_missing_receipt_historical_boundaries_and_offchain_are_non
     ]
     rows[4]["observation"]["event_date"] = "2025-02-04"
     saved = await retain(v, rows)
-    assert saved["round_count"] == 2 and saved["asset_record_count"] == 3
+    assert saved["round_count"] == 2
+    assert saved["asset_record_count"] == 3
     missing = next(row for row in saved["entries"] if row["key"] == "round2-a")
     saved = await review(
         v,
@@ -336,7 +338,7 @@ async def test_rounds_missing_receipt_historical_boundaries_and_offchain_are_non
 
 
 @pytest.mark.parametrize("label", ["claim", "distribution", "insolvency distribution"])
-async def test_valued_recovery_labels_cannot_enter_generic_orders(transfers, label):
+async def test_valued_recovery_labels_cannot_enter_generic_orders(transfers, label) -> None:
     v = transfers
     baseline = await transaction_count(v.session)
     content = f"ticker,date,quantity,price,kind,currency,fee\nSYN,2025-02-03,4,7,{label},USD,0\n".encode()
@@ -360,7 +362,7 @@ async def test_valued_recovery_labels_cannot_enter_generic_orders(transfers, lab
     assert await transaction_count(v.session) == baseline
 
 
-async def test_cross_account_sale_and_tax_mapping_remain_candidates_without_transfer(transfers):
+async def test_cross_account_sale_and_tax_mapping_remain_candidates_without_transfer(transfers) -> None:
     v = transfers
     source = await retain(v, [entry("recovery-receipt", "receiving_receipt")])
     sale = entry("sale-B", "disposition", details={"proceeds": "120", "proceeds_currency": "USD"})
@@ -447,7 +449,7 @@ async def test_cross_account_sale_and_tax_mapping_remain_candidates_without_tran
     assert await transaction_count(v.session) == 1
 
 
-async def test_equity_assertions_and_model_correction_do_not_erase_originals_or_blockers(transfers):
+async def test_equity_assertions_and_model_correction_do_not_erase_originals_or_blockers(transfers) -> None:
     v = transfers
     equity = entry(
         "equity",
@@ -507,7 +509,8 @@ async def test_equity_assertions_and_model_correction_do_not_erase_originals_or_
     ]
     saved = await review(v, values)
     allocation = next(row for row in saved["reviews"] if row["key"] == "allocation")
-    assert not allocation["ready_for_review"] and allocation["blockers"]
+    assert not allocation["ready_for_review"]
+    assert allocation["blockers"]
     assert "shifted_recovery_reference" in json.dumps(allocation)
     assert "later_round_valuation" in json.dumps(allocation)
     saved = await review(
@@ -527,7 +530,8 @@ async def test_equity_assertions_and_model_correction_do_not_erase_originals_or_
         ],
     )
     allocation = next(row for row in saved["reviews"] if row["key"] == "allocation")
-    assert not allocation["ready_for_review"] and allocation["blockers"]
+    assert not allocation["ready_for_review"]
+    assert allocation["blockers"]
     assert next(row for row in saved["reviews"] if row["key"] == "filing")["assertion_status"] == "unverified"
     current = next(row for row in saved["entries"] if row["key"] == "equity")
     assert current["observation"] == source_before
@@ -536,7 +540,7 @@ async def test_equity_assertions_and_model_correction_do_not_erase_originals_or_
     assert {row["value"] for row in saved["reviews"] if row["key"] in {"displayed-cost", "model-cost"}} == {"80", "110"}
 
 
-async def test_exact_filtered_json_csv_exports_replay_and_append_only_review(transfers):
+async def test_exact_filtered_json_csv_exports_replay_and_append_only_review(transfers) -> None:
     v = transfers
     exact = "0.123456789012345678901234567890123456789"
     source = entry("precise", quantity=exact, details={"reported_cost": "0", "reported_cost_currency": "USD"})
@@ -565,7 +569,8 @@ async def test_exact_filtered_json_csv_exports_replay_and_append_only_review(tra
     )
     saved = await review(v, [correction])
     filtered = await package(v, case_key="synthetic-recovery")
-    assert len(filtered["entries"]) == 1 and len(filtered["reviews"]) == 2
+    assert len(filtered["entries"]) == 1
+    assert len(filtered["reviews"]) == 2
     exported = {}
     for format in ("json", "csv"):
         response = await v.client.get(
@@ -581,7 +586,8 @@ async def test_exact_filtered_json_csv_exports_replay_and_append_only_review(tra
         assert response.status_code == 200, response.text
         assert "attachment" in response.headers["content-disposition"]
         exported[format] = response
-        assert exact in response.text and "unrelated" not in response.text
+        assert exact in response.text
+        assert "unrelated" not in response.text
     decoded = exported["json"].json()
     assert exact in json.dumps(decoded)
     csv_rows = list(csv.DictReader(io.StringIO(exported["csv"].text)))
@@ -589,13 +595,14 @@ async def test_exact_filtered_json_csv_exports_replay_and_append_only_review(tra
     assert exact in json.dumps(payloads)
     assert "source date unavailable" in json.dumps(payloads)
     assert any(item.get("id") == original["id"] and item.get("is_current") is False for item in payloads)
-    assert row["details"]["reported_cost"] == "0" and row["details"]["acquisition_date"] is None
+    assert row["details"]["reported_cost"] == "0"
+    assert row["details"]["acquisition_date"] is None
     before = await transaction_count(v.session)
     assert len((await retain(v, [source]))["entries"]) == 2
     assert await transaction_count(v.session) == before
 
 
-async def test_source_attachment_cross_group_allowed_cross_workspace_and_viewer_denied(transfers):
+async def test_source_attachment_cross_group_allowed_cross_workspace_and_viewer_denied(transfers) -> None:
     v = transfers
     v.c.external_metadata = {"evidence_asset_identity": {"chain": "solana", "token_address": "native"}}
     await v.session.commit()
@@ -684,7 +691,7 @@ async def test_source_attachment_cross_group_allowed_cross_workspace_and_viewer_
         assert result.status_code == 403, result.text
 
 
-async def test_preview_is_readonly_stale_review_rejects_and_source_versions_are_immutable(transfers):
+async def test_preview_is_readonly_stale_review_rejects_and_source_versions_are_immutable(transfers) -> None:
     v = transfers
     first = entry(
         "immutable-source",
@@ -740,7 +747,8 @@ async def test_preview_is_readonly_stale_review_rejects_and_source_versions_are_
             )
         ],
     )
-    assert len(saved["entries"]) == 1 and saved["entries"][0]["details"]["reported_cost"] == "80"
+    assert len(saved["entries"]) == 1
+    assert saved["entries"][0]["details"]["reported_cost"] == "80"
     assert saved["reviews"][0]["value"] == "110"
     assert next(item for item in saved["entries"] if item["id"] == row["id"])["observation"] == row["observation"]
     changed["key"] = "immutable-source-version2"
@@ -758,7 +766,7 @@ async def test_postgres_http_retention_preserves_long_decimals_and_nulls(
     test_user,
     test_workspace,
     auth_headers,
-):
+) -> None:
     from types import SimpleNamespace
 
     async with postgres_sessions() as session:
@@ -812,7 +820,7 @@ async def test_postgres_http_retention_preserves_long_decimals_and_nulls(
         app.dependency_overrides[get_async_session] = previous
 
 
-async def test_postgres_recovery_migration_roundtrip_preserves_existing_user():
+async def test_postgres_recovery_migration_roundtrip_preserves_existing_user() -> None:
     """Use an owned temporary database: metadata.create_all cannot validate Alembic."""
     import asyncio
     from pathlib import Path
@@ -834,7 +842,7 @@ async def test_postgres_recovery_migration_roundtrip_preserves_existing_user():
         "import sys; getattr(command, sys.argv[1])(Config('alembic.ini'), sys.argv[2])"
     )
 
-    async def migrate(action, revision):
+    async def migrate(action, revision) -> None:
         process = await asyncio.create_subprocess_exec(
             sys.executable,
             "-c",
@@ -889,7 +897,7 @@ async def test_postgres_recovery_migration_roundtrip_preserves_existing_user():
         await admin.dispose()
 
 
-async def test_unrelated_owned_transfer_cannot_confirm_recovery_receipt_to_sale(transfers):
+async def test_unrelated_owned_transfer_cannot_confirm_recovery_receipt_to_sale(transfers) -> None:
     v = transfers
     unrelated = await confirm_transfer(v, await select_lots(v, await pair(v, v.a, v.c, quantity="4")))
     receipt = entry("unrelated-receipt", "receiving_receipt")
@@ -918,7 +926,7 @@ async def test_unrelated_owned_transfer_cannot_confirm_recovery_receipt_to_sale(
     assert result.status_code == 422, result.text
 
 
-async def test_model_missing_valuation_is_blocked_despite_supported_assumption(transfers):
+async def test_model_missing_valuation_is_blocked_despite_supported_assumption(transfers) -> None:
     v = transfers
     saved = await retain(v, [entry("unvalued-equity", "equity_statement", quantity="8")])
     source = saved["entries"][0]
@@ -956,7 +964,7 @@ async def test_model_missing_valuation_is_blocked_despite_supported_assumption(t
     assert any("valuation" in reason for reason in model["blockers"]), model
 
 
-async def test_missing_notice_and_conflicting_assertions_are_filterable(transfers):
+async def test_missing_notice_and_conflicting_assertions_are_filterable(transfers) -> None:
     v = transfers
     saved = await retain(
         v, [entry("notice-without-receipt"), entry("disputed-equity", "equity_statement", quantity="8")]
@@ -982,7 +990,7 @@ async def test_missing_notice_and_conflicting_assertions_are_filterable(transfer
     assert "disputed-equity" in {row["key"] for row in (await package(v, state="conflict"))["entries"]}
 
 
-async def test_instant_only_source_clock_supports_notice_receipt_review(transfers):
+async def test_instant_only_source_clock_supports_notice_receipt_review(transfers) -> None:
     v = transfers
     rows = [entry("instant-notice"), entry("instant-receipt", "receiving_receipt")]
     for row in rows:
@@ -1025,14 +1033,15 @@ async def test_instant_only_source_clock_supports_notice_receipt_review(transfer
         ],
     )
     current = next(row for row in saved["reviews"] if row["key"] == "instant-relation")
-    assert current["relation_state"] == "confirmed" and current["is_current"]
+    assert current["relation_state"] == "confirmed"
+    assert current["is_current"]
     assert current["blockers"] == []
     assert not next(row for row in saved["reviews"] if row["id"] == old["id"])["is_current"]
     assert "receiving_account_activity" not in saved["missing_evidence"]
     assert all(row["observation"]["event_date"] is None for row in saved["entries"])
 
 
-async def test_recovery_receipt_reversal_keeps_tombstone_and_source_replay_nonfinancial(transfers):
+async def test_recovery_receipt_reversal_keeps_tombstone_and_source_replay_nonfinancial(transfers) -> None:
     v = transfers
     v.b.external_metadata = {"evidence_asset_identity": {"chain": "solana", "token_address": "native"}}
     await v.session.commit()
@@ -1077,7 +1086,7 @@ async def test_recovery_receipt_reversal_keeps_tombstone_and_source_replay_nonfi
     assert v.b.units == 0
 
 
-async def test_workpaper_cannot_verify_filing_or_unblock_dependent_allocation(transfers):
+async def test_workpaper_cannot_verify_filing_or_unblock_dependent_allocation(transfers) -> None:
     v = transfers
     saved = await retain(
         v,
@@ -1125,4 +1134,5 @@ async def test_workpaper_cannot_verify_filing_or_unblock_dependent_allocation(tr
         ],
     )
     model = next(row for row in saved["reviews"] if row["key"] == "filing-dependent-allocation")
-    assert "filed_record_unverified" in model["blockers"] and not model["ready_for_review"]
+    assert "filed_record_unverified" in model["blockers"]
+    assert not model["ready_for_review"]

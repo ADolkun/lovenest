@@ -53,7 +53,9 @@ def active_corrections(rows):
     return [row for row in rows if row.id not in superseded and row.payload["request"]["action"] == "correct"]
 
 
-async def guard_corrected_transactions(session, workspace_id, asset_ids, transaction_ids=(), *, deleting_scope=False):
+async def guard_corrected_transactions(
+    session, workspace_id, asset_ids, transaction_ids=(), *, deleting_scope=False
+) -> None:
     rows = await review_rows(session, workspace_id)
     ids = {str(value) for value in transaction_ids}
     assets = {str(value) for value in asset_ids}
@@ -148,7 +150,7 @@ async def list_reviews(session, workspace_id, group_id):
     return _package(await _load(session, workspace_id, group_id))
 
 
-def attach_timeline_reviews(state, events, details, displayed_leg_ids):
+def attach_timeline_reviews(state, events, details, displayed_leg_ids) -> None:
     """Expose the current financial entry alongside, never over, original facts."""
     rows = list(state.get("source_reviews", {}).values())
     for row in rows:

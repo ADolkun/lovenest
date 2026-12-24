@@ -55,7 +55,7 @@ async def delete_reimbursement(
     link_id: uuid.UUID,
     ctx: WorkspaceContext = Depends(current_writable_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> None:
     try:
         await reimbursement_service.delete_reimbursement(session, ctx.workspace.id, transaction_id, link_id)
     except LookupError as e:

@@ -68,7 +68,7 @@ async def pending_pg(postgres_sessions):
 
 
 @pytest.mark.parametrize("old_state", ["missing", "sql_null"])
-async def test_manual_commit_wins_retirement_cas(postgres_sessions, pending_pg, old_state):
+async def test_manual_commit_wins_retirement_cas(postgres_sessions, pending_pg, old_state) -> None:
     account_id, tx_id, workspace_id = pending_pg
     if old_state == "sql_null":
         async with postgres_sessions() as setup:
@@ -77,7 +77,7 @@ async def test_manual_commit_wins_retirement_cas(postgres_sessions, pending_pg, 
     ready, proceed = asyncio.Event(), asyncio.Event()
     persist = lifecycle._persist_state
 
-    async def paused(*args):
+    async def paused(*args) -> None:
         ready.set()
         await asyncio.wait_for(proceed.wait(), timeout=10)
         await persist(*args)
@@ -98,18 +98,20 @@ async def test_manual_commit_wins_retirement_cas(postgres_sessions, pending_pg, 
                     task.cancel()
                     await asyncio.gather(task, return_exceptions=True)
         tx = await syncing.get(Transaction, tx_id)
-        assert tx is not None and tx.is_ignored
+        assert tx is not None
+        assert tx.is_ignored
         assert tx.sync_metadata["pending_manual_override"] is True
         assert tx.sync_metadata["pending_ignore_owned"] is False
         assert "pending_retired_at" not in tx.sync_metadata
 
 
 @pytest.mark.parametrize("claim", ["financial_edit", "ignore_rule"])
-async def test_stale_manual_claim_preserves_new_retirement_audit(postgres_sessions, pending_pg, claim):
+async def test_stale_manual_claim_preserves_new_retirement_audit(postgres_sessions, pending_pg, claim) -> None:
     account_id, tx_id, _ = pending_pg
     async with postgres_sessions() as manual:
         stale = await manual.get(Transaction, tx_id)
-        assert stale is not None and not stale.is_ignored
+        assert stale is not None
+        assert not stale.is_ignored
         async with postgres_sessions() as syncing:
             await lifecycle.reconcile_pending(syncing, account_id, [], coverage())
             await syncing.commit()
@@ -130,19 +132,21 @@ async def test_stale_manual_claim_preserves_new_retirement_audit(postgres_sessio
             assert stale.amount == 80
 
 
-async def test_manual_unignore_keeps_audit_and_prevents_retirement(postgres_sessions, pending_pg):
+async def test_manual_unignore_keeps_audit_and_prevents_retirement(postgres_sessions, pending_pg) -> None:
     account_id, tx_id, workspace_id = pending_pg
     async with postgres_sessions() as syncing:
         await lifecycle.reconcile_pending(syncing, account_id, [], coverage())
         await syncing.commit()
     async with postgres_sessions() as manual:
         tx = await toggle_ignore_transaction(manual, tx_id, workspace_id)
-        assert tx is not None and not tx.is_ignored
+        assert tx is not None
+        assert not tx.is_ignored
         assert tx.sync_metadata is not None
         assert tx.sync_metadata["pending_retired_at"] == NOW.isoformat()
     async with postgres_sessions() as syncing:
         await lifecycle.reconcile_pending(syncing, account_id, [], coverage())
         await syncing.commit()
         tx = await syncing.get(Transaction, tx_id)
-        assert tx is not None and not tx.is_ignored
+        assert tx is not None
+        assert not tx.is_ignored
         assert tx.sync_metadata["pending_manual_override"] is True

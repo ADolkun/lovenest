@@ -122,7 +122,7 @@ async def race_confirmations(v, requests):
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def test_same_confirmation_race_has_one_pair_of_committed_movements(transfer_pg_context):
+async def test_same_confirmation_race_has_one_pair_of_committed_movements(transfer_pg_context) -> None:
     from app.services import owned_transfer_service as service
 
     v = transfer_pg_context
@@ -132,7 +132,8 @@ async def test_same_confirmation_race_has_one_pair_of_committed_movements(transf
     transfers = []
     for result in results:
         if isinstance(result, HTTPException):
-            assert result.status_code == 409 and error_code(result) == "investment_busy"
+            assert result.status_code == 409
+            assert error_code(result) == "investment_busy"
             async with v.sessions() as session:
                 result = await service.confirm_transfer(session, v.workspace.id, v.user.id, request)
         transfers.append(result)
@@ -145,7 +146,7 @@ async def test_same_confirmation_race_has_one_pair_of_committed_movements(transf
         assert (a.units, b.units) == (Decimal("7"), Decimal("3"))
 
 
-async def test_distinct_transfers_cannot_concurrently_consume_the_same_source_units(transfer_pg_context):
+async def test_distinct_transfers_cannot_concurrently_consume_the_same_source_units(transfer_pg_context) -> None:
     v = transfer_pg_context
     requests = [await pg_request(v, v.b, "synthetic-out-A"), await pg_request(v, v.c, "synthetic-out-B")]
     results = await race_confirmations(v, [await reviewed(v, request) for request in requests])
@@ -162,13 +163,13 @@ async def test_distinct_transfers_cannot_concurrently_consume_the_same_source_un
         assert len(list(await session.scalars(select(InvestmentMovementApplication)))) == 2
 
 
-async def test_second_leg_database_failure_rolls_back_reservations_both_ledgers_and_caches(transfer_pg_context):
+async def test_second_leg_database_failure_rolls_back_reservations_both_ledgers_and_caches(transfer_pg_context) -> None:
     from app.services import owned_transfer_service as service
 
     v = transfer_pg_context
     request = await reviewed(v, await pg_request(v, v.b, "synthetic-rollback", "3"))
 
-    def fail_destination(mapper, connection, target):
+    def fail_destination(mapper, connection, target) -> None:
         if target.asset_id == v.b.id:
             raise RuntimeError("synthetic destination insert failure")
 
@@ -190,7 +191,7 @@ async def test_second_leg_database_failure_rolls_back_reservations_both_ledgers_
         assert result.status == "confirmed"
 
 
-async def test_parallel_reversal_is_idempotent_and_returns_all_units(transfer_pg_context):
+async def test_parallel_reversal_is_idempotent_and_returns_all_units(transfer_pg_context) -> None:
     from app.services import owned_transfer_service as service
 
     v = transfer_pg_context
@@ -214,7 +215,8 @@ async def test_parallel_reversal_is_idempotent_and_returns_all_units(transfer_pg
     for result in results:
         if isinstance(result, HTTPException):
             assert isinstance(result.detail, dict)
-            assert result.status_code == 409 and result.detail["code"] == "investment_busy"
+            assert result.status_code == 409
+            assert result.detail["code"] == "investment_busy"
             result = await reverse()
         assert not isinstance(result, BaseException), result
         completed.append(result)
@@ -223,12 +225,14 @@ async def test_parallel_reversal_is_idempotent_and_returns_all_units(transfer_pg
         assert (await session.get(Asset, v.a.id)).units == Decimal("10")
         assert (await session.get(Asset, v.b.id)).units == Decimal("0")
         decisions = list(await session.scalars(select(InvestmentOwnedTransfer)))
-        assert len(decisions) == 1 and decisions[0].reversed_at is not None
+        assert len(decisions) == 1
+        assert decisions[0].reversed_at is not None
         applications = list(await session.scalars(select(InvestmentMovementApplication)))
-        assert len(applications) == 2 and all(application.reversed_at is not None for application in applications)
+        assert len(applications) == 2
+        assert all(application.reversed_at is not None for application in applications)
 
 
-async def test_postgres_exact_principal_fee_partial_basis_zero_and_unknown_roundtrip(transfer_pg_context):
+async def test_postgres_exact_principal_fee_partial_basis_zero_and_unknown_roundtrip(transfer_pg_context) -> None:
     from app.services import owned_transfer_service as service
 
     v = transfer_pg_context
@@ -290,7 +294,8 @@ async def test_postgres_exact_principal_fee_partial_basis_zero_and_unknown_round
         )
         index = await service.list_transfers(session, v.workspace.id)
         principal = next(row for row in index.movements if row.leg_id == request.out_leg_id)
-        assert principal.raw_units == "3000000001" and principal.decimals == 9
+        assert principal.raw_units == "3000000001"
+        assert principal.decimals == 9
         assert principal.model_dump(mode="json")["quantity"] == "3.000000001"
         assert next(row for row in index.movements if row.leg_id == fee.id).quantity == Decimal("0.02")
         c = await session.get(Asset, v.c.id)
@@ -325,13 +330,15 @@ async def test_postgres_exact_principal_fee_partial_basis_zero_and_unknown_round
         assert result.quantity == Decimal("2")
         assert result.known_basis_quantity == result.unknown_basis_quantity == Decimal("1")
         assert result.known_acquisition_cost == Decimal("0")
-        assert result.performance_basis is None and not result.basis_complete
+        assert result.performance_basis is None
+        assert not result.basis_complete
         raw = result.model_dump(mode="json")
         unknown_lot = next(lot for lot in raw["lots"] if not lot["basis_complete"])
-        assert unknown_lot["acquisition_cost"] is None and unknown_lot["acquired"] is None
+        assert unknown_lot["acquisition_cost"] is None
+        assert unknown_lot["acquired"] is None
 
 
-async def test_confirmation_and_manual_sale_share_inventory_lock(transfer_pg_context):
+async def test_confirmation_and_manual_sale_share_inventory_lock(transfer_pg_context) -> None:
     from app.schemas.asset import AssetTransactionCreate
     from app.services import asset_transaction_service, owned_transfer_service
 
@@ -380,7 +387,7 @@ async def test_confirmation_and_manual_sale_share_inventory_lock(transfer_pg_con
         assert (a.units, b.units) == ((Decimal("4"), Decimal("6")) if transfers else (Decimal("2"), Decimal("0")))
 
 
-async def test_reversal_failure_restores_both_applications_and_lot_allocations(transfer_pg_context):
+async def test_reversal_failure_restores_both_applications_and_lot_allocations(transfer_pg_context) -> None:
     from app.services import owned_transfer_service as service
 
     v = transfer_pg_context
@@ -388,7 +395,7 @@ async def test_reversal_failure_restores_both_applications_and_lot_allocations(t
     async with v.sessions() as session:
         original = await service.confirm_transfer(session, v.workspace.id, v.user.id, request)
 
-    def fail_destination(mapper, connection, target):
+    def fail_destination(mapper, connection, target) -> None:
         if target.asset_id == v.b.id:
             raise RuntimeError("synthetic destination reversal failure")
 

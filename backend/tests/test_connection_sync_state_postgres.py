@@ -4,6 +4,7 @@ import asyncio
 import uuid
 from datetime import date
 from decimal import Decimal
+from typing import Never
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -37,7 +38,7 @@ async def session(postgres_sessions):
 
 
 @pytest.fixture
-def clean_db(postgres_sessions):
+def clean_db(postgres_sessions) -> None:
     """Each PostgreSQL fixture owns a fresh schema."""
 
 
@@ -76,7 +77,7 @@ async def test_reconnect_waits_for_sync_and_refreshes_cached_state(
     postgres_sessions,
     test_user,
     test_workspace,
-):
+) -> None:
     connection = await _connection(session, test_user, test_workspace)
     connection_id, user_id, workspace_id = connection.id, test_user.id, test_workspace.id
     provider = _provider()
@@ -92,7 +93,8 @@ async def test_reconnect_waits_for_sync_and_refreshes_cached_state(
     async with postgres_sessions() as sync_session, postgres_sessions() as reconnect_session:
         # A request can have loaded this row before waiting for the sync lock.
         cached = await reconnect_session.get(BankConnection, connection_id)
-        assert cached is not None and cached.sync_state_version == 0
+        assert cached is not None
+        assert cached.sync_state_version == 0
         await reconnect_session.commit()
         with patch.object(connection_service, "get_provider", return_value=provider):
             sync_task = asyncio.create_task(
@@ -135,7 +137,7 @@ async def test_reconnect_waits_for_failed_sync_status_commit(
     postgres_sessions,
     test_user,
     test_workspace,
-):
+) -> None:
     connection = await _connection(session, test_user, test_workspace)
     connection_id, user_id, workspace_id = connection.id, test_user.id, test_workspace.id
     provider = _provider()
@@ -144,7 +146,7 @@ async def test_reconnect_waits_for_failed_sync_status_commit(
     release = asyncio.Event()
     update_status = connection_service._set_sync_status_if_current
 
-    async def pause_failure(*args, **kwargs):
+    async def pause_failure(*args, **kwargs) -> None:
         failure_waiting.set()
         await release.wait()
         await update_status(*args, **kwargs)
@@ -200,7 +202,7 @@ async def test_waiting_expired_failure_is_not_lost_after_processing_failure(
     postgres_sessions,
     test_user,
     test_workspace,
-):
+) -> None:
     connection = await _connection(session, test_user, test_workspace)
     connection_id, user_id, workspace_id = connection.id, test_user.id, test_workspace.id
     provider = _provider()
@@ -213,7 +215,7 @@ async def test_waiting_expired_failure_is_not_lost_after_processing_failure(
     first_stamped = asyncio.Event()
     reads = 0
 
-    async def get_accounts(credentials):
+    async def get_accounts(credentials) -> Never:
         nonlocal reads
         reads += 1
         if reads == 1:
@@ -228,7 +230,7 @@ async def test_waiting_expired_failure_is_not_lost_after_processing_failure(
     update_status = connection_service._set_sync_status_if_current
     async with postgres_sessions() as first_session, postgres_sessions() as second_session:
 
-        async def ordered_status_update(sync_session, *args, **kwargs):
+        async def ordered_status_update(sync_session, *args, **kwargs) -> None:
             if sync_session is first_session:
                 first_stamping.set()
                 await release_first_stamp.wait()
@@ -293,7 +295,7 @@ async def test_stale_failure_guard_keeps_newer_committed_result(
     test_user,
     test_workspace,
     newer_operation,
-):
+) -> None:
     connection = await _connection(session, test_user, test_workspace)
     connection_id, user_id, workspace_id = connection.id, test_user.id, test_workspace.id
     stale_version = connection.sync_state_version
@@ -333,7 +335,7 @@ async def test_user_action_refresh_commits_metadata_and_status_once(
     session,
     test_user,
     test_workspace,
-):
+) -> None:
     connection = await _connection(session, test_user, test_workspace)
     connection_id = connection.id
     provider = _provider()
@@ -364,7 +366,7 @@ async def test_fx_fetch_retains_sync_lock_and_failed_import_rolls_back(
     test_user,
     test_workspace,
     mock_fx_provider,
-):
+) -> None:
     test_user.preferences = {**(test_user.preferences or {}), "currency_display": "USD"}
     await session.commit()
     connection = await _connection(session, test_user, test_workspace)
@@ -393,7 +395,7 @@ async def test_fx_fetch_retains_sync_lock_and_failed_import_rolls_back(
     imported = asyncio.Event()
     release = asyncio.Event()
 
-    async def fail_after_conversion(sync_session, account):
+    async def fail_after_conversion(sync_session, account) -> None:
         # Reaching opening-balance reconciliation means the real FX stamping
         # path has fetched rates and imported the transaction already.
         imported.set()
@@ -451,12 +453,13 @@ async def test_fx_fetch_retains_sync_lock_and_failed_import_rolls_back(
         assert await observer.scalar(select(func.count()).select_from(Transaction)) == 0
         assert await observer.scalar(select(func.count()).select_from(Account)) == 0
         latest = await observer.get(BankConnection, connection_id)
-        assert latest is not None and latest.status == "active"
+        assert latest is not None
+        assert latest.status == "active"
         assert latest.credentials == {"token": "new"}
         assert latest.sync_state_version == 2
 
 
-async def test_standalone_fx_fetch_still_commits_by_default(session, postgres_sessions, mock_fx_provider):
+async def test_standalone_fx_fetch_still_commits_by_default(session, postgres_sessions, mock_fx_provider) -> None:
     target = date(2025, 6, 15)
     with patch.object(
         mock_fx_provider,
@@ -467,7 +470,8 @@ async def test_standalone_fx_fetch_still_commits_by_default(session, postgres_se
 
     async with postgres_sessions() as observer:
         rate = await observer.scalar(select(FxRate).where(FxRate.quote_currency == "EUR"))
-        assert rate is not None and rate.rate == Decimal("2")
+        assert rate is not None
+        assert rate.rate == Decimal("2")
 
 
 async def test_oauth_fx_import_rolls_back_on_later_database_error(
@@ -476,7 +480,7 @@ async def test_oauth_fx_import_rolls_back_on_later_database_error(
     test_user,
     test_workspace,
     mock_fx_provider,
-):
+) -> None:
     test_user.preferences = {**(test_user.preferences or {}), "currency_display": "USD"}
     await session.commit()
     user_id, workspace_id = test_user.id, test_workspace.id
@@ -502,7 +506,7 @@ async def test_oauth_fx_import_rolls_back_on_later_database_error(
         )
     ]
 
-    async def fail_after_conversion(import_session, account):
+    async def fail_after_conversion(import_session, account) -> None:
         # Exercise real FX conversion before an actual database failure, not
         # a mock of the stamping helper. Imports must not persist cache rows.
         async with postgres_sessions() as observer:
@@ -549,7 +553,7 @@ async def test_connection_mutation_times_out_without_disturbing_sync(
     test_user,
     test_workspace,
     operation,
-):
+) -> None:
     connection = await _connection(session, test_user, test_workspace)
     connection_id, user_id, workspace_id = connection.id, test_user.id, test_workspace.id
     provider = _provider()
@@ -645,7 +649,7 @@ async def test_bounded_connection_lock_restores_previous_timeout(
     postgres_sessions,
     test_user,
     test_workspace,
-):
+) -> None:
     connection = await _connection(session, test_user, test_workspace)
     connection_id, workspace_id = connection.id, test_workspace.id
     await session.execute(text("SET LOCAL lock_timeout = '3s'"))
@@ -654,7 +658,8 @@ async def test_bounded_connection_lock_restores_previous_timeout(
         connection_id,
         workspace_id,
     )
-    assert locked is not None and locked.id == connection_id
+    assert locked is not None
+    assert locked.id == connection_id
     assert await session.scalar(text("SHOW lock_timeout")) == "3s"
     # Restoring the timeout must not release the row lock itself.
     async with postgres_sessions() as other:
@@ -676,7 +681,7 @@ async def test_lock_timeout_inside_a_callers_transaction_keeps_its_writes(
     test_user,
     test_workspace,
     keep_accounts,
-):
+) -> None:
     """A plugin removal disconnects its banks inside its own transaction. A
     sync holding one of them fails only that disconnect: the caller's earlier
     writes and its transaction survive, so it can decide what to do."""
@@ -713,7 +718,7 @@ async def test_delete_waits_for_sync_and_archives_its_new_holdings(
     postgres_sessions,
     test_user,
     test_workspace,
-):
+) -> None:
     connection = await _connection(session, test_user, test_workspace)
     connection.settings = {"sync_assets": True}
     await session.commit()
@@ -730,7 +735,7 @@ async def test_delete_waits_for_sync_and_archives_its_new_holdings(
     importing, release = asyncio.Event(), asyncio.Event()
     sync_holdings = connection_service._sync_holdings
 
-    async def pause_before_holdings(*args, **kwargs):
+    async def pause_before_holdings(*args, **kwargs) -> None:
         importing.set()
         await release.wait()
         await sync_holdings(*args, **kwargs)
@@ -771,7 +776,8 @@ async def test_delete_waits_for_sync_and_archives_its_new_holdings(
     async with postgres_sessions() as observer:
         assert await observer.get(BankConnection, connection_id) is None
         holding = await observer.scalar(select(Asset).where(Asset.external_id == "new-holding"))
-        assert holding is not None and holding.is_archived
+        assert holding is not None
+        assert holding.is_archived
         assert holding.connection_id is None
 
 
@@ -779,8 +785,8 @@ async def test_bounded_connection_lock_does_not_mask_other_database_errors(
     session,
     test_user,
     test_workspace,
-):
-    async def fail_read(*args, **kwargs):
+) -> None:
+    async def fail_read(*args, **kwargs) -> None:
         await session.execute(text("SELECT 1 / 0"))
 
     with patch.object(connection_service, "get_connection", side_effect=fail_read):
@@ -800,7 +806,7 @@ async def test_investment_lock_contention_retains_connection_lock_until_status_c
     test_user,
     test_workspace,
     investment_phase,
-):
+) -> None:
     from contextlib import nullcontext
 
     from fastapi import HTTPException
@@ -842,7 +848,7 @@ async def test_investment_lock_contention_retains_connection_lock_until_status_c
     async with postgres_sessions() as blocker, postgres_sessions() as first, postgres_sessions() as second:
         await blocker.scalar(select(BankConnection).where(BankConnection.id == other_id).with_for_update())
 
-        async def pause_first_status(sync_session, *args, **kwargs):
+        async def pause_first_status(sync_session, *args, **kwargs) -> None:
             if sync_session is first:
                 first_stamping.set()
                 await release_status.wait()
@@ -894,7 +900,8 @@ async def test_investment_lock_contention_retains_connection_lock_until_status_c
     assert isinstance(results[0].detail, dict)
     assert results[0].detail["code"] == "investment_busy"
     assert not second_started_early
-    assert len(results) == 2 and not isinstance(results[1], BaseException)
+    assert len(results) == 2
+    assert not isinstance(results[1], BaseException)
     await session.refresh(connection)
     assert connection.status == "active"
     assert connection.sync_state_version == 2
@@ -908,7 +915,7 @@ async def test_parallel_imports_with_opposite_fx_dates_both_complete(
     test_workspace,
     operation,
     mock_fx_provider,
-):
+) -> None:
     test_user.preferences = {**(test_user.preferences or {}), "currency_display": "USD"}
     await session.commit()
     user_id, workspace_id = test_user.id, test_workspace.id
@@ -993,7 +1000,7 @@ async def test_parallel_imports_with_opposite_fx_dates_both_complete(
     both_started = asyncio.Event()
     stamp = connection_service._stamp_synced_primary_amount
 
-    async def pause_after_first(import_session, owner, transaction, *args, **kwargs):
+    async def pause_after_first(import_session, owner, transaction, *args, **kwargs) -> None:
         await stamp(import_session, owner, transaction, *args, **kwargs)
         if transaction.account_id not in first_stamps:
             first_stamps.add(transaction.account_id)
@@ -1072,7 +1079,7 @@ async def test_fx_refresh_does_not_wait_for_import_and_import_reuses_fetched_dat
     test_workspace,
     pending_count,
     mock_fx_provider,
-):
+) -> None:
     test_user.preferences = {**(test_user.preferences or {}), "currency_display": "USD"}
     await session.commit()
     connection = await _connection(session, test_user, test_workspace)
@@ -1133,7 +1140,7 @@ async def test_fx_refresh_does_not_wait_for_import_and_import_reuses_fetched_dat
     imported, release = asyncio.Event(), asyncio.Event()
     reconcile = connection_service.sync_opening_balance_for_connected_account
 
-    async def pause_import(*args):
+    async def pause_import(*args) -> None:
         imported.set()
         await release.wait()
         await reconcile(*args)
@@ -1177,4 +1184,5 @@ async def test_fx_refresh_does_not_wait_for_import_and_import_reuses_fetched_dat
                 await asyncio.wait_for(task, timeout=5)
     async with postgres_sessions() as observer:
         rate = await observer.scalar(select(FxRate).where(FxRate.date == target))
-        assert rate is not None and rate.rate == Decimal("2")
+        assert rate is not None
+        assert rate.rate == Decimal("2")

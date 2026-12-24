@@ -112,7 +112,7 @@ RATES = {"data": {"currency": "USD", "rates": {"AMP": "2500", "XRP": "2", "ADA":
 
 
 @pytest.mark.asyncio
-async def test_investment_activity_retains_nontrades_and_original_source_facts_in_one_walk():
+async def test_investment_activity_retains_nontrades_and_original_source_facts_in_one_walk() -> None:
     private_pem, _ = _generate_key()
     accounts = [_account("synthetic-wallet", "XRP", "0")]
     accounts[0]["currency"]["id"] = "invented-currency-id"
@@ -179,7 +179,7 @@ async def test_investment_activity_retains_nontrades_and_original_source_facts_i
 
 
 @pytest.mark.asyncio
-async def test_json_monetary_numbers_are_decoded_without_a_float_round_trip():
+async def test_json_monetary_numbers_are_decoded_without_a_float_round_trip() -> None:
     with _patched_client(
         lambda request: httpx.Response(
             200,
@@ -191,7 +191,7 @@ async def test_json_monetary_numbers_are_decoded_without_a_float_round_trip():
 
 
 @pytest.mark.asyncio
-async def test_holdings_keep_the_provider_currency_identity_for_evidence_matching():
+async def test_holdings_keep_the_provider_currency_identity_for_evidence_matching() -> None:
     private_pem, _ = _generate_key()
     account = _account("synthetic-wallet", "XRP", "12")
     account["currency"]["id"] = "invented-currency-id"
@@ -202,7 +202,7 @@ async def test_holdings_keep_the_provider_currency_identity_for_evidence_matchin
 
 
 @pytest.mark.asyncio
-async def test_a_usd_income_price_keeps_its_spot_origin_and_eur_native_valuation():
+async def test_a_usd_income_price_keeps_its_spot_origin_and_eur_native_valuation() -> None:
     private_pem, _ = _generate_key()
     income = _transaction(
         "synthetic-income",
@@ -256,12 +256,12 @@ def _routing_handler(
 # ----- credential parsing -----------------------------------------------------
 
 
-def test_parse_api_key_reads_portal_download():
+def test_parse_api_key_reads_portal_download() -> None:
     private_pem, _ = _generate_key()
     assert _parse_api_key(_key_file(private_pem)) == (KEY_NAME, private_pem.strip())
 
 
-def test_parse_api_key_accepts_legacy_field_names():
+def test_parse_api_key_accepts_legacy_field_names() -> None:
     private_pem, _ = _generate_key()
     raw = json.dumps({"apiKeyName": KEY_NAME, "private_key": private_pem})
     assert _parse_api_key(raw)[0] == KEY_NAME
@@ -279,32 +279,32 @@ def test_parse_api_key_accepts_legacy_field_names():
         json.dumps({"name": KEY_NAME, "privateKey": "not-a-pem"}),
     ],
 )
-def test_parse_api_key_rejects_malformed_input(raw):
+def test_parse_api_key_rejects_malformed_input(raw) -> None:
     with pytest.raises(ValueError):
         _parse_api_key(raw)
 
 
-def test_rows_tolerates_malformed_payloads():
+def test_rows_tolerates_malformed_payloads() -> None:
     assert _rows("nope") == []
     assert _rows({"data": "nope"}) == []
     assert _rows({"data": [{"id": "a"}, "junk", None]}) == [{"id": "a"}]
 
 
-def test_missing_credentials_raise_session_expired():
+def test_missing_credentials_raise_session_expired() -> None:
     with pytest.raises(SessionExpiredError):
         CoinbaseProvider._key_pair({})
     with pytest.raises(SessionExpiredError):
         CoinbaseProvider._key_pair({"key_name": KEY_NAME})
 
 
-def test_plaintext_key_is_still_readable():
+def test_plaintext_key_is_still_readable() -> None:
     """Mirrors the write path: `encrypt` returns None without a usable secret
     key, and the connect flow then stores the PEM as-is."""
     private_pem, _ = _generate_key()
     assert CoinbaseProvider._key_pair({"key_name": KEY_NAME, "private_key": private_pem}) == (KEY_NAME, private_pem)
 
 
-def test_parse_api_key_rejects_a_non_ecdsa_key():
+def test_parse_api_key_rejects_a_non_ecdsa_key() -> None:
     """ES256 needs an EC key; an RSA PEM parses but could never sign."""
     rsa_pem = (
         rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -323,7 +323,7 @@ def test_parse_api_key_rejects_a_non_ecdsa_key():
 
 
 @pytest.mark.asyncio
-async def test_token_claim_covers_method_host_and_path_without_query():
+async def test_token_claim_covers_method_host_and_path_without_query() -> None:
     private_pem, public_pem = _generate_key()
     captured: dict = {}
 
@@ -352,7 +352,7 @@ async def test_token_claim_covers_method_host_and_path_without_query():
 
 
 @pytest.mark.asyncio
-async def test_signed_uri_stays_stable_across_paged_requests():
+async def test_signed_uri_stays_stable_across_paged_requests() -> None:
     """The query string is excluded, so every page signs the same claim."""
     private_pem, public_pem = _generate_key()
     uris: list[str] = []
@@ -383,7 +383,7 @@ async def test_signed_uri_stays_stable_across_paged_requests():
 
 
 @pytest.mark.asyncio
-async def test_public_price_request_is_unsigned():
+async def test_public_price_request_is_unsigned() -> None:
     private_pem, _ = _generate_key()
     seen: dict = {}
 
@@ -413,7 +413,7 @@ async def test_public_price_request_is_unsigned():
         ({"can_view": False, "can_trade": False, "can_transfer": False}, "cannot view"),
     ],
 )
-async def test_key_without_read_only_scope_is_rejected(permissions, expected_fragment):
+async def test_key_without_read_only_scope_is_rejected(permissions, expected_fragment) -> None:
     private_pem, _ = _generate_key()
     handler = _routing_handler([_page([])], permissions=permissions)
 
@@ -427,7 +427,7 @@ async def test_key_without_read_only_scope_is_rejected(permissions, expected_fra
 
 
 @pytest.mark.asyncio
-async def test_handle_oauth_callback_stores_key_encrypted_and_lists_accounts():
+async def test_handle_oauth_callback_stores_key_encrypted_and_lists_accounts() -> None:
     private_pem, _ = _generate_key()
     handler = _routing_handler([_page([_account("a1", "XRP", "77.5")])])
 
@@ -449,7 +449,7 @@ async def test_handle_oauth_callback_stores_key_encrypted_and_lists_accounts():
 
 
 @pytest.mark.asyncio
-async def test_empty_account_list_yields_no_accounts_or_holdings():
+async def test_empty_account_list_yields_no_accounts_or_holdings() -> None:
     private_pem, _ = _generate_key()
     handler = _routing_handler([_page([])])
 
@@ -460,7 +460,7 @@ async def test_empty_account_list_yields_no_accounts_or_holdings():
 
 
 @pytest.mark.asyncio
-async def test_zero_balance_accounts_are_enumerated_not_skipped():
+async def test_zero_balance_accounts_are_enumerated_not_skipped() -> None:
     private_pem, _ = _generate_key()
     pages = [_page([_account("a1", "XRP", "0.00000000"), _account("a2", "AMP", "5")])]
 
@@ -477,7 +477,7 @@ async def test_zero_balance_accounts_are_enumerated_not_skipped():
 
 
 @pytest.mark.asyncio
-async def test_many_coins_collapse_into_one_exchange_account():
+async def test_many_coins_collapse_into_one_exchange_account() -> None:
     """CONTEXT.md: crypto is an asset class, not a kind of Account.
 
     Tax character attaches to a Wallet and a Wallet is minted per provider
@@ -526,7 +526,7 @@ async def test_many_coins_collapse_into_one_exchange_account():
 
 
 @pytest.mark.asyncio
-async def test_every_holding_is_attributable_to_a_listed_account():
+async def test_every_holding_is_attributable_to_a_listed_account() -> None:
     """What the allowlist gate needs to be able to filter on.
 
     ``_sync_holdings`` keeps a holding only when its ``account_external_id``
@@ -553,7 +553,7 @@ async def test_every_holding_is_attributable_to_a_listed_account():
 
 
 @pytest.mark.asyncio
-async def test_long_asset_code_does_not_leak_into_the_currency_column():
+async def test_long_asset_code_does_not_leak_into_the_currency_column() -> None:
     private_pem, _ = _generate_key()
     pages = [_page([_account("a1", "CORECHAIN", "3.5")])]
     rates = {"data": {"rates": {"CORECHAIN": "50"}}}
@@ -569,7 +569,7 @@ async def test_long_asset_code_does_not_leak_into_the_currency_column():
 
 
 @pytest.mark.asyncio
-async def test_unusable_stored_key_reads_as_an_expired_session():
+async def test_unusable_stored_key_reads_as_an_expired_session() -> None:
     """A rotated SECRET_KEY leaves an undecryptable PEM behind."""
     provider = CoinbaseProvider()
     with pytest.raises(SessionExpiredError):
@@ -577,7 +577,7 @@ async def test_unusable_stored_key_reads_as_an_expired_session():
 
 
 @pytest.mark.asyncio
-async def test_account_walk_gives_up_at_the_page_cap():
+async def test_account_walk_gives_up_at_the_page_cap() -> None:
     private_pem, _ = _generate_key()
     calls = {"n": 0}
 
@@ -599,7 +599,7 @@ async def test_account_walk_gives_up_at_the_page_cap():
 
 
 @pytest.mark.asyncio
-async def test_account_walk_stops_on_a_repeated_cursor():
+async def test_account_walk_stops_on_a_repeated_cursor() -> None:
     private_pem, _ = _generate_key()
     calls = {"n": 0}
 
@@ -621,7 +621,7 @@ async def test_account_walk_stops_on_a_repeated_cursor():
 
 
 @pytest.mark.asyncio
-async def test_colliding_ticker_is_priced_from_the_crypto_source():
+async def test_colliding_ticker_is_priced_from_the_crypto_source() -> None:
     """AMP is both a token and Ameriprise Financial (NYSE, ~$500/share).
 
     Coinbase's own rate table is the only source consulted, so the holding is
@@ -640,7 +640,7 @@ async def test_colliding_ticker_is_priced_from_the_crypto_source():
 
 
 @pytest.mark.asyncio
-async def test_unpriced_asset_is_skipped_unless_the_wallet_is_empty():
+async def test_unpriced_asset_is_skipped_unless_the_wallet_is_empty() -> None:
     private_pem, _ = _generate_key()
     pages = [_page([_account("a1", "XRP", "10"), _account("a2", "NOPRICE", "0")])]
     rates = {"data": {"rates": {"XRP": "2"}}}
@@ -655,7 +655,7 @@ async def test_unpriced_asset_is_skipped_unless_the_wallet_is_empty():
 
 
 @pytest.mark.asyncio
-async def test_unpriced_asset_with_a_balance_is_dropped():
+async def test_unpriced_asset_with_a_balance_is_dropped() -> None:
     private_pem, _ = _generate_key()
     pages = [_page([_account("a1", "NOPRICE", "10")])]
 
@@ -675,7 +675,7 @@ async def test_unpriced_asset_with_a_balance_is_dropped():
         {},
     ],
 )
-async def test_malformed_rate_payloads_drop_the_holding_rather_than_raise(rates):
+async def test_malformed_rate_payloads_drop_the_holding_rather_than_raise(rates) -> None:
     private_pem, _ = _generate_key()
     pages = [_page([_account("a1", "XRP", "10")])]
 
@@ -689,7 +689,7 @@ async def test_malformed_rate_payloads_drop_the_holding_rather_than_raise(rates)
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", [401, 403])
-async def test_auth_failures_ask_the_user_to_reconnect(status):
+async def test_auth_failures_ask_the_user_to_reconnect(status) -> None:
     private_pem, _ = _generate_key()
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -704,7 +704,7 @@ async def test_auth_failures_ask_the_user_to_reconnect(status):
 
 
 @pytest.mark.asyncio
-async def test_rate_limit_surfaces_as_provider_rate_limited():
+async def test_rate_limit_surfaces_as_provider_rate_limited() -> None:
     private_pem, _ = _generate_key()
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -717,7 +717,7 @@ async def test_rate_limit_surfaces_as_provider_rate_limited():
 
 
 @pytest.mark.asyncio
-async def test_server_error_propagates():
+async def test_server_error_propagates() -> None:
     private_pem, _ = _generate_key()
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -730,7 +730,7 @@ async def test_server_error_propagates():
 
 
 @pytest.mark.asyncio
-async def test_non_json_success_response_is_reported():
+async def test_non_json_success_response_is_reported() -> None:
     private_pem, _ = _generate_key()
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -753,7 +753,7 @@ async def test_non_json_success_response_is_reported():
         {"data": [{"id": "a1", "balance": "malformed", "currency": "malformed"}]},
     ],
 )
-async def test_malformed_account_payloads_do_not_raise(payload):
+async def test_malformed_account_payloads_do_not_raise(payload) -> None:
     private_pem, _ = _generate_key()
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -845,7 +845,7 @@ def _tx_page(rows: list[dict], next_cursor: str | None = None) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_buys_and_sells_become_trades_with_a_derived_unit_price():
+async def test_buys_and_sells_become_trades_with_a_derived_unit_price() -> None:
     private_pem, _ = _generate_key()
     accounts = [_account("a1", "XRP", "10")]
     history = {
@@ -910,7 +910,7 @@ def _fill(
 
 
 @pytest.mark.asyncio
-async def test_an_advanced_trade_fill_is_a_trade():
+async def test_an_advanced_trade_fill_is_a_trade() -> None:
     """The surface an account that actually trades reports every disposal on."""
     private_pem, _ = _generate_key()
     accounts = [_account("a1", "HBAR", "1867.7")]
@@ -928,7 +928,7 @@ async def test_an_advanced_trade_fill_is_a_trade():
 
 
 @pytest.mark.asyncio
-async def test_both_legs_of_a_fill_are_read_by_sign_not_by_order_side():
+async def test_both_legs_of_a_fill_are_read_by_sign_not_by_order_side() -> None:
     """A fill is filed in both wallets it moved, and both say `order_side: buy`.
 
     Buying HBAR with USDC writes +1867.7 to the HBAR wallet and -485.602 to the
@@ -956,7 +956,7 @@ async def test_both_legs_of_a_fill_are_read_by_sign_not_by_order_side():
 
 
 @pytest.mark.asyncio
-async def test_a_sell_side_fill_disposes_of_the_base_asset():
+async def test_a_sell_side_fill_disposes_of_the_base_asset() -> None:
     private_pem, _ = _generate_key()
     accounts = [_account("a1", "ADA", "100")]
     history = {
@@ -985,7 +985,7 @@ async def test_a_sell_side_fill_disposes_of_the_base_asset():
 
 
 @pytest.mark.asyncio
-async def test_a_fill_commission_is_not_added_to_the_basis():
+async def test_a_fill_commission_is_not_added_to_the_basis() -> None:
     """The legs balance to the stablecoin conversion, so nothing was deducted."""
     private_pem, _ = _generate_key()
     accounts = [_account("a1", "HBAR", "1867.7")]
@@ -999,7 +999,7 @@ async def test_a_fill_commission_is_not_added_to_the_basis():
 
 
 @pytest.mark.asyncio
-async def test_history_is_walked_to_cursor_exhaustion():
+async def test_history_is_walked_to_cursor_exhaustion() -> None:
     private_pem, _ = _generate_key()
     accounts = [_account("a1", "XRP", "10")]
     history = {
@@ -1018,7 +1018,7 @@ async def test_history_is_walked_to_cursor_exhaustion():
 
 
 @pytest.mark.asyncio
-async def test_a_single_page_history_needs_no_second_request():
+async def test_a_single_page_history_needs_no_second_request() -> None:
     private_pem, _ = _generate_key()
     accounts = [_account("a1", "XRP", "10")]
     handler = _history_handler(accounts, {"a1": [_tx_page([_transaction("tx-1", "buy", "1", "2")])]})
@@ -1037,7 +1037,7 @@ async def test_a_single_page_history_needs_no_second_request():
 
 
 @pytest.mark.asyncio
-async def test_an_empty_history_yields_no_trades():
+async def test_an_empty_history_yields_no_trades() -> None:
     private_pem, _ = _generate_key()
     accounts = [_account("a1", "XRP", "0")]
 
@@ -1047,7 +1047,7 @@ async def test_an_empty_history_yields_no_trades():
 
 
 @pytest.mark.asyncio
-async def test_an_error_mid_pagination_raises_rather_than_truncating():
+async def test_an_error_mid_pagination_raises_rather_than_truncating() -> None:
     """Half a history reads as a whole one, so the walk must not return it."""
     private_pem, _ = _generate_key()
     accounts = [_account("a1", "XRP", "10")]
@@ -1065,7 +1065,7 @@ async def test_an_error_mid_pagination_raises_rather_than_truncating():
 
 
 @pytest.mark.asyncio
-async def test_a_history_longer_than_the_page_cap_raises_rather_than_truncating():
+async def test_a_history_longer_than_the_page_cap_raises_rather_than_truncating() -> None:
     """A prefix of someone's trading is not a smaller cost basis, it is a wrong one."""
     private_pem, _ = _generate_key()
     accounts = [_account("a1", "XRP", "10")]
@@ -1091,7 +1091,7 @@ async def test_a_history_longer_than_the_page_cap_raises_rather_than_truncating(
 
 
 @pytest.mark.asyncio
-async def test_zero_balance_wallets_still_give_up_their_history():
+async def test_zero_balance_wallets_still_give_up_their_history() -> None:
     """A position sold to nothing is exactly where realised gain comes from."""
     private_pem, _ = _generate_key()
     accounts = [_account("a1", "XRP", "0")]
@@ -1105,7 +1105,7 @@ async def test_zero_balance_wallets_still_give_up_their_history():
 
 
 @pytest.mark.asyncio
-async def test_fiat_wallet_history_is_not_a_trade():
+async def test_fiat_wallet_history_is_not_a_trade() -> None:
     private_pem, _ = _generate_key()
     accounts = [_account("cash", "USD", "500", fiat=True)]
     history = {"cash": [_tx_page([_transaction("tx-1", "buy", "1", "2", code="USD")])]}
@@ -1168,7 +1168,7 @@ async def test_fiat_wallet_history_is_not_a_trade():
         _transaction("tx", "buy", "1", "0"),
     ],
 )
-async def test_rows_that_state_no_recordable_trade_are_skipped(row):
+async def test_rows_that_state_no_recordable_trade_are_skipped(row) -> None:
     private_pem, _ = _generate_key()
     accounts = [_account("a1", "XRP", "10")]
 
@@ -1228,23 +1228,23 @@ VENDOR_TX_TYPES = {
 
 
 @pytest.mark.parametrize("tx_type, tx_class", sorted(VENDOR_TX_TYPES.items()))
-def test_every_type_the_vendor_enumerates_means_what_it_says(tx_type, tx_class):
+def test_every_type_the_vendor_enumerates_means_what_it_says(tx_type, tx_class) -> None:
     """`tx` is the only one left unknown, and the vendor names it that itself."""
     assert _classify_transaction(tx_type) == tx_class
 
 
-def test_a_type_nobody_has_seen_is_unknown_rather_than_a_trade():
+def test_a_type_nobody_has_seen_is_unknown_rather_than_a_trade() -> None:
     assert _classify_transaction("teleportation_reward") == TX_UNKNOWN
     assert _classify_transaction(None) == TX_UNKNOWN
     assert _classify_transaction("") == TX_UNKNOWN
 
 
-def test_classification_is_case_and_whitespace_insensitive():
+def test_classification_is_case_and_whitespace_insensitive() -> None:
     assert _classify_transaction("  Advanced_Trade_Fill ") == TX_TRADE
 
 
 @pytest.mark.asyncio
-async def test_an_unclassified_type_is_reported_and_reaches_no_ledger(caplog):
+async def test_an_unclassified_type_is_reported_and_reaches_no_ledger(caplog) -> None:
     private_pem, _ = _generate_key()
     accounts = [_account("a1", "XRP", "10")]
     history = {
@@ -1264,14 +1264,15 @@ async def test_an_unclassified_type_is_reported_and_reaches_no_ledger(caplog):
 
     reported = "\n".join(caplog.messages)
     assert "cannot read as a trade" in reported
-    assert "teleport" in reported and "tx" in reported
+    assert "teleport" in reported
+    assert "tx" in reported
 
 
 # ----- converts, transfers and income -----------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_a_convert_is_recorded_as_its_two_sides():
+async def test_a_convert_is_recorded_as_its_two_sides() -> None:
     """Converting USDC into XRP sells one and buys the other, not "a buy".
 
     Coinbase files the convert once in each wallet, and the sign of each row
@@ -1301,7 +1302,7 @@ async def test_a_convert_is_recorded_as_its_two_sides():
 
 
 @pytest.mark.asyncio
-async def test_a_transfer_moves_the_position_without_touching_the_ledger():
+async def test_a_transfer_moves_the_position_without_touching_the_ledger() -> None:
     """Basis travels with a transfer, so recording one invents a lot."""
     private_pem, _ = _generate_key()
     accounts = [_account("a1", "XRP", "110")]
@@ -1324,7 +1325,7 @@ async def test_a_transfer_moves_the_position_without_touching_the_ledger():
 
 
 @pytest.mark.asyncio
-async def test_an_explicitly_identified_legacy_reward_opens_an_income_lot():
+async def test_an_explicitly_identified_legacy_reward_opens_an_income_lot() -> None:
     """Old rewards called `send` are income only when their row says so."""
     private_pem, _ = _generate_key()
     accounts = [_account("a1", "XRP", "6")]
@@ -1377,7 +1378,7 @@ async def test_an_explicitly_identified_legacy_reward_opens_an_income_lot():
         },
     ],
 )
-async def test_a_send_without_complete_reward_provenance_remains_a_transfer(patch):
+async def test_a_send_without_complete_reward_provenance_remains_a_transfer(patch) -> None:
     private_pem, _ = _generate_key()
     accounts = [_account("a1", "XRP", "4")]
     row = _transaction("tx-in", "send", "4", "6.00")
@@ -1389,7 +1390,7 @@ async def test_a_send_without_complete_reward_provenance_remains_a_transfer(patc
 
 
 @pytest.mark.asyncio
-async def test_a_reward_is_income_at_receipt_and_opens_a_lot():
+async def test_a_reward_is_income_at_receipt_and_opens_a_lot() -> None:
     """Free units would understate basis and overstate the eventual gain."""
     private_pem, _ = _generate_key()
     accounts = [_account("a1", "XRP", "10")]
@@ -1410,7 +1411,7 @@ async def test_a_reward_is_income_at_receipt_and_opens_a_lot():
 
 
 @pytest.mark.asyncio
-async def test_a_disposal_is_never_priced_from_the_spot_table(caplog):
+async def test_a_disposal_is_never_priced_from_the_spot_table(caplog) -> None:
     """The backfill is for income, where there is no execution price to lose.
 
     A reward is worth what the asset was worth when it landed, which is what
@@ -1456,7 +1457,7 @@ async def test_a_disposal_is_never_priced_from_the_spot_table(caplog):
 
 
 @pytest.mark.asyncio
-async def test_income_stated_in_another_currency_is_still_valued_at_the_day():
+async def test_income_stated_in_another_currency_is_still_valued_at_the_day() -> None:
     """A reward has no execution price to lose, so the currency it failed to
     state a USD value in makes no difference to what it was worth."""
     private_pem, _ = _generate_key()
@@ -1481,7 +1482,7 @@ async def test_income_stated_in_another_currency_is_still_valued_at_the_day():
 
 
 @pytest.mark.asyncio
-async def test_the_backfill_is_asked_once_per_asset_and_day():
+async def test_the_backfill_is_asked_once_per_asset_and_day() -> None:
     """A daily staking payout would otherwise re-ask the same question forever."""
     private_pem, _ = _generate_key()
     accounts = [_account("a1", "XRP", "10")]
@@ -1514,7 +1515,7 @@ async def test_the_backfill_is_asked_once_per_asset_and_day():
 
 
 @pytest.mark.asyncio
-async def test_a_clawback_is_not_a_disposal_at_the_day_it_lands():
+async def test_a_clawback_is_not_a_disposal_at_the_day_it_lands() -> None:
     """A clawback rescinds income; it is priced by the row that takes the
     units back, which for a year-old reward would book that year of
     appreciation as a realised gain on units nobody sold."""
@@ -1541,7 +1542,7 @@ async def test_a_clawback_is_not_a_disposal_at_the_day_it_lands():
 
 
 @pytest.mark.asyncio
-async def test_past_the_lookup_cap_the_backfill_stops_asking_and_keeps_the_rest(caplog):
+async def test_past_the_lookup_cap_the_backfill_stops_asking_and_keeps_the_rest(caplog) -> None:
     """Refusing the whole history instead would discard every row that needed
     no lookup at all, and skip the recompute `_sync_trades` runs every sync —
     leaving a holding whose quantity is today's and whose basis is last
@@ -1571,7 +1572,7 @@ async def test_past_the_lookup_cap_the_backfill_stops_asking_and_keeps_the_rest(
 
 
 @pytest.mark.asyncio
-async def test_a_spot_lookup_failing_for_any_other_reason_raises():
+async def test_a_spot_lookup_failing_for_any_other_reason_raises() -> None:
     """A rate limit is not "this asset has no price"; a half-priced history is
     the confidently wrong cost basis `get_trades` promises never to return."""
     private_pem, _ = _generate_key()
@@ -1592,7 +1593,7 @@ async def test_a_spot_lookup_failing_for_any_other_reason_raises():
 
 
 @pytest.mark.asyncio
-async def test_a_local_timestamp_is_converted_to_utc():
+async def test_a_local_timestamp_is_converted_to_utc() -> None:
     """19:30 in Los Angeles is the next day in UTC, and Coinbase says so."""
     private_pem, _ = _generate_key()
     accounts = [_account("a1", "XRP", "10")]
@@ -1609,13 +1610,13 @@ async def test_a_local_timestamp_is_converted_to_utc():
 
 
 @pytest.mark.asyncio
-async def test_transactions_are_left_to_the_trade_ledger():
+async def test_transactions_are_left_to_the_trade_ledger() -> None:
     private_pem, _ = _generate_key()
     assert await CoinbaseProvider().get_transactions(_credentials(private_pem), "a1") == []
 
 
 @pytest.mark.asyncio
-async def test_refresh_credentials_validates_and_passes_through():
+async def test_refresh_credentials_validates_and_passes_through() -> None:
     private_pem, _ = _generate_key()
     credentials = _credentials(private_pem)
     assert await CoinbaseProvider().refresh_credentials(credentials) is credentials
@@ -1623,7 +1624,7 @@ async def test_refresh_credentials_validates_and_passes_through():
         await CoinbaseProvider().refresh_credentials({"key_name": KEY_NAME})
 
 
-def test_provider_identity():
+def test_provider_identity() -> None:
     provider = CoinbaseProvider()
     assert (provider.name, provider.flow_type) == ("coinbase", "token")
     with pytest.raises(NotImplementedError):

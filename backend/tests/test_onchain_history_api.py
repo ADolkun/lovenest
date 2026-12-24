@@ -7,7 +7,7 @@ import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Never
 from unittest.mock import AsyncMock
 
 import pytest
@@ -165,7 +165,7 @@ async def test_collector_api_crosswalk_reconciliation_export_and_no_financial_wr
     test_workspace,
     history_context,
     monkeypatch,
-):
+) -> None:
     connection, account, group = history_context
     calls, _ = rpc_fixture(monkeypatch)
     request = {"connection_id": str(connection.id), "chain": "solana", "address": A, "ownership_confirmed": True}
@@ -222,7 +222,7 @@ async def test_history_authorization_and_explicit_ownership(
     test_workspace,
     history_context,
     monkeypatch,
-):
+) -> None:
     connection, _, _ = history_context
     rpc_fixture(monkeypatch)
     request = {"connection_id": str(connection.id), "chain": "solana", "address": A, "ownership_confirmed": True}
@@ -263,7 +263,7 @@ async def test_reobserved_versions_remain_retained_but_superseded_interpretation
     test_user,
     history_context,
     monkeypatch,
-):
+) -> None:
     connection, _, group = history_context
     _, payloads = rpc_fixture(monkeypatch)
     request = HistoryRequest(connection_id=connection.id, address=A, ownership_confirmed=True)
@@ -294,7 +294,7 @@ async def test_reobserved_versions_remain_retained_but_superseded_interpretation
     assert "superseded_history_observation" in record.conflicting_fields
 
 
-def test_projection_zero_101_legs_and_exact_unknown_quantities():
+def test_projection_zero_101_legs_and_exact_unknown_quantities() -> None:
     payload = native_transaction()
     digest = "synthetic-payload"
     version = collector.decode_solana_transaction(
@@ -335,7 +335,7 @@ async def test_overlapping_collections_cannot_resurrect_contradicted_source(
     history_context,
     monkeypatch,
     opposite_order,
-):
+) -> None:
     connection, _, group = history_context
     _, payloads = rpc_fixture(monkeypatch)
     if opposite_order:
@@ -377,7 +377,7 @@ async def history_pg_context(postgres_sessions):
 
 
 @pytest.mark.asyncio
-async def test_postgres_concurrent_resume_and_quota_reservation(history_pg_context, monkeypatch):
+async def test_postgres_concurrent_resume_and_quota_reservation(history_pg_context, monkeypatch) -> None:
     sessions, workspace_id, user_id, connection_id = history_pg_context
     rpc_fixture(monkeypatch)
     async with sessions() as session:
@@ -459,7 +459,7 @@ async def test_export_keeps_rpc_u64_and_changed_source_requires_restart(
     test_user,
     history_context,
     monkeypatch,
-):
+) -> None:
     connection, _, _ = history_context
     rpc_fixture(monkeypatch)
     saved = await service.collect_history(
@@ -500,7 +500,7 @@ async def test_high_decimal_token_keeps_raw_archive_and_qualifies_crosswalk_proj
     session,
     history_context,
     monkeypatch,
-):
+) -> None:
     connection, _, _ = history_context
     _, payloads = rpc_fixture(monkeypatch)
     tiny = payloads["synthetic-send"]
@@ -567,7 +567,7 @@ async def test_missing_group_retains_unmapped_crosswalk_without_financial_mappin
     test_user,
     history_context,
     monkeypatch,
-):
+) -> None:
     connection, account, group = history_context
     await session.delete(group)
     await session.commit()
@@ -598,7 +598,7 @@ async def test_missing_group_retains_unmapped_crosswalk_without_financial_mappin
 
 
 @pytest.mark.asyncio
-async def test_summary_listing_hashes_payloads_once_without_reconciling_raw_archives(monkeypatch):
+async def test_summary_listing_hashes_payloads_once_without_reconciling_raw_archives(monkeypatch) -> None:
     rows = []
     for collection in range(100):
         archive: dict[str, Any] = {
@@ -633,7 +633,7 @@ async def test_summary_listing_hashes_payloads_once_without_reconciling_raw_arch
         serialized += 1
         return original(value)
 
-    def no_reconciliation(*args):
+    def no_reconciliation(*args) -> Never:
         raise AssertionError("summary listing must not reconstruct transaction reconciliation")
 
     monkeypatch.setattr(service, "_json_bytes", count)
@@ -646,7 +646,9 @@ async def test_summary_listing_hashes_payloads_once_without_reconciling_raw_arch
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("locked_model", [Workspace, BankConnection, AssetGroup])
-async def test_postgres_busy_mapping_locks_do_not_wait_or_start_rpc(history_pg_context, monkeypatch, locked_model):
+async def test_postgres_busy_mapping_locks_do_not_wait_or_start_rpc(
+    history_pg_context, monkeypatch, locked_model
+) -> None:
     sessions, workspace_id, user_id, connection_id = history_pg_context
     calls, _ = rpc_fixture(monkeypatch)
     async with sessions() as holder:
@@ -731,7 +733,7 @@ def _ownership_scope_archive(records) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize("external_slot", [8, 12])
-def test_reconciliation_excludes_other_owner_movements_outside_snapshot_bounds(external_slot):
+def test_reconciliation_excludes_other_owner_movements_outside_snapshot_bounds(external_slot) -> None:
     archive = _ownership_scope_archive([(10, A, True, "10", "4"), (external_slot, B, False, "14", "3")])
     row: dict[str, Any] = next(item for item in service.reconcile_history(archive) if item["account"] == "token-A")
     assert row["status"] == "matched"
@@ -746,7 +748,7 @@ def test_reconciliation_excludes_other_owner_movements_outside_snapshot_bounds(e
     "uncertainty",
     ["owner", "missing_owner", "missing_observation", "endpoint_owner", "missing_slot", "boundary_sibling"],
 )
-def test_reconciliation_keeps_unknown_in_interval_ownership_or_placement(uncertainty):
+def test_reconciliation_keeps_unknown_in_interval_ownership_or_placement(uncertainty) -> None:
     archive = _ownership_scope_archive(
         [
             (10, A, True, "10", "4"),
@@ -789,7 +791,7 @@ def test_reconciliation_keeps_unknown_in_interval_ownership_or_placement(uncerta
     assert expected in row["reasons"]
 
 
-def test_reconciliation_unknown_slot_cannot_be_assumed_outside_owned_interval():
+def test_reconciliation_unknown_slot_cannot_be_assumed_outside_owned_interval() -> None:
     archive = _ownership_scope_archive([(10, A, True, "10", "4"), (12, B, False, "14", "3")])
     archive["transactions"]["solana:synthetic-scope-1"]["versions"][0]["slot"] = None
     row: dict[str, Any] = next(item for item in service.reconcile_history(archive) if item["account"] == "token-A")

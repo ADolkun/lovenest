@@ -41,31 +41,31 @@ def _series(start: date, every: int, count: int, amount: str) -> list[Payout]:
 # ---------------------------------------------------------------------------
 
 
-def test_a_weekly_series_is_weekly():
+def test_a_weekly_series_is_weekly() -> None:
     assert cadence_of(_series(date(2026, 1, 1), 7, 20, "1.5")) == ("weekly", 52)
 
 
-def test_a_month_end_series_is_monthly_despite_uneven_months():
+def test_a_month_end_series_is_monthly_despite_uneven_months() -> None:
     # Last business day of each month: 28 to 33 days apart, never exactly 30.
     days = [date(2026, m, 1) - timedelta(days=1) for m in range(2, 13)]
     assert cadence_of([Payout(d, Decimal("60"), KIND_DIVIDEND) for d in days]) == ("monthly", 12)
 
 
-def test_a_quarterly_series_is_quarterly():
+def test_a_quarterly_series_is_quarterly() -> None:
     assert cadence_of(_series(date(2025, 3, 1), 91, 5, "5")) == ("quarterly", 4)
 
 
-def test_two_payouts_are_not_yet_a_pattern():
+def test_two_payouts_are_not_yet_a_pattern() -> None:
     # Two points make one gap, and one gap is a coincidence, not a cadence.
     assert cadence_of(_series(date(2026, 1, 1), 7, 2, "1")) == (None, None)
 
 
-def test_a_series_spread_over_years_names_no_cadence():
+def test_a_series_spread_over_years_names_no_cadence() -> None:
     payouts = [Payout(d, Decimal("1"), KIND_INTEREST) for d in (date(2020, 1, 1), date(2023, 1, 1), date(2026, 1, 1))]
     assert cadence_of(payouts) == (None, None)
 
 
-def test_run_rate_annualises_the_recent_payouts_not_the_old_ones():
+def test_run_rate_annualises_the_recent_payouts_not_the_old_ones() -> None:
     # A rate cut: the twelve-month total still carries the old payouts, the
     # run rate must not. This is the whole point of the figure.
     old = _series(date(2026, 1, 1), 7, 10, "10")
@@ -78,7 +78,7 @@ def test_run_rate_annualises_the_recent_payouts_not_the_old_ones():
     assert result["last_amount"] == pytest.approx(1.0)
 
 
-def test_an_irregular_series_still_reports_its_total():
+def test_an_irregular_series_still_reports_its_total() -> None:
     payouts = [
         Payout(date(2026, 1, 1), Decimal("7"), KIND_INTEREST),
         Payout(date(2026, 6, 1), Decimal("3"), KIND_INTEREST),
@@ -166,7 +166,7 @@ def _credit(user, workspace, account, *, description: str, amount: str, when: da
 @pytest.mark.asyncio
 async def test_a_payout_paid_in_the_asset_is_read_off_the_ledger(
     session: AsyncSession, test_workspace, test_user: User
-):
+) -> None:
     wallet = await _wallet(session, test_user, test_workspace, "Coinbase")
     asset = await _holding(session, test_user, test_workspace, ticker="USDC", group_id=wallet.id)
     for i in range(4):
@@ -212,7 +212,7 @@ async def test_a_payout_paid_in_the_asset_is_read_off_the_ledger(
 @pytest.mark.asyncio
 async def test_a_dividend_credit_reaches_the_holding_its_description_names(
     session: AsyncSession, test_workspace, test_user: User
-):
+) -> None:
     account = await _account(session, test_user, test_workspace, external_id="ACT-1")
     spaxx = await _holding(session, test_user, test_workspace, ticker="SPAXX", account_external_id="ACT-1")
     nvda = await _holding(session, test_user, test_workspace, ticker="NVDA", account_external_id="ACT-1")
@@ -247,7 +247,7 @@ async def test_a_dividend_credit_reaches_the_holding_its_description_names(
 @pytest.mark.asyncio
 async def test_income_naming_no_ticker_belongs_to_the_account_not_a_holding(
     session: AsyncSession, test_workspace, test_user: User
-):
+) -> None:
     account = await _account(session, test_user, test_workspace, external_id="ACT-1")
     asset = await _holding(session, test_user, test_workspace, ticker="SPAXX", account_external_id="ACT-1")
     session.add(
@@ -270,7 +270,7 @@ async def test_income_naming_no_ticker_belongs_to_the_account_not_a_holding(
 
 
 @pytest.mark.asyncio
-async def test_a_purchase_credit_is_not_income(session: AsyncSession, test_workspace, test_user: User):
+async def test_a_purchase_credit_is_not_income(session: AsyncSession, test_workspace, test_user: User) -> None:
     account = await _account(session, test_user, test_workspace, external_id="ACT-1")
     asset = await _holding(session, test_user, test_workspace, ticker="SPAXX", account_external_id="ACT-1")
     session.add(
@@ -292,7 +292,7 @@ async def test_a_purchase_credit_is_not_income(session: AsyncSession, test_works
 @pytest.mark.asyncio
 async def test_a_holding_that_received_nothing_is_absent_rather_than_zero(
     session: AsyncSession, test_workspace, test_user: User
-):
+) -> None:
     asset = await _holding(session, test_user, test_workspace, ticker="VOO")
 
     # Absent, not `{"total": 0}` — a zero would claim the Holding pays nothing,
@@ -309,7 +309,7 @@ async def test_a_holding_that_received_nothing_is_absent_rather_than_zero(
 @pytest.mark.asyncio
 async def test_only_taxable_wallets_reach_the_reportable_figures(
     session: AsyncSession, test_workspace, test_user: User
-):
+) -> None:
     account = await _account(session, test_user, test_workspace, external_id="ACT-1")
     taxable = await _wallet(session, test_user, test_workspace, "Individual", "taxable")
     roth = await _wallet(session, test_user, test_workspace, "Roth IRA", "roth")
@@ -348,7 +348,7 @@ async def test_only_taxable_wallets_reach_the_reportable_figures(
 @pytest.mark.asyncio
 async def test_a_reward_is_ordinary_income_not_interest_or_a_dividend(
     session: AsyncSession, test_workspace, test_user: User
-):
+) -> None:
     wallet = await _wallet(session, test_user, test_workspace, "Coinbase")
     asset = await _holding(session, test_user, test_workspace, ticker="BTC", group_id=wallet.id)
     session.add(
@@ -379,7 +379,7 @@ async def test_a_reward_is_ordinary_income_not_interest_or_a_dividend(
 @pytest.mark.asyncio
 async def test_the_year_end_is_exclusive_so_no_payout_lands_in_two_years(
     session: AsyncSession, test_workspace, test_user: User
-):
+) -> None:
     account = await _account(session, test_user, test_workspace, external_id="ACT-1")
     wallet = await _wallet(session, test_user, test_workspace, "Individual", "taxable")
     await _holding(session, test_user, test_workspace, ticker="SPAXX", account_external_id="ACT-1", group_id=wallet.id)
@@ -411,7 +411,7 @@ async def test_the_year_end_is_exclusive_so_no_payout_lands_in_two_years(
 
 
 @pytest.mark.asyncio
-async def test_a_reward_kind_constant_matches_what_the_provider_writes():
+async def test_a_reward_kind_constant_matches_what_the_provider_writes() -> None:
     # The reader matches on the phrase the writer emits; drift here is a
     # silently empty income column, not an error.
     assert KIND_REWARD == "reward"

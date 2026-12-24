@@ -83,7 +83,7 @@ def _matches_any(t, prefix):
 
 # Ledger query fragments over a transaction alias, its account and its
 # category (LEFT JOINed), mirroring backend/app/services/_query_filters.py.
-def _card_payment_sql(t, a):
+def _card_payment_sql(t, a) -> str:
     return f"""(
     ({a}.type = 'credit_card' AND {t}.type = 'credit'
      AND ({_matches_any(t, "card_pmt_")} OR UPPER(TRIM({t}.description)) = 'BILL PAYMENT'))
@@ -96,7 +96,7 @@ def _card_payment_sql(t, a):
 )"""
 
 
-def _counts_as_user_pnl_sql(t, a, c):
+def _counts_as_user_pnl_sql(t, a, c) -> str:
     """`counts_as_user_pnl`: not a matched transfer, ignored, excluded, a card
     payment or a settlement, and not filed under an ignored or transfer-like
     category, except that a card refund still counts under the latter."""
@@ -132,7 +132,7 @@ _SPENDING_OFFSET_SQL = f"""(
 # open accounts. The backend checks only the row's own account, since every
 # report there already drops a row outside user P&L; write-offs keep such
 # rows, so here both sides are checked in full.
-def _link_side_counts_sql(t, a, c):
+def _link_side_counts_sql(t, a, c) -> str:
     return f"({_counts_as_user_pnl_sql(t, a, c)} AND {a}.is_closed = false)"
 
 

@@ -20,7 +20,7 @@ from tests.test_owned_transfers_integration import transfers as transfers
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("source_state", ["settled", "unknown_basis", "unconfirmed", "provider_mismatch"])
-async def test_both_history_readers_qualify_movements_and_preserve_source_values(transfers, source_state):
+async def test_both_history_readers_qualify_movements_and_preserve_source_values(transfers, source_state) -> None:
     v = transfers
     request = await select_lots(v, await pair(v, v.a, v.b))
     await confirm_transfer(v, request)

@@ -66,7 +66,9 @@ async def retain_revision(session, v, leg, **changes):
     ],
     ids=["endpoint", "asset", "quantity"],
 )
-async def test_conflicting_source_version_invalidates_original_and_blocks_new_movement(transfer_pg_context, changes):
+async def test_conflicting_source_version_invalidates_original_and_blocks_new_movement(
+    transfer_pg_context, changes
+) -> None:
     v = transfer_pg_context
     request = await reviewed(v, await pg_request(v, v.b, "synthetic-revision", "3"))
     async with v.sessions() as session:
@@ -86,7 +88,8 @@ async def test_conflicting_source_version_invalidates_original_and_blocks_new_mo
             reason="Review conflicting source version",
         )
         preview = await service.preview_movement(session, v.workspace.id, body)
-        assert not preview.can_confirm and "source_version_conflict" in preview.reason_codes
+        assert not preview.can_confirm
+        assert "source_version_conflict" in preview.reason_codes
         before = list(await session.scalars(select(AssetTransaction.id).order_by(AssetTransaction.id)))
         with pytest.raises(HTTPException) as caught:
             await service.apply_movement(
@@ -100,7 +103,8 @@ async def test_conflicting_source_version_invalidates_original_and_blocks_new_mo
             )
         assert isinstance(caught.value.detail, dict)
         if "quantity" in changes:
-            assert caught.value.status_code == 409 and caught.value.detail["code"] == "application_conflict"
+            assert caught.value.status_code == 409
+            assert caught.value.detail["code"] == "application_conflict"
         else:
             assert caught.value.status_code == 422
             assert "source_version_conflict" in caught.value.detail["reason_codes"]
@@ -113,7 +117,7 @@ async def test_conflicting_source_version_invalidates_original_and_blocks_new_mo
 @pytest.mark.parametrize("reverse_first", [False, True])
 async def test_conflicting_source_cannot_bypass_either_writer_or_reversal(
     transfer_pg_context, writer, next_writer, reverse_first
-):
+) -> None:
     v = transfer_pg_context
     async with v.sessions() as session:
         asset = await session.get(Asset, v.b.id)
@@ -189,7 +193,8 @@ async def test_conflicting_source_cannot_bypass_either_writer_or_reversal(
                 ordering_reviewed=True,
             )
             preview = await service.preview_movement(session, v.workspace.id, body)
-            assert not preview.can_confirm and "source_version_conflict" in preview.reason_codes
+            assert not preview.can_confirm
+            assert "source_version_conflict" in preview.reason_codes
             with pytest.raises(HTTPException) as caught:
                 await service.apply_movement(
                     session,
@@ -205,7 +210,8 @@ async def test_conflicting_source_cannot_bypass_either_writer_or_reversal(
         else:
             preview = await evidence.preview_evidence(session, v.workspace.id, group_id)
             record = next(row for row in preview.records if row.observation_ref == str(revised.observation_id))
-            assert record.application_status == "blocked" and "source_version" in record.conflicting_fields
+            assert record.application_status == "blocked"
+            assert "source_version" in record.conflicting_fields
             with pytest.raises(HTTPException) as caught:
                 await evidence.confirm_evidence(
                     session,
@@ -225,7 +231,7 @@ async def test_conflicting_source_cannot_bypass_either_writer_or_reversal(
         assert list((await session.execute(pointers)).all()) == before_pointers
 
 
-async def test_compatible_source_enrichment_preserves_confirmed_transfer(transfer_pg_context):
+async def test_compatible_source_enrichment_preserves_confirmed_transfer(transfer_pg_context) -> None:
     v = transfer_pg_context
     request = await reviewed(v, await pg_request(v, v.b, "synthetic-compatible", "3"))
     async with v.sessions() as session:
@@ -238,7 +244,8 @@ async def test_compatible_source_enrichment_preserves_confirmed_transfer(transfe
             not in next(row for row in index.movements if row.leg_id == revised.id).reason_codes
         )
         detail = await service.get_transfer(session, v.workspace.id, original.id)
-        assert detail.status == "confirmed" and detail.acquisition_cost == Decimal("60")
+        assert detail.status == "confirmed"
+        assert detail.acquisition_cost == Decimal("60")
         assert (await service.confirm_transfer(session, v.workspace.id, v.user.id, request)).id == original.id
         assert len(list(await session.scalars(select(InvestmentMovementApplication)))) == 2
         assert len(list(await session.scalars(select(AssetTransaction)))) == 3
@@ -248,7 +255,7 @@ async def test_compatible_source_enrichment_preserves_confirmed_transfer(transfe
 @pytest.mark.parametrize("transfer", [False, True], ids=["standalone", "transfer"])
 async def test_supported_exact_quantity_previews_and_confirms_without_decimal_rounding(
     transfer_pg_context, quantity, transfer
-):
+) -> None:
     v = transfer_pg_context
     async with v.sessions() as session:
         source = await session.get(Asset, v.a.id)
@@ -330,7 +337,8 @@ async def test_supported_exact_quantity_previews_and_confirms_without_decimal_ro
             )
         assert next(effect for effect in result.effects if effect.asset_id == v.a.id).quantity == remaining
         rows = list(await session.scalars(select(AssetTransaction).where(AssetTransaction.kind == "move_out")))
-        assert len(rows) == 1 and rows[0].quantity == Decimal(quantity)
+        assert len(rows) == 1
+        assert rows[0].quantity == Decimal(quantity)
         if transfer:
             acquisition = await session.get(AssetTransaction, v.acquisition.id)
             acquisition.fee = Decimal("1")
@@ -342,7 +350,7 @@ async def test_supported_exact_quantity_previews_and_confirms_without_decimal_ro
 
 @pytest.mark.parametrize("dust", ["-0.000000000000000001", "0.000000000000000001"])
 @pytest.mark.parametrize("sell", [False, True], ids=["buys", "buys-and-sells"])
-async def test_ordinary_provider_trades_keep_dust_tolerant_basis(transfer_pg_context, dust, sell):
+async def test_ordinary_provider_trades_keep_dust_tolerant_basis(transfer_pg_context, dust, sell) -> None:
     v = transfer_pg_context
     async with v.sessions() as session:
         asset = await session.get(Asset, v.a.id)
@@ -391,7 +399,9 @@ async def test_ordinary_provider_trades_keep_dust_tolerant_basis(transfer_pg_con
     ],
     ids=["exact", "negative-dust", "positive-dust", "unqualified-exact-replay"],
 )
-async def test_movement_provider_snapshot_still_requires_exact_qualified_replay(transfer_pg_context, settled, snapshot):
+async def test_movement_provider_snapshot_still_requires_exact_qualified_replay(
+    transfer_pg_context, settled, snapshot
+) -> None:
     v = transfer_pg_context
     request = await reviewed(v, await pg_request(v, v.b, "synthetic-snapshot", "3"))
     async with v.sessions() as session:
@@ -419,12 +429,13 @@ async def test_movement_provider_snapshot_still_requires_exact_qualified_replay(
         await session.refresh(asset)
         assert asset.units == Decimal(snapshot)
         if settled and snapshot == "7":
-            assert asset.purchase_price == Decimal("140") and asset.average_price == Decimal("20")
+            assert asset.purchase_price == Decimal("140")
+            assert asset.average_price == Decimal("20")
         else:
             assert asset.purchase_price is asset.average_price is asset.realized_gain is None
 
 
-async def test_external_sponsor_fee_cannot_become_owned_through_account_metadata(transfer_pg_context):
+async def test_external_sponsor_fee_cannot_become_owned_through_account_metadata(transfer_pg_context) -> None:
     v = transfer_pg_context
     request = await reviewed(v, await pg_request(v, v.b, "synthetic-sponsored", "3"))
     async with v.sessions() as session:
@@ -474,7 +485,8 @@ async def test_external_sponsor_fee_cannot_become_owned_through_account_metadata
         )
         preview = await service.preview_transfer(session, v.workspace.id, body)
         assert preview.can_confirm, preview.reason_codes
-        assert preview.fee_movements and all(row.fee_payer == "E" * 44 for row in preview.fee_movements)
+        assert preview.fee_movements
+        assert all(row.fee_payer == "E" * 44 for row in preview.fee_movements)
         result = await service.confirm_transfer(
             session,
             v.workspace.id,
@@ -496,7 +508,8 @@ async def test_external_sponsor_fee_cannot_become_owned_through_account_metadata
             reason="Reject unsupported sponsor debit",
         )
         preview = await service.preview_movement(session, v.workspace.id, movement)
-        assert not preview.can_confirm and "ownership_effect_unknown" in preview.reason_codes
+        assert not preview.can_confirm
+        assert "ownership_effect_unknown" in preview.reason_codes
         with pytest.raises(HTTPException) as caught:
             await service.apply_movement(
                 session,
@@ -511,7 +524,7 @@ async def test_external_sponsor_fee_cannot_become_owned_through_account_metadata
         assert list(await session.scalars(select(AssetTransaction.id).where(AssetTransaction.kind == "fee"))) == []
 
 
-async def test_transfer_detail_preserves_exact_partial_known_cost_subtotal(transfer_pg_context):
+async def test_transfer_detail_preserves_exact_partial_known_cost_subtotal(transfer_pg_context) -> None:
     v = transfer_pg_context
     known_cost = Decimal("12345678901.123456789012345678")
     async with v.sessions() as session:
@@ -543,6 +556,7 @@ async def test_transfer_detail_preserves_exact_partial_known_cost_subtotal(trans
         second.fee = Decimal("1")
         await session.commit()
         detail = await service.get_transfer(session, v.workspace.id, applied.id)
-        assert detail.status == "unresolved" and detail.acquisition_cost is None
+        assert detail.status == "unresolved"
+        assert detail.acquisition_cost is None
         assert detail.known_acquisition_cost == known_cost
         assert detail.unknown_basis_quantity == Decimal("1")

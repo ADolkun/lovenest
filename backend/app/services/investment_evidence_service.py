@@ -297,7 +297,7 @@ def _same_asset(left: EvidenceLegInput, right: EvidenceLegInput) -> bool:
     return bool(left.asset_symbol and right.asset_symbol and left.asset_symbol.upper() == right.asset_symbol.upper())
 
 
-def _status_progression(left, right):
+def _status_progression(left, right) -> bool:
     """A source filling previously unknown facts is not another execution."""
     if not left.source_local_id or left.source_local_id != right.source_local_id:
         return False
@@ -1169,7 +1169,7 @@ async def _retain(session, workspace_id, group_id, connection_id, observations, 
     return rows, retained
 
 
-async def _already_done(session, workspace_id, group_id, observations, decisions):
+async def _already_done(session, workspace_id, group_id, observations, decisions) -> bool:
     saved, _, legs, links, _, _ = await _state(session, workspace_id, group_id)
     group, cid = await _scope(session, workspace_id, group_id)
     aliases = {str(o.id): o.id for o in saved}
@@ -1371,7 +1371,7 @@ async def _link(session, workspace_id, user_id, row, item, decision, group_id, l
 
 async def _apply(
     session, workspace_id, user_id, group, row, item, decision, *, log=None, opening_boundary=None, allow_unpriced=False
-):
+) -> int:
     own = await session.scalar(
         select(InvestmentLeg).where(
             InvestmentLeg.observation_id == row.id,
@@ -1645,7 +1645,7 @@ async def reverse_link(session, workspace_id, link_id, expected_revision, *, ope
     return await preview_evidence(session, workspace_id, observation.group_id, opening_boundary=opening_boundary)
 
 
-async def undo_evidence_import(session, workspace_id, log):
+async def undo_evidence_import(session, workspace_id, log) -> None:
     """Reverse this application's owned rows, retaining every source fact."""
     links = list(
         (

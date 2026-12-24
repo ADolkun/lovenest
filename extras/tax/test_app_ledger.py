@@ -65,7 +65,7 @@ CREATE TEMP TABLE transaction_reimbursements (
 
 class CardPaymentMarkersTest(unittest.TestCase):
     @unittest.skipUnless(SEMANTICS.exists(), "backend source not checked out")
-    def test_markers_match_the_backend(self):
+    def test_markers_match_the_backend(self) -> None:
         """A repayment the backend recognizes but this app does not would be
         taxed as income."""
         tree = ast.parse(SEMANTICS.read_text())
@@ -82,7 +82,7 @@ class CardPaymentMarkersTest(unittest.TestCase):
 
 @unittest.skipUnless(TEST_DB, "set TAX_TEST_DATABASE_URL to a disposable Postgres")
 class LedgerQueryTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         import psycopg
 
         self.conn = psycopg.connect(TEST_DB, autocommit=True)
@@ -117,7 +117,7 @@ class LedgerQueryTest(unittest.TestCase):
             **extra,
         )
 
-    def _link(self, reimbursement, expense, amount):
+    def _link(self, reimbursement, expense, amount) -> None:
         self._row(
             "transaction_reimbursements",
             workspace_id=WS,
@@ -143,7 +143,7 @@ class LedgerQueryTest(unittest.TestCase):
         self.assertNotIn("error", result)
         return result
 
-    def test_income_leaves_out_credits_that_offset_spending(self):
+    def test_income_leaves_out_credits_that_offset_spending(self) -> None:
         rewards = self._row("categories", name="Card rewards", is_income=True)
         self._txn("credit", 5000, self.salary)
         self._txn("credit", 15, rewards, self.card)
@@ -153,7 +153,7 @@ class LedgerQueryTest(unittest.TestCase):
 
         self.assertEqual(self._call(app.prefill)["total_income"], 5115)
 
-    def test_income_skips_what_user_pnl_skips(self):
+    def test_income_skips_what_user_pnl_skips(self) -> None:
         pair = uuid.uuid4()
         self._txn("credit", 300, transfer_pair_id=pair)
         self._txn("debit", 300, transfer_pair_id=pair)
@@ -169,7 +169,7 @@ class LedgerQueryTest(unittest.TestCase):
 
         self.assertEqual(self._call(app.prefill)["total_income"], 1)
 
-    def test_linked_reimbursement_leaves_income_and_shrinks_the_expense(self):
+    def test_linked_reimbursement_leaves_income_and_shrinks_the_expense(self) -> None:
         self._txn("credit", 1000, self.salary)
         flight = self._txn("debit", 200, self.travel, date="2026-03-02")
         repaid = self._txn("credit", 120, description="ACME PAYROLL EXPENSES")
@@ -183,7 +183,7 @@ class LedgerQueryTest(unittest.TestCase):
         self.assertEqual(writeoffs["schedule_c"][0]["category"], "Travel")
         self.assertEqual([i["amount"] for i in writeoffs["schedule_c"][0]["items"]], [80, 260])
 
-    def test_a_link_counts_only_while_both_rows_are_in_user_pnl(self):
+    def test_a_link_counts_only_while_both_rows_are_in_user_pnl(self) -> None:
         """Lovenest ADR 0012: a link whose other row left user P&L, or sits on a closed
         account, moves nothing, so the credit is income in full again."""
         moves = self._row("categories", name="Moves", treat_as_transfer=True)
@@ -205,7 +205,7 @@ class LedgerQueryTest(unittest.TestCase):
 
         self.assertEqual(self._call(app.prefill)["total_income"], 70)
 
-    def test_writeoffs_keep_the_full_expense_when_its_link_is_inert(self):
+    def test_writeoffs_keep_the_full_expense_when_its_link_is_inert(self) -> None:
         """Both directions: a repaying credit out of user P&L, and a deductible
         expense user P&L leaves out, each leave the other row whole."""
         moves = self._row("categories", name="Moves", treat_as_transfer=True)
@@ -218,7 +218,7 @@ class LedgerQueryTest(unittest.TestCase):
         self.assertEqual(writeoffs["totals"], {"schedule_c_total": 200, "ded_total": 40})
         self.assertEqual(self._call(app.prefill)["total_income"], 40)
 
-    def test_writeoffs_net_refunds_and_drop_what_was_paid_back(self):
+    def test_writeoffs_net_refunds_and_drop_what_was_paid_back(self) -> None:
         self._txn("debit", 300, self.software, self.card, date="2026-02-01")
         self._txn("credit", 50, self.software, self.card, date="2026-02-10")
         fully_repaid = self._txn("debit", 90, self.travel)
@@ -244,7 +244,7 @@ class LedgerQueryTest(unittest.TestCase):
         )
         self.assertEqual(result["totals"]["schedule_c_total"], 250)
 
-    def test_writeoffs_keep_rows_user_pnl_leaves_out(self):
+    def test_writeoffs_keep_rows_user_pnl_leaves_out(self) -> None:
         """The category or tag is the user saying a row is deductible; P&L's
         reasons for dropping a row are about reporting, not tax."""
         transfers = self._row("categories", name="Internal Transfers", treat_as_transfer=True)
@@ -263,7 +263,7 @@ class LedgerQueryTest(unittest.TestCase):
         self.assertEqual(result["totals"]["ded_total"], 84.99)
         self.assertEqual(result["totals"]["schedule_c_total"], 170)
 
-    def test_deduction_tags_net_refunds_and_reimbursements(self):
+    def test_deduction_tags_net_refunds_and_reimbursements(self) -> None:
         self._txn("debit", 60, notes="gift #ded-charity")
         self._txn("credit", 10, None, self.card, notes="partial refund #ded-charity")
         visit = self._txn("debit", 100, notes="#ded-medical")

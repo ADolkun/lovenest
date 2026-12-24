@@ -33,7 +33,7 @@ async def pg_context(postgres_sessions):
 
 
 @pytest.mark.asyncio
-async def test_concurrent_apply_is_once_and_decimal_roundtrip_is_exact(pg_context):
+async def test_concurrent_apply_is_once_and_decimal_roundtrip_is_exact(pg_context) -> None:
     sessions, workspace_id, user_id, group_id = pg_context
     item = observation(quantity="0.123456789012345678")
     async with sessions() as session:
@@ -58,7 +58,8 @@ async def test_concurrent_apply_is_once_and_decimal_roundtrip_is_exact(pg_contex
         if isinstance(result, BaseException):
             assert isinstance(result, HTTPException)
             assert isinstance(result.detail, dict)
-            assert result.status_code == 409 and result.detail["code"] == "investment_busy"
+            assert result.status_code == 409
+            assert result.detail["code"] == "investment_busy"
             result = await confirm()
         completed.append(result)
     assert sorted(result.imported for result in completed) == [0, 1]
@@ -71,7 +72,7 @@ async def test_concurrent_apply_is_once_and_decimal_roundtrip_is_exact(pg_contex
 
 
 @pytest.mark.asyncio
-async def test_competing_links_cannot_both_confirm_the_same_observation(pg_context):
+async def test_competing_links_cannot_both_confirm_the_same_observation(pg_context) -> None:
     sessions, workspace_id, user_id, group_id = pg_context
     async with sessions() as session:
         items = [observation("execution-A", execution="A"), observation("execution-B", execution="B")]

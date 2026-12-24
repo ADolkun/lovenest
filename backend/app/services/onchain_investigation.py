@@ -429,7 +429,7 @@ def _event_collection(state, event, leg):
     return rows[0] if rows else _root_collection(state, event, leg)
 
 
-def _completed_frontier(state, row, request, frontier):
+def _completed_frontier(state, row, request, frontier) -> bool:
     """Reuse completed compatible reads without moving another root's writer binding."""
     from app.providers import bitcoin_history, evm_history, solana_history
 
@@ -875,7 +875,7 @@ def _bridge_candidates(state, events):
     return result
 
 
-def attach_reviewed_bridges(state, events):
+def attach_reviewed_bridges(state, events) -> None:
     # Raw decoder relationships are evidence, not a reviewed cross-chain link.
     for event in events.values():
         event.mechanics = [

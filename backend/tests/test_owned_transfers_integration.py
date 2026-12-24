@@ -219,7 +219,7 @@ def effect(result, asset):
     return next(row for row in result["effects"] if row["asset_id"] == str(asset.id))
 
 
-async def test_exact_partial_transfer_is_idempotent_and_reversible(transfers):
+async def test_exact_partial_transfer_is_idempotent_and_reversible(transfers) -> None:
     v = transfers
     request = await select_lots(v, await pair(v, v.a, v.b))
     preview = await transfer_preview(v, request)
@@ -273,11 +273,12 @@ async def test_exact_partial_transfer_is_idempotent_and_reversible(transfers):
             params={"expected_revision": detail["revision"]},
         )
     )
-    assert repeated["id"] == original["id"] and repeated["status"] == "reversed"
+    assert repeated["id"] == original["id"]
+    assert repeated["status"] == "reversed"
     assert len(list(await v.session.scalars(select(InvestmentObservation)))) == 2
 
 
-async def test_chained_return_preserves_original_lot_and_refuses_parent_reversal(transfers):
+async def test_chained_return_preserves_original_lot_and_refuses_parent_reversal(transfers) -> None:
     v = transfers
     first = await confirm_transfer(v, await select_lots(v, await pair(v, v.a, v.b)))
     second = await confirm_transfer(
@@ -337,11 +338,12 @@ async def test_chained_return_preserves_original_lot_and_refuses_parent_reversal
     )
     assert Decimal(str(sale["realized_gain"])) == Decimal("10")
     lots = checked(await v.client.get(f"/api/assets/{v.b.id}/tax-lots", headers=v.headers))
-    assert lots["sales"] and Decimal(str(lots["sales"][0]["gain"])) == Decimal("10")
+    assert lots["sales"]
+    assert Decimal(str(lots["sales"][0]["gain"])) == Decimal("10")
 
 
 @pytest.mark.parametrize("mutation", ["edit_source", "delete_source", "backdated_buy", "edit_transfer", "delete_asset"])
-async def test_dependent_source_mutations_fail_without_partial_changes(transfers, mutation):
+async def test_dependent_source_mutations_fail_without_partial_changes(transfers, mutation) -> None:
     v = transfers
     result = await confirm_transfer(v, await select_lots(v, await pair(v, v.a, v.b)))
     for asset in [v.a, v.b]:
@@ -402,7 +404,7 @@ async def test_dependent_source_mutations_fail_without_partial_changes(transfers
         ("quantity_role", "balance_delta"),
     ],
 )
-async def test_incomplete_or_conflicting_identity_cannot_move_units(transfers, field, value):
+async def test_incomplete_or_conflicting_identity_cannot_move_units(transfers, field, value) -> None:
     v = transfers
     request = await pair(v, v.a, v.b)
     leg = await v.session.get(InvestmentLeg, uuid.UUID(request["in_leg_id"]))
@@ -439,7 +441,9 @@ async def test_incomplete_or_conflicting_identity_cannot_move_units(transfers, f
         ("completed", "finalized", "unknown"),
     ],
 )
-async def test_provider_completion_cannot_override_missing_network_finality(transfers, provider, network, settlement):
+async def test_provider_completion_cannot_override_missing_network_finality(
+    transfers, provider, network, settlement
+) -> None:
     v = transfers
     request = await pair(v, v.a, v.b)
     leg = await v.session.get(InvestmentLeg, uuid.UUID(request["in_leg_id"]))
@@ -452,7 +456,8 @@ async def test_provider_completion_cannot_override_missing_network_finality(tran
     }
     await v.session.commit()
     preview = await transfer_preview(v, request)
-    assert not preview["can_confirm"] and preview["reason_codes"]
+    assert not preview["can_confirm"]
+    assert preview["reason_codes"]
     assert preview["in_movement"]["provider_status"] == provider
     assert preview["in_movement"]["network_status"] == network
     assert len(list(await v.session.scalars(select(AssetTransaction)))) == 1
@@ -469,7 +474,7 @@ async def test_provider_completion_cannot_override_missing_network_finality(tran
         "destination_ownership_id",
     ],
 )
-async def test_each_foreign_workspace_reference_is_rejected(transfers, field):
+async def test_each_foreign_workspace_reference_is_rejected(transfers, field) -> None:
     from app.models.workspace import Workspace, WorkspaceMember
 
     v = transfers
@@ -495,17 +500,19 @@ async def test_each_foreign_workspace_reference_is_rejected(transfers, field):
         f"{PREFIX}/transfers/preview", headers=v.headers, json={**request, field: str(foreign_id)}
     )
     assert response.status_code == 404, response.text
-    assert "Foreign" not in response.text and "synthetic-foreign" not in response.text
+    assert "Foreign" not in response.text
+    assert "synthetic-foreign" not in response.text
     await v.session.refresh(v.a)
     assert v.a.units == Decimal("10")
 
 
-async def test_watch_or_different_beneficial_owner_is_not_internal(transfers):
+async def test_watch_or_different_beneficial_owner_is_not_internal(transfers) -> None:
     v = transfers
     request = await pair(v, v.a, v.b)
     foreign_owner = await assert_ownership(v, v.b, v.addresses[v.b.id], beneficial_owner="another-person")
     preview = await transfer_preview(v, {**request, "destination_ownership_id": foreign_owner["id"]})
-    assert not preview["can_confirm"] and preview["reason_codes"]
+    assert not preview["can_confirm"]
+    assert preview["reason_codes"]
     response = await v.client.post(
         f"{PREFIX}/transfers/preview",
         headers=v.headers,
@@ -517,7 +524,7 @@ async def test_watch_or_different_beneficial_owner_is_not_internal(transfers):
     assert response.status_code == 404, response.text
 
 
-async def test_viewer_can_read_but_cannot_confirm_or_revoke_ownership(transfers, viewer_auth_headers):
+async def test_viewer_can_read_but_cannot_confirm_or_revoke_ownership(transfers, viewer_auth_headers) -> None:
     v = transfers
     request = await select_lots(v, await pair(v, v.a, v.b))
     preview = await transfer_preview(v, request)
@@ -550,7 +557,7 @@ async def test_viewer_can_read_but_cannot_confirm_or_revoke_ownership(transfers,
     assert (await v.client.get(f"{PREFIX}/transfers")).status_code == 401
 
 
-async def test_source_invalidation_qualifies_prior_link_and_stale_preview(transfers):
+async def test_source_invalidation_qualifies_prior_link_and_stale_preview(transfers) -> None:
     v = transfers
     request = await select_lots(v, await pair(v, v.a, v.b))
     prior_preview = await transfer_preview(v, request)
@@ -561,9 +568,11 @@ async def test_source_invalidation_qualifies_prior_link_and_stale_preview(transf
     source.is_current = False
     await v.session.commit()
     detail = checked(await v.client.get(f"{PREFIX}/transfers/{result['id']}", headers=v.headers))
-    assert detail["status"] == "unresolved" and detail["reason_codes"]
+    assert detail["status"] == "unresolved"
+    assert detail["reason_codes"]
     received = effect(detail, v.b)
-    assert not received["basis_complete"] and not received["settlement_complete"]
+    assert not received["basis_complete"]
+    assert not received["settlement_complete"]
     assert received["performance_basis"] is None
     assert received["missing_links"]
     assert detail["revision"] != prior_preview["revision"]
@@ -577,7 +586,8 @@ async def test_source_invalidation_qualifies_prior_link_and_stale_preview(transf
     )
     if response.status_code == 200:
         retry = response.json()
-        assert retry["id"] == result["id"] and retry["status"] == "unresolved"
+        assert retry["id"] == result["id"]
+        assert retry["status"] == "unresolved"
         assert retry["performance_basis"] is None
     else:
         assert response.status_code in {409, 422}, response.text
@@ -607,7 +617,7 @@ async def apply_movement(v, asset, leg, *, allocations=None):
     )
 
 
-async def test_known_and_unknown_receipt_parts_survive_chaining_and_sale(transfers):
+async def test_known_and_unknown_receipt_parts_survive_chaining_and_sale(transfers) -> None:
     v = transfers
     await confirm_transfer(v, await select_lots(v, await pair(v, v.a, v.b, quantity="2")))
     unknown = await retain_movement(
@@ -628,9 +638,11 @@ async def test_known_and_unknown_receipt_parts_survive_chaining_and_sale(transfe
     assert Decimal(received["known_basis_quantity"]) == Decimal("2")
     assert Decimal(received["unknown_basis_quantity"]) == Decimal("1")
     assert Decimal(received["known_acquisition_cost"]) == Decimal("40")
-    assert received["performance_basis"] is None and not received["basis_complete"]
+    assert received["performance_basis"] is None
+    assert not received["basis_complete"]
     unknown_lot = next(lot for lot in received["lots"] if not lot["basis_complete"])
-    assert unknown_lot["acquired"] is None and unknown_lot["acquisition_cost"] is None
+    assert unknown_lot["acquired"] is None
+    assert unknown_lot["acquisition_cost"] is None
     request = await pair(v, v.b, v.c, quantity="3", reference="synthetic-mixed-hop", when="2025-02-05T12:00:00+00:00")
     preview = await transfer_preview(v, request)
     selected = {
@@ -642,7 +654,8 @@ async def test_known_and_unknown_receipt_parts_survive_chaining_and_sale(transfe
     assert Decimal(destination["quantity"]) == Decimal("3")
     assert Decimal(destination["known_acquisition_cost"]) == Decimal("40")
     assert Decimal(destination["unknown_basis_quantity"]) == Decimal("1")
-    assert destination["performance_basis"] is None and destination["missing_links"]
+    assert destination["performance_basis"] is None
+    assert destination["missing_links"]
     sold = checked(
         await v.client.post(
             f"/api/assets/{v.c.id}/transactions",
@@ -664,7 +677,7 @@ async def test_known_and_unknown_receipt_parts_survive_chaining_and_sale(transfe
 
 
 @pytest.mark.parametrize("payer", ["source", "other_owned", "external"])
-async def test_network_fee_debits_actual_payer_once_and_never_principal_twice(transfers, payer):
+async def test_network_fee_debits_actual_payer_once_and_never_principal_twice(transfers, payer) -> None:
     v = transfers
     payer_asset = v.a if payer == "source" else v.c
     payer_address = v.addresses[payer_asset.id] if payer != "external" else "D" * 44
@@ -740,7 +753,7 @@ async def test_network_fee_debits_actual_payer_once_and_never_principal_twice(tr
     assert Decimal(effect(result, v.b)["known_acquisition_cost"]) == Decimal("60")
 
 
-async def test_external_reported_incident_preserves_lineage_without_internal_or_tax_treatment(transfers):
+async def test_external_reported_incident_preserves_lineage_without_internal_or_tax_treatment(transfers) -> None:
     v = transfers
     hop = await confirm_transfer(v, await select_lots(v, await pair(v, v.a, v.b)))
     outgoing = await retain_movement(
@@ -777,7 +790,8 @@ async def test_external_reported_incident_preserves_lineage_without_internal_or_
             },
         )
     )
-    assert result["tax_treatment"] == "unresolved" and result["source_status"] == "user_reported"
+    assert result["tax_treatment"] == "unresolved"
+    assert result["source_status"] == "user_reported"
     assert result["leg_id"] == str(outgoing.id)
     assert len(list(await v.session.scalars(select(AssetGroup)))) == groups_before
     assert len(list(await v.session.scalars(select(InvestmentOwnedTransfer)))) == 1
@@ -788,15 +802,17 @@ async def test_external_reported_incident_preserves_lineage_without_internal_or_
     refused = await v.client.delete(
         f"{PREFIX}/transfers/{hop['id']}", headers=v.headers, params={"expected_revision": current["revision"]}
     )
-    assert refused.status_code == 409 and applied["id"] in refused.text
+    assert refused.status_code == 409
+    assert applied["id"] in refused.text
 
 
-async def test_partial_selection_of_two_lots_records_cost_separately_from_average(transfers):
+async def test_partial_selection_of_two_lots_records_cost_separately_from_average(transfers) -> None:
     v = transfers
     later = await add_acquisition(v.session, v.a, quantity="2", price="50", when=date(2025, 1, 3))
     request = await pair(v, v.a, v.b)
     preview = await transfer_preview(v, request)
-    assert not preview["can_confirm"] and len(preview["available_lots"]) == 2
+    assert not preview["can_confirm"]
+    assert len(preview["available_lots"]) == 2
     by_root = {lot["root_transaction_id"]: lot for lot in preview["available_lots"]}
     selected = {
         **request,
@@ -813,7 +829,7 @@ async def test_partial_selection_of_two_lots_records_cost_separately_from_averag
     assert {lot["root_transaction_id"] for lot in effect(result, v.b)["lots"]} == {str(v.acquisition.id), str(later.id)}
 
 
-async def test_transfer_after_prior_sale_carries_original_lot_and_performance_cost_separately(transfers):
+async def test_transfer_after_prior_sale_carries_original_lot_and_performance_cost_separately(transfers) -> None:
     v = transfers
     later = await add_acquisition(v.session, v.a, quantity="10", price="40", when=date(2025, 1, 3))
     checked(
@@ -840,7 +856,7 @@ async def test_transfer_after_prior_sale_carries_original_lot_and_performance_co
     assert Decimal(effect(result, v.b)["realized_gain"]) == Decimal("0")
 
 
-async def test_fully_disposed_unknown_history_does_not_poison_a_new_known_position(transfers):
+async def test_fully_disposed_unknown_history_does_not_poison_a_new_known_position(transfers) -> None:
     v = transfers
     unknown = await retain_movement(
         v.session,
@@ -888,7 +904,7 @@ async def test_fully_disposed_unknown_history_does_not_poison_a_new_known_positi
     assert Decimal(effect(current, v.b)["unknown_disposition_quantity"]) == Decimal("1")
 
 
-async def test_failed_principal_allows_only_its_actual_settled_fee(transfers):
+async def test_failed_principal_allows_only_its_actual_settled_fee(transfers) -> None:
     v = transfers
     request = await pair(v, v.a, v.b)
     principal = await v.session.get(InvestmentLeg, uuid.UUID(request["out_leg_id"]))
@@ -932,7 +948,7 @@ async def test_failed_principal_allows_only_its_actual_settled_fee(transfers):
     assert sorted(tx.kind for tx in ledger) == ["buy", "fee"]
 
 
-async def test_principal_plus_fee_cannot_overconsume_the_last_source_units(transfers):
+async def test_principal_plus_fee_cannot_overconsume_the_last_source_units(transfers) -> None:
     v = transfers
     request = await select_lots(v, await pair(v, v.a, v.b, quantity="10"))
     fee = await retain_movement(
@@ -968,7 +984,7 @@ async def test_principal_plus_fee_cannot_overconsume_the_last_source_units(trans
     assert (v.a.units, v.b.units) == (Decimal("10"), Decimal("0"))
 
 
-async def test_preview_reports_both_prospective_holdings_without_any_write(transfers):
+async def test_preview_reports_both_prospective_holdings_without_any_write(transfers) -> None:
     v = transfers
     request = await select_lots(v, await pair(v, v.a, v.b))
     before = list(await v.session.scalars(select(AssetTransaction.id)))
@@ -984,7 +1000,7 @@ async def test_preview_reports_both_prospective_holdings_without_any_write(trans
 
 
 @pytest.mark.parametrize("missing", ["provider_status", "network_status"])
-async def test_null_status_is_a_visible_candidate_in_index_and_preview(transfers, missing):
+async def test_null_status_is_a_visible_candidate_in_index_and_preview(transfers, missing) -> None:
     v = transfers
     request = await pair(v, v.a, v.b)
     leg = await v.session.get(InvestmentLeg, uuid.UUID(request["in_leg_id"]))
@@ -993,13 +1009,15 @@ async def test_null_status_is_a_visible_candidate_in_index_and_preview(transfers
     await v.session.commit()
     index = checked(await v.client.get(f"{PREFIX}/transfers", headers=v.headers))
     movement = next(item for item in index["movements"] if item["leg_id"] == str(leg.id))
-    assert movement[missing] is None and movement["reason_codes"]
+    assert movement[missing] is None
+    assert movement["reason_codes"]
     preview = await transfer_preview(v, request)
-    assert not preview["can_confirm"] and preview["reason_codes"]
+    assert not preview["can_confirm"]
+    assert preview["reason_codes"]
 
 
 @pytest.mark.parametrize("mode", ["orders", "evidence", "undo_orders", "undo_evidence"])
-async def test_import_and_undo_cannot_bypass_recorded_allocation_dependencies(transfers, mode):
+async def test_import_and_undo_cannot_bypass_recorded_allocation_dependencies(transfers, mode) -> None:
     from app.models.import_log import ImportLog
     from tests.test_investment_evidence import observation
 
@@ -1073,7 +1091,7 @@ async def test_import_and_undo_cannot_bypass_recorded_allocation_dependencies(tr
     assert (v.a.units, v.b.units) == (Decimal("7"), Decimal("3"))
 
 
-async def test_overlapping_source_account_names_cannot_double_apply_one_physical_movement(transfers):
+async def test_overlapping_source_account_names_cannot_double_apply_one_physical_movement(transfers) -> None:
     v = transfers
     first_request = await select_lots(v, await pair(v, v.a, v.b))
     first = await confirm_transfer(v, first_request)
@@ -1124,7 +1142,7 @@ async def test_actual_collector_outputs_confirm_with_fee_and_reobserve_to_unreso
     client,
     auth_headers,
     monkeypatch,
-):
+) -> None:
     from app.models.account import Account
     from app.models.bank_connection import BankConnection
     from app.providers.onchain import ACCOUNT_EXTERNAL_ID
@@ -1251,7 +1269,8 @@ async def test_actual_collector_outputs_confirm_with_fee_and_reobserve_to_unreso
     )
     assert updated["evidence"]["transactions"]["solana:synthetic-send"]["canonical_version"] is None
     detail = checked(await client.get(f"{PREFIX}/transfers/{result['id']}", headers=headers))
-    assert detail["status"] == "unresolved" and detail["performance_basis"] is None
+    assert detail["status"] == "unresolved"
+    assert detail["performance_basis"] is None
     assert set(await session.scalars(select(AssetTransaction.id))) == financial_ids
     assert all(
         lot["source_locator"] for lot in checked(await client.get(f"{PREFIX}/transfers", headers=headers))["movements"]
@@ -1259,7 +1278,7 @@ async def test_actual_collector_outputs_confirm_with_fee_and_reobserve_to_unreso
 
 
 @pytest.mark.parametrize("csv_first", [False, True])
-async def test_actual_provider_and_mapped_receipt_confirm_without_redebiting_synced_snapshot(venue, csv_first):
+async def test_actual_provider_and_mapped_receipt_confirm_without_redebiting_synced_snapshot(venue, csv_first) -> None:
     v = venue
     source_address, destination_address = "A" * 44, "B" * 44
     withdrawal = _api_row(
@@ -1381,7 +1400,8 @@ async def test_actual_provider_and_mapped_receipt_confirm_without_redebiting_syn
     assert (source.units, destination.units) == (Decimal("9"), Decimal("3"))
     assert len(list(await v.session.scalars(select(InvestmentOwnedTransfer)))) == 1
     assert len(list(await v.session.scalars(select(AssetTransaction)))) == 3
-    assert source.purchase_price == Decimal("63") and destination.purchase_price == Decimal("21")
+    assert source.purchase_price == Decimal("63")
+    assert destination.purchase_price == Decimal("21")
     # A later provider snapshot can expose missing movements without rewriting its units.
     v.accounts[0]["balance"]["amount"] = "8"
     await _sync(v)
@@ -1396,13 +1416,14 @@ async def test_actual_provider_and_mapped_receipt_confirm_without_redebiting_syn
     invalidated.is_current = False
     await v.session.commit()
     detail = checked(await v.client.get(f"{PREFIX}/transfers/{result['id']}", headers=v.headers))
-    assert detail["status"] == "unresolved" and detail["performance_basis"] is None
+    assert detail["status"] == "unresolved"
+    assert detail["performance_basis"] is None
     await v.session.refresh(source)
     assert source.units == Decimal("8")
 
 
 @pytest.mark.parametrize("unknown_taxable", [False, True])
-async def test_reportable_and_excluded_unknown_gains_have_independent_completeness(transfers, unknown_taxable):
+async def test_reportable_and_excluded_unknown_gains_have_independent_completeness(transfers, unknown_taxable) -> None:
     v = transfers
     unknown_group = await v.session.get(AssetGroup, v.b.group_id)
     known_group = await v.session.get(AssetGroup, v.a.group_id)
@@ -1435,16 +1456,20 @@ async def test_reportable_and_excluded_unknown_gains_have_independent_completene
         )
     report = checked(await v.client.get("/api/assets/reportable-gain", headers=v.headers))
     if unknown_taxable:
-        assert report["reportable_gain"] is None and not report["basis_complete"]
+        assert report["reportable_gain"] is None
+        assert not report["basis_complete"]
         assert report["known_reportable_gain"] == 0
-        assert report["non_reportable_gain"] == 10 and report["non_reportable_basis_complete"]
+        assert report["non_reportable_gain"] == 10
+        assert report["non_reportable_basis_complete"]
     else:
-        assert report["non_reportable_gain"] is None and not report["non_reportable_basis_complete"]
+        assert report["non_reportable_gain"] is None
+        assert not report["non_reportable_basis_complete"]
         assert report["known_non_reportable_gain"] == 0
-        assert report["reportable_gain"] == 10 and report["basis_complete"]
+        assert report["reportable_gain"] == 10
+        assert report["basis_complete"]
 
 
-async def test_two_principals_share_one_network_fee_application(transfers):
+async def test_two_principals_share_one_network_fee_application(transfers) -> None:
     v = transfers
     first = await pair(v, v.a, v.b, quantity="2", reference="synthetic-multileg")
     second_legs = []
@@ -1504,7 +1529,7 @@ async def test_two_principals_share_one_network_fee_application(transfers):
     assert len(list(await v.session.scalars(select(InvestmentOwnedTransfer)))) == 2
 
 
-async def test_contradictory_fee_payer_cannot_debit_the_selected_owned_holding(transfers):
+async def test_contradictory_fee_payer_cannot_debit_the_selected_owned_holding(transfers) -> None:
     v = transfers
     fee = await retain_movement(
         v.session,
@@ -1538,7 +1563,8 @@ async def test_contradictory_fee_payer_cannot_debit_the_selected_owned_holding(t
         "reason": "Contradictory imported payer cannot authorize a debit",
     }
     preview = checked(await v.client.post(f"{PREFIX}/movements/preview", headers=v.headers, json=request))
-    assert not preview["can_confirm"] and preview["reason_codes"]
+    assert not preview["can_confirm"]
+    assert preview["reason_codes"]
     response = await v.client.post(
         f"{PREFIX}/movements", headers=v.headers, json={**request, "expected_revision": preview["revision"]}
     )
@@ -1547,7 +1573,7 @@ async def test_contradictory_fee_payer_cannot_debit_the_selected_owned_holding(t
     assert v.a.units == Decimal("10")
 
 
-async def test_pooled_continuation_is_evidence_without_user_inventory_or_loss_attribution(transfers):
+async def test_pooled_continuation_is_evidence_without_user_inventory_or_loss_attribution(transfers) -> None:
     v = transfers
     await confirm_transfer(v, await select_lots(v, await pair(v, v.a, v.b)))
     outgoing = await retain_movement(
@@ -1595,8 +1621,10 @@ async def test_pooled_continuation_is_evidence_without_user_inventory_or_loss_at
     assert not preview["can_confirm"]
     index = checked(await v.client.get(f"{PREFIX}/transfers", headers=v.headers))
     incident = next(row for row in index["incidents"] if row["id"] == annotated["id"])
-    assert incident["leg_id"] == str(outgoing.id) and incident["tax_treatment"] == "unresolved"
-    assert len(index["transfers"]) == 1 and len(index["ownership"]) == 3
+    assert incident["leg_id"] == str(outgoing.id)
+    assert incident["tax_treatment"] == "unresolved"
+    assert len(index["transfers"]) == 1
+    assert len(index["ownership"]) == 3
     assert len(index["holdings"]) == 3
     await v.session.refresh(v.b)
     assert v.b.units == Decimal("3")
@@ -1652,7 +1680,7 @@ async def add_acquisition(session, asset, *, quantity="10", price="20", when=dat
 
 
 @pytest.mark.parametrize("csv_first", [False, True])
-async def test_provider_and_mapped_csv_withdrawal_retain_source_without_disposal(venue, csv_first):
+async def test_provider_and_mapped_csv_withdrawal_retain_source_without_disposal(venue, csv_first) -> None:
     v = venue
     withdrawal = _api_row(
         "synthetic-withdrawal",
@@ -1683,7 +1711,8 @@ async def test_provider_and_mapped_csv_withdrawal_retain_source_without_disposal
     sources = {o["source_local_id"] for o in preview["observations"]}
     assert {"synthetic-withdrawal", "synthetic-export-withdrawal"} <= sources
     txs = await _rows(v, AssetTransaction)
-    assert len(txs) == 1 and txs[0].kind == "buy"
+    assert len(txs) == 1
+    assert txs[0].kind == "buy"
     assert txs[0].quantity == Decimal("12")
     asset = (await _rows(v, Asset))[0]
     assert asset.units == Decimal("12")
@@ -1698,7 +1727,7 @@ async def test_collector_keeps_exact_principal_and_fee_evidence_without_applying
     session,
     history_context,
     monkeypatch,
-):
+) -> None:
     connection, account, _ = history_context
     _, payloads = rpc_fixture(monkeypatch)
     response = await client.post(

@@ -65,7 +65,7 @@ _MIXED_HISTORY = _history(
 # ---------------------------------------------------------------------------
 
 
-def test_reads_only_the_rows_that_crossed_the_boundary():
+def test_reads_only_the_rows_that_crossed_the_boundary() -> None:
     columns, matched, skipped = parse_history_csv(_MIXED_HISTORY)
 
     assert columns[0] == "Run Date"
@@ -91,7 +91,7 @@ def test_reads_only_the_rows_that_crossed_the_boundary():
     assert {s.reason for s in skipped} == {"not a contribution or distribution"}
 
 
-def test_a_paired_transfer_is_read_by_its_sign_not_its_wording():
+def test_a_paired_transfer_is_read_by_its_sign_not_its_wording() -> None:
     _, matched, _ = parse_history_csv(
         _history(
             _row("04/02/2025", "TRANSFERRED TO VS ROLLOVER IRA CURRENT CONTRIBUTION", "-6535.95"),
@@ -107,7 +107,7 @@ def test_a_paired_transfer_is_read_by_its_sign_not_its_wording():
     ]
 
 
-def test_finds_the_header_under_a_title_line():
+def test_finds_the_header_under_a_title_line() -> None:
     _, matched, _ = parse_history_csv(
         _history(
             _row("03/14/2025", "CASH CONTRIBUTION CURRENT YEAR", "1000.00"),
@@ -119,7 +119,7 @@ def test_finds_the_header_under_a_title_line():
     assert matched[0].row_number == 6
 
 
-def test_a_malformed_cell_is_told_apart_from_a_row_this_does_not_model():
+def test_a_malformed_cell_is_told_apart_from_a_row_this_does_not_model() -> None:
     _, _, skipped = parse_history_csv(
         _history(
             _row("03/14/2025", "CASH CONTRIBUTION CURRENT YEAR", "n/a"),
@@ -135,7 +135,7 @@ def test_a_malformed_cell_is_told_apart_from_a_row_this_does_not_model():
     ]
 
 
-def test_a_file_without_an_amount_column_names_what_is_missing():
+def test_a_file_without_an_amount_column_names_what_is_missing() -> None:
     headerless = b"Run Date,Action,Symbol\n03/14/2025,CASH CONTRIBUTION CURRENT YEAR,\n"
 
     with pytest.raises(HTTPException) as exc:
@@ -145,7 +145,7 @@ def test_a_file_without_an_amount_column_names_what_is_missing():
     assert "amount" in exc.value.detail
 
 
-def test_a_thousands_separator_is_not_a_decimal_point():
+def test_a_thousands_separator_is_not_a_decimal_point() -> None:
     """`7,000` is seven thousand dollars. Read as `7.000` it becomes seven,
     and a deposit the feature exists to recognise is off by 1000x."""
     _headers, matched, _skipped = parse_history_csv(
@@ -155,7 +155,7 @@ def test_a_thousands_separator_is_not_a_decimal_point():
     assert [row.amount for row in matched] == [7000.00]
 
 
-def test_a_decimal_comma_is_still_a_decimal_comma():
+def test_a_decimal_comma_is_still_a_decimal_comma() -> None:
     """The grouping is what tells them apart, so a two-place comma survives."""
     _headers, matched, _skipped = parse_history_csv(
         _history(_row("03/14/2025", "CASH CONTRIBUTION CURRENT YEAR", '"1442,20"'))
@@ -164,7 +164,7 @@ def test_a_decimal_comma_is_still_a_decimal_comma():
     assert [row.amount for row in matched] == [1442.20]
 
 
-def test_a_broker_that_calls_it_acct_still_gets_the_refusal():
+def test_a_broker_that_calls_it_acct_still_gets_the_refusal() -> None:
     """The account column is what makes the multi-account refusal possible;
     a spelling we do not know means a merge nobody is told about."""
     header = "Run Date,Acct,Action,Amount"
@@ -177,7 +177,7 @@ def test_a_broker_that_calls_it_acct_still_gets_the_refusal():
     assert sorted(row.account or "" for row in matched) == ["Individual - TOD", "ROTH IRA"]
 
 
-def test_a_balance_column_is_not_mistaken_for_the_account():
+def test_a_balance_column_is_not_mistaken_for_the_account() -> None:
     """A looser match would read a different value on every row and refuse a
     single-account file as though it covered forty."""
     header = "Run Date,Action,Amount,Account Balance"
@@ -190,7 +190,7 @@ def test_a_balance_column_is_not_mistaken_for_the_account():
     assert {row.account for row in matched} == {None}
 
 
-def test_a_row_the_file_names_no_account_for_is_not_merged_in():
+def test_a_row_the_file_names_no_account_for_is_not_merged_in() -> None:
     """In a file covering several accounts, whose an unattributed row is
     cannot be read — and merging it is the guess this refuses to make."""
     _headers, matched, skipped = parse_history_csv(
@@ -244,7 +244,7 @@ _TWO_ACCOUNT_HISTORY = _history(
 
 
 @pytest.mark.asyncio
-async def test_a_file_covering_two_accounts_asks_rather_than_merging(client, auth_headers, wallet):
+async def test_a_file_covering_two_accounts_asks_rather_than_merging(client, auth_headers, wallet) -> None:
     """The preview names the accounts instead of guessing between them, so the
     panel can offer the choice without scraping it out of an error."""
     response = await client.post(
@@ -261,7 +261,7 @@ async def test_a_file_covering_two_accounts_asks_rather_than_merging(client, aut
 
 
 @pytest.mark.asyncio
-async def test_importing_a_two_account_file_without_choosing_is_refused(client, auth_headers, session, wallet):
+async def test_importing_a_two_account_file_without_choosing_is_refused(client, auth_headers, session, wallet) -> None:
     """An import writes into one Wallet. Filing the brokerage account's
     transfers under an IRA would put them against the wrong annual limit and
     the wrong withdrawable basis, so the write path refuses where the preview
@@ -274,12 +274,13 @@ async def test_importing_a_two_account_file_without_choosing_is_refused(client, 
 
     assert response.status_code == 400
     detail = response.json()["detail"]
-    assert "ROTH IRA" in detail and "Individual - TOD" in detail
+    assert "ROTH IRA" in detail
+    assert "Individual - TOD" in detail
     assert await _stored(session, wallet) == []
 
 
 @pytest.mark.asyncio
-async def test_naming_the_account_keeps_only_its_rows(client, auth_headers, session, wallet):
+async def test_naming_the_account_keeps_only_its_rows(client, auth_headers, session, wallet) -> None:
     preview = await client.post(
         "/api/contributions/import/preview",
         headers=auth_headers,
@@ -301,7 +302,7 @@ async def test_naming_the_account_keeps_only_its_rows(client, auth_headers, sess
 
 
 @pytest.mark.asyncio
-async def test_a_single_account_file_needs_no_choice(client, auth_headers, wallet):
+async def test_a_single_account_file_needs_no_choice(client, auth_headers, wallet) -> None:
     response = await client.post(
         "/api/contributions/import/preview",
         headers=auth_headers,
@@ -324,7 +325,7 @@ async def _stored(session: AsyncSession, wallet: uuid.UUID) -> list[AssetContrib
 
 
 @pytest.mark.asyncio
-async def test_preview_writes_nothing(client, auth_headers, session, wallet):
+async def test_preview_writes_nothing(client, auth_headers, session, wallet) -> None:
     response = await client.post(
         "/api/contributions/import/preview",
         headers=auth_headers,
@@ -341,7 +342,7 @@ async def test_preview_writes_nothing(client, auth_headers, session, wallet):
 
 
 @pytest.mark.asyncio
-async def test_import_writes_the_contributions_and_can_be_undone(client, auth_headers, session, wallet):
+async def test_import_writes_the_contributions_and_can_be_undone(client, auth_headers, session, wallet) -> None:
     response = await client.post("/api/contributions/import", headers=auth_headers, **_upload(_MIXED_HISTORY, wallet))
 
     assert response.status_code == 200
@@ -365,7 +366,7 @@ async def test_import_writes_the_contributions_and_can_be_undone(client, auth_he
 
 
 @pytest.mark.asyncio
-async def test_the_same_amount_for_two_tax_years_is_two_contributions(client, auth_headers, session, wallet):
+async def test_the_same_amount_for_two_tax_years_is_two_contributions(client, auth_headers, session, wallet) -> None:
     """Between January and April 15 a wallet takes an identical amount on the
     same day for two different years. `tax_year` is the only thing telling
     them apart, so it has to be in the duplicate key."""
@@ -381,7 +382,7 @@ async def test_the_same_amount_for_two_tax_years_is_two_contributions(client, au
 
 
 @pytest.mark.asyncio
-async def test_reimporting_the_same_file_creates_nothing(client, auth_headers, wallet):
+async def test_reimporting_the_same_file_creates_nothing(client, auth_headers, wallet) -> None:
     first = await client.post("/api/contributions/import", headers=auth_headers, **_upload(_MIXED_HISTORY, wallet))
     second = await client.post("/api/contributions/import", headers=auth_headers, **_upload(_MIXED_HISTORY, wallet))
 
@@ -390,7 +391,7 @@ async def test_reimporting_the_same_file_creates_nothing(client, auth_headers, w
 
 
 @pytest.mark.asyncio
-async def test_two_identical_rows_in_one_file_are_two_contributions(client, auth_headers, session, wallet):
+async def test_two_identical_rows_in_one_file_are_two_contributions(client, auth_headers, session, wallet) -> None:
     # Lovenest ADR 0005: the fingerprint is content, and repeats are counted rather than
     # collapsed — someone really can pay the same amount in twice on one day.
     twice = _history(
@@ -408,7 +409,7 @@ async def test_two_identical_rows_in_one_file_are_two_contributions(client, auth
 
 
 @pytest.mark.asyncio
-async def test_one_stored_row_leaves_the_other_copy_importable(client, auth_headers, session, wallet):
+async def test_one_stored_row_leaves_the_other_copy_importable(client, auth_headers, session, wallet) -> None:
     once = _history(_row("03/14/2025", "CASH CONTRIBUTION CURRENT YEAR", "250.00"))
     twice = _history(
         _row("03/14/2025", "CASH CONTRIBUTION CURRENT YEAR", "250.00"),
@@ -425,7 +426,7 @@ async def test_one_stored_row_leaves_the_other_copy_importable(client, auth_head
 
 
 @pytest.mark.asyncio
-async def test_a_missing_column_is_a_400_naming_it(client, auth_headers, wallet):
+async def test_a_missing_column_is_a_400_naming_it(client, auth_headers, wallet) -> None:
     response = await client.post(
         "/api/contributions/import",
         headers=auth_headers,
@@ -437,7 +438,7 @@ async def test_a_missing_column_is_a_400_naming_it(client, auth_headers, wallet)
 
 
 @pytest.mark.asyncio
-async def test_a_wallet_in_another_workspace_is_not_found(client, other_workspace_headers, session, wallet):
+async def test_a_wallet_in_another_workspace_is_not_found(client, other_workspace_headers, session, wallet) -> None:
     response = await client.post(
         "/api/contributions/import",
         headers=other_workspace_headers,
@@ -449,7 +450,7 @@ async def test_a_wallet_in_another_workspace_is_not_found(client, other_workspac
 
 
 @pytest.mark.asyncio
-async def test_a_viewer_may_preview_but_not_import(client, viewer_auth_headers, wallet):
+async def test_a_viewer_may_preview_but_not_import(client, viewer_auth_headers, wallet) -> None:
     preview = await client.post(
         "/api/contributions/import/preview",
         headers=viewer_auth_headers,

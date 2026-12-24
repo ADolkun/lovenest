@@ -12,6 +12,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
+from typing import Never
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -123,33 +124,33 @@ def _solana_handler(*, balances=None, signatures=None, txs=None, token_accounts=
 # ----- credential parsing ---------------------------------------------------
 
 
-def test_a_bare_solana_address_infers_its_chain():
+def test_a_bare_solana_address_infers_its_chain() -> None:
     [watched] = parse_addresses(A)
     assert watched.chain.key == "solana"
     assert watched.address == A
 
 
-def test_a_bare_evm_address_defaults_to_ethereum_because_the_bytes_are_ambiguous():
+def test_a_bare_evm_address_defaults_to_ethereum_because_the_bytes_are_ambiguous() -> None:
     [watched] = parse_addresses(EVM)
     assert watched.chain.key == "ethereum"
 
 
-def test_a_chain_prefix_overrides_the_guess():
+def test_a_chain_prefix_overrides_the_guess() -> None:
     [watched] = parse_addresses(f"base:{EVM}")
     assert watched.chain.key == "base"
 
 
-def test_evm_addresses_are_lowercased_so_checksum_casing_is_not_a_second_wallet():
+def test_evm_addresses_are_lowercased_so_checksum_casing_is_not_a_second_wallet() -> None:
     [lower] = parse_addresses(EVM.lower())
     [upper] = parse_addresses("0x" + "AB" * 20)
     assert lower.external_id == upper.external_id
 
 
-def test_repeating_an_address_is_a_typo_not_a_second_wallet():
+def test_repeating_an_address_is_a_typo_not_a_second_wallet() -> None:
     assert len(parse_addresses(f"{A}\n{A}\nsolana:{A}")) == 1
 
 
-def test_comments_and_blank_lines_are_ignored():
+def test_comments_and_blank_lines_are_ignored() -> None:
     watched = parse_addresses(f"# my wallets\n\n{A}  # phantom\n")
     assert [w.address for w in watched] == [A]
 
@@ -164,7 +165,7 @@ def test_comments_and_blank_lines_are_ignored():
         (f"solana:{EVM}", "onchain_bad_address"),
     ],
 )
-def test_an_unusable_blob_names_what_is_wrong_with_it(blob, code):
+def test_an_unusable_blob_names_what_is_wrong_with_it(blob, code) -> None:
     with pytest.raises(ProviderUserActionRequired) as exc:
         parse_addresses(blob)
     assert exc.value.code == code
@@ -173,7 +174,7 @@ def test_an_unusable_blob_names_what_is_wrong_with_it(blob, code):
 BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
 
-def test_a_connection_is_capped_at_a_reviewable_number_of_addresses():
+def test_a_connection_is_capped_at_a_reviewable_number_of_addresses() -> None:
     blob = "\n".join(f"{BASE58[i]}{A[1:]}" for i in range(onchain.MAX_WATCHED_ADDRESSES + 5))
     with pytest.raises(ProviderUserActionRequired) as exc:
         parse_addresses(blob)
@@ -184,13 +185,13 @@ def test_a_connection_is_capped_at_a_reviewable_number_of_addresses():
 
 
 @pytest.mark.asyncio
-async def test_a_solana_balance_is_reported_in_whole_sol_not_lamports():
+async def test_a_solana_balance_is_reported_in_whole_sol_not_lamports() -> None:
     with _settings(), _patched_client(_solana_handler(balances={A: 7_045_392})):
         assert await onchain.native_balance(SOL, A) == Decimal("0.007045392")
 
 
 @pytest.mark.asyncio
-async def test_an_evm_balance_is_decoded_from_hex_wei():
+async def test_an_evm_balance_is_decoded_from_hex_wei() -> None:
     def handler(request):
         assert json.loads(request.content)["method"] == "eth_getBalance"
         return httpx.Response(200, json={"result": "0xde0b6b3a7640000", "id": 1})
@@ -207,7 +208,7 @@ def _no_backoff():
 
 
 @pytest.mark.asyncio
-async def test_a_momentary_throttle_is_ridden_out_rather_than_failing_the_trace(_no_backoff):
+async def test_a_momentary_throttle_is_ridden_out_rather_than_failing_the_trace(_no_backoff) -> None:
     attempts: list[int] = []
 
     def handler(request):
@@ -224,14 +225,14 @@ async def test_a_momentary_throttle_is_ridden_out_rather_than_failing_the_trace(
 @pytest.mark.asyncio
 async def test_a_node_that_stays_throttled_raises_rather_than_reading_as_an_empty_wallet(
     _no_backoff,
-):
+) -> None:
     with _settings(), _patched_client(lambda request: httpx.Response(429)):
         with pytest.raises(ProviderRateLimited):
             await onchain.native_balance(SOL, A)
 
 
 @pytest.mark.asyncio
-async def test_an_rpc_error_payload_is_not_mistaken_for_a_result():
+async def test_an_rpc_error_payload_is_not_mistaken_for_a_result() -> None:
     def handler(request):
         return httpx.Response(200, json={"error": {"code": -32602, "message": "bad"}, "id": 1})
 
@@ -244,7 +245,7 @@ async def test_an_rpc_error_payload_is_not_mistaken_for_a_result():
 
 
 @pytest.mark.asyncio
-async def test_a_transfer_is_attributed_to_the_counterparty_whose_movement_matches():
+async def test_a_transfer_is_attributed_to_the_counterparty_whose_movement_matches() -> None:
     handler = _solana_handler(
         signatures={A: [_sig("sig1", JAN23)]},
         # A loses 10 SOL; B gains it; C also loses (a fee payer). Only B is
@@ -261,7 +262,7 @@ async def test_a_transfer_is_attributed_to_the_counterparty_whose_movement_match
 
 
 @pytest.mark.asyncio
-async def test_a_failed_transaction_never_moved_anything_and_is_skipped():
+async def test_a_failed_transaction_never_moved_anything_and_is_skipped() -> None:
     handler = _solana_handler(
         signatures={A: [_sig("bad", JAN23, err={"InsufficientFundsForRent": {}})]},
         txs={},
@@ -271,7 +272,7 @@ async def test_a_failed_transaction_never_moved_anything_and_is_skipped():
 
 
 @pytest.mark.asyncio
-async def test_a_transaction_that_left_the_address_untouched_yields_no_transfer():
+async def test_a_transaction_that_left_the_address_untouched_yields_no_transfer() -> None:
     handler = _solana_handler(
         signatures={A: [_sig("sig1", JAN23)]},
         txs={"sig1": _tx(JAN23, {A: 0, B: -100, C: 100})},
@@ -281,7 +282,7 @@ async def test_a_transaction_that_left_the_address_untouched_yields_no_transfer(
 
 
 @pytest.mark.asyncio
-async def test_the_window_is_applied_before_the_per_transaction_fetch():
+async def test_the_window_is_applied_before_the_per_transaction_fetch() -> None:
     fetched: list[str] = []
 
     def handler(request):
@@ -307,7 +308,7 @@ def _full_page(span_seconds: int, newest: int = JAN23):
 
 
 @pytest.mark.asyncio
-async def test_a_pooled_address_is_recognized_by_its_rate_not_its_volume():
+async def test_a_pooled_address_is_recognized_by_its_rate_not_its_volume() -> None:
     """A thousand transactions in an hour is an exchange; nobody types that fast."""
     calls: list[str] = []
 
@@ -328,7 +329,7 @@ async def test_a_pooled_address_is_recognized_by_its_rate_not_its_volume():
 
 
 @pytest.mark.asyncio
-async def test_a_busy_wallet_spread_over_months_is_still_a_wallet_and_gets_followed():
+async def test_a_busy_wallet_spread_over_months_is_still_a_wallet_and_gets_followed() -> None:
     """The scam-aggregator shape: heavy volume, but months of it, so it is traceable."""
     rows = _full_page(120 * 86400)
     handler = _solana_handler(
@@ -343,7 +344,7 @@ async def test_a_busy_wallet_spread_over_months_is_still_a_wallet_and_gets_follo
 
 
 @pytest.mark.asyncio
-async def test_a_page_that_never_reached_the_window_says_so_instead_of_reporting_nothing():
+async def test_a_page_that_never_reached_the_window_says_so_instead_of_reporting_nothing() -> None:
     # Every allowed page is newer than the requested ceiling. A bounded scan
     # must retain the unread window and cursor instead of declaring it empty.
     count = onchain.SOLANA_SIGNATURE_PAGE * (onchain.SOLANA_HISTORY_MAX_PAGES + 1)
@@ -352,7 +353,8 @@ async def test_a_page_that_never_reached_the_window_says_so_instead_of_reporting
     until = datetime.fromtimestamp(JAN23, tz=UTC)
     with _settings(), _patched_client(handler):
         page = await onchain.transfers(SOL, A, limit=25, until=until)
-    assert not page.complete and page.items == []
+    assert not page.complete
+    assert page.items == []
     assert page.coverage is not None
     assert page.coverage.pages_read == onchain.SOLANA_HISTORY_MAX_PAGES
     assert page.coverage.next_cursor is not None
@@ -360,7 +362,7 @@ async def test_a_page_that_never_reached_the_window_says_so_instead_of_reporting
 
 
 @pytest.mark.asyncio
-async def test_a_short_page_is_the_whole_history_and_is_never_saturated():
+async def test_a_short_page_is_the_whole_history_and_is_never_saturated() -> None:
     rows = [_sig(f"s{i}", JAN23 - i) for i in range(5)]
     handler = _solana_handler(
         signatures={A: rows},
@@ -386,7 +388,7 @@ def _blockscout_item(*, sender: str, recipient: str, value: str, at: int, **extr
 
 
 @pytest.mark.asyncio
-async def test_an_evm_chain_traces_without_a_key_because_blockscout_is_keyless():
+async def test_an_evm_chain_traces_without_a_key_because_blockscout_is_keyless() -> None:
     """Both lists, and the drain is in the second one.
 
     Blockscout answers the same two questions Etherscan does, so a deployment
@@ -419,11 +421,12 @@ async def test_an_evm_chain_traces_without_a_key_because_blockscout_is_keyless()
     assert asked == ["transactions", "internal-transactions"]
     [transfer] = page.items
     assert transfer.amount == Decimal("4")
-    assert transfer.sender == EVM.lower() and transfer.recipient == drainer
+    assert transfer.sender == EVM.lower()
+    assert transfer.recipient == drainer
 
 
 @pytest.mark.asyncio
-async def test_a_failed_or_pending_blockscout_row_is_not_a_transfer():
+async def test_a_failed_or_pending_blockscout_row_is_not_a_transfer() -> None:
     """Neither moved anything: one reverted, and one has not been mined."""
 
     def handler(request):
@@ -455,7 +458,7 @@ async def test_a_failed_or_pending_blockscout_row_is_not_a_transfer():
 
 
 @pytest.mark.asyncio
-async def test_blockscout_history_follows_its_pages_because_one_is_fifty_rows():
+async def test_blockscout_history_follows_its_pages_because_one_is_fifty_rows() -> None:
     pages: list[dict] = []
 
     def handler(request):
@@ -487,7 +490,7 @@ async def test_blockscout_history_follows_its_pages_because_one_is_fifty_rows():
 
 
 @pytest.mark.asyncio
-async def test_a_pooled_first_page_stops_the_paging_instead_of_walking_into_a_timeout():
+async def test_a_pooled_first_page_stops_the_paging_instead_of_walking_into_a_timeout() -> None:
     """The rate test has to fire before the next request, not after the last.
 
     Blockscout answers an exchange hot wallet's first page in a second and then
@@ -523,7 +526,7 @@ async def test_a_pooled_first_page_stops_the_paging_instead_of_walking_into_a_ti
 
 
 @pytest.mark.asyncio
-async def test_a_page_that_will_not_load_shortens_the_history_rather_than_losing_it():
+async def test_a_page_that_will_not_load_shortens_the_history_rather_than_losing_it() -> None:
     """Half a list is evidence; it just is not evidence of absence."""
     calls: list[int] = []
 
@@ -549,13 +552,14 @@ async def test_a_page_that_will_not_load_shortens_the_history_rather_than_losing
 
     with _settings(), _patched_client(handler):
         page = await onchain.transfers(BASE, EVM, limit=25)
-    assert page.items and not page.complete
+    assert page.items
+    assert not page.complete
     assert page.saturated is None
 
 
 @pytest.mark.asyncio
-async def test_a_first_page_that_will_not_load_is_a_failure_not_an_empty_history():
-    def handler(request):
+async def test_a_first_page_that_will_not_load_is_a_failure_not_an_empty_history() -> None:
+    def handler(request) -> Never:
         raise httpx.ReadTimeout("https://synthetic.invalid/secret-sentinel")
 
     with _settings(), _patched_client(handler):
@@ -565,7 +569,7 @@ async def test_a_first_page_that_will_not_load_is_a_failure_not_an_empty_history
 
 
 @pytest.mark.asyncio
-async def test_a_chain_with_neither_a_key_nor_an_index_says_so_rather_than_returning_nothing():
+async def test_a_chain_with_neither_a_key_nor_an_index_says_so_rather_than_returning_nothing() -> None:
     bare = replace(BASE, token_index_url=None)
     with _settings(), _patched_client(lambda request: httpx.Response(200, json={})):
         with pytest.raises(ProviderNotConfiguredError) as exc:
@@ -574,7 +578,7 @@ async def test_a_chain_with_neither_a_key_nor_an_index_says_so_rather_than_retur
 
 
 @pytest.mark.asyncio
-async def test_an_explorer_key_is_preferred_over_blockscout_for_its_deeper_page():
+async def test_an_explorer_key_is_preferred_over_blockscout_for_its_deeper_page() -> None:
     def handler(request):
         assert "blockscout" not in request.url.host
         return httpx.Response(200, json={"status": "0", "message": "No transactions found", "result": []})
@@ -584,17 +588,18 @@ async def test_an_explorer_key_is_preferred_over_blockscout_for_its_deeper_page(
 
 
 @pytest.mark.asyncio
-async def test_an_explorer_reporting_no_transactions_is_an_empty_history_not_a_failure():
+async def test_an_explorer_reporting_no_transactions_is_an_empty_history_not_a_failure() -> None:
     def handler(request):
         return httpx.Response(200, json={"status": "0", "message": "No transactions found"})
 
     with _settings(etherscan_api_key="k"), _patched_client(handler):
         page = await onchain.transfers(BASE, EVM, limit=25)
-    assert page.items == [] and page.saturated is None
+    assert page.items == []
+    assert page.saturated is None
 
 
 @pytest.mark.asyncio
-async def test_an_evm_transfer_is_decoded_from_wei_and_lowercased():
+async def test_an_evm_transfer_is_decoded_from_wei_and_lowercased() -> None:
     other = "0x" + "CD" * 20
 
     def handler(request):
@@ -637,7 +642,7 @@ async def test_an_evm_transfer_is_decoded_from_wei_and_lowercased():
 
 
 @pytest.mark.asyncio
-async def test_an_evm_drain_is_found_even_though_it_is_an_internal_transaction():
+async def test_an_evm_drain_is_found_even_though_it_is_an_internal_transaction() -> None:
     """The dominant EVM drain: the victim's own call carries no value.
 
     Reading only `txlist` sees a zero-value contract call and reports the
@@ -770,7 +775,7 @@ def _esplora_handler(*, stats=None, history=None):
         ("1" * 34, False, "all base58 zeroes"),
     ],
 )
-def test_a_bitcoin_address_is_accepted_on_its_checksum_not_its_shape(address, valid, why):
+def test_a_bitcoin_address_is_accepted_on_its_checksum_not_its_shape(address, valid, why) -> None:
     """A typo has to be caught here or it is watched forever as an empty wallet.
 
     Both Bitcoin forms carry a checksum, unlike a Solana or EVM address, so
@@ -781,7 +786,7 @@ def test_a_bitcoin_address_is_accepted_on_its_checksum_not_its_shape(address, va
     assert onchain.address_is_valid(BTC, address) is valid, why
 
 
-def test_a_legacy_bitcoin_address_is_not_mistaken_for_a_solana_one():
+def test_a_legacy_bitcoin_address_is_not_mistaken_for_a_solana_one() -> None:
     """Their base58 forms overlap; only Bitcoin's carries a checksum."""
     assert onchain.detect_chain(BTC_A) is BTC
     assert onchain.detect_chain(A) is SOL
@@ -790,7 +795,7 @@ def test_a_legacy_bitcoin_address_is_not_mistaken_for_a_solana_one():
     assert onchain.detect_chain(BTC_A[:-1] + "s") is SOL
 
 
-def test_bech32_casing_is_folded_but_base58_casing_is_not():
+def test_bech32_casing_is_folded_but_base58_casing_is_not() -> None:
     """Case means nothing in bech32 and everything in base58."""
     upper = "BC1QW508D6QEJXTDG4Y5R3ZARVARY0C5XW7KV8F3T4"
     assert onchain.normalize_address(BTC, upper) == upper.lower()
@@ -798,7 +803,7 @@ def test_bech32_casing_is_folded_but_base58_casing_is_not():
 
 
 @pytest.mark.asyncio
-async def test_a_bitcoin_balance_is_unspent_outputs_including_the_still_pending_ones():
+async def test_a_bitcoin_balance_is_unspent_outputs_including_the_still_pending_ones() -> None:
     """A spend that has broadcast but not confirmed is money already gone."""
 
     def handler(request):
@@ -815,7 +820,7 @@ async def test_a_bitcoin_balance_is_unspent_outputs_including_the_still_pending_
 
 
 @pytest.mark.asyncio
-async def test_bitcoin_change_returning_to_an_input_address_is_not_a_payment():
+async def test_bitcoin_change_returning_to_an_input_address_is_not_a_payment() -> None:
     """Every output is a candidate recipient; the ones the sender already owns are not.
 
     Without this the trace would follow the spender's own change and report it
@@ -839,7 +844,7 @@ async def test_bitcoin_change_returning_to_an_input_address_is_not_a_payment():
 
 
 @pytest.mark.asyncio
-async def test_a_bitcoin_spend_paying_several_outputs_is_several_transfers():
+async def test_a_bitcoin_spend_paying_several_outputs_is_several_transfers() -> None:
     """One transaction, two payees: dropping either would lose half the trail."""
     history = {
         BTC_A: [
@@ -860,7 +865,7 @@ async def test_a_bitcoin_spend_paying_several_outputs_is_several_transfers():
 
 
 @pytest.mark.asyncio
-async def test_an_incoming_bitcoin_transfer_is_credited_to_its_largest_external_input():
+async def test_an_incoming_bitcoin_transfer_is_credited_to_its_largest_external_input() -> None:
     """A transaction has no sender field, so the biggest funder is the answer."""
     history = {
         BTC_A: [
@@ -880,7 +885,7 @@ async def test_an_incoming_bitcoin_transfer_is_credited_to_its_largest_external_
 
 
 @pytest.mark.asyncio
-async def test_a_bitcoin_self_consolidation_moved_nobody_else_s_money():
+async def test_a_bitcoin_self_consolidation_moved_nobody_else_s_money() -> None:
     history = {
         BTC_A: [
             _btc_tx(
@@ -896,7 +901,7 @@ async def test_a_bitcoin_self_consolidation_moved_nobody_else_s_money():
 
 
 @pytest.mark.asyncio
-async def test_a_bitcoin_history_that_ran_out_is_the_whole_story_however_fast_it_was_written():
+async def test_a_bitcoin_history_that_ran_out_is_the_whole_story_however_fast_it_was_written() -> None:
     """A short page is complete by definition, even at an exchange's rate."""
     rows = [_btc_tx(f"t{i}", JAN23 - i, vin=[(BTC_A, COIN)], vout=[(BTC_B, COIN)]) for i in range(3)]
     with _settings(), _patched_client(_esplora_handler(history={BTC_A: rows})):
@@ -906,7 +911,7 @@ async def test_a_bitcoin_history_that_ran_out_is_the_whole_story_however_fast_it
 
 
 @pytest.mark.asyncio
-async def test_a_pooled_bitcoin_address_is_recognized_by_its_rate_and_stops_the_trace():
+async def test_a_pooled_bitcoin_address_is_recognized_by_its_rate_and_stops_the_trace() -> None:
     """Every page came back full and the whole cap spans an hour: an exchange."""
     total = onchain.BITCOIN_HISTORY_PAGE * onchain.BITCOIN_HISTORY_MAX_PAGES
     rows = [_btc_tx(f"t{i}", JAN23 - i * 3, vin=[(BTC_A, COIN)], vout=[(BTC_B, COIN)]) for i in range(total)]
@@ -917,7 +922,7 @@ async def test_a_pooled_bitcoin_address_is_recognized_by_its_rate_and_stops_the_
 
 
 @pytest.mark.asyncio
-async def test_bitcoin_paging_stops_once_it_has_reached_past_the_window():
+async def test_bitcoin_paging_stops_once_it_has_reached_past_the_window() -> None:
     """Esplora pages 25 at a time; nothing older than the floor can be an answer."""
     requested: list[str] = []
     rows = [
@@ -941,7 +946,7 @@ async def test_bitcoin_paging_stops_once_it_has_reached_past_the_window():
 
 
 @pytest.mark.asyncio
-async def test_a_bitcoin_trace_follows_the_money_and_ignores_the_sender_s_own_change():
+async def test_a_bitcoin_trace_follows_the_money_and_ignores_the_sender_s_own_change() -> None:
     """BTC_A → BTC_B → BTC_C, with change to BTC_CHANGE on the way."""
     history = {
         BTC_A: [_btc_tx("a_out", JAN23, vin=[(BTC_A, 10 * COIN)], vout=[(BTC_B, 9 * COIN), (BTC_A, COIN)])],
@@ -958,7 +963,7 @@ async def test_a_bitcoin_trace_follows_the_money_and_ignores_the_sender_s_own_ch
 
 
 @pytest.mark.asyncio
-async def test_a_bitcoin_holding_is_priced_in_usd_like_every_other_chain():
+async def test_a_bitcoin_holding_is_priced_in_usd_like_every_other_chain() -> None:
     provider = OnChainProvider()
     handler = _esplora_handler(stats={BTC_A: (2 * COIN, 0)})
     with (
@@ -1036,7 +1041,7 @@ def _token_handler(*, accounts=None, jupiter=None, blockscout=None, native=0):
 
 
 @pytest.mark.asyncio
-async def test_spl_balances_are_read_from_both_token_programs():
+async def test_spl_balances_are_read_from_both_token_programs() -> None:
     """A wallet holding a Token-2022 mint answers only half if one is skipped."""
     original, token22 = onchain.SOLANA_TOKEN_PROGRAMS
     handler = _token_handler(
@@ -1055,7 +1060,7 @@ async def test_spl_balances_are_read_from_both_token_programs():
 
 
 @pytest.mark.asyncio
-async def test_several_token_accounts_for_one_mint_are_one_position():
+async def test_several_token_accounts_for_one_mint_are_one_position() -> None:
     """A wallet can hold the same mint in several accounts; the position is their sum."""
     original, _ = onchain.SOLANA_TOKEN_PROGRAMS
     handler = _token_handler(
@@ -1068,7 +1073,7 @@ async def test_several_token_accounts_for_one_mint_are_one_position():
 
 
 @pytest.mark.asyncio
-async def test_a_mint_with_no_market_is_not_a_position():
+async def test_a_mint_with_no_market_is_not_a_position() -> None:
     """The spam filter. A years-old address holds thousands of these."""
     original, _ = onchain.SOLANA_TOKEN_PROGRAMS
     handler = _token_handler(
@@ -1081,7 +1086,7 @@ async def test_a_mint_with_no_market_is_not_a_position():
 
 
 @pytest.mark.asyncio
-async def test_an_unvouched_token_is_listed_with_its_quantity_and_never_valued():
+async def test_an_unvouched_token_is_listed_with_its_quantity_and_never_valued() -> None:
     """Minting a token and a pool is cheap, so an unvouched quote may not
     reach a net worth. Hiding the position would answer the user's question
     with silence, so it is named and valued at nothing instead."""
@@ -1123,7 +1128,7 @@ async def test_an_unvouched_token_is_listed_with_its_quantity_and_never_valued()
 
 
 @pytest.mark.asyncio
-async def test_tokens_are_ranked_by_value_so_the_cap_discards_the_tail():
+async def test_tokens_are_ranked_by_value_so_the_cap_discards_the_tail() -> None:
     original, _ = onchain.SOLANA_TOKEN_PROGRAMS
     # Zero-padding would collide — "2" and "20" pad to the same 44 chars.
     mints = [f"m{i}".ljust(44, "9") for i in range(onchain.MAX_TOKENS_PER_ADDRESS + 5)]
@@ -1140,7 +1145,7 @@ async def test_tokens_are_ranked_by_value_so_the_cap_discards_the_tail():
 
 
 @pytest.mark.asyncio
-async def test_an_emptied_token_account_is_not_a_position():
+async def test_an_emptied_token_account_is_not_a_position() -> None:
     original, _ = onchain.SOLANA_TOKEN_PROGRAMS
     handler = _token_handler(
         accounts={original: [_token_account(MINT_A, "0", 6)]},
@@ -1165,7 +1170,7 @@ def _blockscout_row(symbol: str, value: str, rate, reputation: str, kind="ERC-20
 
 
 @pytest.mark.asyncio
-async def test_erc20_balances_need_no_explorer_key():
+async def test_erc20_balances_need_no_explorer_key() -> None:
     """Blockscout answers where Etherscan's token endpoint is a paid tier, so
     token balances work on a deployment that cannot trace EVM at all."""
     handler = _token_handler(blockscout=[_blockscout_row("USDC", str(3 * 10**18), 0.9999, "ok")])
@@ -1176,7 +1181,7 @@ async def test_erc20_balances_need_no_explorer_key():
 
 
 @pytest.mark.asyncio
-async def test_a_token_blockscout_will_not_vouch_for_is_listed_without_a_value():
+async def test_a_token_blockscout_will_not_vouch_for_is_listed_without_a_value() -> None:
     handler = _token_handler(blockscout=[_blockscout_row("USDC", str(10**18), 1000, "scam")])
     with _settings(), _patched_client(handler):
         [held] = (await onchain.token_holdings(BASE, EVM)).items
@@ -1184,14 +1189,14 @@ async def test_a_token_blockscout_will_not_vouch_for_is_listed_without_a_value()
 
 
 @pytest.mark.asyncio
-async def test_an_nft_is_not_a_token_balance():
+async def test_an_nft_is_not_a_token_balance() -> None:
     handler = _token_handler(blockscout=[_blockscout_row("APE", "1", 5000, "ok", kind="ERC-721")])
     with _settings(), _patched_client(handler):
         assert (await onchain.token_holdings(BASE, EVM)).items == []
 
 
 @pytest.mark.asyncio
-async def test_bitcoin_has_no_tokens_and_its_index_is_never_asked():
+async def test_bitcoin_has_no_tokens_and_its_index_is_never_asked() -> None:
     calls: list[str] = []
 
     def handler(request):
@@ -1204,7 +1209,7 @@ async def test_bitcoin_has_no_tokens_and_its_index_is_never_asked():
 
 
 @pytest.mark.asyncio
-async def test_a_wallet_holding_no_native_coin_still_reports_its_tokens():
+async def test_a_wallet_holding_no_native_coin_still_reports_its_tokens() -> None:
     """Nothing about an empty SOL balance says anything about 500 USDC."""
     original, _ = onchain.SOLANA_TOKEN_PROGRAMS
     handler = _token_handler(
@@ -1223,7 +1228,7 @@ async def test_a_wallet_holding_no_native_coin_still_reports_its_tokens():
 
 
 @pytest.mark.asyncio
-async def test_the_two_reads_are_independent_even_though_either_can_fail_the_sync():
+async def test_the_two_reads_are_independent_even_though_either_can_fail_the_sync() -> None:
     """A token failure is not caused by the native read, or the reverse.
 
     Both still raise — see the outage tests above — but they raise for their
@@ -1250,7 +1255,7 @@ async def test_the_two_reads_are_independent_even_though_either_can_fail_the_syn
 
 
 @pytest.mark.asyncio
-async def test_each_watched_address_becomes_one_holding_priced_in_usd():
+async def test_each_watched_address_becomes_one_holding_priced_in_usd() -> None:
     provider = OnChainProvider()
     credentials = {"addresses": [f"solana:{A}"]}
 
@@ -1276,7 +1281,7 @@ async def test_each_watched_address_becomes_one_holding_priced_in_usd():
 
 
 @pytest.mark.asyncio
-async def test_an_address_the_node_cannot_answer_for_fails_the_sync_rather_than_emptying_it():
+async def test_an_address_the_node_cannot_answer_for_fails_the_sync_rather_than_emptying_it() -> None:
     """Dropping the holding is not a gap, it is a claim the position is gone.
 
     The sync layer archives every holding it stops being told about, and an
@@ -1301,7 +1306,7 @@ async def test_an_address_the_node_cannot_answer_for_fails_the_sync_rather_than_
 
 
 @pytest.mark.asyncio
-async def test_a_token_index_outage_fails_the_sync_rather_than_emptying_the_wallet():
+async def test_a_token_index_outage_fails_the_sync_rather_than_emptying_the_wallet() -> None:
     """Same rule for the token half: an unreachable index is not a liquidation."""
     original, _ = onchain.SOLANA_TOKEN_PROGRAMS
 
@@ -1323,7 +1328,7 @@ async def test_a_token_index_outage_fails_the_sync_rather_than_emptying_the_wall
 
 
 @pytest.mark.asyncio
-async def test_an_unvouched_token_cannot_push_a_real_holding_out_of_the_payload():
+async def test_an_unvouched_token_cannot_push_a_real_holding_out_of_the_payload() -> None:
     """The cap ranks vouched first, so minting a fake price cannot displace.
 
     Ranking on value alone would let anyone mint `MAX_TOKENS_PER_ADDRESS`
@@ -1345,7 +1350,7 @@ async def test_an_unvouched_token_cannot_push_a_real_holding_out_of_the_payload(
 
 
 @pytest.mark.asyncio
-async def test_connecting_stores_addresses_and_never_a_secret():
+async def test_connecting_stores_addresses_and_never_a_secret() -> None:
     provider = OnChainProvider()
 
     async def fake_prices():
@@ -1365,7 +1370,7 @@ async def test_connecting_stores_addresses_and_never_a_secret():
 
 
 @pytest.mark.asyncio
-async def test_the_connection_id_is_the_address_set_not_its_length():
+async def test_the_connection_id_is_the_address_set_not_its_length() -> None:
     """Reconnecting the same wallets must land on the same connection."""
     provider = OnChainProvider()
 
@@ -1390,7 +1395,7 @@ async def test_the_connection_id_is_the_address_set_not_its_length():
 
 
 @pytest.mark.asyncio
-async def test_a_trace_follows_the_money_forward_and_inherits_each_hop_s_horizon():
+async def test_a_trace_follows_the_money_forward_and_inherits_each_hop_s_horizon() -> None:
     """A → B → C, the shape of a drainer sweep.
 
     B also received an unrelated payment out to D *before* A's funds arrived.
@@ -1420,7 +1425,7 @@ async def test_a_trace_follows_the_money_forward_and_inherits_each_hop_s_horizon
 
 
 @pytest.mark.asyncio
-async def test_a_trace_stops_at_a_pooled_address_and_says_why():
+async def test_a_trace_stops_at_a_pooled_address_and_says_why() -> None:
     def handler(request):
         body = json.loads(request.content)
         method, params = body["method"], body["params"]
@@ -1446,7 +1451,7 @@ async def test_a_trace_stops_at_a_pooled_address_and_says_why():
 
 
 @pytest.mark.asyncio
-async def test_dust_below_the_floor_is_not_followed():
+async def test_dust_below_the_floor_is_not_followed() -> None:
     signatures = {A: [_sig("dust", JAN23), _sig("real", JAN23 + 1)], B: [], C: []}
     txs = {
         "dust": _tx(JAN23, {A: -1000, C: 1000}),
@@ -1458,7 +1463,7 @@ async def test_dust_below_the_floor_is_not_followed():
 
 
 @pytest.mark.asyncio
-async def test_only_the_largest_branches_are_followed():
+async def test_only_the_largest_branches_are_followed() -> None:
     signatures = {
         A: [_sig("s1", JAN23), _sig("s2", JAN23 + 1), _sig("s3", JAN23 + 2)],
         B: [],
@@ -1476,7 +1481,7 @@ async def test_only_the_largest_branches_are_followed():
 
 
 @pytest.mark.asyncio
-async def test_tracing_backwards_finds_where_the_money_came_from():
+async def test_tracing_backwards_finds_where_the_money_came_from() -> None:
     signatures = {A: [_sig("in", JAN23)], B: [_sig("in", JAN23)]}
     txs = {"in": _tx(JAN23, {B: -3_000_000_000, A: 3_000_000_000})}
     with _settings(), _patched_client(_solana_handler(signatures=signatures, txs=txs)):
@@ -1485,14 +1490,14 @@ async def test_tracing_backwards_finds_where_the_money_came_from():
 
 
 @pytest.mark.asyncio
-async def test_an_unknown_chain_is_rejected_by_name():
+async def test_an_unknown_chain_is_rejected_by_name() -> None:
     with pytest.raises(ValueError) as exc:
         await onchain_trace.trace("dogecoin", A)
     assert "solana" in str(exc.value)
 
 
 @pytest.mark.asyncio
-async def test_an_unreadable_hop_ends_that_branch_instead_of_the_whole_trace():
+async def test_an_unreadable_hop_ends_that_branch_instead_of_the_whole_trace() -> None:
     def handler(request):
         body = json.loads(request.content)
         params = body["params"]
@@ -1511,7 +1516,7 @@ async def test_an_unreadable_hop_ends_that_branch_instead_of_the_whole_trace():
 
 
 @pytest.mark.asyncio
-async def test_a_capped_window_keeps_the_transfers_nearest_the_arrival_not_the_newest():
+async def test_a_capped_window_keeps_the_transfers_nearest_the_arrival_not_the_newest() -> None:
     """The bug this guards: money leaves soon after it arrives.
 
     An address with months of later history has plenty of large transfers, and
@@ -1533,7 +1538,7 @@ async def test_a_capped_window_keeps_the_transfers_nearest_the_arrival_not_the_n
 
 
 @pytest.mark.asyncio
-async def test_without_a_floor_the_newest_transfers_are_still_the_ones_kept():
+async def test_without_a_floor_the_newest_transfers_are_still_the_ones_kept() -> None:
     rows = [_sig("newest", JAN23), _sig("oldest", JAN23 - 86400)]
     txs = {
         "newest": _tx(JAN23, {A: -(10**9), B: 10**9}),
@@ -1548,7 +1553,7 @@ async def test_without_a_floor_the_newest_transfers_are_still_the_ones_kept():
 
 
 @pytest.mark.asyncio
-async def test_an_unattributable_transaction_is_unknown_not_absent():
+async def test_an_unattributable_transaction_is_unknown_not_absent() -> None:
     """A swap moves value between parties this code cannot pair up.
 
     Reporting the largest opposing account as the counterparty would attach a
@@ -1571,7 +1576,7 @@ async def test_an_unattributable_transaction_is_unknown_not_absent():
 
 
 @pytest.mark.asyncio
-async def test_a_transaction_the_node_will_not_return_is_counted_as_unreadable():
+async def test_a_transaction_the_node_will_not_return_is_counted_as_unreadable() -> None:
     handler = _solana_handler(signatures={A: [_sig("gone", JAN23)]}, txs={})
     with _settings(), _patched_client(handler):
         page = await onchain.transfers(SOL, A, limit=25)
@@ -1581,7 +1586,7 @@ async def test_a_transaction_the_node_will_not_return_is_counted_as_unreadable()
 
 
 @pytest.mark.asyncio
-async def test_a_trimmed_window_is_reported_as_incomplete():
+async def test_a_trimmed_window_is_reported_as_incomplete() -> None:
     rows = [_sig(f"s{i}", JAN23 + i) for i in range(5)]
     handler = _solana_handler(
         signatures={A: rows},
@@ -1589,11 +1594,12 @@ async def test_a_trimmed_window_is_reported_as_incomplete():
     )
     with _settings(), _patched_client(handler):
         page = await onchain.transfers(SOL, A, limit=2)
-    assert page.trimmed is True and page.complete is False
+    assert page.trimmed is True
+    assert page.complete is False
 
 
 @pytest.mark.asyncio
-async def test_a_dusted_wallet_is_never_reported_as_having_moved_nothing():
+async def test_a_dusted_wallet_is_never_reported_as_having_moved_nothing() -> None:
     """The false-exoneration case, and the reason `complete` exists.
 
     A drained wallet gets dust-spammed afterwards. The sweep sits below the
@@ -1614,7 +1620,7 @@ async def test_a_dusted_wallet_is_never_reported_as_having_moved_nothing():
 
 
 @pytest.mark.asyncio
-async def test_a_filter_that_matched_nothing_is_not_a_claim_that_nothing_moved():
+async def test_a_filter_that_matched_nothing_is_not_a_claim_that_nothing_moved() -> None:
     signatures = {A: [_sig("small", JAN23)], C: []}
     txs = {"small": _tx(JAN23, {A: -1_000_000, C: 1_000_000})}
     with _settings(), _patched_client(_solana_handler(signatures=signatures, txs=txs)):
@@ -1624,7 +1630,7 @@ async def test_a_filter_that_matched_nothing_is_not_a_claim_that_nothing_moved()
 
 
 @pytest.mark.asyncio
-async def test_a_deployment_with_no_history_source_fails_the_whole_evm_trace():
+async def test_a_deployment_with_no_history_source_fails_the_whole_evm_trace() -> None:
     """Not one unreadable node — no source exists for any address alike."""
     with (
         _settings(),
@@ -1636,7 +1642,7 @@ async def test_a_deployment_with_no_history_source_fails_the_whole_evm_trace():
 
 
 @pytest.mark.asyncio
-async def test_a_throttle_partway_through_keeps_the_trail_it_already_walked(_no_backoff):
+async def test_a_throttle_partway_through_keeps_the_trail_it_already_walked(_no_backoff) -> None:
     """A trail that is real as far as it goes beats an error that discards it.
 
     The throttle still ends the walk — it will refuse every address left, not
@@ -1664,14 +1670,14 @@ async def test_a_throttle_partway_through_keeps_the_trail_it_already_walked(_no_
 
 
 @pytest.mark.asyncio
-async def test_a_throttled_node_fails_the_trace_rather_than_ending_the_trail(_no_backoff):
+async def test_a_throttled_node_fails_the_trace_rather_than_ending_the_trail(_no_backoff) -> None:
     with _settings(), _patched_client(lambda request: httpx.Response(429)):
         with pytest.raises(ProviderRateLimited):
             await onchain_trace.trace("solana", A, max_hops=2)
 
 
 @pytest.mark.asyncio
-async def test_a_malformed_address_is_rejected_before_any_request():
+async def test_a_malformed_address_is_rejected_before_any_request() -> None:
     calls: list[int] = []
 
     def handler(request):
@@ -1685,7 +1691,7 @@ async def test_a_malformed_address_is_rejected_before_any_request():
 
 
 @pytest.mark.asyncio
-async def test_a_naive_window_is_read_as_utc_not_as_the_server_s_local_time():
+async def test_a_naive_window_is_read_as_utc_not_as_the_server_s_local_time() -> None:
     seen: list[dict] = []
 
     def handler(request):

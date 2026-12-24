@@ -4,7 +4,7 @@ import tax_engine
 
 
 class ContributionPlannerTest(unittest.TestCase):
-    def test_midyear_actuals_drive_remaining_rate_and_take_home(self):
+    def test_midyear_actuals_drive_remaining_rate_and_take_home(self) -> None:
         result = tax_engine.plan_contributions(
             {
                 "annual_salary": 100_000,
@@ -37,7 +37,7 @@ class ContributionPlannerTest(unittest.TestCase):
         self.assertEqual(result["ira_remaining"], 0)
         self.assertLess(result["recommended_take_home"], result["current_take_home"])
 
-    def test_roth_401k_is_post_tax_but_still_leaves_the_paycheck(self):
+    def test_roth_401k_is_post_tax_but_still_leaves_the_paycheck(self) -> None:
         pretax = tax_engine.paycheck(
             {
                 "annual_salary": 100_000,
@@ -57,7 +57,7 @@ class ContributionPlannerTest(unittest.TestCase):
         self.assertGreater(roth["taxable_for_fed"], pretax["taxable_for_fed"])
         self.assertLess(roth["net_take_home_per_period"], pretax["net_take_home_per_period"])
 
-    def test_rejects_impossible_payroll_inputs(self):
+    def test_rejects_impossible_payroll_inputs(self) -> None:
         with self.assertRaisesRegex(ValueError, "remaining_paychecks"):
             tax_engine.plan_contributions(
                 {
@@ -67,7 +67,7 @@ class ContributionPlannerTest(unittest.TestCase):
                 }
             )
 
-    def test_explicit_zero_target_and_plan_max_stay_zero(self):
+    def test_explicit_zero_target_and_plan_max_stay_zero(self) -> None:
         result = tax_engine.plan_contributions(
             {
                 "annual_salary": 100_000,
@@ -81,7 +81,7 @@ class ContributionPlannerTest(unittest.TestCase):
         self.assertEqual(result["target_401k"], 0)
         self.assertEqual(result["recommended_401k_pct"], 0)
 
-    def test_plan_max_reports_unreachable_target(self):
+    def test_plan_max_reports_unreachable_target(self) -> None:
         result = tax_engine.plan_contributions(
             {
                 "annual_salary": 50_000,
@@ -95,7 +95,7 @@ class ContributionPlannerTest(unittest.TestCase):
         self.assertEqual(result["recommended_401k_pct"], 10)
         self.assertGreater(result["projected_401k_shortfall"], 0)
 
-    def test_ytd_fica_wages_control_the_next_paycheck_caps(self):
+    def test_ytd_fica_wages_control_the_next_paycheck_caps(self) -> None:
         result = tax_engine.paycheck(
             {
                 "annual_salary": 260_000,
@@ -109,7 +109,7 @@ class ContributionPlannerTest(unittest.TestCase):
         self.assertEqual(result["social_security"], 31)
         self.assertEqual(result["medicare"], 230.5)
 
-    def test_hsa_and_ira_goals_warn_above_age_and_coverage_limits(self):
+    def test_hsa_and_ira_goals_warn_above_age_and_coverage_limits(self) -> None:
         result = tax_engine.plan_contributions(
             {
                 "annual_salary": 100_000,
@@ -127,7 +127,7 @@ class ContributionPlannerTest(unittest.TestCase):
         self.assertTrue(any("HSA goal" in warning for warning in result["warnings"]))
         self.assertTrue(any("IRA goal" in warning for warning in result["warnings"]))
 
-    def test_dual_ira_tracks_self_and_spouse_remaining(self):
+    def test_dual_ira_tracks_self_and_spouse_remaining(self) -> None:
         result = tax_engine.plan_contributions(
             {
                 "annual_salary": 147_000,
@@ -146,7 +146,7 @@ class ContributionPlannerTest(unittest.TestCase):
         self.assertEqual(result["ira_remaining"], 7_500)
         self.assertTrue(any("spouse" in n.lower() for n in result["notes"]))
 
-    def test_legacy_ira_keys_still_drive_ira_remaining(self):
+    def test_legacy_ira_keys_still_drive_ira_remaining(self) -> None:
         result = tax_engine.plan_contributions(
             {
                 "annual_salary": 100_000,
@@ -161,7 +161,7 @@ class ContributionPlannerTest(unittest.TestCase):
         self.assertEqual(result["ira_remaining_self"], 5_000)
         self.assertEqual(result["ira_remaining_spouse"], 0)
 
-    def test_employer_match_below_cap_leaves_money_on_table(self):
+    def test_employer_match_below_cap_leaves_money_on_table(self) -> None:
         result = tax_engine.plan_contributions(
             {
                 "annual_salary": 147_000,
@@ -187,7 +187,7 @@ class ContributionPlannerTest(unittest.TestCase):
             places=2,
         )
 
-    def test_projected_total_additions_and_headroom(self):
+    def test_projected_total_additions_and_headroom(self) -> None:
         result = tax_engine.plan_contributions(
             {
                 "annual_salary": 147_000,
@@ -210,7 +210,7 @@ class ContributionPlannerTest(unittest.TestCase):
             round(max(72_000 - result["projected_total_additions"], 0), 2),
         )
 
-    def test_roth_magi_phaseout_reduces_only_inside_the_band(self):
+    def test_roth_magi_phaseout_reduces_only_inside_the_band(self) -> None:
         low = tax_engine.plan_contributions(
             {
                 "annual_salary": 147_000,
@@ -238,7 +238,7 @@ class ContributionPlannerTest(unittest.TestCase):
 
 
 class RetirementProjectionTest(unittest.TestCase):
-    def test_pure_accumulation_matches_compound_growth(self):
+    def test_pure_accumulation_matches_compound_growth(self) -> None:
         result = tax_engine.project_retirement(
             {
                 "current_age": 30,
@@ -252,7 +252,7 @@ class RetirementProjectionTest(unittest.TestCase):
         )
         self.assertAlmostEqual(result["retire_total"], 10_000 * (1.075**10), places=2)
 
-    def test_decumulation_spends_taxable_then_roth_basis_then_trad(self):
+    def test_decumulation_spends_taxable_then_roth_basis_then_trad(self) -> None:
         result = tax_engine.project_retirement(
             {
                 "current_age": 40,
@@ -274,7 +274,7 @@ class RetirementProjectionTest(unittest.TestCase):
         self.assertEqual(last["trad_401k"], 100_000)  # trad untouched
         self.assertEqual(last["penalty"], 0)
 
-    def test_early_trad_only_withdrawal_incurs_penalty(self):
+    def test_early_trad_only_withdrawal_incurs_penalty(self) -> None:
         result = tax_engine.project_retirement(
             {
                 "current_age": 40,
@@ -292,7 +292,7 @@ class RetirementProjectionTest(unittest.TestCase):
         self.assertAlmostEqual(last["penalty"], gross * 0.125, places=2)
         self.assertGreater(result["total_penalties"], 0)
 
-    def test_conversion_tranche_seasons_exactly_five_years_later(self):
+    def test_conversion_tranche_seasons_exactly_five_years_later(self) -> None:
         result = tax_engine.project_retirement(
             {
                 "current_age": 49,
@@ -310,7 +310,7 @@ class RetirementProjectionTest(unittest.TestCase):
         self.assertGreater(by_age[54]["penalty"], 0)  # nothing seasoned yet
         self.assertEqual(by_age[55]["penalty"], 0)  # age-50 tranche now accessible
 
-    def test_rich_but_illiquid_is_not_strong_and_suggests_taxable_bridge(self):
+    def test_rich_but_illiquid_is_not_strong_and_suggests_taxable_bridge(self) -> None:
         result = tax_engine.project_retirement(
             {
                 "current_age": 35,
@@ -329,7 +329,7 @@ class RetirementProjectionTest(unittest.TestCase):
         self.assertNotEqual(result["feasibility"], "strong")
         self.assertTrue(any("taxable" in s.lower() for s in result["suggestions"]))
 
-    def test_swr_covered_when_four_percent_meets_spend(self):
+    def test_swr_covered_when_four_percent_meets_spend(self) -> None:
         result = tax_engine.project_retirement(
             {
                 "current_age": 40,

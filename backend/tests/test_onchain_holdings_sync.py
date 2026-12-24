@@ -39,7 +39,7 @@ pytestmark = pytest.mark.asyncio
 
 
 @pytest.fixture(autouse=True)
-def _register_onchain():
+def _register_onchain() -> None:
     register_provider("onchain", OnChainProvider)
 
 
@@ -74,7 +74,7 @@ def _wallet_handler(*, mints: dict[str, tuple[str, str, bool]], native: int = 10
     )
 
 
-async def test_a_token_becomes_an_asset_keyed_by_its_contract(session: AsyncSession, test_user, test_workspace):
+async def test_a_token_becomes_an_asset_keyed_by_its_contract(session: AsyncSession, test_user, test_workspace) -> None:
     conn = await _connection(session, test_user, test_workspace)
     handler = _wallet_handler(mints={MINT_A: ("5000000", "USDC", True)})
     with (
@@ -95,7 +95,7 @@ async def test_a_token_becomes_an_asset_keyed_by_its_contract(session: AsyncSess
 
 async def test_an_index_outage_leaves_the_holdings_alone_rather_than_archiving_them(
     session: AsyncSession, test_user, test_workspace
-):
+) -> None:
     """The failure mode this whole contract exists for.
 
     A 503 from the token index used to yield an empty token list, which the
@@ -132,7 +132,7 @@ async def test_an_index_outage_leaves_the_holdings_alone_rather_than_archiving_t
 
 async def test_a_spent_token_is_archived_because_that_is_a_real_disposal(
     session: AsyncSession, test_user, test_workspace
-):
+) -> None:
     """The other side of the boundary: a zero balance is positive evidence."""
     conn = await _connection(session, test_user, test_workspace)
     both = _wallet_handler(mints={MINT_A: ("5000000", "USDC", True), MINT_B: ("2000000", "JUP", True)})
@@ -160,7 +160,7 @@ async def test_a_spent_token_is_archived_because_that_is_a_real_disposal(
 
 async def test_an_unvouched_token_is_stored_without_a_ticker_or_a_value(
     session: AsyncSession, test_user, test_workspace
-):
+) -> None:
     """A junk token calling itself USDC must not be filed as cash, and must not
     consolidate with — or take the cost basis off — a real USDC position."""
     conn = await _connection(session, test_user, test_workspace)
@@ -207,7 +207,7 @@ def _no_backoff():
 
 async def test_an_unreachable_chain_costs_only_its_own_addresses(
     session: AsyncSession, test_user, test_workspace, _no_backoff
-):
+) -> None:
     """The point of #131: one dead RPC used to stop the whole connection.
 
     The addresses that answered must keep syncing — including archiving a
@@ -252,7 +252,7 @@ async def test_an_unreachable_chain_costs_only_its_own_addresses(
     assert assets[f"solana:{A}:{MINT_A}"].is_archived is False
 
 
-async def test_the_provider_names_the_address_it_could_not_read(_no_backoff):
+async def test_the_provider_names_the_address_it_could_not_read(_no_backoff) -> None:
     """`get_accounts` must not raise on it either — it runs before holdings do,
     outside the handler that keeps a failed sync from wiping values."""
     credentials = {"addresses": [f"solana:{A}", f"base:{EVM}"]}

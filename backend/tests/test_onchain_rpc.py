@@ -9,6 +9,7 @@ import time
 import uuid
 from email.utils import formatdate
 from types import SimpleNamespace
+from typing import Never
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
@@ -22,11 +23,11 @@ from tests.test_providers_onchain import JAN23, A, _settings, _sig, _tx
 
 
 class FakeClock:
-    def __init__(self):
+    def __init__(self) -> None:
         self.now = 0.0
         self.epoch = 1_800_000_000
 
-    async def sleep(self, seconds):
+    async def sleep(self, seconds) -> None:
         self.now += seconds
         await asyncio.sleep(0)
 
@@ -34,7 +35,7 @@ class FakeClock:
 class FakeCoordination:
     """Only time/cooldown for unit checks; the real Lua is tested below."""
 
-    def __init__(self, clock):
+    def __init__(self, clock) -> None:
         self.clock = clock
         self.cooldown_until = 0.0
         self.published = []
@@ -47,7 +48,7 @@ class FakeCoordination:
         self.cooldown_until = max(self.cooldown_until, self.clock.now + int(args[0]) / 1000)
         return round(max(0, self.cooldown_until - self.clock.now) * 1000)
 
-    async def aclose(self):
+    async def aclose(self) -> None:
         pass
 
 
@@ -102,7 +103,7 @@ async def _balance(handler, *, deadline=45):
         ("past", 0),
     ],
 )
-async def test_retry_after_delays_the_actual_next_attempt(clocked_rpc, header, delay):
+async def test_retry_after_delays_the_actual_next_attempt(clocked_rpc, header, delay) -> None:
     clock, _ = clocked_rpc
     if header in ("date", "obsolete-date", "asctime-date", "past"):
         stamp = clock.epoch + (10 if header != "past" else -10)
@@ -130,7 +131,7 @@ async def test_excessive_guidance_stops_this_call_and_publishes_a_finite_cooldow
     clocked_rpc,
     header,
     expected,
-):
+) -> None:
     clock, coordinator = clocked_rpc
     attempts = []
 
@@ -146,7 +147,7 @@ async def test_excessive_guidance_stops_this_call_and_publishes_a_finite_cooldow
 
 
 @pytest.mark.asyncio
-async def test_exhausted_throttle_publishes_the_last_cooldown(clocked_rpc):
+async def test_exhausted_throttle_publishes_the_last_cooldown(clocked_rpc) -> None:
     clock, coordinator = clocked_rpc
     attempts = []
 
@@ -162,7 +163,7 @@ async def test_exhausted_throttle_publishes_the_last_cooldown(clocked_rpc):
 
 
 @pytest.mark.asyncio
-async def test_missing_retry_guidance_uses_jitter_and_caps_large_backoff(clocked_rpc, monkeypatch):
+async def test_missing_retry_guidance_uses_jitter_and_caps_large_backoff(clocked_rpc, monkeypatch) -> None:
     clock, _ = clocked_rpc
     monkeypatch.setattr(rpc.random, "uniform", lambda low, high: high)
     attempts = []
@@ -194,7 +195,7 @@ async def test_missing_retry_guidance_uses_jitter_and_caps_large_backoff(clocked
         (-32602, "Per-second request limit reached", False),
     ],
 )
-async def test_only_qualified_rpc_throttles_retry(clocked_rpc, code, message, retryable):
+async def test_only_qualified_rpc_throttles_retry(clocked_rpc, code, message, retryable) -> None:
     attempts = []
 
     def handler(request):
@@ -213,7 +214,7 @@ async def test_only_qualified_rpc_throttles_retry(clocked_rpc, code, message, re
 
 
 @pytest.mark.asyncio
-async def test_expired_deadline_starts_no_request(clocked_rpc):
+async def test_expired_deadline_starts_no_request(clocked_rpc) -> None:
     attempts = []
     with pytest.raises(onchain.OnchainDeadlineExceeded):
         await _balance(lambda request: attempts.append(request), deadline=0)
@@ -221,7 +222,7 @@ async def test_expired_deadline_starts_no_request(clocked_rpc):
 
 
 @pytest.mark.asyncio
-async def test_collection_attempt_budget_counts_retries_across_reads(clocked_rpc):
+async def test_collection_attempt_budget_counts_retries_across_reads(clocked_rpc) -> None:
     attempts = []
     budget = rpc.RequestBudget(max_attempts=3)
 
@@ -259,7 +260,7 @@ async def test_collection_attempt_budget_counts_retries_across_reads(clocked_rpc
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("response", ["success", "http-error", "rpc-error", "bad-json", "network"])
-async def test_signature_returned_past_deadline_starts_no_payload(clocked_rpc, response):
+async def test_signature_returned_past_deadline_starts_no_payload(clocked_rpc, response) -> None:
     clock, _ = clocked_rpc
     calls = []
 
@@ -287,11 +288,11 @@ async def test_signature_returned_past_deadline_starts_no_payload(clocked_rpc, r
 async def test_coordination_outage_does_not_bypass_the_budget_or_expose_its_url(
     clocked_rpc,
     monkeypatch,
-):
+) -> None:
     _, coordinator = clocked_rpc
     calls = []
 
-    async def unavailable(*args):
+    async def unavailable(*args) -> Never:
         raise redis.ConnectionError("https://synthetic.invalid/secret-sentinel")
 
     monkeypatch.setattr(coordinator, "eval", unavailable)
@@ -306,7 +307,7 @@ async def test_coordination_outage_does_not_bypass_the_budget_or_expose_its_url(
 async def test_waiting_for_a_full_endpoint_cannot_start_a_request_after_deadline(
     clocked_rpc,
     monkeypatch,
-):
+) -> None:
     clock, coordinator = clocked_rpc
     calls = []
     evaluate = coordinator.eval
@@ -325,7 +326,7 @@ async def test_waiting_for_a_full_endpoint_cannot_start_a_request_after_deadline
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["http", "rpc", "network"])
-async def test_upstream_failures_do_not_leak_raw_bodies_or_exception_urls(clocked_rpc, failure):
+async def test_upstream_failures_do_not_leak_raw_bodies_or_exception_urls(clocked_rpc, failure) -> None:
     def handler(request):
         if failure == "network":
             raise httpx.ConnectError("https://synthetic.invalid/secret-sentinel", request=request)
@@ -355,7 +356,7 @@ def isolated_redis():
         client.close()
 
 
-def _coordination_worker():
+def _coordination_worker() -> None:
     """Spawned with a real Redis client and entirely synthetic HTTP transport."""
     from app.core.config import Settings
     from app.services import onchain_trace
@@ -366,7 +367,7 @@ def _coordination_worker():
     throttled = False
     group = "other" if mode == "other" else "shared"
 
-    def emit(event, **values):
+    def emit(event, **values) -> None:
         print(json.dumps({"event": event, "at": time.monotonic(), "mode": mode, "group": group, **values}), flush=True)
 
     async def handler(request):
@@ -386,7 +387,7 @@ def _coordination_worker():
         finally:
             emit("end", method=method)
 
-    async def read():
+    async def read() -> None:
         if mode.startswith("trace"):
             result = await onchain_trace.trace("solana", A, max_hops=1)
             assert result.interruption is None
@@ -409,7 +410,7 @@ def _coordination_worker():
 
 
 @pytest.mark.parametrize("throttle", [False, True])
-def test_traces_and_balances_share_redis_across_processes_and_event_loops(isolated_redis, throttle):
+def test_traces_and_balances_share_redis_across_processes_and_event_loops(isolated_redis, throttle) -> None:
     endpoint = f"https://{uuid.uuid4().hex}.invalid/rpc"
     other_endpoint = f"https://{uuid.uuid4().hex}.invalid/rpc"
     modes = ["trace-throttle" if throttle else "trace", "trace", "balance", "other"]
@@ -485,7 +486,7 @@ def test_traces_and_balances_share_redis_across_processes_and_event_loops(isolat
         assert min(other_starts) < expected_release
 
 
-def test_real_redis_lease_expiry_cooldown_maximum_and_owner_release(isolated_redis):
+def test_real_redis_lease_expiry_cooldown_maximum_and_owner_release(isolated_redis) -> None:
     key = rpc._endpoint_key(f"https://{uuid.uuid4().hex}.invalid/rpc")
     keys = (key + ":leases", key + ":cooldown")
     try:
@@ -507,7 +508,7 @@ def test_real_redis_lease_expiry_cooldown_maximum_and_owner_release(isolated_red
 async def test_cancelled_grant_acknowledgement_releases_the_real_redis_permit(
     isolated_redis,
     monkeypatch,
-):
+) -> None:
     from redis import asyncio as aioredis
 
     endpoint = f"https://{uuid.uuid4().hex}.invalid/rpc"
@@ -523,7 +524,7 @@ async def test_cancelled_grant_acknowledgement_releases_the_real_redis_permit(
                 await asyncio.Event().wait()
             return result
 
-        async def aclose(self):
+        async def aclose(self) -> None:
             await real.aclose()
 
     monkeypatch.setattr(rpc, "_redis_client", LostReply)

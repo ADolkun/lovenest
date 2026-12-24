@@ -100,7 +100,7 @@ def token_account(address, *, mint="mint-A", amount=0, program=TOKEN):
 
 
 class RPC:
-    def __init__(self, *, accounts=None, pages=None, payloads=None, statuses=None):
+    def __init__(self, *, accounts=None, pages=None, payloads=None, statuses=None) -> None:
         self.accounts = accounts or {}
         self.pages = pages or {}
         self.payloads = payloads or {}
@@ -137,7 +137,7 @@ class RPC:
         return {"jsonrpc": "2.0", "id": 1, "result": copy.deepcopy(result)}
 
 
-def install(monkeypatch, rpc):
+def install(monkeypatch, rpc) -> None:
     monkeypatch.setattr(history, "request_json", rpc)
     monkeypatch.setattr(onchain, "rpc_url", lambda chain: "https://synthetic.invalid/private-key?secret=hidden")
 
@@ -146,7 +146,7 @@ async def collect(**kwargs):
     return await history.collect_solana_history(OWNER, source_identity="solana:synthetic-config", **kwargs)
 
 
-def test_native_principal_fee_gross_and_failed_third_party_fee_stay_separate():
+def test_native_principal_fee_gross_and_failed_third_party_fee_stay_separate() -> None:
     transfer = instruction(
         history.SYSTEM_PROGRAM, "transfer", source=OWNER, destination="recipient-A", lamports=6_000_000_000
     )
@@ -171,7 +171,7 @@ def test_native_principal_fee_gross_and_failed_third_party_fee_stay_separate():
     assert "missing_execution_metadata" in unknown["gaps"]
 
 
-async def test_token_only_closed_supplied_zero_unpriced_inventory_and_replay(monkeypatch):
+async def test_token_only_closed_supplied_zero_unpriced_inventory_and_replay(monkeypatch) -> None:
     token_transfer = instruction(
         TOKEN,
         "transferChecked",
@@ -219,7 +219,7 @@ async def test_token_only_closed_supplied_zero_unpriced_inventory_and_replay(mon
     )
 
 
-def test_two_same_mint_legs_inner_instructions_and_loaded_keys_keep_identity():
+def test_two_same_mint_legs_inner_instructions_and_loaded_keys_keep_identity() -> None:
     legs = [
         instruction(
             TOKEN,
@@ -256,7 +256,7 @@ def test_two_same_mint_legs_inner_instructions_and_loaded_keys_keep_identity():
     assert "unsupported_transaction_version" in decode(payload)["gaps"]
 
 
-def test_token_2022_fee_and_unknown_owner_or_extensions_are_qualified():
+def test_token_2022_fee_and_unknown_owner_or_extensions_are_qualified() -> None:
     transfer = instruction(
         TOKEN_2022,
         "transferCheckedWithFee",
@@ -295,7 +295,7 @@ def test_token_2022_fee_and_unknown_owner_or_extensions_are_qualified():
 
 
 @pytest.mark.parametrize("program", [TOKEN, TOKEN_2022])
-def test_wrap_unwrap_rent_and_bridge_keep_distinct_measures(program):
+def test_wrap_unwrap_rent_and_bridge_keep_distinct_measures(program) -> None:
     mint = history.NATIVE_MINTS[program]
     funding = instruction(
         history.SYSTEM_PROGRAM, "createAccount", source=OWNER, newAccount="wrapped-A", lamports=6_002_000_000
@@ -343,7 +343,7 @@ def test_wrap_unwrap_rent_and_bridge_keep_distinct_measures(program):
     assert len(unknown["legs"]) == 2
 
 
-def test_pinned_jupiter_route_matches_actual_inner_transfers_not_quote():
+def test_pinned_jupiter_route_matches_actual_inner_transfers_not_quote() -> None:
     # Anchor discriminator plus a synthetic opaque route body/quote. The
     # decoder uses executed inner transfers, never amounts in the route body.
     raw = hashlib.sha256(b"global:route").digest()[:8] + b"synthetic-quote-999999"
@@ -403,7 +403,7 @@ def test_pinned_jupiter_route_matches_actual_inner_transfers_not_quote():
     assert decode(payload)["relationships"] == []
 
 
-async def test_partial_null_payload_resume_and_repeated_cursor_retain_success(monkeypatch):
+async def test_partial_null_payload_resume_and_repeated_cursor_retain_success(monkeypatch) -> None:
     good = transaction([])
     rpc = RPC(
         pages={(OWNER, None): [signature("good"), signature("missing")], (OWNER, "missing"): [signature("missing")]},
@@ -423,7 +423,7 @@ async def test_partial_null_payload_resume_and_repeated_cursor_retain_success(mo
 
 
 @pytest.mark.parametrize("bad_page", [None, {}, [{"unexpected": 1}]])
-async def test_empty_exhaustion_is_distinct_from_malformed_page(monkeypatch, bad_page):
+async def test_empty_exhaustion_is_distinct_from_malformed_page(monkeypatch, bad_page) -> None:
     rpc = RPC(pages={(OWNER, None): bad_page})
     install(monkeypatch, rpc)
     malformed = await collect()
@@ -436,7 +436,7 @@ async def test_empty_exhaustion_is_distinct_from_malformed_page(monkeypatch, bad
     assert empty["coverage"]["inventory"] == "unknown"
 
 
-async def test_deadline_request_and_account_caps_are_resumable(monkeypatch):
+async def test_deadline_request_and_account_caps_are_resumable(monkeypatch) -> None:
     rpc = RPC(
         pages={(OWNER, None): [signature("first"), signature("later")]},
         payloads={"first": transaction([]), "later": history.OnchainDeadlineExceeded()},
@@ -461,7 +461,7 @@ async def test_deadline_request_and_account_caps_are_resumable(monkeypatch):
     assert accounts["unsearched_candidates"] == ["token-2"]
 
 
-async def test_inclusive_ties_unknown_time_out_of_order_and_page_cap(monkeypatch):
+async def test_inclusive_ties_unknown_time_out_of_order_and_page_cap(monkeypatch) -> None:
     rpc = RPC(
         pages={
             (OWNER, None): [signature("older", stamp=STAMP - 1), signature("tie"), signature("unknown", stamp=None)],
@@ -481,7 +481,7 @@ async def test_inclusive_ties_unknown_time_out_of_order_and_page_cap(monkeypatch
     assert limited["streams"][OWNER]["pending"]
 
 
-async def test_provisional_finalize_conflict_and_null_reobservation(monkeypatch):
+async def test_provisional_finalize_conflict_and_null_reobservation(monkeypatch) -> None:
     payload = transaction([])
     rpc = RPC(
         pages={(OWNER, None): [signature("tx", status="confirmed")]},
@@ -509,7 +509,7 @@ async def test_provisional_finalize_conflict_and_null_reobservation(monkeypatch)
     assert conflict["coverage"]["settlement"] == "partial"
 
 
-async def test_zero_101_legs_and_raw_overflow_are_lossless_or_explicit(monkeypatch):
+async def test_zero_101_legs_and_raw_overflow_are_lossless_or_explicit(monkeypatch) -> None:
     instructions = [
         instruction(history.SYSTEM_PROGRAM, "transfer", source=OWNER, destination="recipient-A", lamports=1)
         for _ in range(101)
@@ -551,7 +551,7 @@ async def test_zero_101_legs_and_raw_overflow_are_lossless_or_explicit(monkeypat
     assert overflow["resumable"]
 
 
-async def test_resume_rejects_source_window_owner_and_inventory_changes(monkeypatch):
+async def test_resume_rejects_source_window_owner_and_inventory_changes(monkeypatch) -> None:
     rpc = RPC()
     install(monkeypatch, rpc)
     archive = await collect()
@@ -567,7 +567,7 @@ async def test_resume_rejects_source_window_owner_and_inventory_changes(monkeypa
     assert len(rpc.calls) == count
 
 
-async def test_timeout_cancels_inflight_without_background_work(monkeypatch):
+async def test_timeout_cancels_inflight_without_background_work(monkeypatch) -> None:
     rpc = RPC()
     completed = []
     loop = asyncio.get_running_loop()
@@ -590,13 +590,14 @@ async def test_timeout_cancels_inflight_without_background_work(monkeypatch):
     monkeypatch.setattr(history, "asyncio", SimpleNamespace(timeout=lambda seconds: timeout))
     result = await collect()
     assert result["gaps"] == ["deadline_exceeded"]
-    assert timeout.expired() and inflight.cancelled()
+    assert timeout.expired()
+    assert inflight.cancelled()
     assert completed == ["cancelled"]
     assert result["payloads"]
     assert not asyncio.all_tasks() - tasks_before
 
 
-async def test_fake_monotonic_deadline_retains_successful_reads(monkeypatch):
+async def test_fake_monotonic_deadline_retains_successful_reads(monkeypatch) -> None:
     rpc = RPC()
     clock = SimpleNamespace(now=0)
 
@@ -619,7 +620,7 @@ async def test_fake_monotonic_deadline_retains_successful_reads(monkeypatch):
         {"confirmationStatus": "finalized", "slot": 10, "err": "failed"},
     ],
 )
-async def test_contradictory_finalized_status_invalidates_canonical(monkeypatch, status):
+async def test_contradictory_finalized_status_invalidates_canonical(monkeypatch, status) -> None:
     rpc = RPC(pages={(OWNER, None): [signature("tx")]}, payloads={"tx": transaction([])})
     install(monkeypatch, rpc)
     original = await collect()
@@ -630,7 +631,7 @@ async def test_contradictory_finalized_status_invalidates_canonical(monkeypatch,
     assert len(updated["transactions"]["solana:tx"]["versions"]) == 2
 
 
-async def test_null_status_preserves_settled_and_duplicate_payload_fits_archive_cap(monkeypatch):
+async def test_null_status_preserves_settled_and_duplicate_payload_fits_archive_cap(monkeypatch) -> None:
     rpc = RPC(pages={(OWNER, None): [signature("tx")]}, payloads={"tx": transaction([])})
     install(monkeypatch, rpc)
     original = await collect()
@@ -647,7 +648,7 @@ async def test_null_status_preserves_settled_and_duplicate_payload_fits_archive_
     assert "signature_status_unavailable" in updated["gaps"]
 
 
-def test_raw_u64_bound_and_wsol_transfer_balance_mismatch_are_unknown():
+def test_raw_u64_bound_and_wsol_transfer_balance_mismatch_are_unknown() -> None:
     payload = transaction(
         [
             instruction(
@@ -690,7 +691,7 @@ def test_raw_u64_bound_and_wsol_transfer_balance_mismatch_are_unknown():
     assert decoded["legs"][1]["interpretation"] == "unresolved"
 
 
-def test_wrong_transaction_identity_and_malformed_fields_never_invent_legs():
+def test_wrong_transaction_identity_and_malformed_fields_never_invent_legs() -> None:
     payload = transaction([])
     payload["transaction"]["signatures"] = ["wrong-signature"]
     decoded = decode(payload)
@@ -706,7 +707,7 @@ def test_wrong_transaction_identity_and_malformed_fields_never_invent_legs():
     assert "malformed_token_balance" in decode(payload)["gaps"]
 
 
-async def test_source_clock_disagreement_is_not_requested_interval_evidence(monkeypatch):
+async def test_source_clock_disagreement_is_not_requested_interval_evidence(monkeypatch) -> None:
     payload = transaction([])
     payload["blockTime"] = STAMP + 10
     rpc = RPC(pages={(OWNER, None): [signature("tx")]}, payloads={"tx": payload})
@@ -718,7 +719,7 @@ async def test_source_clock_disagreement_is_not_requested_interval_evidence(monk
     assert "source_timestamp_disagreement" in version["gaps"]
 
 
-async def test_full_archive_cap_retains_raw_when_decode_would_overflow(monkeypatch):
+async def test_full_archive_cap_retains_raw_when_decode_would_overflow(monkeypatch) -> None:
     payload = transaction(
         [
             instruction(history.SYSTEM_PROGRAM, "transfer", source=OWNER, destination="recipient-A", lamports=1)
@@ -735,7 +736,7 @@ async def test_full_archive_cap_retains_raw_when_decode_would_overflow(monkeypat
     assert len(json.dumps(archive).encode()) < 65000
 
 
-async def test_owner_two_token_pages_deduplicate_two_principal_legs_and_fee(monkeypatch):
+async def test_owner_two_token_pages_deduplicate_two_principal_legs_and_fee(monkeypatch) -> None:
     transfer = instruction(
         TOKEN,
         "transferChecked",
@@ -768,7 +769,7 @@ async def test_owner_two_token_pages_deduplicate_two_principal_legs_and_fee(monk
     assert len([call for call in rpc.calls if call[0] == "getTransaction"]) == 1
 
 
-def test_changed_historical_owner_is_never_replaced_by_current_owner():
+def test_changed_historical_owner_is_never_replaced_by_current_owner() -> None:
     payload = transaction(
         [],
         keys=(OWNER, "token-A"),
@@ -786,7 +787,7 @@ def test_changed_historical_owner_is_never_replaced_by_current_owner():
 
 
 @pytest.mark.parametrize("program", [TOKEN, TOKEN_2022])
-def test_wrap_then_transfer_uses_full_funding_and_receive_then_close_uses_received_units(program):
+def test_wrap_then_transfer_uses_full_funding_and_receive_then_close_uses_received_units(program) -> None:
     mint = history.NATIVE_MINTS[program]
     wrapped = transaction(
         [
@@ -854,7 +855,7 @@ def test_wrap_then_transfer_uses_full_funding_and_receive_then_close_uses_receiv
         assert not any(leg["role"] == role for leg in unknown["legs"])
 
 
-def test_atomic_native_wrap_and_jupiter_swap_reconciles_each_representation():
+def test_atomic_native_wrap_and_jupiter_swap_reconciles_each_representation() -> None:
     raw = history._ROUTE_DISCRIMINATOR + b"synthetic-route"
     number, encoded = int.from_bytes(raw, "big"), ""
     while number:
@@ -933,6 +934,6 @@ def test_atomic_native_wrap_and_jupiter_swap_reconciles_each_representation():
     assert not any(leg["role"] == "rent_deposit" for leg in ambiguous["legs"])
 
 
-def test_unhashable_token_program_is_an_unresolved_identity_not_a_crash():
+def test_unhashable_token_program_is_an_unresolved_identity_not_a_crash() -> None:
     payload = transaction([], tokens_pre=[balance(0, 0, program=["not", "a", "program"])])
     assert "unresolved_token_identity" in decode(payload)["gaps"]

@@ -12,7 +12,7 @@ from alembic.operations import Operations
 from sqlalchemy.ext.asyncio import create_async_engine
 
 
-async def test_pending_migration_roundtrip_preserves_user_ignores():
+async def test_pending_migration_roundtrip_preserves_user_ignores() -> None:
     configured = os.environ.get("POSTGRES_TEST_URL")
     if not configured:
         if os.environ.get("CI"):
@@ -22,11 +22,12 @@ async def test_pending_migration_roundtrip_preserves_user_ignores():
     engine = create_async_engine(configured)
     path = Path(__file__).resolve().parents[1] / "alembic/versions/119_pending_sync_metadata.py"
     spec = importlib.util.spec_from_file_location("pending_migration", path)
-    assert spec is not None and spec.loader is not None
+    assert spec is not None
+    assert spec.loader is not None
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
 
-    def migrate(connection, direction):
+    def migrate(connection, direction) -> None:
         setattr(migration, "op", Operations(MigrationContext.configure(connection)))
         getattr(migration, direction)()
 

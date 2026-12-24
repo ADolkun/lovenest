@@ -50,7 +50,7 @@ def _by_id(payload: list[dict]) -> dict[str, dict]:
 @pytest.mark.asyncio
 async def test_lists_every_provider_account_with_details(
     client: AsyncClient, auth_headers, test_connection: BankConnection
-):
+) -> None:
     """Every account the provider exposes is returned, with the detail needed to tell them apart."""
     provider = _provider([_account("acc-1", name="Joint Checking", has_holdings=True)])
 
@@ -68,7 +68,7 @@ async def test_lists_every_provider_account_with_details(
 @pytest.mark.asyncio
 async def test_holdings_indication_abstains_for_providers_that_do_not_report_it(
     client: AsyncClient, auth_headers, test_connection: BankConnection
-):
+) -> None:
     """Pluggy's investments are item-level: "we don't know", not "holds nothing"."""
     provider = _provider([_account("acc-1")])
 
@@ -80,7 +80,7 @@ async def test_holdings_indication_abstains_for_providers_that_do_not_report_it(
 @pytest.mark.asyncio
 async def test_without_allowlist_everything_is_included(
     client: AsyncClient, auth_headers, test_connection: BankConnection
-):
+) -> None:
     """Legacy connections sync everything, so every account reports as included."""
     provider = _provider([_account("acc-1"), _account("acc-2")])
 
@@ -95,7 +95,7 @@ async def test_allowlist_splits_included_from_excluded(
     auth_headers,
     session: AsyncSession,
     test_connection: BankConnection,
-):
+) -> None:
     """An unlisted account sync has already seen was deliberately unchecked."""
     await _set_settings(
         session,
@@ -117,7 +117,7 @@ async def test_unseen_unlisted_account_is_pending(
     auth_headers,
     session: AsyncSession,
     test_connection: BankConnection,
-):
+) -> None:
     """An account that showed up after the allowlist was set is pending, not excluded."""
     await _set_settings(
         session,
@@ -137,7 +137,7 @@ async def test_a_sync_does_not_silence_a_pending_account(
     auth_headers,
     session: AsyncSession,
     test_connection: BankConnection,
-):
+) -> None:
     """Pending is anchored to the last save, not the last sync.
 
     Otherwise the first nightly sync after an account appears would demote it
@@ -168,7 +168,7 @@ async def test_account_unchecked_when_saving_reports_excluded(
     auth_headers,
     session: AsyncSession,
     test_connection: BankConnection,
-):
+) -> None:
     """An account the user could see when they saved was a deliberate choice."""
     await _set_settings(session, test_connection, {"seen_account_ids": ["acc-1", "acc-2"]})
 
@@ -191,7 +191,7 @@ async def test_unchecking_a_newly_appeared_account_survives_the_next_sync(
     auth_headers,
     session: AsyncSession,
     test_connection: BankConnection,
-):
+) -> None:
     """An account offered by the picker stays reviewed once the user decides on it.
 
     The account turned up at the provider after the last sync, so it is in none
@@ -243,7 +243,7 @@ async def test_already_imported_account_is_excluded_without_seen_ids(
     session: AsyncSession,
     test_user: User,
     test_connection: BankConnection,
-):
+) -> None:
     """Connections that last synced before seen ids existed still know their own accounts."""
     session.add(
         Account(
@@ -266,7 +266,7 @@ async def test_already_imported_account_is_excluded_without_seen_ids(
 
 
 @pytest.mark.asyncio
-async def test_issues_one_provider_request(client: AsyncClient, auth_headers, test_connection: BankConnection):
+async def test_issues_one_provider_request(client: AsyncClient, auth_headers, test_connection: BankConnection) -> None:
     """SimpleFIN's per-account filter has its own rate-limit bucket — never fan out."""
     provider = _provider([_account(f"acc-{i}") for i in range(5)])
 
@@ -281,7 +281,7 @@ async def test_issues_one_provider_request(client: AsyncClient, auth_headers, te
 @pytest.mark.asyncio
 async def test_provider_failure_is_an_error_not_an_empty_list(
     client: AsyncClient, auth_headers, test_connection: BankConnection
-):
+) -> None:
     """An unreachable provider must never look like "this connection has no accounts"."""
     provider = _provider([])
     provider.get_accounts = AsyncMock(side_effect=RuntimeError("provider down"))
@@ -297,7 +297,7 @@ async def test_missing_provider_account_stays_in_the_allowlist(
     auth_headers,
     session: AsyncSession,
     test_connection: BankConnection,
-):
+) -> None:
     """A provider outage must not silently drop the user's selection."""
     await _set_settings(session, test_connection, {"account_allowlist": ["acc-1", "acc-gone"]})
     provider = _provider([_account("acc-1")])
@@ -310,7 +310,9 @@ async def test_missing_provider_account_stays_in_the_allowlist(
 
 
 @pytest.mark.asyncio
-async def test_non_member_gets_404(client: AsyncClient, other_workspace_headers, test_connection: BankConnection):
+async def test_non_member_gets_404(
+    client: AsyncClient, other_workspace_headers, test_connection: BankConnection
+) -> None:
     """Tenancy convention: a connection outside your workspace does not exist."""
     provider = _provider([_account("acc-1")])
 
@@ -331,7 +333,7 @@ async def test_pending_count_is_zero_without_an_allowlist(
     auth_headers,
     session: AsyncSession,
     test_connection: BankConnection,
-):
+) -> None:
     """A legacy connection syncs everything, so nothing awaits review."""
     await _set_settings(session, test_connection, {"seen_account_ids": ["acc-1", "acc-2"]})
 
@@ -344,7 +346,7 @@ async def test_pending_count_is_zero_when_the_reviewed_set_was_never_pinned(
     auth_headers,
     session: AsyncSession,
     test_connection: BankConnection,
-):
+) -> None:
     """Without a pinned reviewed set every seen account already reads as known."""
     await _set_settings(
         session,
@@ -361,7 +363,7 @@ async def test_pending_count_counts_an_account_seen_after_review(
     auth_headers,
     session: AsyncSession,
     test_connection: BankConnection,
-):
+) -> None:
     await _set_settings(
         session,
         test_connection,
@@ -381,7 +383,7 @@ async def test_pending_count_treats_an_empty_allowlist_as_a_real_selection(
     auth_headers,
     session: AsyncSession,
     test_connection: BankConnection,
-):
+) -> None:
     """ "Sync nothing" still leaves a newly appeared account awaiting review."""
     await _set_settings(
         session,
@@ -402,7 +404,7 @@ async def test_pending_count_matches_the_pending_rows_of_the_provider_listing(
     auth_headers,
     session: AsyncSession,
     test_connection: BankConnection,
-):
+) -> None:
     """The badge on the connections list and the dialog must agree."""
     await _set_settings(
         session,

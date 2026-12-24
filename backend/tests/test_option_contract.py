@@ -33,7 +33,7 @@ from app.services.option_contract import (
         "A250117C00050000",
     ],
 )
-def test_real_contracts_are_recognised(symbol: str):
+def test_real_contracts_are_recognised(symbol: str) -> None:
     assert is_option_symbol(symbol) is True
 
 
@@ -55,18 +55,18 @@ def test_real_contracts_are_recognised(symbol: str):
         "NVDA250117C0014000",
     ],
 )
-def test_every_other_ticker_shape_is_rejected(ticker):
+def test_every_other_ticker_shape_is_rejected(ticker) -> None:
     assert is_option_symbol(ticker) is False
 
 
-def test_the_symbol_answers_for_the_whole_contract():
+def test_the_symbol_answers_for_the_whole_contract() -> None:
     assert underlying_of("NVDA250117C00140000") == "NVDA"
     assert expiry_of("NVDA250117C00140000") == date(2025, 1, 17)
     assert strike_of("NVDA250117C00140000") == Decimal("140")
     assert describe("NVDA250117C00140000") == "NVDA 1/17/2025 Call $140.00"
 
 
-def test_a_description_reads_as_the_broker_wrote_it():
+def test_a_description_reads_as_the_broker_wrote_it() -> None:
     # Byte-identical to Robinhood's own Description column, so a holding and
     # the row it was imported from can be matched by eye.
     assert describe("F260612C00020000") == "F 6/12/2026 Call $20.00"
@@ -74,18 +74,18 @@ def test_a_description_reads_as_the_broker_wrote_it():
     assert describe("SPXW251219P05000000") == "SPXW 12/19/2025 Put $5,000.00"
 
 
-def test_an_ordinary_ticker_describes_as_nothing():
+def test_an_ordinary_ticker_describes_as_nothing() -> None:
     assert describe("NVDA") is None
     assert expiry_of("NVDA") is None
 
 
-def test_only_a_contract_carries_a_multiplier():
+def test_only_a_contract_carries_a_multiplier() -> None:
     assert multiplier_for(OPTION_TYPE) == Decimal("100")
     for asset_type in ("stock", "etf", "crypto", "fund", "cash_equivalent", "other", None):
         assert multiplier_for(asset_type) == Decimal("1")
 
 
-def test_the_symbol_types_the_holding_whatever_the_quote_says():
+def test_the_symbol_types_the_holding_whatever_the_quote_says() -> None:
     # No provider answers for most contracts, so the symbol is usually all
     # there is — and where one does answer, it does not get to disagree.
     assert _type_from_quote(None, "NVDA250117C00140000") == OPTION_TYPE

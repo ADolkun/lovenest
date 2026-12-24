@@ -103,14 +103,14 @@ async def apply(session, workspace, user, wallet, preview, reference=None):
 
 
 @pytest.mark.parametrize("bad", ["bad", "NaN", "Infinity", "-1", 0.1])
-def test_invalid_source_and_allocation_amounts_are_validation_errors(bad):
+def test_invalid_source_and_allocation_amounts_are_validation_errors(bad) -> None:
     with pytest.raises(ValidationError):
         EvidenceLegInput(key="amount", quantity=bad)
     with pytest.raises(ValidationError):
         EvidenceAllocation(leg_id=uuid.uuid4(), quantity=bad)
 
 
-def test_source_totals_and_aggregates_do_not_round_at_decimal_default_precision():
+def test_source_totals_and_aggregates_do_not_round_at_decimal_default_precision() -> None:
     item = observation()
     leg = item.legs[0]
     value = Decimal("84.00000000000000000000000000001")
@@ -123,7 +123,7 @@ def test_source_totals_and_aggregates_do_not_round_at_decimal_default_precision(
 
 
 @pytest.mark.asyncio
-async def test_exact_observation_roundtrip_and_preview_is_read_only(session, test_workspace, test_user, wallet):
+async def test_exact_observation_roundtrip_and_preview_is_read_only(session, test_workspace, test_user, wallet) -> None:
     item = observation(quantity="0.1234567890123456789012345678")
     preview = await service.preview_evidence(session, test_workspace.id, wallet.id, [item])
     assert list(await session.scalars(select(InvestmentObservation))) == []
@@ -138,12 +138,15 @@ async def test_exact_observation_roundtrip_and_preview_is_read_only(session, tes
 
 
 @pytest.mark.asyncio
-async def test_apply_replay_link_and_unlink_never_duplicate_economics(session, test_workspace, test_user, wallet):
+async def test_apply_replay_link_and_unlink_never_duplicate_economics(
+    session, test_workspace, test_user, wallet
+) -> None:
     first = await save(session, test_workspace, test_user, wallet, [observation()])
     applied = await apply(session, test_workspace, test_user, wallet, first.evidence)
     assert applied.imported == 1
     original = (await session.scalars(select(AssetTransaction))).one()
-    assert original.quantity == Decimal("12") and original.price == Decimal("7")
+    assert original.quantity == Decimal("12")
+    assert original.price == Decimal("7")
     second = await save(
         session,
         test_workspace,
@@ -152,7 +155,8 @@ async def test_apply_replay_link_and_unlink_never_duplicate_economics(session, t
         [observation("api-trade-A", source="coinbase_api", execution="execution-A")],
     )
     candidate = next(r for r in second.evidence.records if r.application_status != "already_applied")
-    assert candidate.match_status == "candidate" and candidate.effects.ledger_rows == 0
+    assert candidate.match_status == "candidate"
+    assert candidate.effects.ledger_rows == 0
     decision = EvidenceDecision(
         observation_ref=candidate.observation_ref,
         leg_key="amount",
@@ -163,7 +167,8 @@ async def test_apply_replay_link_and_unlink_never_duplicate_economics(session, t
     linked = await service.confirm_evidence(
         session, test_workspace.id, test_user.id, wallet.id, [decision], second.evidence.revision
     )
-    assert linked.imported == 0 and linked.linked == 1
+    assert linked.imported == 0
+    assert linked.linked == 1
     replay = await service.confirm_evidence(
         session, test_workspace.id, test_user.id, wallet.id, [decision], second.evidence.revision
     )
@@ -179,7 +184,9 @@ async def test_apply_replay_link_and_unlink_never_duplicate_economics(session, t
 
 
 @pytest.mark.asyncio
-async def test_distinct_verified_executions_survive_identical_fingerprints(session, test_workspace, test_user, wallet):
+async def test_distinct_verified_executions_survive_identical_fingerprints(
+    session, test_workspace, test_user, wallet
+) -> None:
     result = await save(
         session,
         test_workspace,
@@ -199,7 +206,9 @@ async def test_distinct_verified_executions_survive_identical_fingerprints(sessi
 
 
 @pytest.mark.asyncio
-async def test_missing_identity_and_mismatched_money_stay_reviewable(session, test_workspace, test_user, wallet):
+async def test_missing_identity_and_mismatched_money_stay_reviewable(
+    session, test_workspace, test_user, wallet
+) -> None:
     first = observation("anonymous-A", execution=None)
     second = observation("anonymous-B", execution=None)
     first.source_local_id = second.source_local_id = None
@@ -215,7 +224,7 @@ async def test_missing_identity_and_mismatched_money_stay_reviewable(session, te
 
 
 @pytest.mark.asyncio
-async def test_group_and_asset_scope_and_stale_review_fail_closed(session, test_workspace, test_user, wallet):
+async def test_group_and_asset_scope_and_stale_review_fail_closed(session, test_workspace, test_user, wallet) -> None:
     with pytest.raises(HTTPException) as outside:
         await service.preview_evidence(session, uuid.uuid4(), wallet.id, [observation()])
     assert outside.value.status_code == 404
@@ -235,7 +244,7 @@ async def test_group_and_asset_scope_and_stale_review_fail_closed(session, test_
 
 
 @pytest.mark.asyncio
-async def test_a_stock_split_is_not_evidence_of_an_outflow(session, test_workspace, test_user, wallet):
+async def test_a_stock_split_is_not_evidence_of_an_outflow(session, test_workspace, test_user, wallet) -> None:
     """A split row carries no quantity and moves no units, so it must neither
     stand in the pool as an "out" leg a sale could match nor be linkable."""
     asset = Asset(
@@ -304,7 +313,7 @@ async def test_a_stock_split_is_not_evidence_of_an_outflow(session, test_workspa
 @pytest.mark.parametrize("csv_first", [False, True])
 async def test_full_holdings_and_api_sync_is_safe_in_either_order(
     session, test_workspace, test_user, wallet, monkeypatch, csv_first
-):
+) -> None:
     connection = BankConnection(
         workspace_id=test_workspace.id,
         user_id=test_user.id,
@@ -373,7 +382,7 @@ async def test_full_holdings_and_api_sync_is_safe_in_either_order(
 @pytest.mark.asyncio
 async def test_shared_order_groups_two_conversion_legs_without_dropping_either(
     session, test_workspace, test_user, wallet
-):
+) -> None:
     incoming = observation("conversion-in", source="coinbase_api", order_ref="order-synthetic")
     outgoing = observation("conversion-out", source="coinbase_api", order_ref="order-synthetic")
     outgoing.legs[0].asset_symbol = "SECOND"
@@ -388,7 +397,7 @@ async def test_shared_order_groups_two_conversion_legs_without_dropping_either(
 @pytest.mark.asyncio
 async def test_status_progression_retains_both_observations_and_can_apply_settled_version(
     session, test_workspace, test_user, wallet
-):
+) -> None:
     pending = observation("status-version", source="coinbase_api")
     pending.provider_status, pending.network_status, pending.settlement_status = "completed", "unconfirmed", "pending"
     await save(session, test_workspace, test_user, wallet, [pending])
@@ -403,7 +412,9 @@ async def test_status_progression_retains_both_observations_and_can_apply_settle
 
 
 @pytest.mark.asyncio
-async def test_unknown_fee_is_not_zero_and_total_basis_is_not_charged_twice(session, test_workspace, test_user, wallet):
+async def test_unknown_fee_is_not_zero_and_total_basis_is_not_charged_twice(
+    session, test_workspace, test_user, wallet
+) -> None:
     item = observation()
     item.legs[0].fee = None
     preview = await service.preview_evidence(session, test_workspace.id, wallet.id, [item])
@@ -422,7 +433,7 @@ async def test_unknown_fee_is_not_zero_and_total_basis_is_not_charged_twice(sess
 @pytest.mark.asyncio
 async def test_undo_removes_only_owned_application_and_retains_source_replay_marker(
     session, test_workspace, test_user, wallet
-):
+) -> None:
     from app.models.import_log import ImportLog
 
     result = await save(session, test_workspace, test_user, wallet, [observation()])
@@ -437,7 +448,9 @@ async def test_undo_removes_only_owned_application_and_retains_source_replay_mar
 
 
 @pytest.mark.asyncio
-async def test_reviewed_opening_boundary_allows_later_distinct_acquisitions(session, test_workspace, test_user, wallet):
+async def test_reviewed_opening_boundary_allows_later_distinct_acquisitions(
+    session, test_workspace, test_user, wallet
+) -> None:
     opening = observation("opening-lot", source_kind="remaining_lots")
     opening.legs[0].acquisition_basis = Decimal("84")
     boundary = EvidenceOpeningBoundary(
@@ -481,7 +494,7 @@ async def test_reviewed_opening_boundary_allows_later_distinct_acquisitions(sess
 @pytest.mark.asyncio
 async def test_unlink_uses_the_same_opening_boundary_revision_as_get(
     session, test_workspace, test_user, wallet, client, auth_headers
-):
+) -> None:
     result = await save(session, test_workspace, test_user, wallet, [observation()])
     await apply(session, test_workspace, test_user, wallet, result.evidence)
     result = await save(session, test_workspace, test_user, wallet, [observation("api-A", source="coinbase_api")])

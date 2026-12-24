@@ -101,7 +101,7 @@ def journey():
     return {entry.event_id: entry for entry in entries}
 
 
-def test_bidirectional_cross_asset_frontiers_keep_sources_and_unknown_allocation():
+def test_bidirectional_cross_asset_frontiers_keep_sources_and_unknown_allocation() -> None:
     events = journey()
     owned = {("solana", owner) for owner in ("exchange", "A", "B")}
     request = InvestigationRequest(event_id="receipt", leg_id="receive-6", max_hops=6)
@@ -119,7 +119,7 @@ def test_bidirectional_cross_asset_frontiers_keep_sources_and_unknown_allocation
     assert all(row.basis.state == "unknown" for row in result)
 
 
-def test_minimums_compare_only_canonical_asset_units_and_keep_window_ties():
+def test_minimums_compare_only_canonical_asset_units_and_keep_window_ties() -> None:
     events = journey()
     request = InvestigationRequest(
         event_id="receipt", leg_id="receive-6", max_hops=6, minimums={"SOL": "3", "USDC": "275"}
@@ -146,7 +146,7 @@ def test_minimums_compare_only_canonical_asset_units_and_keep_window_ties():
 
 
 @pytest.mark.parametrize("missing", [None, "unknown", "failed"])
-def test_missing_execution_never_follows_principal(missing):
+def test_missing_execution_never_follows_principal(missing) -> None:
     events = journey()
     events["receipt"].legs[0].execution_status = missing
     result = research.walk_evidence(events, InvestigationRequest(event_id="receipt", leg_id="receive-6"), set())
@@ -158,7 +158,7 @@ def test_missing_execution_never_follows_principal(missing):
 @pytest.mark.asyncio
 async def test_collector_preview_continue_source_export_and_permissions(
     client, auth_headers, viewer_auth_headers, session, test_workspace, test_user, monkeypatch
-):
+) -> None:
     connection, _, group = await connected_context(session, test_workspace.id, test_user.id)
     calls, _ = rpc_fixture(monkeypatch)
     saved = await history.collect_history(
@@ -223,7 +223,8 @@ async def test_collector_preview_continue_source_export_and_permissions(
     assert json.loads(source_read.json()["raw_payload"]["json"])["response"]["result"]
     reads = len(calls)
     exported = await client.get(f"/api/onchain/history/{saved.collection_id}/export", headers=auth_headers)
-    assert exported.status_code == 200 and len(calls) == reads
+    assert exported.status_code == 200
+    assert len(calls) == reads
     assert json.loads(exported.content)["evidence"]["investigations"]
     assert await _financial_state(session) == before
     other = Workspace(id=uuid.uuid4(), name="Other synthetic", created_by_user_id=test_user.id)
@@ -235,7 +236,7 @@ async def test_collector_preview_continue_source_export_and_permissions(
 
 
 @pytest.mark.asyncio
-async def test_external_cancel_drains_and_preserves_successful_payloads(monkeypatch):
+async def test_external_cancel_drains_and_preserves_successful_payloads(monkeypatch) -> None:
     calls = []
     entered = asyncio.Event()
     stopped = asyncio.Event()
@@ -267,7 +268,8 @@ async def test_external_cancel_drains_and_preserves_successful_payloads(monkeypa
     await entered.wait()
     task.cancel()
     archive = await task
-    assert stopped.is_set() and len(archive["payloads"]) == 2
+    assert stopped.is_set()
+    assert len(archive["payloads"]) == 2
     assert archive["gaps"] == ["cancelled"]
     assert archive["inventory"].keys() == {"selected-token-account"}
     assert archive["limits"]["attempts_used"] == 3
@@ -332,7 +334,7 @@ async def test_imported_bridge_review_is_reachable_bidirectional_version_qualifi
     test_workspace,
     test_user,
     monkeypatch,
-):
+) -> None:
     connection, _, group = await connected_context(session, test_workspace.id, test_user.id)
     rpc_fixture(monkeypatch)
     saved = await history.collect_history(
@@ -445,7 +447,7 @@ async def test_imported_bridge_review_is_reachable_bidirectional_version_qualifi
         ("conflict", "bridge_destination_conflict"),
     ],
 )
-def test_bridge_review_cannot_supply_missing_execution_or_mapping(change, reason):
+def test_bridge_review_cannot_supply_missing_execution_or_mapping(change, reason) -> None:
     sol, eth = "SOL", "ETH"
     source = event("bridge-source", 0, [leg("send", sol, "3", "A", "pool", fee=Decimal(0), fee_currency=sol)])
     destination = event(
@@ -498,7 +500,7 @@ def test_bridge_review_cannot_supply_missing_execution_or_mapping(change, reason
 
 
 @pytest.mark.asyncio
-async def test_changed_solana_anchor_invalidates_interpretation_without_background_collection(monkeypatch):
+async def test_changed_solana_anchor_invalidates_interpretation_without_background_collection(monkeypatch) -> None:
     from tests.test_solana_history import RPC, collect, install, signature, transaction
 
     rpc = RPC(pages={("owner-A", None): [signature("synthetic-send")]}, payloads={"synthetic-send": transaction()})
@@ -521,7 +523,7 @@ async def test_changed_solana_anchor_invalidates_interpretation_without_backgrou
 @pytest.mark.parametrize("sponsored", [True, False])
 async def test_actual_solana_wrap_swap_outputs_cross_assets_inside_one_transaction(
     client, auth_headers, session, test_workspace, test_user, monkeypatch, sponsored
-):
+) -> None:
     from tests.test_solana_history import RPC, TOKEN, balance, instruction, signature, transaction
 
     connection, account, _ = await connected_context(session, test_workspace.id, test_user.id)
@@ -628,7 +630,7 @@ async def test_actual_solana_wrap_swap_outputs_cross_assets_inside_one_transacti
 @pytest.mark.asyncio
 async def test_research_workspace_quota_and_changed_binding_fail_before_rpc(
     client, auth_headers, session, test_workspace, test_user, monkeypatch
-):
+) -> None:
     connection, _, _ = await connected_context(session, test_workspace.id, test_user.id)
     calls, _ = rpc_fixture(monkeypatch)
     saved = await history.collect_history(
@@ -657,11 +659,13 @@ async def test_research_workspace_quota_and_changed_binding_fail_before_rpc(
     count = len(calls)
     monkeypatch.setattr(history, "MAX_WORKSPACE_BYTES", row.size_bytes + 1000)
     response = await client.post("/api/onchain/investigation/continue", headers=auth_headers, json=data)
-    assert response.status_code == 413 and len(calls) == count
+    assert response.status_code == 413
+    assert len(calls) == count
     monkeypatch.setattr(history, "MAX_WORKSPACE_BYTES", 128 * 1024 * 1024)
     monkeypatch.setattr(history, "rpc_url", lambda _: "https://synthetic.invalid/changed-secret")
     response = await client.post("/api/onchain/investigation/continue", headers=auth_headers, json=data)
-    assert response.status_code == 409 and len(calls) == count
+    assert response.status_code == 409
+    assert len(calls) == count
     assert "changed-secret" not in response.text
     assert (
         await client.post(
@@ -673,7 +677,7 @@ async def test_research_workspace_quota_and_changed_binding_fail_before_rpc(
 
 
 @pytest.mark.asyncio
-async def test_shared_attempt_and_byte_limits_keep_completed_siblings(monkeypatch):
+async def test_shared_attempt_and_byte_limits_keep_completed_siblings(monkeypatch) -> None:
     from app.providers.onchain_transport import RequestBudget
     from tests.test_solana_history import RPC, install, signature, transaction
 
@@ -686,7 +690,8 @@ async def test_shared_attempt_and_byte_limits_keep_completed_siblings(monkeypatc
     partial = await solana.collect_solana_history(
         "selected-external", source_identity="synthetic", research=True, budget=budget
     )
-    assert budget.attempts == 2 and len(partial["payloads"]) == 2
+    assert budget.attempts == 2
+    assert len(partial["payloads"]) == 2
     assert "request_limit" in partial["gaps"]
     limited = await solana.collect_solana_history(
         "selected-external", source_identity="synthetic", research=True, byte_limit=80000
@@ -702,7 +707,7 @@ async def test_shared_attempt_and_byte_limits_keep_completed_siblings(monkeypatc
     assert len(resumed["transactions"]["solana:oversized-payload"]["versions"]) == 1
 
 
-def test_chain_and_internal_execution_fingerprints_are_independently_qualified():
+def test_chain_and_internal_execution_fingerprints_are_independently_qualified() -> None:
     def archive(chain, trace=None):
         version = {"version_id": "version", "payload_digest": "payload", "evidence_fingerprint": "same-body"}
         if trace:
@@ -720,7 +725,7 @@ def test_chain_and_internal_execution_fingerprints_are_independently_qualified()
 
 
 @pytest.mark.asyncio
-async def test_postgres_two_external_resumes_converge_once(postgres_sessions, monkeypatch):
+async def test_postgres_two_external_resumes_converge_once(postgres_sessions, monkeypatch) -> None:
     from fastapi import HTTPException
 
     from app.models.user import User
@@ -781,7 +786,7 @@ async def test_postgres_two_external_resumes_converge_once(postgres_sessions, mo
 )
 async def test_exchange_acquisition_conversion_owned_move_and_external_payment_api(
     client, auth_headers, session, test_workspace, test_user, monkeypatch, acquisition_known
-):
+) -> None:
     acquisition_known, sponsored = (
         acquisition_known if isinstance(acquisition_known, tuple) else (acquisition_known, True)
     )
@@ -928,10 +933,12 @@ async def test_exchange_acquisition_conversion_owned_move_and_external_payment_a
         equation = next(
             row for row in archives[owner]["reconciliation"] if row["account"] == token and not row["asset"]["native"]
         )
-        assert Decimal(equation["closing"]) == Decimal(closing) and Decimal(equation["discrepancy"]) == 0
+        assert Decimal(equation["closing"]) == Decimal(closing)
+        assert Decimal(equation["discrepancy"]) == 0
     if not sponsored:
         native_b = next(row for row in archives[B]["reconciliation"] if row["account"] == B and row["asset"]["native"])
-        assert Decimal(native_b["closing"]) == Decimal("0.09") and Decimal(native_b["discrepancy"]) == 0
+        assert Decimal(native_b["closing"]) == Decimal("0.09")
+        assert Decimal(native_b["discrepancy"]) == 0
     acquisition = EvidenceObservationInput(
         reference="exchange-buy-10",
         source="csv",
@@ -1056,7 +1063,7 @@ async def test_exchange_acquisition_conversion_owned_move_and_external_payment_a
 
 
 @pytest.mark.asyncio
-async def test_bridge_candidate_limit_applies_after_selected_event_filter(monkeypatch):
+async def test_bridge_candidate_limit_applies_after_selected_event_filter(monkeypatch) -> None:
     from unittest.mock import AsyncMock
 
     events = {}
@@ -1071,7 +1078,8 @@ async def test_bridge_candidate_limit_applies_after_selected_event_filter(monkey
         AsyncMock(return_value=({"archives": {}}, events, {}, {}, [], [], {}, "revision")),
     )
     candidates = await research.bridge_candidates(None, uuid.uuid4(), "bridge-100")
-    assert len(candidates) == 1 and candidates[0]["source_event_id"] == "bridge-100"
+    assert len(candidates) == 1
+    assert candidates[0]["source_event_id"] == "bridge-100"
 
 
 @pytest.mark.parametrize(
@@ -1083,7 +1091,7 @@ async def test_bridge_candidate_limit_applies_after_selected_event_filter(monkey
         ("fee", Decimal("7")),
     ],
 )
-def test_same_bridge_destination_identity_conflicting_facts_never_choose_first(field, value):
+def test_same_bridge_destination_identity_conflicting_facts_never_choose_first(field, value) -> None:
     source = event("bridge-source", 0, [leg("send", "SOL", "3", "A", "pool", fee=Decimal(0), fee_currency="SOL")])
     destination = event(
         "bridge-destination",
@@ -1113,7 +1121,7 @@ def test_same_bridge_destination_identity_conflicting_facts_never_choose_first(f
         assert "bridge_destination_fact_conflict" in result["reason_codes"]
 
 
-def test_converging_paths_keep_overlapping_effective_window_provenance():
+def test_converging_paths_keep_overlapping_effective_window_provenance() -> None:
     rows = [
         event("root", 0, [leg("root-receipt", "SOL", "10", "origin", "A", "in")]),
         event("branch-B", 1, [leg("to-B", "SOL", "4", "A", "B")]),
@@ -1139,7 +1147,7 @@ def test_converging_paths_keep_overlapping_effective_window_provenance():
 @pytest.mark.parametrize("kind", ["plain", "fee", "hook", "confidential"])
 async def test_token_2022_archive_timeline_and_continuation_boundary(
     client, auth_headers, session, test_workspace, test_user, monkeypatch, kind
-):
+) -> None:
     from tests.test_solana_history import RPC, TOKEN_2022, balance, instruction, signature, transaction
 
     connection, _, _ = await connected_context(session, test_workspace.id, test_user.id)
@@ -1212,7 +1220,7 @@ async def test_token_2022_archive_timeline_and_continuation_boundary(
         assert "unsupported_token_extension_or_instruction" in current["reason_codes"]
 
 
-def test_indexed_known_path_fields_conflict_only_on_overlapping_facts():
+def test_indexed_known_path_fields_conflict_only_on_overlapping_facts() -> None:
     def archive(owner, fields):
         return {
             "chain": "ethereum",
@@ -1242,13 +1250,14 @@ def test_indexed_known_path_fields_conflict_only_on_overlapping_facts():
     conflicts = history._transaction_conflicts(
         [(1, archive("A", {"trace:0/value": "five"})), (2, archive("B", {"trace:0/value": "999"}))]
     )
-    assert ("ethereum", "A", "ethereum:tx") in conflicts and ("ethereum", "B", "ethereum:tx") in conflicts
+    assert ("ethereum", "A", "ethereum:tx") in conflicts
+    assert ("ethereum", "B", "ethereum:tx") in conflicts
 
 
 @pytest.mark.asyncio
 async def test_nested_external_conflict_qualifies_event_source_and_export(
     client, auth_headers, session, test_workspace, test_user, monkeypatch
-):
+) -> None:
     import copy
 
     from tests import test_evm_history as evm
@@ -1309,7 +1318,7 @@ async def test_nested_external_conflict_qualifies_event_source_and_export(
 @pytest.mark.parametrize("later_anchor", [False, True])
 async def test_bitcoin_api_navigates_retained_grandchild_without_financial_changes(
     client, auth_headers, session, test_workspace, test_user, monkeypatch, later_anchor
-):
+) -> None:
     import hashlib
 
     from tests.test_bitcoin_history import STAMP, Esplora, install, output, spend, transaction
@@ -1423,7 +1432,8 @@ async def test_bitcoin_api_navigates_retained_grandchild_without_financial_chang
         if any(leg["transaction_ref"] == "api-child" for leg in event["legs"])
     )
     outputs = [leg for leg in child_event["legs"] if leg["key"] == "bitcoin:api-child:output:0" and leg["is_current"]]
-    assert len(outputs) == 1 and len(outputs[0]["source_ids"]) == 2
+    assert len(outputs) == 1
+    assert len(outputs[0]["source_ids"]) == 2
     for source_id in outputs[0]["source_ids"]:
         opened = await client.get(
             "/api/assets/timeline/sources/" + source_id,
@@ -1439,7 +1449,7 @@ async def test_bitcoin_api_navigates_retained_grandchild_without_financial_chang
 @pytest.mark.asyncio
 async def test_saved_external_evidence_reused_from_second_owned_start(
     client, auth_headers, session, test_workspace, test_user, monkeypatch
-):
+) -> None:
     from app.providers import solana_history as sol
     from tests.test_bitcoin_history import STAMP
     from tests.test_investment_timeline import _financial_state
@@ -1542,7 +1552,7 @@ async def test_saved_external_evidence_reused_from_second_owned_start(
 @pytest.mark.parametrize(
     "changed", [None, "source", "decoder", "root_decoder", "root_anchor", "key", "resumable", "hops", "branches"]
 )
-def test_completed_frontier_requires_compatible_source_scope_and_explicit_completion(monkeypatch, changed):
+def test_completed_frontier_requires_compatible_source_scope_and_explicit_completion(monkeypatch, changed) -> None:
     from app.providers.bitcoin_history import DECODER_VERSION
 
     monkeypatch.setattr(history, "history_source_identity", lambda chain: "current-source")
@@ -1586,7 +1596,7 @@ def test_completed_frontier_requires_compatible_source_scope_and_explicit_comple
 
 
 @pytest.mark.parametrize("direction,start,end", [("out", 0, 5), ("in", 15, 20)])
-def test_outside_window_start_has_context_but_no_continuation(direction, start, end):
+def test_outside_window_start_has_context_but_no_continuation(direction, start, end) -> None:
     root = event("root", 10, [leg("selected", "SOL", "1", "owner", "external")])
     result = research.walk_evidence(
         {root.event_id: root},
@@ -1606,7 +1616,7 @@ def test_outside_window_start_has_context_but_no_continuation(direction, start, 
 
 @pytest.mark.parametrize("direction", ["in", "out"])
 @pytest.mark.parametrize("addressless", [False, True])
-def test_bitcoin_trail_uses_exact_outpoints_through_pooled_transaction(direction, addressless):
+def test_bitcoin_trail_uses_exact_outpoints_through_pooled_transaction(direction, addressless) -> None:
     from tests.test_bitcoin_history import OWNER, decode, output, spend, transaction
 
     address = None if addressless else "external-A"

@@ -63,7 +63,7 @@ def _aware(value):
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value
 
 
-async def lock_workspace(session, workspace_id):
+async def lock_workspace(session, workspace_id) -> None:
     """Shared financial lock order: every connection, then wallet, then holding.
 
     All ledger writers enter here before their own row locks. Existing sync may
@@ -512,7 +512,7 @@ def _prefix(state, asset_id, leg_id, ordering_reviewed=False):
     return rows, ambiguous
 
 
-def _qualify(state):
+def _qualify(state) -> None:
     qualification = state["qualification"]
     active = [row for row in state["applications"].values() if not row.reversed_at]
     for row in active:
@@ -890,7 +890,7 @@ def _preview_transfer_exact(state, data):
     )
 
 
-def _preview_row(state, selection, *, lots=None, performance=None, ordering_reviewed=False):
+def _preview_row(state, selection, *, lots=None, performance=None, ordering_reviewed=False) -> None:
     _, observation, item = _facts(state, selection.leg_id)
     identifier = uuid.uuid5(uuid.NAMESPACE_URL, f"preview:{selection.leg_id}")
     when = observation.payload.get("event_at")
@@ -1011,7 +1011,7 @@ async def revoke_ownership(session, workspace_id, identifier, expected_revision)
     return _ownership_read(row)
 
 
-def _revision(state, expected):
+def _revision(state, expected) -> None:
     if state["revision"] != expected:
         raise _error(409, "revision_conflict", "Investment evidence or inventory changed; refresh the preview")
 
@@ -1124,7 +1124,7 @@ async def _write_application(
     return row, True
 
 
-async def _cache(session, state, asset_ids):
+async def _cache(session, state, asset_ids) -> None:
     from app.services.asset_transaction_service import recompute_and_cache
 
     for asset_id in sorted(asset_ids, key=str):
@@ -1166,7 +1166,7 @@ async def qualify_asset_reads(session, workspace_id, reads):
     return result
 
 
-async def _validate_written(session, workspace_id, asset_ids):
+async def _validate_written(session, workspace_id, asset_ids) -> None:
     state = await prepare_replay(session, workspace_id)
     failures = [str(asset_id) for asset_id in asset_ids if not _effect(state, asset_id).settlement_complete]
     if failures:
@@ -1442,7 +1442,7 @@ def _dependencies(state, applications):
     return sorted(set(dependents))
 
 
-async def _remove_application(session, state, app):
+async def _remove_application(session, state, app) -> None:
     tx = state["transactions"].get(app.transaction_id)
     if tx:
         for leg in state["legs"].values():
@@ -1514,7 +1514,7 @@ async def reverse_movement(session, workspace_id, identifier, expected_revision)
         raise
 
 
-async def guard_asset_mutation(session, workspace_id, asset_ids, *, transaction_ids=(), before_date=None):
+async def guard_asset_mutation(session, workspace_id, asset_ids, *, transaction_ids=(), before_date=None) -> None:
     """Shared pre-write guard for manual changes, imports, undo and deletion."""
     await lock_workspace(session, workspace_id)
     from app.services.investment_source_review_service import guard_corrected_transactions
@@ -1547,7 +1547,7 @@ async def guard_asset_mutation(session, workspace_id, asset_ids, *, transaction_
         )
 
 
-async def guard_scope_mutation(session, workspace_id, *, group_ids=(), account_ids=(), connection_ids=()):
+async def guard_scope_mutation(session, workspace_id, *, group_ids=(), account_ids=(), connection_ids=()) -> None:
     state = await _state(session, workspace_id)
     groups = set(group_ids) | {
         group.id

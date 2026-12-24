@@ -20,7 +20,7 @@ from tests.test_investment_evidence import apply, observation, save
 
 
 @pytest.mark.asyncio
-async def test_postgres_exact_correction_concurrent_apply_key_collision_and_reversal(postgres_sessions):
+async def test_postgres_exact_correction_concurrent_apply_key_collision_and_reversal(postgres_sessions) -> None:
     async with postgres_sessions() as session:
         user = User(email="source-review@example.invalid", hashed_password="unused-synthetic")
         session.add(user)
@@ -91,18 +91,22 @@ async def test_postgres_exact_correction_concurrent_apply_key_collision_and_reve
     assert any(not isinstance(result, Exception) for result in results)
     for result in results:
         if isinstance(result, HTTPException):
-            assert result.status_code == 409 and error_code(result) == "investment_busy"
+            assert result.status_code == 409
+            assert error_code(result) == "investment_busy"
             result = await apply_once(confirm)
         assert not isinstance(result, Exception)
     collision = confirm.model_copy(
         update={"request": request.model_copy(update={"reason": "Conflicting request identity"})}
     )
     collided = await apply_once(collision)
-    assert isinstance(collided, HTTPException) and collided.status_code == 409
+    assert isinstance(collided, HTTPException)
+    assert collided.status_code == 409
     async with postgres_sessions() as session:
         txs = list(await session.scalars(select(AssetTransaction)))
-        assert len(txs) == 1 and txs[0].quantity == Decimal("0.123456789012345678")
-        assert txs[0].price == 8 and txs[0].fee == 0
+        assert len(txs) == 1
+        assert txs[0].quantity == Decimal("0.123456789012345678")
+        assert txs[0].price == 8
+        assert txs[0].fee == 0
         retained = list(await session.scalars(select(InvestmentSourceReview)))
         assert len(retained) == 2
         applied = next(row for row in retained if row.payload["request"]["action"] == "correct")

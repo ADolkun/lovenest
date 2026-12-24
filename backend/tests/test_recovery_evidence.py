@@ -63,7 +63,7 @@ async def retain(session, workspace, user, group, entries):
 
 @pytest.mark.parametrize("label", ["claim", "distribution", "insolvency distribution", "CLAIM_DISTRIBUTION_4"])
 @pytest.mark.parametrize("price", ["0", "7"])
-def test_valued_claim_labels_never_emit_a_buy_even_with_disposal_columns(label, price):
+def test_valued_claim_labels_never_emit_a_buy_even_with_disposal_columns(label, price) -> None:
     orders, errors, _, _ = parse_orders_csv(
         f"ticker,date,quantity,price,kind,date sold,proceeds\nSYN,2031-04-05,2,{price},{label},2031-04-06,20\n".encode()
     )
@@ -72,7 +72,7 @@ def test_valued_claim_labels_never_emit_a_buy_even_with_disposal_columns(label, 
 
 
 @pytest.mark.parametrize("value", [0.25, "NaN", "Infinity", "-1", "1e1000"])
-def test_role_money_validates_at_the_exact_source_boundary(value):
+def test_role_money_validates_at_the_exact_source_boundary(value) -> None:
     with pytest.raises(ValidationError):
         RecoveryDetails(claim_amount=value)
 
@@ -80,7 +80,7 @@ def test_role_money_validates_at_the_exact_source_boundary(value):
 @pytest.mark.asyncio
 async def test_retention_is_replay_safe_with_new_client_key_and_preserves_nulls(
     session, test_workspace, test_user, wallet
-):
+) -> None:
     item = entry(details=RecoveryDetails(claim_amount="0", claim_currency="USD"))
     first = await retain(session, test_workspace, test_user, wallet, [item])
     replay = item.model_copy(update={"key": "new-ui-key"})
@@ -97,7 +97,7 @@ async def test_retention_is_replay_safe_with_new_client_key_and_preserves_nulls(
 
 
 @pytest.mark.asyncio
-async def test_attach_preserves_source_group_and_does_not_copy_it(session, test_workspace, test_user, wallet):
+async def test_attach_preserves_source_group_and_does_not_copy_it(session, test_workspace, test_user, wallet) -> None:
     other = AssetGroup(workspace_id=test_workspace.id, user_id=test_user.id, name="Synthetic source")
     session.add(other)
     await session.commit()
@@ -120,7 +120,9 @@ async def test_attach_preserves_source_group_and_does_not_copy_it(session, test_
 
 
 @pytest.mark.asyncio
-async def test_recovery_workpaper_cannot_bypass_review_via_opening_lots(session, test_workspace, test_user, wallet):
+async def test_recovery_workpaper_cannot_bypass_review_via_opening_lots(
+    session, test_workspace, test_user, wallet
+) -> None:
     item = entry(role="tax_workpaper")
     await retain(session, test_workspace, test_user, wallet, [item])
     boundary = EvidenceOpeningBoundary(
@@ -133,7 +135,7 @@ async def test_recovery_workpaper_cannot_bypass_review_via_opening_lots(session,
 
 
 @pytest.mark.asyncio
-async def test_review_revisions_corrections_and_lossless_exports(session, test_workspace, test_user, wallet):
+async def test_review_revisions_corrections_and_lossless_exports(session, test_workspace, test_user, wallet) -> None:
     package = await retain(session, test_workspace, test_user, wallet, [entry(role="equity_statement")])
     row = package.entries[0]
     assertion = RecoveryReviewInput(
@@ -196,7 +198,7 @@ async def test_review_revisions_corrections_and_lossless_exports(session, test_w
 @pytest.mark.asyncio
 async def test_filters_include_assertion_conflicts_and_derived_missing_without_counting_context(
     session, test_workspace, test_user, wallet
-):
+) -> None:
     saved = await retain(
         session, test_workspace, test_user, wallet, [entry("notice"), entry("stock", "equity_statement")]
     )
@@ -228,7 +230,9 @@ async def test_filters_include_assertion_conflicts_and_derived_missing_without_c
 
 
 @pytest.mark.asyncio
-async def test_supported_assertion_requalifies_when_source_is_superseded(session, test_workspace, test_user, wallet):
+async def test_supported_assertion_requalifies_when_source_is_superseded(
+    session, test_workspace, test_user, wallet
+) -> None:
     package = await retain(session, test_workspace, test_user, wallet, [entry("stock", "equity_statement")])
     stock = package.entries[0]
     decision = RecoveryReviewInput(
@@ -260,7 +264,7 @@ async def test_supported_assertion_requalifies_when_source_is_superseded(session
 
 
 @pytest.mark.asyncio
-async def test_workpaper_cannot_verify_a_filing_assertion(session, test_workspace, test_user, wallet):
+async def test_workpaper_cannot_verify_a_filing_assertion(session, test_workspace, test_user, wallet) -> None:
     package = await retain(session, test_workspace, test_user, wallet, [entry("workpaper", "tax_workpaper")])
     row = package.entries[0]
     assertion = RecoveryReviewInput(
@@ -342,7 +346,9 @@ async def modeled_inputs(session, workspace, user, wallet):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", ["conflict", "missing", "unverified", "modeled"])
-async def test_model_own_status_qualifies_readiness_and_replay(session, test_workspace, test_user, wallet, status):
+async def test_model_own_status_qualifies_readiness_and_replay(
+    session, test_workspace, test_user, wallet, status
+) -> None:
     _, model = await modeled_inputs(session, test_workspace, test_user, wallet)
     model.assertion_status = status
     package = await review(session, test_workspace, test_user, wallet, model)
@@ -368,7 +374,7 @@ async def test_model_own_status_qualifies_readiness_and_replay(session, test_wor
 )
 async def test_omitted_input_controls_block_until_supported_supersession(
     session, test_workspace, test_user, wallet, kind, status
-):
+) -> None:
     row, model = await modeled_inputs(session, test_workspace, test_user, wallet)
     disputed = assertion(
         "disputed", row, assertion_kind=kind, assertion_status=status, conflicting_fields=["source_mapping"]
@@ -402,7 +408,7 @@ async def test_omitted_input_controls_block_until_supported_supersession(
 @pytest.mark.asyncio
 async def test_models_exclude_other_outputs_and_unrelated_controls_but_detect_explicit_cycles(
     session, test_workspace, test_user, wallet
-):
+) -> None:
     row, model = await modeled_inputs(session, test_workspace, test_user, wallet)
     package = await retain(session, test_workspace, test_user, wallet, [entry("unrelated", "platform_ledger")])
     unrelated = next(item for item in package.entries if item.key == "unrelated")
@@ -429,7 +435,7 @@ async def test_models_exclude_other_outputs_and_unrelated_controls_but_detect_ex
 @pytest.mark.parametrize("alias_kind", ["same_observation", "physical_identity", "canonical_link"])
 async def test_receipt_round_conflicts_requalify_relations_and_allow_supported_resolution(
     session, test_workspace, test_user, wallet, alias_kind
-):
+) -> None:
     from app.models.investment_evidence import InvestmentObservationLink
 
     receipt = entry("receipt", "receiving_receipt")
@@ -560,7 +566,7 @@ async def test_receipt_round_conflicts_requalify_relations_and_allow_supported_r
     assert await session.scalar(select(func.count()).select_from(AssetTransaction)) == 0
 
 
-def test_csv_export_neutralises_formula_cells():
+def test_csv_export_neutralises_formula_cells() -> None:
     class Package:
         def model_dump(self, mode):
             return {"entries": [{"id": "e1", "case_key": '=HYPERLINK("x")', "role": "+1"}], "reviews": []}

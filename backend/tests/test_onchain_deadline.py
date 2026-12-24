@@ -27,7 +27,7 @@ from tests.test_providers_onchain import (
 pytestmark = pytest.mark.asyncio
 
 
-async def test_transfer_evidence_is_read_before_optional_balances():
+async def test_transfer_evidence_is_read_before_optional_balances() -> None:
     calls = []
     serve = _solana_handler(
         signatures={A: [_sig("synthetic-move", JAN23)]},
@@ -45,7 +45,7 @@ async def test_transfer_evidence_is_read_before_optional_balances():
     assert calls[2:] == ["getBalance", "getBalance"]
 
 
-async def test_a_payload_returning_after_the_deadline_cannot_finish_a_complete_trace():
+async def test_a_payload_returning_after_the_deadline_cannot_finish_a_complete_trace() -> None:
     now = [time.monotonic()]
     calls = []
     serve = _solana_handler(
@@ -71,7 +71,7 @@ async def test_a_payload_returning_after_the_deadline_cannot_finish_a_complete_t
 
 
 @pytest.mark.parametrize("stage", ["getSignaturesForAddress", "getTransaction", "getBalance"])
-async def test_blocked_reads_stop_at_the_deadline_and_leave_no_payload_tasks(stage):
+async def test_blocked_reads_stop_at_the_deadline_and_leave_no_payload_tasks(stage) -> None:
     pending = 0
     cancelled = 0
     calls = []
@@ -115,7 +115,7 @@ async def test_blocked_reads_stop_at_the_deadline_and_leave_no_payload_tasks(sta
         assert not result.edges
 
 
-async def test_failed_optional_balances_stay_unknown_after_successful_history():
+async def test_failed_optional_balances_stay_unknown_after_successful_history() -> None:
     serve = _solana_handler(
         signatures={A: [_sig("synthetic-good", JAN23)]},
         txs={"synthetic-good": _tx(JAN23, {A: -(10**9), B: 10**9})},
@@ -136,7 +136,7 @@ async def test_failed_optional_balances_stay_unknown_after_successful_history():
     assert all(edge.source in ids and edge.target in ids for edge in result.edges)
 
 
-async def test_one_failed_payload_cancels_and_drains_its_siblings():
+async def test_one_failed_payload_cancels_and_drains_its_siblings() -> None:
     sibling_started = asyncio.Event()
     release = asyncio.Event()
     pending: set[asyncio.Task[object]] = set()
@@ -179,7 +179,7 @@ async def test_one_failed_payload_cancels_and_drains_its_siblings():
     assert unfinished == 0
 
 
-async def test_external_cancellation_propagates_and_cleans_up_all_payloads():
+async def test_external_cancellation_propagates_and_cleans_up_all_payloads() -> None:
     started = asyncio.Event()
     pending = 0
 
@@ -217,14 +217,14 @@ async def test_external_cancellation_propagates_and_cleans_up_all_payloads():
     assert pending == 0
 
 
-async def test_retry_sleep_crossing_the_trace_deadline_is_cancelled():
+async def test_retry_sleep_crossing_the_trace_deadline_is_cancelled() -> None:
     from app.providers import onchain_transport as rpc
     from tests.test_onchain_rpc import FakeClock, FakeCoordination
 
     cancelled = 0
     attempts = []
 
-    async def blocked_sleep(seconds):
+    async def blocked_sleep(seconds) -> None:
         nonlocal cancelled
         try:
             await asyncio.Event().wait()
@@ -261,10 +261,10 @@ async def test_retry_sleep_crossing_the_trace_deadline_is_cancelled():
         ("bitcoin", BTC_A, ""),
     ],
 )
-async def test_non_rpc_history_sources_share_the_trace_deadline(chain, address, explorer_key):
+async def test_non_rpc_history_sources_share_the_trace_deadline(chain, address, explorer_key) -> None:
     cancelled = 0
 
-    async def handler(request):
+    async def handler(request) -> None:
         nonlocal cancelled
         try:
             await asyncio.Event().wait()

@@ -134,7 +134,7 @@ _TRANSFERS = {"pair_out", "pair_in", "card_payment", "transfer_category", "split
 
 
 @pytest.mark.asyncio
-async def test_list_flag_matches_what_the_totals_exclude(client: AsyncClient, auth_headers, rows):
+async def test_list_flag_matches_what_the_totals_exclude(client: AsyncClient, auth_headers, rows) -> None:
     resp = await client.get("/api/transactions?limit=500", headers=auth_headers)
     assert resp.status_code == 200
     flags = {t["id"]: t["is_transfer"] for t in resp.json()["items"]}
@@ -147,7 +147,7 @@ async def test_list_flag_matches_what_the_totals_exclude(client: AsyncClient, au
 
 
 @pytest.mark.asyncio
-async def test_type_transfer_filter_lists_exactly_the_flagged_rows(client: AsyncClient, auth_headers, rows):
+async def test_type_transfer_filter_lists_exactly_the_flagged_rows(client: AsyncClient, auth_headers, rows) -> None:
     resp = await client.get("/api/transactions?type=transfer&limit=500", headers=auth_headers)
     assert resp.status_code == 200
     flags = {t["id"]: t["is_transfer"] for t in resp.json()["items"]}
@@ -156,7 +156,7 @@ async def test_type_transfer_filter_lists_exactly_the_flagged_rows(client: Async
 
 
 @pytest.mark.asyncio
-async def test_single_row_read_carries_the_flag(client: AsyncClient, auth_headers, rows):
+async def test_single_row_read_carries_the_flag(client: AsyncClient, auth_headers, rows) -> None:
     for name in ("one_legged", "card_refund", "card_payment", "pair_in"):
         resp = await client.get(f"/api/transactions/{rows[name]}", headers=auth_headers)
         assert resp.status_code == 200
@@ -164,7 +164,7 @@ async def test_single_row_read_carries_the_flag(client: AsyncClient, auth_header
 
 
 @pytest.mark.asyncio
-async def test_calendar_reads_the_same_rule(session: AsyncSession, test_user, test_workspace, rows):
+async def test_calendar_reads_the_same_rule(session: AsyncSession, test_user, test_workspace, rows) -> None:
     calendar = await get_transaction_calendar(
         session, test_workspace.id, test_user.id, month=date.today().replace(day=1)
     )
@@ -181,7 +181,7 @@ async def test_counterpart_in_a_moved_account_is_not_named(
     test_user,
     test_workspace,
     test_account,
-):
+) -> None:
     elsewhere = Workspace(
         id=uuid.uuid4(),
         name="Elsewhere",

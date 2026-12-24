@@ -77,7 +77,7 @@ async def test_actual_sync_reads_accounts_and_holdings_once_and_next_sync_is_fre
     session,
     test_user,
     test_workspace,
-):
+) -> None:
     register_provider("onchain", OnChainProvider)
     conn = await _connection(session, test_user, test_workspace)
     conn.credentials = {"addresses": [f"solana:{A}", f"solana:{B}"]}
@@ -111,7 +111,7 @@ async def test_partial_sync_keeps_prior_total_and_assets_then_heals_under_allowl
     session,
     test_user,
     test_workspace,
-):
+) -> None:
     register_provider("onchain", OnChainProvider)
     conn = await _connection(session, test_user, test_workspace)
     conn.settings = {"account_allowlist": [onchain.ACCOUNT_EXTERNAL_ID]}
@@ -158,7 +158,7 @@ async def test_first_partial_sync_keeps_good_holdings_without_creating_zero_bala
     session,
     test_user,
     test_workspace,
-):
+) -> None:
     register_provider("onchain", OnChainProvider)
     conn = await _connection(session, test_user, test_workspace)
     conn.settings = {"account_allowlist": [onchain.ACCOUNT_EXTERNAL_ID]}
@@ -172,7 +172,7 @@ async def test_first_partial_sync_keeps_good_holdings_without_creating_zero_bala
     assert counts["getBalance"] == counts["jupiter"] == 1
 
 
-async def test_partial_observation_reuse_preserves_scope_and_is_consumed_once():
+async def test_partial_observation_reuse_preserves_scope_and_is_consumed_once() -> None:
     counts = Counter()
     provider = OnChainProvider()
     credentials = {"addresses": [f"solana:{A}"]}
@@ -189,7 +189,7 @@ async def test_partial_observation_reuse_preserves_scope_and_is_consumed_once():
 
 
 @pytest.mark.parametrize("change", ["addresses", "source", "credentials", "provider", "expired"])
-async def test_incompatible_or_expired_observations_are_not_reused(change, clocked_rpc):
+async def test_incompatible_or_expired_observations_are_not_reused(change, clocked_rpc) -> None:
     clock, _ = clocked_rpc
     counts = Counter()
     credentials = {"addresses": [f"solana:{A}"]}
@@ -213,7 +213,7 @@ async def test_incompatible_or_expired_observations_are_not_reused(change, clock
     assert counts["getBalance"] == (3 if change == "addresses" else 2)
 
 
-async def test_normalized_address_order_reuses_one_observation():
+async def test_normalized_address_order_reuses_one_observation() -> None:
     counts = Counter()
     provider = OnChainProvider()
     with _settings(), _clients(_counting_wallet(counts)):
@@ -227,7 +227,7 @@ async def test_capped_token_inventory_preserves_omitted_vouched_asset(
     session,
     test_user,
     test_workspace,
-):
+) -> None:
     register_provider("onchain", OnChainProvider)
     conn = await _connection(session, test_user, test_workspace)
     counts = Counter()
@@ -245,7 +245,7 @@ async def test_capped_token_inventory_preserves_omitted_vouched_asset(
     assert all(asset.ticker is None for key, asset in assets.items() if "synthetic-mint" in key)
 
 
-async def test_observation_jupiter_budget_is_shared_by_all_addresses(monkeypatch):
+async def test_observation_jupiter_budget_is_shared_by_all_addresses(monkeypatch) -> None:
     counts = Counter()
     monkeypatch.setattr(onchain, "MAX_JUPITER_BATCHES", 3)
     mints = {f"synthetic-mint-{i:04}": ("1000000", f"T{i}", True) for i in range(101)}
@@ -259,7 +259,7 @@ async def test_observation_jupiter_budget_is_shared_by_all_addresses(monkeypatch
 
 
 @pytest.mark.parametrize("kind", ["null_program", "malformed_quantity", "null_index", "missing_price"])
-async def test_unknown_token_data_is_partial_and_never_a_complete_zero(kind):
+async def test_unknown_token_data_is_partial_and_never_a_complete_zero(kind) -> None:
     good = _counting_wallet(Counter())
 
     def handler(request):
@@ -286,7 +286,7 @@ async def test_unknown_token_data_is_partial_and_never_a_complete_zero(kind):
     assert raised.value.holdings[0].quantity == 1
 
 
-async def test_explicit_zero_native_balance_is_complete_without_a_price():
+async def test_explicit_zero_native_balance_is_complete_without_a_price() -> None:
     counts = Counter()
     with (
         _settings(),
@@ -300,7 +300,7 @@ async def test_explicit_zero_native_balance_is_complete_without_a_price():
     assert holding.quantity == holding.current_value == 0
 
 
-async def test_deadline_retains_completed_address_and_starts_no_later_requests(clocked_rpc):
+async def test_deadline_retains_completed_address_and_starts_no_later_requests(clocked_rpc) -> None:
     clock, _ = clocked_rpc
     counts = Counter()
     good = _counting_wallet(counts)
@@ -320,7 +320,7 @@ async def test_deadline_retains_completed_address_and_starts_no_later_requests(c
     assert any(holding.quantity == 1 for holding in raised.value.holdings)
 
 
-async def test_cancelled_observation_is_not_reused():
+async def test_cancelled_observation_is_not_reused() -> None:
     started = asyncio.Event()
     counts = Counter()
     good = _counting_wallet(counts)
@@ -353,7 +353,7 @@ async def test_jupiter_retries_use_shared_cooldown_and_reuse_the_result(
     header,
     delay,
     exhausted,
-):
+) -> None:
     clock, coordinator = clocked_rpc
     counts = Counter()
     good = _counting_wallet(counts)
@@ -390,7 +390,7 @@ async def test_jupiter_retries_use_shared_cooldown_and_reuse_the_result(
     assert counts["getBalance"] == counts["spot"] == 1
 
 
-async def test_later_jupiter_batch_failure_keeps_successful_batch_and_coverage(clocked_rpc):
+async def test_later_jupiter_batch_failure_keeps_successful_batch_and_coverage(clocked_rpc) -> None:
     clock, coordinator = clocked_rpc
     counts = Counter()
     mints = {f"synthetic-mint-{i:04}": ("1000000", f"T{i}", True) for i in range(60)}
@@ -428,7 +428,7 @@ async def test_later_jupiter_batch_failure_keeps_successful_batch_and_coverage(c
     assert all(holding.metadata for holding in raised.value.holdings)
 
 
-async def test_long_jupiter_cooldown_stops_without_waiting_past_observation_deadline(clocked_rpc):
+async def test_long_jupiter_cooldown_stops_without_waiting_past_observation_deadline(clocked_rpc) -> None:
     clock, coordinator = clocked_rpc
     counts = Counter()
     good = _counting_wallet(counts)
@@ -465,7 +465,7 @@ async def test_first_connect_retains_unknown_account_identity_and_review_selecti
     client,
     auth_headers,
     review_first,
-):
+) -> None:
     register_provider("onchain", OnChainProvider)
     counts = Counter()
     with _settings(), _clients(_counting_wallet(counts, index_status=503)):
@@ -500,7 +500,7 @@ async def test_same_addresses_in_two_workspaces_read_independent_observations(
     session,
     test_user,
     test_workspace,
-):
+) -> None:
     register_provider("onchain", OnChainProvider)
     other = Workspace(id=uuid.uuid4(), name="Synthetic other", created_by_user_id=test_user.id)
     session.add(other)
@@ -528,7 +528,7 @@ async def test_same_addresses_in_two_workspaces_read_independent_observations(
     assert second.units == 2
 
 
-async def test_explicit_zero_token_quote_is_complete_and_keeps_quantity():
+async def test_explicit_zero_token_quote_is_complete_and_keeps_quantity() -> None:
     good = _counting_wallet(Counter())
 
     def handler(request):
@@ -549,7 +549,7 @@ async def test_explicit_zero_token_quote_is_complete_and_keeps_quantity():
     assert provider.holdings_observation["complete"] is True
 
 
-async def test_missing_native_quantity_preserves_successful_tokens_without_zero_native():
+async def test_missing_native_quantity_preserves_successful_tokens_without_zero_native() -> None:
     good = _counting_wallet(Counter())
 
     def handler(request):
@@ -576,7 +576,7 @@ async def test_expired_sync_observation_never_combines_old_account_with_fresh_ho
     test_workspace,
     clocked_rpc,
     initial_complete,
-):
+) -> None:
     # The account is in USD: with no rate into a BRL primary its balance is unknown.
     test_user.preferences = {**(test_user.preferences or {}), "currency_display": "USD"}
     clock, _ = clocked_rpc
@@ -631,7 +631,7 @@ async def test_incomplete_balance_requires_persisted_account_and_holdings_to_hea
     test_user,
     test_workspace,
     skip,
-):
+) -> None:
     test_user.preferences = {**(test_user.preferences or {}), "currency_display": "USD"}
     register_provider("onchain", OnChainProvider)
     conn = await _connection(session, test_user, test_workspace)
@@ -645,7 +645,8 @@ async def test_incomplete_balance_requires_persisted_account_and_holdings_to_hea
     assert native.units == 2
     assert native.group_id is not None
     group = await get_group(session, native.group_id, test_workspace.id, test_user.id)
-    assert group is not None and group.account_balance is None
+    assert group is not None
+    assert group.account_balance is None
 
     if skip == "excluded":
         conn.settings = {**(conn.settings or {}), "account_allowlist": []}
@@ -671,7 +672,8 @@ async def test_incomplete_balance_requires_persisted_account_and_holdings_to_hea
         else:
             await sync_connection(session, conn.id, test_workspace.id, test_user.id)
     group = await get_group(session, native.group_id, test_workspace.id, test_user.id)
-    assert group is not None and group.account_balance is None
+    assert group is not None
+    assert group.account_balance is None
     assert (conn.settings or {}).get("unavailable_account_balance_ids") == [onchain.ACCOUNT_EXTERNAL_ID]
     assert native.is_archived is False
 
@@ -685,7 +687,8 @@ async def test_incomplete_balance_requires_persisted_account_and_holdings_to_hea
     with _settings(), _clients(_counting_wallet(Counter(), native=3 * 10**9)):
         await sync_connection(session, conn.id, test_workspace.id, test_user.id)
     group = await get_group(session, native.group_id, test_workspace.id, test_user.id)
-    assert group is not None and group.account_balance == 305
+    assert group is not None
+    assert group.account_balance == 305
     assert account.balance == Decimal("305")
     assert native.units == 3
     assert conn.status == "active"

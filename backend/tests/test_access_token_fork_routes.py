@@ -18,7 +18,7 @@ async def _token(client: AsyncClient, headers: dict, scopes: list[str]) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_an_assets_token_reads_holdings_but_not_tax_or_evidence(client: AsyncClient, auth_headers: dict):
+async def test_an_assets_token_reads_holdings_but_not_tax_or_evidence(client: AsyncClient, auth_headers: dict) -> None:
     bearer = await _token(client, auth_headers, ["assets:write"])
     assert (await client.get("/api/assets", headers=bearer)).status_code == 200
     asset_id = uuid.uuid4()
@@ -68,7 +68,7 @@ async def test_undoing_an_import_needs_the_scope_of_what_it_removes(
     entity,
     scopes,
     allowed,
-):
+) -> None:
     log = await _log(session, test_workspace, test_user, entity)
     bearer = await _token(client, auth_headers, scopes)
     resp = await client.delete(f"/api/import-logs/{log.id}", headers=bearer)
@@ -83,7 +83,7 @@ async def test_undoing_an_import_needs_the_scope_of_what_it_removes(
 async def test_an_assets_token_neither_sets_nor_reads_a_wallets_tax_treatment(
     client: AsyncClient,
     auth_headers: dict,
-):
+) -> None:
     """The treatment decides what the tax planner counts, and the tax routes
     are closed to tokens; managing wallets otherwise stays open."""
     group = (
@@ -120,7 +120,8 @@ async def test_an_assets_token_neither_sets_nor_reads_a_wallets_tax_treatment(
     assert plain.status_code == 201
     assert "tax_treatment" not in plain.json()
     listed = (await client.get("/api/asset-groups", headers=bearer, params={"include_empty": True})).json()
-    assert listed and all("tax_treatment" not in wallet for wallet in listed)
+    assert listed
+    assert all("tax_treatment" not in wallet for wallet in listed)
 
     own = (await client.get("/api/asset-groups", headers=auth_headers, params={"include_empty": True})).json()
     assert {w["name"]: w["tax_treatment"] for w in own} == {"Long term": "roth", "Brokerage": "taxable"}

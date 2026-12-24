@@ -30,7 +30,8 @@ _spec = importlib.util.spec_from_file_location(
     "migration_087",
     Path(__file__).resolve().parents[1] / "alembic" / "versions" / "087_rekey_fork_era_wallets.py",
 )
-assert _spec is not None and _spec.loader is not None
+assert _spec is not None
+assert _spec.loader is not None
 migration_087 = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(migration_087)
 
@@ -115,7 +116,7 @@ def _payload(external_id, account_external_id) -> HoldingData:
     )
 
 
-async def _sync(session, user, conn, holdings):
+async def _sync(session, user, conn, holdings) -> None:
     provider = AsyncMock()
     provider.get_holdings.return_value = holdings
     with patch("app.services.connection_service.get_provider", return_value=provider):
@@ -157,7 +158,9 @@ async def _two_retirement_wallets(session, test_user, test_workspace):
 
 
 @pytest.mark.asyncio
-async def test_a_new_account_does_not_take_over_another_wallet(session: AsyncSession, test_user, test_workspace):
+async def test_a_new_account_does_not_take_over_another_wallet(
+    session: AsyncSession, test_user, test_workspace
+) -> None:
     """Without the re-key, the 401(k) wallet is handed to the new account.
 
     Upstream's last-resort "exactly one unclaimed candidate" rule fires when a
@@ -191,7 +194,7 @@ async def test_a_new_account_does_not_take_over_another_wallet(session: AsyncSes
 @pytest.mark.asyncio
 async def test_a_payload_that_drops_attribution_does_not_collapse_the_wallets(
     session: AsyncSession, test_user, test_workspace
-):
+) -> None:
     """One degraded poll must not cost the user every wallet they set up.
 
     `hint_lost` is what refuses to drain a per-account wallet into the
@@ -213,7 +216,9 @@ async def test_a_payload_that_drops_attribution_does_not_collapse_the_wallets(
 
 
 @pytest.mark.asyncio
-async def test_the_connection_level_and_manual_wallets_are_left_alone(session: AsyncSession, test_user, test_workspace):
+async def test_the_connection_level_and_manual_wallets_are_left_alone(
+    session: AsyncSession, test_user, test_workspace
+) -> None:
     """Only an account-keyed wallet is re-keyed.
 
     The connection's own key is already the shape upstream writes for holdings
@@ -243,7 +248,9 @@ async def test_the_connection_level_and_manual_wallets_are_left_alone(session: A
 
 
 @pytest.mark.asyncio
-async def test_a_key_already_claimed_is_left_bare_rather_than_failing(session: AsyncSession, test_user, test_workspace):
+async def test_a_key_already_claimed_is_left_bare_rather_than_failing(
+    session: AsyncSession, test_user, test_workspace
+) -> None:
     """A half-migrated database must still boot.
 
     Re-keying onto a taken key trips the unique index, which would fail the
@@ -267,7 +274,9 @@ async def test_a_key_already_claimed_is_left_bare_rather_than_failing(session: A
 
 
 @pytest.mark.asyncio
-async def test_an_orphaned_wallet_is_adopted_rather_than_stranded(session: AsyncSession, test_user, test_workspace):
+async def test_an_orphaned_wallet_is_adopted_rather_than_stranded(
+    session: AsyncSession, test_user, test_workspace
+) -> None:
     """A wallet a disconnect orphaned still has to survive the split.
 
     The migration cannot reach it — `connection_id` went NULL, so there is no
@@ -306,7 +315,9 @@ async def test_an_orphaned_wallet_is_adopted_rather_than_stranded(session: Async
 
 
 @pytest.mark.asyncio
-async def test_a_rotated_connection_key_is_not_read_as_an_account_id(session: AsyncSession, test_user, test_workspace):
+async def test_a_rotated_connection_key_is_not_read_as_an_account_id(
+    session: AsyncSession, test_user, test_workspace
+) -> None:
     """A reconnect rewrites `bank_connections.external_id` in place.
 
     The connection-level wallet stays on the previous key, which is not an
@@ -340,7 +351,7 @@ async def test_a_rotated_connection_key_is_not_read_as_an_account_id(session: As
 @pytest.mark.asyncio
 async def test_a_wallet_whose_account_is_keyed_like_its_connection_is_rekeyed(
     session: AsyncSession, test_user, test_workspace
-):
+) -> None:
     """The crypto shape: one account per connection, sharing its external id.
 
     Coinbase names the connection and its single investment account after the
@@ -364,7 +375,7 @@ async def test_a_wallet_whose_account_is_keyed_like_its_connection_is_rekeyed(
 @pytest.mark.asyncio
 async def test_a_wallet_split_across_accounts_hands_on_no_tax_treatment(
     session: AsyncSession, test_user, test_workspace
-):
+) -> None:
     """Adoption must not give one account a setting made for several.
 
     A connection-level wallet held every account's holdings at once, so its tax
@@ -408,7 +419,7 @@ async def test_a_wallet_split_across_accounts_hands_on_no_tax_treatment(
 @pytest.mark.asyncio
 async def test_a_payload_that_drops_attribution_keeps_the_account_join(
     session: AsyncSession, test_user, test_workspace
-):
+) -> None:
     """Liquid Cash and allocation are read through the holding's attribution.
 
     A provider that stops naming the account for one poll must not erase it:
@@ -432,7 +443,9 @@ async def test_a_payload_that_drops_attribution_keeps_the_account_join(
 
 
 @pytest.mark.asyncio
-async def test_another_connections_orphan_wallet_is_not_reaped(session: AsyncSession, test_user, test_workspace):
+async def test_another_connections_orphan_wallet_is_not_reaped(
+    session: AsyncSession, test_user, test_workspace
+) -> None:
     """Orphans ride along so their assets can be re-filed, not to be deleted.
 
     A connection removed long ago can leave a wallet the user keeps on purpose;
@@ -455,7 +468,7 @@ async def test_another_connections_orphan_wallet_is_not_reaped(session: AsyncSes
 @pytest.mark.asyncio
 async def test_the_downgrade_restores_the_bare_key_and_skips_a_taken_one(
     session: AsyncSession, test_user, test_workspace
-):
+) -> None:
     """The upgrade leaves a wallet bare on collision; the downgrade must too.
 
     Stripping the twin onto that same key trips the unique index, and
@@ -483,7 +496,7 @@ async def test_the_downgrade_restores_the_bare_key_and_skips_a_taken_one(
     assert wallets["Bare"].external_id == "acc-2"
 
 
-def test_the_migrations_frozen_key_helper_still_matches_the_runtime():
+def test_the_migrations_frozen_key_helper_still_matches_the_runtime() -> None:
     """The copy is deliberate, so nothing fails when the two drift.
 
     A migration writing keys the sync cannot match would re-split every wallet.

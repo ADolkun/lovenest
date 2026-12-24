@@ -13,7 +13,7 @@ from app.models.workspace import Workspace
 @pytest.mark.asyncio
 async def test_empty_wallet_opt_in_is_scoped_and_preserves_default(
     client, auth_headers, session, test_workspace, test_user
-):
+) -> None:
     foreign = Workspace(id=uuid.uuid4(), name="Synthetic other workspace", created_by_user_id=test_user.id)
     session.add(foreign)
     await session.flush()
@@ -36,7 +36,7 @@ async def test_empty_wallet_opt_in_is_scoped_and_preserves_default(
 @pytest.mark.asyncio
 async def test_retained_watched_address_mapping_does_not_spread_across_connection_wallets(
     client, auth_headers, session, test_workspace, test_user
-):
+) -> None:
     connection = BankConnection(
         id=uuid.uuid4(),
         workspace_id=test_workspace.id,
