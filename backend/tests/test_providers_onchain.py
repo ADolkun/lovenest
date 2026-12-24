@@ -7,13 +7,13 @@ touches the network and no address in this file is anybody's wallet.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
-from contextlib import contextmanager
+from collections.abc import Callable, Generator, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
-from typing import Never
+from typing import Any, Never, cast
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -42,15 +42,15 @@ JAN23 = 1737673208  # 2025-01-23T23:00:08Z
 
 
 @contextmanager
-def _patched_client(handler):
+def _patched_client(handler: Callable[[httpx.Request], object]) -> Generator[None]:
     """Point the module's shared client factory at a MockTransport."""
     from app.providers import onchain_transport
 
-    transport = httpx.MockTransport(handler)
+    transport = httpx.MockTransport(cast("Callable[[httpx.Request], httpx.Response]", handler))
     coordination = AsyncMock()
     coordination.eval.side_effect = lambda script, *args: [1, 0] if script == onchain_transport._ACQUIRE_SCRIPT else 0
 
-    def fake_client():
+    def fake_client() -> httpx.AsyncClient:
         return httpx.AsyncClient(transport=transport, timeout=5)
 
     # These existing tests exercise payloads, not distributed coordination.
@@ -63,8 +63,8 @@ def _patched_client(handler):
         yield
 
 
-def _settings(**overrides):
-    base = {
+def _settings(**overrides: object) -> AbstractContextManager[object]:
+    base: dict[str, object] = {
         "onchain_rpc_urls": {},
         "etherscan_api_key": "",
         "coinbase_api_url": "https://api.coinbase.com",
@@ -73,11 +73,11 @@ def _settings(**overrides):
     return patch.object(onchain, "get_settings", lambda: SimpleNamespace(**base))
 
 
-def _sig(signature: str, block_time: int | None, err=None) -> dict:
+def _sig(signature: str, block_time: int | None, err: object = None) -> dict[str, Any]:
     return {"signature": signature, "blockTime": block_time, "err": err, "slot": 1}
 
 
-def _tx(block_time: int, deltas: dict[str, int]) -> dict:
+def _tx(block_time: int, deltas: dict[str, int]) -> dict[str, Any]:
     """A Solana transaction whose only evidence is its balance deltas."""
     keys = list(deltas)
     return {
@@ -91,7 +91,13 @@ def _tx(block_time: int, deltas: dict[str, int]) -> dict:
     }
 
 
-def _solana_handler(*, balances=None, signatures=None, txs=None, token_accounts=None):
+def _solana_handler(
+    *,
+    balances: Mapping[str, int | None] | None = None,
+    signatures: dict[str, list[dict[str, Any]]] | None = None,
+    txs: dict[str, dict[str, Any]] | None = None,
+    token_accounts: dict[str, list[dict[str, Any]]] | None = None,
+) -> Callable[[httpx.Request], httpx.Response]:
     """Serve getBalance / getSignaturesForAddress / getTransaction from dicts.
 
     Token reads answer empty by default — a wallet holding no SPL tokens — so a
@@ -164,7 +170,7 @@ def test_comments_and_blank_lines_are_ignored() -> None:
         (f"solana:{EVM}", "onchain_bad_address"),
     ],
 )
-def test_an_unusable_blob_names_what_is_wrong_with_it(blob, code) -> None:
+def test_an_unusable_blob_names_what_is_wrong_with_it(blob: str, code: str) -> None:
     with pytest.raises(ProviderUserActionRequired) as exc:
         parse_addresses(blob)
     assert exc.value.code == code
@@ -188,7 +194,7 @@ async def test_a_solana_balance_is_reported_in_whole_sol_not_lamports() -> None:
 
 @pytest.mark.asyncio
 async def test_an_evm_balance_is_decoded_from_hex_wei() -> None:
-    def handler(request):
+    def handler(request: httpx.Request) -> httpx.Response:
         assert json.loads(request.content)["method"] == "eth_getBalance"
         return httpx.Response(200, json={"result": "0xde0b6b3a7640000", "id": 1})
 
@@ -197,17 +203,18 @@ async def test_an_evm_balance_is_decoded_from_hex_wei() -> None:
 
 
 @pytest.fixture
-def _no_backoff():
+def _no_backoff() -> Generator[None]:
     """Keep the retry logic, drop the wall-clock it would otherwise spend."""
     with patch.object(onchain, "RPC_RETRY_BACKOFF_SECONDS", 0):
         yield
 
 
 @pytest.mark.asyncio
-async def test_a_momentary_throttle_is_ridden_out_rather_than_failing_the_trace(_no_backoff) -> None:
+@pytest.mark.usefixtures("_no_backoff")
+async def test_a_momentary_throttle_is_ridden_out_rather_than_failing_the_trace() -> None:
     attempts: list[int] = []
 
-    def handler(request):
+    def handler(request: httpx.Request) -> httpx.Response:
         attempts.append(1)
         if len(attempts) < 3:
             return httpx.Response(429)
@@ -219,16 +226,15 @@ async def test_a_momentary_throttle_is_ridden_out_rather_than_failing_the_trace(
 
 
 @pytest.mark.asyncio
-async def test_a_node_that_stays_throttled_raises_rather_than_reading_as_an_empty_wallet(
-    _no_backoff,
-) -> None:
+@pytest.mark.usefixtures("_no_backoff")
+async def test_a_node_that_stays_throttled_raises_rather_than_reading_as_an_empty_wallet() -> None:
     with _settings(), _patched_client(lambda request: httpx.Response(429)), pytest.raises(ProviderRateLimited):
         await onchain.native_balance(SOL, A)
 
 
 @pytest.mark.asyncio
 async def test_an_rpc_error_payload_is_not_mistaken_for_a_result() -> None:
-    def handler(request):
+    def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"error": {"code": -32602, "message": "bad"}, "id": 1})
 
     with _settings(), _patched_client(handler), pytest.raises(RuntimeError):
@@ -276,7 +282,7 @@ async def test_a_transaction_that_left_the_address_untouched_yields_no_transfer(
 async def test_the_window_is_applied_before_the_per_transaction_fetch() -> None:
     fetched: list[str] = []
 
-    def handler(request):
+    def handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         if body["method"] == "getSignaturesForAddress":
             return httpx.Response(
@@ -292,7 +298,7 @@ async def test_the_window_is_applied_before_the_per_transaction_fetch() -> None:
     assert fetched == ["new"]
 
 
-def _full_page(span_seconds: int, newest: int = JAN23):
+def _full_page(span_seconds: int, newest: int = JAN23) -> list[dict[str, Any]]:
     """A page that came back at the cap, spread evenly over ``span_seconds``."""
     step = span_seconds / onchain.SOLANA_SIGNATURE_PAGE
     return [_sig(f"s{i}", int(newest - i * step)) for i in range(onchain.SOLANA_SIGNATURE_PAGE)]
@@ -303,7 +309,7 @@ async def test_a_pooled_address_is_recognized_by_its_rate_not_its_volume() -> No
     """A thousand transactions in an hour is an exchange; nobody types that fast."""
     calls: list[str] = []
 
-    def handler(request):
+    def handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         calls.append(body["method"])
         if body["method"] == "getSignaturesForAddress":
@@ -363,7 +369,7 @@ async def test_a_short_page_is_the_whole_history_and_is_never_saturated() -> Non
         assert (await onchain.transfers(SOL, A, limit=25)).saturated is None
 
 
-def _blockscout_item(*, sender: str, recipient: str, value: str, at: int, **extra) -> dict:
+def _blockscout_item(*, sender: str, recipient: str, value: str, at: int, **extra: object) -> dict[str, Any]:
     """One Blockscout row: parties are objects and the instant is ISO-8601."""
     return {
         "hash": "0xdead",
@@ -387,7 +393,7 @@ async def test_an_evm_chain_traces_without_a_key_because_blockscout_is_keyless()
     drainer = "0x" + "cd" * 20
     asked: list[str] = []
 
-    def handler(request):
+    def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path.rsplit("/", 1)[-1]
         asked.append(path)
         assert "etherscan" not in request.url.host
@@ -417,7 +423,7 @@ async def test_an_evm_chain_traces_without_a_key_because_blockscout_is_keyless()
 async def test_a_failed_or_pending_blockscout_row_is_not_a_transfer() -> None:
     """Neither moved anything: one reverted, and one has not been mined."""
 
-    def handler(request):
+    def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200,
             json={
@@ -447,9 +453,9 @@ async def test_a_failed_or_pending_blockscout_row_is_not_a_transfer() -> None:
 
 @pytest.mark.asyncio
 async def test_blockscout_history_follows_its_pages_because_one_is_fifty_rows() -> None:
-    pages: list[dict] = []
+    pages: list[dict[str, str]] = []
 
-    def handler(request):
+    def handler(request: httpx.Request) -> httpx.Response:
         pages.append(dict(request.url.params))
         first = "block_number" not in request.url.params
         return httpx.Response(
@@ -487,7 +493,7 @@ async def test_a_pooled_first_page_stops_the_paging_instead_of_walking_into_a_ti
     """
     asked: list[str] = []
 
-    def handler(request):
+    def handler(request: httpx.Request) -> httpx.Response:
         asked.append(request.url.path.rsplit("/", 1)[-1])
         return httpx.Response(
             200,
@@ -518,7 +524,7 @@ async def test_a_page_that_will_not_load_shortens_the_history_rather_than_losing
     """Half a list is evidence; it just is not evidence of absence."""
     calls: list[int] = []
 
-    def handler(request):
+    def handler(request: httpx.Request) -> httpx.Response:
         calls.append(1)
         if "block_number" in request.url.params:
             raise httpx.ReadTimeout("too deep")
@@ -547,7 +553,7 @@ async def test_a_page_that_will_not_load_shortens_the_history_rather_than_losing
 
 @pytest.mark.asyncio
 async def test_a_first_page_that_will_not_load_is_a_failure_not_an_empty_history() -> None:
-    def handler(request) -> Never:
+    def handler(request: httpx.Request) -> Never:
         raise httpx.ReadTimeout("https://synthetic.invalid/secret-sentinel")
 
     with _settings(), _patched_client(handler), pytest.raises(RuntimeError, match="request timed out") as error:
@@ -566,7 +572,7 @@ async def test_a_chain_with_neither_a_key_nor_an_index_says_so_rather_than_retur
 
 @pytest.mark.asyncio
 async def test_an_explorer_key_is_preferred_over_blockscout_for_its_deeper_page() -> None:
-    def handler(request):
+    def handler(request: httpx.Request) -> httpx.Response:
         assert "blockscout" not in request.url.host
         return httpx.Response(200, json={"status": "0", "message": "No transactions found", "result": []})
 
@@ -576,7 +582,7 @@ async def test_an_explorer_key_is_preferred_over_blockscout_for_its_deeper_page(
 
 @pytest.mark.asyncio
 async def test_an_explorer_reporting_no_transactions_is_an_empty_history_not_a_failure() -> None:
-    def handler(request):
+    def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"status": "0", "message": "No transactions found"})
 
     with _settings(etherscan_api_key="k"), _patched_client(handler):
@@ -589,7 +595,7 @@ async def test_an_explorer_reporting_no_transactions_is_an_empty_history_not_a_f
 async def test_an_evm_transfer_is_decoded_from_wei_and_lowercased() -> None:
     other = "0x" + "CD" * 20
 
-    def handler(request):
+    def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.params["chainid"] == "8453"
         if request.url.params["action"] != "txlist":
             return httpx.Response(200, json={"status": "0", "message": "No transactions found", "result": []})
@@ -638,7 +644,7 @@ async def test_an_evm_drain_is_found_even_though_it_is_an_internal_transaction()
     drainer = "0x" + "cd" * 20
     actions: list[str] = []
 
-    def handler(request):
+    def handler(request: httpx.Request) -> httpx.Response:
         action = request.url.params["action"]
         actions.append(action)
         if action == "txlist":
@@ -693,7 +699,13 @@ BTC = CHAINS["bitcoin"]
 COIN = 100_000_000
 
 
-def _btc_tx(txid: str, block_time: int, vin, vout, confirmed: bool = True) -> dict:
+def _btc_tx(
+    txid: str,
+    block_time: int,
+    vin: Sequence[tuple[object, object]],
+    vout: Sequence[tuple[object, object]],
+    confirmed: bool = True,
+) -> dict[str, Any]:
     return {
         "txid": txid,
         "status": ({"confirmed": True, "block_time": block_time} if confirmed else {"confirmed": False}),
@@ -702,7 +714,9 @@ def _btc_tx(txid: str, block_time: int, vin, vout, confirmed: bool = True) -> di
     }
 
 
-def _esplora_handler(*, stats=None, history=None):
+def _esplora_handler(
+    *, stats: dict[str, tuple[int, int]] | None = None, history: dict[str, list[dict[str, Any]]] | None = None
+) -> Callable[[httpx.Request], httpx.Response]:
     """Serve Esplora's /address/{a} and /address/{a}/txs[/chain/{txid}] routes."""
     stats = stats or {}
     history = history or {}
@@ -760,7 +774,7 @@ def _esplora_handler(*, stats=None, history=None):
         ("1" * 34, False, "all base58 zeroes"),
     ],
 )
-def test_a_bitcoin_address_is_accepted_on_its_checksum_not_its_shape(address, valid, why) -> None:
+def test_a_bitcoin_address_is_accepted_on_its_checksum_not_its_shape(address: str, valid: bool, why: str) -> None:
     """A typo has to be caught here or it is watched forever as an empty wallet.
 
     Both Bitcoin forms carry a checksum, unlike a Solana or EVM address, so
@@ -791,7 +805,7 @@ def test_bech32_casing_is_folded_but_base58_casing_is_not() -> None:
 async def test_a_bitcoin_balance_is_unspent_outputs_including_the_still_pending_ones() -> None:
     """A spend that has broadcast but not confirmed is money already gone."""
 
-    def handler(request):
+    def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200,
             json={
@@ -916,7 +930,7 @@ async def test_bitcoin_paging_stops_once_it_has_reached_past_the_window() -> Non
     ]
     inner = _esplora_handler(history={BTC_A: rows})
 
-    def handler(request):
+    def handler(request: httpx.Request) -> httpx.Response:
         requested.append(request.url.path)
         return inner(request)
 
@@ -969,7 +983,7 @@ MINT_C = "PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP"
 ERC20 = "0x" + "cd" * 20
 
 
-def _token_account(mint: str, amount: str, decimals: int) -> dict:
+def _token_account(mint: str, amount: str, decimals: int) -> dict[str, Any]:
     return {
         "account": {
             "data": {
@@ -984,7 +998,7 @@ def _token_account(mint: str, amount: str, decimals: int) -> dict:
     }
 
 
-def _jupiter_row(mint: str, symbol: str, price, verified: bool) -> dict:
+def _jupiter_row(mint: str, symbol: str, price: float | str | None, verified: bool) -> dict[str, Any]:
     return {
         "id": mint,
         "symbol": symbol,
@@ -1144,7 +1158,7 @@ async def test_an_emptied_token_account_is_not_a_position() -> None:
 async def test_bitcoin_has_no_tokens_and_its_index_is_never_asked() -> None:
     calls: list[str] = []
 
-    def handler(request):
+    def handler(request: httpx.Request) -> httpx.Response:
         calls.append(str(request.url))
         return httpx.Response(200, json=[])
 
@@ -1201,7 +1215,7 @@ async def test_each_watched_address_becomes_one_holding_priced_in_usd() -> None:
     provider = OnChainProvider()
     credentials = {"addresses": [f"solana:{A}"]}
 
-    async def fake_prices():
+    async def fake_prices() -> dict[str, Decimal]:
         return {"SOL": Decimal("150")}
 
     with (
@@ -1232,10 +1246,10 @@ async def test_an_address_the_node_cannot_answer_for_fails_the_sync_rather_than_
     """
     provider = OnChainProvider()
 
-    async def fake_prices():
+    async def fake_prices() -> dict[str, Decimal]:
         return {"SOL": Decimal("150")}
 
-    def handler(request):
+    def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(500)
 
     with (
@@ -1251,7 +1265,7 @@ async def test_an_address_the_node_cannot_answer_for_fails_the_sync_rather_than_
 async def test_a_token_index_outage_fails_the_sync_rather_than_emptying_the_wallet() -> None:
     """Same rule for the token half: an unreachable index is not a liquidation."""
 
-    def handler(request):
+    def handler(request: httpx.Request) -> httpx.Response:
         if "jup.ag" in request.url.host:
             return httpx.Response(503)
         body = json.loads(request.content)
@@ -1294,7 +1308,7 @@ async def test_an_unvouched_token_cannot_push_a_real_holding_out_of_the_payload(
 async def test_connecting_stores_addresses_and_never_a_secret() -> None:
     provider = OnChainProvider()
 
-    async def fake_prices():
+    async def fake_prices() -> dict[str, Decimal]:
         return {"SOL": Decimal("150")}
 
     with (
@@ -1315,7 +1329,7 @@ async def test_the_connection_id_is_the_address_set_not_its_length() -> None:
     """Reconnecting the same wallets must land on the same connection."""
     provider = OnChainProvider()
 
-    async def fake_prices():
+    async def fake_prices() -> dict[str, Decimal]:
         return {"SOL": Decimal("150")}
 
     blob = "\n".join(f"{BASE58[i]}{A[1:]}" for i in range(onchain.MAX_WATCHED_ADDRESSES))
@@ -1340,7 +1354,7 @@ async def test_a_trace_follows_the_money_forward_and_inherits_each_hop_s_horizon
     A trace that ignored the timestamp would report D as a destination of A's
     money, which is the failure this window exists to prevent.
     """
-    signatures = {
+    signatures: dict[str, list[dict[str, Any]]] = {
         A: [_sig("a_out", JAN23)],
         B: [_sig("b_old", JAN23 - 7200), _sig("b_out", JAN23 + 300)],
         C: [],
@@ -1364,7 +1378,7 @@ async def test_a_trace_follows_the_money_forward_and_inherits_each_hop_s_horizon
 
 @pytest.mark.asyncio
 async def test_a_trace_stops_at_a_pooled_address_and_says_why() -> None:
-    def handler(request):
+    def handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         method, params = body["method"], body["params"]
         if method == "getBalance":
@@ -1387,7 +1401,7 @@ async def test_a_trace_stops_at_a_pooled_address_and_says_why() -> None:
 
 @pytest.mark.asyncio
 async def test_dust_below_the_floor_is_not_followed() -> None:
-    signatures = {A: [_sig("dust", JAN23), _sig("real", JAN23 + 1)], B: [], C: []}
+    signatures: dict[str, list[dict[str, Any]]] = {A: [_sig("dust", JAN23), _sig("real", JAN23 + 1)], B: [], C: []}
     txs = {
         "dust": _tx(JAN23, {A: -1000, C: 1000}),
         "real": _tx(JAN23 + 1, {A: -5_000_000_000, B: 5_000_000_000}),
@@ -1399,7 +1413,7 @@ async def test_dust_below_the_floor_is_not_followed() -> None:
 
 @pytest.mark.asyncio
 async def test_only_the_largest_branches_are_followed() -> None:
-    signatures = {
+    signatures: dict[str, list[dict[str, Any]]] = {
         A: [_sig("s1", JAN23), _sig("s2", JAN23 + 1), _sig("s3", JAN23 + 2)],
         B: [],
         C: [],
@@ -1433,7 +1447,7 @@ async def test_an_unknown_chain_is_rejected_by_name() -> None:
 
 @pytest.mark.asyncio
 async def test_an_unreadable_hop_ends_that_branch_instead_of_the_whole_trace() -> None:
-    def handler(request):
+    def handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         params = body["params"]
         if body["method"] == "getBalance":
@@ -1556,7 +1570,7 @@ async def test_a_dusted_wallet_is_never_reported_as_having_moved_nothing() -> No
 
 @pytest.mark.asyncio
 async def test_a_filter_that_matched_nothing_is_not_a_claim_that_nothing_moved() -> None:
-    signatures = {A: [_sig("small", JAN23)], C: []}
+    signatures: dict[str, list[dict[str, Any]]] = {A: [_sig("small", JAN23)], C: []}
     txs = {"small": _tx(JAN23, {A: -1_000_000, C: 1_000_000})}
     with _settings(), _patched_client(_solana_handler(signatures=signatures, txs=txs)):
         result = await onchain_trace.trace("solana", A, max_hops=2, min_amount=Decimal("100"))
@@ -1577,7 +1591,8 @@ async def test_a_deployment_with_no_history_source_fails_the_whole_evm_trace() -
 
 
 @pytest.mark.asyncio
-async def test_a_throttle_partway_through_keeps_the_trail_it_already_walked(_no_backoff) -> None:
+@pytest.mark.usefixtures("_no_backoff")
+async def test_a_throttle_partway_through_keeps_the_trail_it_already_walked() -> None:
     """A trail that is real as far as it goes beats an error that discards it.
 
     The throttle still ends the walk — it will refuse every address left, not
@@ -1589,7 +1604,7 @@ async def test_a_throttle_partway_through_keeps_the_trail_it_already_walked(_no_
         txs={"out": _tx(JAN23, {A: -2_000_000_000, C: 2_000_000_000})},
     )
 
-    def handler(request):
+    def handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         if body["method"] == "getSignaturesForAddress" and body["params"][0] != A:
             return httpx.Response(429)
@@ -1605,7 +1620,8 @@ async def test_a_throttle_partway_through_keeps_the_trail_it_already_walked(_no_
 
 
 @pytest.mark.asyncio
-async def test_a_throttled_node_fails_the_trace_rather_than_ending_the_trail(_no_backoff) -> None:
+@pytest.mark.usefixtures("_no_backoff")
+async def test_a_throttled_node_fails_the_trace_rather_than_ending_the_trail() -> None:
     with _settings(), _patched_client(lambda request: httpx.Response(429)), pytest.raises(ProviderRateLimited):
         await onchain_trace.trace("solana", A, max_hops=2)
 
@@ -1614,7 +1630,7 @@ async def test_a_throttled_node_fails_the_trace_rather_than_ending_the_trail(_no
 async def test_a_malformed_address_is_rejected_before_any_request() -> None:
     calls: list[int] = []
 
-    def handler(request):
+    def handler(request: httpx.Request) -> httpx.Response:
         calls.append(1)
         return httpx.Response(200, json={"result": None, "id": 1})
 
@@ -1625,9 +1641,9 @@ async def test_a_malformed_address_is_rejected_before_any_request() -> None:
 
 @pytest.mark.asyncio
 async def test_a_naive_window_is_read_as_utc_not_as_the_server_s_local_time() -> None:
-    seen: list[dict] = []
+    seen: list[dict[str, Any]] = []
 
-    def handler(request):
+    def handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         if body["method"] == "getSignaturesForAddress":
             return httpx.Response(200, json={"result": [_sig("a", JAN23), _sig("b", JAN23 - 7200)], "id": 1})
