@@ -272,6 +272,7 @@ jobs:
             /tools/uv.lock
             /docker-compose.prod.yml
             /backend/Dockerfile
+            /backend/.importlinter
           persist-credentials: false
 
       - name: Set up uv
@@ -287,6 +288,9 @@ jobs:
 
       - name: Test the check runner
         run: python3 -I tools/checks/test_in.py
+
+      - name: Test the import contracts
+        run: uv run --locked --project tools python tools/checks/test_imports.py
 
       - name: Test sync-deps.sh
         run: python3 -I tools/dev/test_sync_deps.py

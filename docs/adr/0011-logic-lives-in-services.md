@@ -21,4 +21,4 @@ The same rule (what counts as income, when a bill is due, how a transfer is matc
 
 ## Enforced by
 
-Not mechanically: ruff doesn't check imports between layers. `tests/test_category_parts_structure.py` checks that aggregation call sites choose between the line category and the row category (ADR 0017).
+import-linter (`backend/.importlinter`) keeps services free of FastAPI (older cases are listed there), models and schemas free of services, and the routers imported by `app/main.py` alone. Nothing checks for database queries in routers. `tests/test_category_parts_structure.py` checks that aggregation call sites choose between the line category and the row category (ADR 0017).

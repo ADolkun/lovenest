@@ -1,0 +1,14 @@
+#!/bin/sh
+# Runs the contracts of backend/.importlinter. import-linter silently skips a
+# directory without __init__.py, so one that holds Python fails here first.
+set -eu
+cd "$(dirname "$0")/../../backend"
+unpackaged=$(find app mcp_server -name '*.py' -exec dirname {} \; | sort -u | while read -r directory; do
+  [ -f "$directory/__init__.py" ] || echo "$directory"
+done)
+if [ -n "$unpackaged" ]; then
+  printf 'No __init__.py, so no import contract sees these. Add one to each:\n%s\n' "$unpackaged" >&2
+  exit 1
+fi
+unset VIRTUAL_ENV
+exec uv run --locked --project ../tools lint-imports --config .importlinter --no-cache
