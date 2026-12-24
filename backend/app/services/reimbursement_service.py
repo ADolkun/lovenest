@@ -473,7 +473,7 @@ async def reimbursement_candidates(
             .where(TransactionAttachment.transaction_id.in_([tx.id for tx, _, _ in rows]))
             .group_by(TransactionAttachment.transaction_id)
         )
-        counts = dict(count_rows.tuples().all())
+        counts = {transaction_id: count for transaction_id, count in count_rows.all()}
         for tx, _, _ in rows:
             tx.attachment_count = counts.get(tx.id, 0)
             tx.payee_name = tx.payee_entity.name if tx.payee_entity else None

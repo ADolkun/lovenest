@@ -27,7 +27,7 @@ async def list_reimbursements(
     try:
         return await reimbursement_service.get_reimbursements(session, ctx.workspace.id, transaction_id)
     except LookupError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 
 
 @router.put("/reimbursements", response_model=list[ReimbursementLinkRead])
@@ -45,9 +45,9 @@ async def replace_reimbursements(
             [(a.expense_id, a.amount) for a in data.allocations],
         )
     except LookupError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
 @router.delete("/reimbursements/{link_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -60,7 +60,7 @@ async def delete_reimbursement(
     try:
         await reimbursement_service.delete_reimbursement(session, ctx.workspace.id, transaction_id, link_id)
     except LookupError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 
 
 @router.get("/reimbursement-candidates", response_model=list[ReimbursementCandidate])
@@ -76,9 +76,9 @@ async def list_reimbursement_candidates(
             session, ctx.workspace.id, transaction_id, q=q, limit=limit
         )
     except LookupError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     primary_currency = ctx.user.primary_currency
     items = [
         _tag_fx_fallback(TransactionRead.model_validate(tx, from_attributes=True), primary_currency)
@@ -87,5 +87,5 @@ async def list_reimbursement_candidates(
     await _attach_reimbursement_links(session, ctx, items)
     return [
         ReimbursementCandidate(transaction=item, remaining=float(remaining), allocated_here=float(here))
-        for item, (_, remaining, here) in zip(items, rows, strict=True)
+        for item, (_, remaining, here) in zip(items, rows)
     ]
