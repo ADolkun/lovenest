@@ -380,6 +380,11 @@ BASE_USDC = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
         (DUST, "eth", None),
         (DUST, "Btc", None),
         (DUST, "XRP", None),
+        (DUST, "HYPE", None),
+        (DUST, "TON", None),
+        (DUST, "MON", None),
+        (DUST, "USDe", None),
+        ("0x5d3a1ff2b6bab83b63cd9ad0787074081a52ef34", "USDe", "USDe"),
         (DUST, "usdc", None),
         (DUST, "SPAXX", None),
         (BASE_USDC, "USDC", "USDC"),
@@ -463,6 +468,7 @@ async def test_a_partial_read_is_logged_only_for_a_gap_and_names_no_address(
     ):
         await sync_connection(session, conn.id, test_workspace.id, test_user.id)
 
+    assert f"base:{EVM}" in await _assets(session, conn)
     lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Partial holdings")]
     assert lines == [f"Partial holdings for connection {conn.id}: {n} scope(s) unreadable" for n in logged]
     assert not any(EVM in line for line in lines)
