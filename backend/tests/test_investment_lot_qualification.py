@@ -7,6 +7,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from sqlalchemy import event, select
+from sqlalchemy.engine import Connection, ExecutionContext
+from sqlalchemy.engine.interfaces import DBAPICursor
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.asset import Asset
@@ -30,7 +32,9 @@ from app.services.tax_lots import asset_tax_lots
 IDENTITY = {"chain": "solana", "token_address": "native", "provider_asset_id": "synthetic-currency"}
 
 
-async def _portfolio(session: AsyncSession, user: User, workspace: Workspace, quantity="0", ledger=True):
+async def _portfolio(
+    session: AsyncSession, user: User, workspace: Workspace, quantity: str | None = "0", ledger: bool = True
+) -> tuple[BankConnection, AssetGroup, Asset]:
     now = datetime.now(UTC).isoformat()
     connection = BankConnection(
         id=uuid.uuid4(),
@@ -113,7 +117,14 @@ async def test_quantity_comparison_preserves_historical_lots_and_does_not_write(
     before = {c.name: getattr(asset, c.name) for c in Asset.__table__.columns}
     statements = []
 
-    def capture(conn, cursor, statement, parameters, context, many) -> None:
+    def capture(
+        conn: Connection,
+        cursor: DBAPICursor,
+        statement: str,
+        parameters: object,
+        context: ExecutionContext | None,
+        many: bool,
+    ) -> None:
         statements.append(statement.strip().split()[0].upper())
 
     event.listen(session.bind.sync_engine, "before_cursor_execute", capture)
@@ -305,7 +316,7 @@ async def test_refresh_does_not_carry_reviewed_identity_across_conflicts(
     if case == "workspace":
         wid = uuid.uuid4()
     if case == "unproven_reconnect":
-        cid, holding.metadata = uuid.uuid4(), {}
+        cid, holding.metadata = uuid.uuid4(), dict[str, str]()
     await _upsert_asset_from_holding(session, asset, holding, test_user.id, cid, "coinbase", wid)
     assert asset.external_metadata is not None
     assert "evidence_asset_identity" not in asset.external_metadata
@@ -411,7 +422,7 @@ async def test_exact_api_qualification_preserves_decimal_precision_and_written_s
     session, asset_rows, tx_rows, source_rows = AsyncMock(), MagicMock(), MagicMock(), MagicMock()
     asset_rows.first.return_value = (asset, "taxable")
     tx_rows.scalars.return_value.all.return_value = [tx]
-    source_rows.all.return_value = []
+    source_rows.all.return_value = list[object]()
     session.execute.side_effect = [asset_rows, tx_rows, source_rows]
     session.scalar.return_value = conn
     with patch("app.services.owned_transfer_service.prepare_replay", new=AsyncMock()):
