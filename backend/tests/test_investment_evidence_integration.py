@@ -1,4 +1,5 @@
 """Synthetic Coinbase HTTP -> sync -> CSV HTTP review/application boundaries."""
+
 import csv
 import io
 import json
@@ -34,21 +35,32 @@ ASSET_ID = "synthetic-currency-identity"
 WHEN = "2026-01-02T12:00:00Z"
 
 
-def _api_row(
-    identifier="api-trade-A", *, quantity="12", amount="84", kind="buy", **changes
-) -> dict[str, Any]:
+def _api_row(identifier="api-trade-A", *, quantity="12", amount="84", kind="buy", **changes) -> dict[str, Any]:
     return {
-        "id": identifier, "type": kind, "status": "completed", "created_at": WHEN,
+        "id": identifier,
+        "type": kind,
+        "status": "completed",
+        "created_at": WHEN,
         "amount": {"amount": quantity, "currency": "SYN"},
-        "native_amount": {"amount": amount, "currency": "USD"}, **changes,
+        "native_amount": {"amount": amount, "currency": "USD"},
+        **changes,
     }
 
 
 def _csv_row(identifier="csv-row-Q", **changes):
     return {
-        "ID": identifier, "Asset": "SYN", "Date": WHEN, "Quantity": "12", "Price": "7",
-        "Fee": "0", "Currency": "USD", "Kind": "Buy", "Status": "completed",
-        "Execution ID": f"execution-{identifier}", "Asset ID": ASSET_ID, **changes,
+        "ID": identifier,
+        "Asset": "SYN",
+        "Date": WHEN,
+        "Quantity": "12",
+        "Price": "7",
+        "Fee": "0",
+        "Currency": "USD",
+        "Kind": "Buy",
+        "Status": "completed",
+        "Execution ID": f"execution-{identifier}",
+        "Asset ID": ASSET_ID,
+        **changes,
     }
 
 
@@ -67,32 +79,57 @@ def _json(response, status=200):
 
 @pytest_asyncio.fixture
 async def venue(session, test_workspace, test_user, client, auth_headers, monkeypatch):
-    private = ec.generate_private_key(ec.SECP256R1()).private_bytes(
-        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption(),
-    ).decode()
+    private = (
+        ec.generate_private_key(ec.SECP256R1())
+        .private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+        .decode()
+    )
     credentials = {"key_name": "organizations/synthetic/apiKeys/transient", "private_key_enc": encrypt(private)}
     connection = BankConnection(
-        workspace_id=test_workspace.id, user_id=test_user.id, provider="coinbase",
-        external_id="synthetic-connection", institution_name="Synthetic Exchange", credentials=credentials,
+        workspace_id=test_workspace.id,
+        user_id=test_user.id,
+        provider="coinbase",
+        external_id="synthetic-connection",
+        institution_name="Synthetic Exchange",
+        credentials=credentials,
     )
     session.add(connection)
     await session.flush()
     group = AssetGroup(
-        workspace_id=test_workspace.id, user_id=test_user.id, name="Synthetic exchange wallet",
-        connection_id=connection.id, source="coinbase",
+        workspace_id=test_workspace.id,
+        user_id=test_user.id,
+        name="Synthetic exchange wallet",
+        connection_id=connection.id,
+        source="coinbase",
         external_id=f"{connection.external_id}::{PORTFOLIO}",
     )
     session.add(group)
     await session.commit()
     state = SimpleNamespace(
-        session=session, workspace=test_workspace, user=test_user, client=client,
-        headers={**auth_headers, "X-Workspace-Id": str(test_workspace.id)}, connection=connection,
-        group=group, credentials=credentials, history={WALLET: [_api_row()]}, requests=[],
-        accounts=[{
-            "id": WALLET, "name": "Synthetic coin wallet", "type": "wallet", "portfolio_id": PORTFOLIO,
-            "balance": {"amount": "12", "currency": "SYN"},
-            "currency": {"code": "SYN", "type": "crypto", "id": ASSET_ID},
-        }],
+        session=session,
+        workspace=test_workspace,
+        user=test_user,
+        client=client,
+        headers={**auth_headers, "X-Workspace-Id": str(test_workspace.id)},
+        connection=connection,
+        group=group,
+        credentials=credentials,
+        history={WALLET: [_api_row()]},
+        requests=[],
+        accounts=[
+            {
+                "id": WALLET,
+                "name": "Synthetic coin wallet",
+                "type": "wallet",
+                "portfolio_id": PORTFOLIO,
+                "balance": {"amount": "12", "currency": "SYN"},
+                "currency": {"code": "SYN", "type": "crypto", "id": ASSET_ID},
+            }
+        ],
     )
 
     def transport(request):
@@ -100,7 +137,9 @@ async def venue(session, test_workspace, test_user, client, auth_headers, monkey
         if request.url.path == "/v2/accounts":
             return httpx.Response(200, json={"data": state.accounts, "pagination": {}})
         if request.url.path == "/v2/exchange-rates":
-            return httpx.Response(200, json={"data": {"currency": "USD", "rates": {"SYN": "1", "ALT": "1", "USD": "1"}}})
+            return httpx.Response(
+                200, json={"data": {"currency": "USD", "rates": {"SYN": "1", "ALT": "1", "USD": "1"}}}
+            )
         if request.url.path.endswith("/transactions"):
             key = request.url.path.split("/")[3]
             assert key in state.history, f"Unexpected synthetic wallet: {key}"
@@ -122,30 +161,46 @@ async def _sync(v):
 
 
 async def _rows(v, model):
-    return list((await v.session.scalars(
-        select(model).execution_options(populate_existing=True),
-    )).all())
+    return list(
+        (
+            await v.session.scalars(
+                select(model).execution_options(populate_existing=True),
+            )
+        ).all()
+    )
 
 
 async def _preview(v, rows, *, source_kind="primary_activity", mode="evidence", opening_boundary=None):
     data = {
-        "mode": mode, "provider": "coinbase", "group_id": str(v.group.id),
-        "connection_id": str(v.connection.id), "source_account_id": WALLET, "source_kind": source_kind,
+        "mode": mode,
+        "provider": "coinbase",
+        "group_id": str(v.group.id),
+        "connection_id": str(v.connection.id),
+        "source_account_id": WALLET,
+        "source_kind": source_kind,
     }
     if opening_boundary is not None:
         data["opening_boundary"] = json.dumps(opening_boundary)
-    return _json(await v.client.post(
-        "/api/assets/import/preview", headers=v.headers, data=data,
-        files={"file": ("synthetic.csv", _csv_bytes(rows), "text/csv")},
-    ))
+    return _json(
+        await v.client.post(
+            "/api/assets/import/preview",
+            headers=v.headers,
+            data=data,
+            files={"file": ("synthetic.csv", _csv_bytes(rows), "text/csv")},
+        )
+    )
 
 
 async def _upload(v, rows, **kwargs):
     preview = await _preview(v, rows, **kwargs)
     payload = {
-        "mode": kwargs.get("mode", "evidence"), "group_id": str(v.group.id),
-        "connection_id": str(v.connection.id), "filename": "synthetic.csv", "allow_unpriced": True,
-        "observations": preview["evidence"]["observations"], "expected_revision": preview["evidence"]["revision"],
+        "mode": kwargs.get("mode", "evidence"),
+        "group_id": str(v.group.id),
+        "connection_id": str(v.connection.id),
+        "filename": "synthetic.csv",
+        "allow_unpriced": True,
+        "observations": preview["evidence"]["observations"],
+        "expected_revision": preview["evidence"]["revision"],
     }
     if kwargs.get("opening_boundary"):
         payload["opening_boundary"] = kwargs["opening_boundary"]
@@ -155,10 +210,13 @@ async def _upload(v, rows, **kwargs):
 async def _evidence(v, opening_boundary=None):
     params = {"group_id": str(v.group.id)}
     if opening_boundary:
-        params.update({
-            "opening_as_of": opening_boundary["as_of"], "opening_assumption": opening_boundary["assumption"],
-            "overlap_reviewed": str(opening_boundary["overlap_reviewed"]).lower(),
-        })
+        params.update(
+            {
+                "opening_as_of": opening_boundary["as_of"],
+                "opening_assumption": opening_boundary["assumption"],
+                "overlap_reviewed": str(opening_boundary["overlap_reviewed"]).lower(),
+            }
+        )
     return _json(await v.client.get("/api/assets/evidence", headers=v.headers, params=params))
 
 
@@ -168,10 +226,20 @@ def _record(preview, source_id):
 
 
 async def _confirm(v, preview, decisions, status=200, **kwargs):
-    return _json(await v.client.post("/api/assets/evidence/confirm", headers=v.headers, json={
-        "group_id": str(v.group.id), "expected_revision": preview["revision"],
-        "decisions": decisions, "allow_unpriced": True, **kwargs,
-    }), status)
+    return _json(
+        await v.client.post(
+            "/api/assets/evidence/confirm",
+            headers=v.headers,
+            json={
+                "group_id": str(v.group.id),
+                "expected_revision": preview["revision"],
+                "decisions": decisions,
+                "allow_unpriced": True,
+                **kwargs,
+            },
+        ),
+        status,
+    )
 
 
 def _apply_decision(record, **kwargs):
@@ -180,7 +248,9 @@ def _apply_decision(record, **kwargs):
 
 def _link_decision(record, allocations=None):
     return {
-        "observation_ref": record["observation_ref"], "leg_key": record["leg_key"], "action": "link",
+        "observation_ref": record["observation_ref"],
+        "leg_key": record["leg_key"],
+        "action": "link",
         "reason": "Reviewed synthetic source order documents these executions",
         "allocations": allocations or [{"leg_id": record["candidate_legs"][0]["leg_id"], "quantity": "12"}],
     }
@@ -235,8 +305,20 @@ async def test_anonymous_equal_executions_remain_candidates_without_financial_ap
 async def test_reviewed_one_to_many_csv_order_links_to_two_real_api_fills(venue):
     v = venue
     v.history[WALLET] = [
-        _api_row("api-fill-1", quantity="5", amount="35", advanced_trade_fill={"order_id": "order-A"}, kind="advanced_trade_fill"),
-        _api_row("api-fill-2", quantity="7", amount="49", advanced_trade_fill={"order_id": "order-A"}, kind="advanced_trade_fill"),
+        _api_row(
+            "api-fill-1",
+            quantity="5",
+            amount="35",
+            advanced_trade_fill={"order_id": "order-A"},
+            kind="advanced_trade_fill",
+        ),
+        _api_row(
+            "api-fill-2",
+            quantity="7",
+            amount="49",
+            advanced_trade_fill={"order_id": "order-A"},
+            kind="advanced_trade_fill",
+        ),
     ]
     await _sync(v)
     stored = await _upload(v, [_csv_row(**{"Order ID": "order-A"})])
@@ -253,7 +335,10 @@ async def test_reviewed_one_to_many_csv_order_links_to_two_real_api_fills(venue)
 async def test_conversion_keeps_both_real_provider_legs_and_only_documents_grouping_with_order(venue, has_order):
     v = venue
     second = {
-        "id": "synthetic-alt-wallet", "name": "Synthetic second coin", "type": "wallet", "portfolio_id": PORTFOLIO,
+        "id": "synthetic-alt-wallet",
+        "name": "Synthetic second coin",
+        "type": "wallet",
+        "portfolio_id": PORTFOLIO,
         "balance": {"amount": "0", "currency": "ALT"},
         "currency": {"code": "ALT", "type": "crypto", "id": "synthetic-alt-identity"},
     }
@@ -262,14 +347,18 @@ async def test_conversion_keeps_both_real_provider_legs_and_only_documents_group
     if has_order:
         reference["trade"] = {"id": "conversion-order"}
     v.history[WALLET] = [_api_row("convert-in", kind="trade", **reference)]
-    outgoing = _api_row("convert-out", kind="trade", quantity="-6", amount="-84", created_at="2026-01-02T12:00:02Z", **reference)
+    outgoing = _api_row(
+        "convert-out", kind="trade", quantity="-6", amount="-84", created_at="2026-01-02T12:00:02Z", **reference
+    )
     outgoing["amount"]["currency"] = "ALT"
     v.history[second["id"]] = [outgoing]
     await _sync(v)
     observations = await _rows(v, InvestmentObservation)
     assert {o.payload["source_local_id"] for o in observations} == {"convert-in", "convert-out"}
     assert len(await _rows(v, InvestmentLeg)) == 2
-    assert {o.payload["legs"][0]["transaction_ref"] for o in observations} == {"synthetic-shared-conversion-transaction"}
+    assert {o.payload["legs"][0]["transaction_ref"] for o in observations} == {
+        "synthetic-shared-conversion-transaction"
+    }
     if has_order:
         assert len(await _rows(v, InvestmentEvent)) == 1
     else:
@@ -280,10 +369,13 @@ async def test_conversion_keeps_both_real_provider_legs_and_only_documents_group
 
 async def test_conflicting_total_and_valued_withdrawal_are_retained_without_invented_basis(venue):
     v = venue
-    stored = await _upload(v, [
-        _csv_row("bad-total", **{"Quantity": "10", "Price": "8.2", "Subtotal": "82", "Total": "84", "Fee": "3"}),
-        _csv_row("withdrawal", **{"Kind": "Withdrawal", "Price": "", "Fee": "", "Market Value": "84"}),
-    ])
+    stored = await _upload(
+        v,
+        [
+            _csv_row("bad-total", **{"Quantity": "10", "Price": "8.2", "Subtotal": "82", "Total": "84", "Fee": "3"}),
+            _csv_row("withdrawal", **{"Kind": "Withdrawal", "Price": "", "Fee": "", "Market Value": "84"}),
+        ],
+    )
     mismatch = _record(stored["evidence"], "bad-total")
     assert mismatch["application_status"] == "blocked" and "total" in mismatch["conflicting_fields"]
     await _confirm(v, stored["evidence"], [_apply_decision(mismatch)], status=422)
@@ -322,33 +414,52 @@ async def test_reused_provider_id_in_another_connection_or_workspace_never_cross
     workspace = v.workspace
     if different_workspace:
         workspace = Workspace(
-            id=uuid.uuid4(), name="Synthetic second workspace", kind="personal",
-            created_by_user_id=v.user.id, default_currency="USD",
+            id=uuid.uuid4(),
+            name="Synthetic second workspace",
+            kind="personal",
+            created_by_user_id=v.user.id,
+            default_currency="USD",
         )
         v.session.add(workspace)
         await v.session.flush()
         v.session.add(WorkspaceMember(workspace_id=workspace.id, user_id=v.user.id, role="owner"))
     connection = BankConnection(
-        workspace_id=workspace.id, user_id=v.user.id, provider="coinbase",
-        external_id="synthetic-second-connection", institution_name="Synthetic Second Exchange",
+        workspace_id=workspace.id,
+        user_id=v.user.id,
+        provider="coinbase",
+        external_id="synthetic-second-connection",
+        institution_name="Synthetic Second Exchange",
         credentials=v.credentials,
     )
     v.session.add(connection)
     await v.session.flush()
     group = AssetGroup(
-        workspace_id=workspace.id, user_id=v.user.id, name="Synthetic second wallet",
-        connection_id=connection.id, source="coinbase", external_id=f"{connection.external_id}::{PORTFOLIO}",
+        workspace_id=workspace.id,
+        user_id=v.user.id,
+        name="Synthetic second wallet",
+        connection_id=connection.id,
+        source="coinbase",
+        external_id=f"{connection.external_id}::{PORTFOLIO}",
     )
     v.session.add(group)
     await v.session.commit()
-    second = SimpleNamespace(**{**vars(v), "workspace": workspace, "connection": connection, "group": group,
-                                "headers": {**v.headers, "X-Workspace-Id": str(workspace.id)}})
+    second = SimpleNamespace(
+        **{
+            **vars(v),
+            "workspace": workspace,
+            "connection": connection,
+            "group": group,
+            "headers": {**v.headers, "X-Workspace-Id": str(workspace.id)},
+        }
+    )
     await _sync(second)
     preview = await _evidence(second)
     observation = next(o for o in preview["observations"] if o["source_local_id"] == "api-trade-A")
     record = next(r for r in preview["records"] if r["observation_ref"] == observation["reference"])
     assert all(c["leg_id"] != str(primary_leg.id) for c in record["candidate_legs"])
-    await _confirm(second, preview, [_link_decision(record, [{"leg_id": str(primary_leg.id), "quantity": "12"}])], status=404)
+    await _confirm(
+        second, preview, [_link_decision(record, [{"leg_id": str(primary_leg.id), "quantity": "12"}])], status=404
+    )
     observations = await _rows(v, InvestmentObservation)
     assert len(observations) == 2
     assert {o.connection_id for o in observations} == {v.connection.id, connection.id}
@@ -370,12 +481,18 @@ async def test_reported_asset_identity_conflict_cannot_apply_to_same_ticker_hold
 
 async def test_csv_clock_precision_and_independent_statuses_roundtrip_through_storage(venue):
     v = venue
-    stored = await _upload(v, [
-        _csv_row("date-only", **{"Date": "2026-01-02", "Kind": "Withdrawal", "Source Workspace": "Untrusted historical label"}),
-        _csv_row("naive-time", **{"Date": "2026-01-02T12:00:00.123456789", "Kind": "Withdrawal"}),
-        _csv_row("offset-time", **{"Date": "2026-01-02T12:00:00.123456789+02:30", "Kind": "Withdrawal"}),
-        _csv_row("unconfirmed", **{"Network Status": "unconfirmed", "Kind": "Withdrawal"}),
-    ])
+    stored = await _upload(
+        v,
+        [
+            _csv_row(
+                "date-only",
+                **{"Date": "2026-01-02", "Kind": "Withdrawal", "Source Workspace": "Untrusted historical label"},
+            ),
+            _csv_row("naive-time", **{"Date": "2026-01-02T12:00:00.123456789", "Kind": "Withdrawal"}),
+            _csv_row("offset-time", **{"Date": "2026-01-02T12:00:00.123456789+02:30", "Kind": "Withdrawal"}),
+            _csv_row("unconfirmed", **{"Network Status": "unconfirmed", "Kind": "Withdrawal"}),
+        ],
+    )
     assert stored["retained"] == 4
     saved = {o["source_local_id"]: o for o in (await _evidence(v))["observations"]}
     assert saved["date-only"]["time_precision"] == "date"
@@ -388,17 +505,26 @@ async def test_csv_clock_precision_and_independent_statuses_roundtrip_through_st
     assert saved["offset-time"]["event_time_raw"] == "2026-01-02T12:00:00.123456789+02:30"
     assert saved["offset-time"]["event_at"].endswith("+02:30")
     assert saved["offset-time"]["time_precision"] == "fractional"
-    assert (saved["unconfirmed"]["provider_status"], saved["unconfirmed"]["network_status"]) == ("completed", "unconfirmed")
+    assert (saved["unconfirmed"]["provider_status"], saved["unconfirmed"]["network_status"]) == (
+        "completed",
+        "unconfirmed",
+    )
     assert saved["unconfirmed"]["settlement_status"] == "pending"
     assert await _rows(v, AssetTransaction) == []
 
 
 async def test_failed_api_transfer_retains_fee_without_settling_attempted_units(venue):
     v = venue
-    v.history[WALLET].append(_api_row(
-        "failed-transfer", kind="send", quantity="-12", amount="-84", status="failed",
-        network={"status": "failed", "transaction_fee": {"amount": "0.0000000000000000001", "currency": "SYN"}},
-    ))
+    v.history[WALLET].append(
+        _api_row(
+            "failed-transfer",
+            kind="send",
+            quantity="-12",
+            amount="-84",
+            status="failed",
+            network={"status": "failed", "transaction_fee": {"amount": "0.0000000000000000001", "currency": "SYN"}},
+        )
+    )
     await _sync(v)
     preview = await _evidence(v)
     failed = next(o for o in preview["observations"] if o["source_local_id"] == "failed-transfer")
@@ -421,10 +547,13 @@ async def test_unlink_and_import_undo_preserve_api_primary_and_all_observations(
     record = _record(stored["evidence"], "csv-row-Q")
     linked = await _confirm(v, stored["evidence"], [_link_decision(record)])
     linked_record = _record(linked["evidence"], "csv-row-Q")
-    unlinked = _json(await v.client.delete(
-        f"/api/assets/evidence/links/{linked_record['link_ids'][0]}", headers=v.headers,
-        params={"expected_revision": linked["evidence"]["revision"]},
-    ))
+    unlinked = _json(
+        await v.client.delete(
+            f"/api/assets/evidence/links/{linked_record['link_ids'][0]}",
+            headers=v.headers,
+            params={"expected_revision": linked["evidence"]["revision"]},
+        )
+    )
     assert _record(unlinked, "csv-row-Q")["application_status"] == "already_applied"
     undone = await v.client.delete(f"/api/import-logs/{stored['import_log_id']}", headers=v.headers)
     assert undone.status_code == 204, undone.text
@@ -454,12 +583,18 @@ async def test_undo_of_owned_csv_application_cannot_replay_it_into_existence(ven
 async def test_opening_lots_require_and_persist_server_review_boundary(venue):
     v = venue
     stored = await _upload(
-        v, [_csv_row("opening-lot", **{"Cost Basis": "84", "Date": "2025-12-31"})],
-        mode="opening_lots", source_kind="remaining_lots",
+        v,
+        [_csv_row("opening-lot", **{"Cost Basis": "84", "Date": "2025-12-31"})],
+        mode="opening_lots",
+        source_kind="remaining_lots",
     )
     record = _record(stored["evidence"], "opening-lot")
     await _confirm(v, stored["evidence"], [_apply_decision(record)], status=422)
-    boundary = {"as_of": "2026-01-01", "overlap_reviewed": False, "assumption": "Synthetic reviewed opening inventory before this account history"}
+    boundary = {
+        "as_of": "2026-01-01",
+        "overlap_reviewed": False,
+        "assumption": "Synthetic reviewed opening inventory before this account history",
+    }
     await _confirm(v, stored["evidence"], [_apply_decision(record)], status=409, opening_boundary=boundary)
     preview = await _evidence(v, boundary)
     await _confirm(v, preview, [_apply_decision(record)], status=422, opening_boundary=boundary)
@@ -520,14 +655,27 @@ async def test_pending_to_completed_api_revision_retains_both_facts_and_applies_
 async def test_viewer_can_preview_source_evidence_but_cannot_retain_or_apply_it(venue, viewer_auth_headers):
     v = SimpleNamespace(**{**vars(venue), "headers": viewer_auth_headers})
     preview = await _preview(v, [_csv_row()])
-    response = await v.client.post("/api/assets/import", headers=v.headers, json={
-        "mode": "evidence", "group_id": str(v.group.id), "connection_id": str(v.connection.id),
-        "observations": preview["evidence"]["observations"], "expected_revision": preview["evidence"]["revision"],
-    })
+    response = await v.client.post(
+        "/api/assets/import",
+        headers=v.headers,
+        json={
+            "mode": "evidence",
+            "group_id": str(v.group.id),
+            "connection_id": str(v.connection.id),
+            "observations": preview["evidence"]["observations"],
+            "expected_revision": preview["evidence"]["revision"],
+        },
+    )
     assert response.status_code == 403, response.text
-    response = await v.client.post("/api/assets/evidence/confirm", headers=v.headers, json={
-        "group_id": str(v.group.id), "decisions": [], "expected_revision": preview["evidence"]["revision"],
-    })
+    response = await v.client.post(
+        "/api/assets/evidence/confirm",
+        headers=v.headers,
+        json={
+            "group_id": str(v.group.id),
+            "decisions": [],
+            "expected_revision": preview["evidence"]["revision"],
+        },
+    )
     assert response.status_code == 403, response.text
     assert await _rows(v, InvestmentObservation) == await _rows(v, AssetTransaction) == []
 
@@ -535,8 +683,20 @@ async def test_viewer_can_preview_source_evidence_but_cannot_retain_or_apply_it(
 async def test_one_to_many_link_refuses_a_source_total_that_disagrees_with_allocated_fills(venue):
     v = venue
     v.history[WALLET] = [
-        _api_row("api-fill-1", quantity="5", amount="35", advanced_trade_fill={"order_id": "order-A"}, kind="advanced_trade_fill"),
-        _api_row("api-fill-2", quantity="7", amount="49", advanced_trade_fill={"order_id": "order-A"}, kind="advanced_trade_fill"),
+        _api_row(
+            "api-fill-1",
+            quantity="5",
+            amount="35",
+            advanced_trade_fill={"order_id": "order-A"},
+            kind="advanced_trade_fill",
+        ),
+        _api_row(
+            "api-fill-2",
+            quantity="7",
+            amount="49",
+            advanced_trade_fill={"order_id": "order-A"},
+            kind="advanced_trade_fill",
+        ),
     ]
     await _sync(v)
     stored = await _upload(v, [_csv_row(**{"Order ID": "order-A", "Price": "8", "Subtotal": "96", "Total": "96"})])
@@ -550,14 +710,30 @@ async def test_one_to_many_link_refuses_a_source_total_that_disagrees_with_alloc
 
 async def test_nonzero_fee_below_ledger_cent_precision_cannot_silently_become_zero(venue):
     v = venue
-    stored = await _upload(v, [_csv_row(**{
-        "Fee": "0.0001", "Fee Currency": "USD", "Subtotal": "84", "Total": "84.0001",
-    })])
+    stored = await _upload(
+        v,
+        [
+            _csv_row(
+                **{
+                    "Fee": "0.0001",
+                    "Fee Currency": "USD",
+                    "Subtotal": "84",
+                    "Total": "84.0001",
+                }
+            )
+        ],
+    )
     record = _record(stored["evidence"], "csv-row-Q")
-    response = await v.client.post("/api/assets/evidence/confirm", headers=v.headers, json={
-        "group_id": str(v.group.id), "expected_revision": stored["evidence"]["revision"],
-        "decisions": [_apply_decision(record)], "allow_unpriced": True,
-    })
+    response = await v.client.post(
+        "/api/assets/evidence/confirm",
+        headers=v.headers,
+        json={
+            "group_id": str(v.group.id),
+            "expected_revision": stored["evidence"]["revision"],
+            "decisions": [_apply_decision(record)],
+            "allow_unpriced": True,
+        },
+    )
     # An exact equivalent ledger representation is fine; a visible refusal is
     # also fine. Rounding the source's nonzero consideration away is neither.
     if response.status_code == 422:
@@ -598,9 +774,14 @@ async def test_history_without_any_holding_or_wallet_is_retained_under_current_m
     v = venue
     await v.session.delete(v.group)
     account = Account(
-        workspace_id=v.workspace.id, user_id=v.user.id, connection_id=v.connection.id,
-        external_id=PORTFOLIO, name="Synthetic current mapped account", type="investment",
-        currency="USD", balance=Decimal("0"),
+        workspace_id=v.workspace.id,
+        user_id=v.user.id,
+        connection_id=v.connection.id,
+        external_id=PORTFOLIO,
+        name="Synthetic current mapped account",
+        type="investment",
+        currency="USD",
+        balance=Decimal("0"),
     )
     v.session.add(account)
     await v.session.commit()

@@ -75,8 +75,11 @@ async def projection_feed(
         session, workspace_id, user_id, as_of=as_of, primary_currency=primary_currency
     )
     annual = await contribution_service.annual_by_tax_treatment(
-        session, workspace_id, user_id,
-        tax_year=as_of.year, primary_currency=primary_currency,
+        session,
+        workspace_id,
+        user_id,
+        tax_year=as_of.year,
+        primary_currency=primary_currency,
     )
 
     feed: dict[str, Any] = {

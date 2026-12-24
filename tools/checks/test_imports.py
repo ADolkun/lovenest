@@ -16,8 +16,15 @@ from typing import override
 ROOT = Path(__file__).resolve().parents[2]
 COPIED = ("backend/.importlinter", "tools/checks/imports.sh", "tools/pyproject.toml", "tools/uv.lock")
 MODULES = (
-    "app/main", "app/api/rules", "app/agents/api/chat", "app/models/account", "app/schemas/account",
-    "app/agents/models/agent", "app/agents/schemas/agent", "app/services/ledger", "app/agents/services/runner",
+    "app/main",
+    "app/api/rules",
+    "app/agents/api/chat",
+    "app/models/account",
+    "app/schemas/account",
+    "app/agents/models/agent",
+    "app/agents/schemas/agent",
+    "app/services/ledger",
+    "app/agents/services/runner",
     "mcp_server/tools/rules",
 )
 

@@ -1,8 +1,9 @@
 """Reviewed decisions, not a second inventory ledger."""
+
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, JSON, String, UniqueConstraint, func
+from sqlalchemy import JSON, DateTime, ForeignKey, String, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -45,7 +46,9 @@ class InvestmentOwnedTransfer(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
     identity_key: Mapped[str] = mapped_column(String(64))
-    out_application_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("investment_movement_applications.id"), unique=True)
+    out_application_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("investment_movement_applications.id"), unique=True
+    )
     in_application_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("investment_movement_applications.id"), unique=True)
     payload: Mapped[dict] = mapped_column(JSON)
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))

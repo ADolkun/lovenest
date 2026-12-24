@@ -53,20 +53,39 @@ async def month_of_cases(session: AsyncSession, test_user, test_workspace, test_
 
     def account(name, type_):
         return Account(
-            id=uuid.uuid4(), user_id=test_user.id, workspace_id=ws, name=name,
-            type=type_, balance=Decimal("0"), currency="BRL",
+            id=uuid.uuid4(),
+            user_id=test_user.id,
+            workspace_id=ws,
+            name=name,
+            type=type_,
+            balance=Decimal("0"),
+            currency="BRL",
         )
 
-    checking, card, savings = account("Checking", "checking"), account("Card", "credit_card"), account("Savings", "savings")
+    checking, card, savings = (
+        account("Checking", "checking"),
+        account("Card", "credit_card"),
+        account("Savings", "savings"),
+    )
     session.add_all([checking, card, savings])
     await session.flush()
 
     def tx(acct, amount, day, type_, description, category=None, **extra):
         return Transaction(
-            id=uuid.uuid4(), user_id=test_user.id, workspace_id=ws, account_id=acct.id,
-            category_id=category.id if category else None, description=description,
-            amount=Decimal(amount), currency="BRL", date=date(2025, 2, day), type=type_,
-            source="manual", status="posted", created_at=datetime.now(timezone.utc), **extra,
+            id=uuid.uuid4(),
+            user_id=test_user.id,
+            workspace_id=ws,
+            account_id=acct.id,
+            category_id=category.id if category else None,
+            description=description,
+            amount=Decimal(amount),
+            currency="BRL",
+            date=date(2025, 2, day),
+            type=type_,
+            source="manual",
+            status="posted",
+            created_at=datetime.now(timezone.utc),
+            **extra,
         )
 
     pair_id = uuid.uuid4()
@@ -74,30 +93,48 @@ async def month_of_cases(session: AsyncSession, test_user, test_workspace, test_
     repayment = tx(checking, "300", 20, "credit", "Employer repays flight", salary)
     split = tx(checking, "100", 8, "debit", "Market and fuel", has_category_lines=True)
     shared = tx(checking, "120", 9, "debit", "Dinner", food)
-    session.add_all([
-        tx(checking, "5000", 5, "credit", "Salary", salary),
-        tx(checking, "300", 10, "debit", "Groceries", food),
-        tx(checking, "50", 12, "credit", "Grocer refund", food),
-        tx(card, "200", 14, "debit", "Store"),
-        tx(card, "80", 16, "credit", "Store return"),
-        tx(checking, "1000", 18, "debit", "To savings", transfer_pair_id=pair_id),
-        tx(savings, "1000", 18, "credit", "From checking", transfer_pair_id=pair_id),
-        flight, repayment, split, shared,
-    ])
+    session.add_all(
+        [
+            tx(checking, "5000", 5, "credit", "Salary", salary),
+            tx(checking, "300", 10, "debit", "Groceries", food),
+            tx(checking, "50", 12, "credit", "Grocer refund", food),
+            tx(card, "200", 14, "debit", "Store"),
+            tx(card, "80", 16, "credit", "Store return"),
+            tx(checking, "1000", 18, "debit", "To savings", transfer_pair_id=pair_id),
+            tx(savings, "1000", 18, "credit", "From checking", transfer_pair_id=pair_id),
+            flight,
+            repayment,
+            split,
+            shared,
+        ]
+    )
     await session.flush()
-    session.add(TransactionReimbursement(
-        workspace_id=ws, reimbursement_id=repayment.id, expense_id=flight.id, amount=Decimal("300"),
-    ))
-    session.add_all([
-        TransactionCategoryLine(
-            workspace_id=ws, transaction_id=split.id, category_id=food.id,
-            amount=Decimal("60"), position=0,
-        ),
-        TransactionCategoryLine(
-            workspace_id=ws, transaction_id=split.id, category_id=transport.id,
-            amount=Decimal("40"), position=1,
-        ),
-    ])
+    session.add(
+        TransactionReimbursement(
+            workspace_id=ws,
+            reimbursement_id=repayment.id,
+            expense_id=flight.id,
+            amount=Decimal("300"),
+        )
+    )
+    session.add_all(
+        [
+            TransactionCategoryLine(
+                workspace_id=ws,
+                transaction_id=split.id,
+                category_id=food.id,
+                amount=Decimal("60"),
+                position=0,
+            ),
+            TransactionCategoryLine(
+                workspace_id=ws,
+                transaction_id=split.id,
+                category_id=transport.id,
+                amount=Decimal("40"),
+                position=1,
+            ),
+        ]
+    )
     group = Group(id=uuid.uuid4(), user_id=test_user.id, workspace_id=ws, name="Friends")
     session.add(group)
     await session.flush()
@@ -105,11 +142,14 @@ async def month_of_cases(session: AsyncSession, test_user, test_workspace, test_
     friend = GroupMember(id=uuid.uuid4(), group_id=group.id, workspace_id=ws, name="Friend")
     session.add_all([me, friend])
     await session.flush()
-    session.add_all([
-        TransactionSplit(transaction_id=shared.id, workspace_id=ws, group_member_id=member.id,
-                         share_amount=Decimal("60"))
-        for member in (me, friend)
-    ])
+    session.add_all(
+        [
+            TransactionSplit(
+                transaction_id=shared.id, workspace_id=ws, group_member_id=member.id, share_amount=Decimal("60")
+            )
+            for member in (me, friend)
+        ]
+    )
     await session.commit()
 
 
@@ -129,8 +169,12 @@ async def test_income_expense_report(session, test_user, test_workspace, month_o
             )
         )
     report = await report_service.get_income_expenses_report(
-        session, test_workspace.id, test_user.id, currency="BRL",
-        start_date=MONTH, end_date=date(2025, 2, 28),
+        session,
+        test_workspace.id,
+        test_user.id,
+        currency="BRL",
+        start_date=MONTH,
+        end_date=date(2025, 2, 28),
     )
     totals = {b.key: b.value for b in report.summary.breakdowns}
     assert totals["income"] == pytest.approx(INCOME)
@@ -139,7 +183,12 @@ async def test_income_expense_report(session, test_user, test_workspace, month_o
 
 async def test_category_statement(session, test_user, test_workspace, month_of_cases):
     statement = await get_category_statement(
-        session, test_workspace.id, test_user.id, MONTH, months=1, primary_currency="BRL",
+        session,
+        test_workspace.id,
+        test_user.id,
+        MONTH,
+        months=1,
+        primary_currency="BRL",
     )
     assert statement.income.totals == [pytest.approx(INCOME)]
     assert statement.expenses.totals == [pytest.approx(-EXPENSES)]
@@ -149,7 +198,10 @@ async def test_cashflow_forecast_burn(session, test_workspace, month_of_cases):
     """The burn is the spending of the 90 days before the reference date,
     which hold only this month."""
     forecast = await generate_cashflow_forecast(
-        session, test_workspace.id, horizon_days=1, reference_date=date(2025, 3, 15),
+        session,
+        test_workspace.id,
+        horizon_days=1,
+        reference_date=date(2025, 3, 15),
     )
     expected = (Decimal(str(EXPENSES)) / 90).quantize(Decimal("0.01"))
     assert forecast.daily_trajectory[1].discretionary_burn == expected
@@ -165,7 +217,12 @@ async def test_the_statement_and_burn_queries_run_on_postgresql(postgres_session
     async with postgres_sessions() as session:
         await session.execute(select(pnl_transaction_amounts(uuid.uuid4())))
         statement = await get_category_statement(
-            session, uuid.uuid4(), uuid.uuid4(), MONTH, months=1, primary_currency="BRL",
+            session,
+            uuid.uuid4(),
+            uuid.uuid4(),
+            MONTH,
+            months=1,
+            primary_currency="BRL",
         )
     assert statement.income.rows == [] and statement.expenses.rows == []
 
@@ -182,43 +239,61 @@ async def _shared_workspace_split(session: AsyncSession, creator: str = "payer")
 
     def user(name):
         return User(
-            id=uuid.uuid4(), email=f"{name}@example.com", hashed_password="x",
-            is_active=True, is_superuser=False, is_verified=True,
+            id=uuid.uuid4(),
+            email=f"{name}@example.com",
+            hashed_password="x",
+            is_active=True,
+            is_superuser=False,
+            is_verified=True,
             preferences={"currency_display": "BRL"},
         )
 
-    payer, member, bystander, outsider = (
-        user(name) for name in ("payer", "member", "bystander", "outsider")
-    )
+    payer, member, bystander, outsider = (user(name) for name in ("payer", "member", "bystander", "outsider"))
     session.add_all([payer, member, bystander, outsider])
     await session.flush()
     shared = Workspace(id=uuid.uuid4(), name="Home", created_by_user_id=payer.id, default_currency="BRL")
     elsewhere = Workspace(
-        id=uuid.uuid4(), name="Outsider's", created_by_user_id=outsider.id, default_currency="BRL",
+        id=uuid.uuid4(),
+        name="Outsider's",
+        created_by_user_id=outsider.id,
+        default_currency="BRL",
     )
     session.add_all([shared, elsewhere])
     await session.flush()
-    session.add_all([
-        WorkspaceMember(id=uuid.uuid4(), workspace_id=shared.id, user_id=payer.id, role="owner"),
-        WorkspaceMember(id=uuid.uuid4(), workspace_id=shared.id, user_id=member.id, role="editor"),
-        WorkspaceMember(id=uuid.uuid4(), workspace_id=shared.id, user_id=bystander.id, role="editor"),
-        WorkspaceMember(id=uuid.uuid4(), workspace_id=elsewhere.id, user_id=outsider.id, role="owner"),
-    ])
+    session.add_all(
+        [
+            WorkspaceMember(id=uuid.uuid4(), workspace_id=shared.id, user_id=payer.id, role="owner"),
+            WorkspaceMember(id=uuid.uuid4(), workspace_id=shared.id, user_id=member.id, role="editor"),
+            WorkspaceMember(id=uuid.uuid4(), workspace_id=shared.id, user_id=bystander.id, role="editor"),
+            WorkspaceMember(id=uuid.uuid4(), workspace_id=elsewhere.id, user_id=outsider.id, role="owner"),
+        ]
+    )
     dining = Category(id=uuid.uuid4(), user_id=payer.id, workspace_id=shared.id, name="Dining")
     checking = Account(
-        id=uuid.uuid4(), user_id=payer.id, workspace_id=shared.id, name="Payer's",
-        type="checking", balance=Decimal("0"), currency="BRL",
+        id=uuid.uuid4(),
+        user_id=payer.id,
+        workspace_id=shared.id,
+        name="Payer's",
+        type="checking",
+        balance=Decimal("0"),
+        currency="BRL",
     )
     group = Group(
-        id=uuid.uuid4(), user_id=(payer if creator == "payer" else member).id,
-        workspace_id=shared.id, name="Dinners",
+        id=uuid.uuid4(),
+        user_id=(payer if creator == "payer" else member).id,
+        workspace_id=shared.id,
+        name="Dinners",
     )
     session.add_all([dining, checking, group])
     await session.flush()
     members = [
         GroupMember(
-            id=uuid.uuid4(), group_id=group.id, workspace_id=shared.id, name=name,
-            is_self=name.lower() == creator, linked_user_id=linked.id,
+            id=uuid.uuid4(),
+            group_id=group.id,
+            workspace_id=shared.id,
+            name=name,
+            is_self=name.lower() == creator,
+            linked_user_id=linked.id,
         )
         for name, linked in (("Payer", payer), ("Member", member), ("Outsider", outsider))
     ]
@@ -226,10 +301,20 @@ async def _shared_workspace_split(session: AsyncSession, creator: str = "payer")
     rows = [
         (
             Transaction(
-                id=uuid.uuid4(), user_id=payer.id, workspace_id=shared.id, account_id=checking.id,
-                category_id=dining.id, description=f"Dinner {type_}", amount=Decimal(amount),
-                amount_primary=Decimal(amount), currency="BRL", date=date(2025, 2, day),
-                type=type_, source="manual", status="posted", created_at=datetime.now(timezone.utc),
+                id=uuid.uuid4(),
+                user_id=payer.id,
+                workspace_id=shared.id,
+                account_id=checking.id,
+                category_id=dining.id,
+                description=f"Dinner {type_}",
+                amount=Decimal(amount),
+                amount_primary=Decimal(amount),
+                currency="BRL",
+                date=date(2025, 2, day),
+                type=type_,
+                source="manual",
+                status="posted",
+                created_at=datetime.now(timezone.utc),
             ),
             shares,
         )
@@ -240,14 +325,18 @@ async def _shared_workspace_split(session: AsyncSession, creator: str = "payer")
     ]
     session.add_all([row for row, _ in rows])
     await session.flush()
-    session.add_all([
-        TransactionSplit(
-            transaction_id=row.id, workspace_id=shared.id, group_member_id=split_member.id,
-            share_amount=Decimal(share),
-        )
-        for row, shares in rows
-        for split_member, share in zip(members, shares)
-    ])
+    session.add_all(
+        [
+            TransactionSplit(
+                transaction_id=row.id,
+                workspace_id=shared.id,
+                group_member_id=split_member.id,
+                share_amount=Decimal(share),
+            )
+            for row, shares in rows
+            for split_member, share in zip(members, shares)
+        ]
+    )
     await session.commit()
     return {
         "payer": (payer.id, shared.id),
@@ -261,21 +350,42 @@ async def _shared_workspace_split(session: AsyncSession, creator: str = "payer")
 async def _expenses_by_reader(session: AsyncSession, user_id, workspace_id, dining_id) -> dict:
     summary = await dashboard_service.get_summary(session, workspace_id, user_id, MONTH)
     spending = await dashboard_service.get_spending_by_category(
-        session, workspace_id, user_id, month=MONTH,
+        session,
+        workspace_id,
+        user_id,
+        month=MONTH,
     )
     report = await report_service.get_income_expenses_report(
-        session, workspace_id, user_id, currency="BRL",
-        start_date=MONTH, end_date=date(2025, 2, 28),
+        session,
+        workspace_id,
+        user_id,
+        currency="BRL",
+        start_date=MONTH,
+        end_date=date(2025, 2, 28),
     )
     statement = await get_category_statement(
-        session, workspace_id, user_id, MONTH, months=1, primary_currency="BRL",
+        session,
+        workspace_id,
+        user_id,
+        MONTH,
+        months=1,
+        primary_currency="BRL",
     )
     forecast = await generate_cashflow_forecast(
-        session, workspace_id, horizon_days=1, reference_date=date(2025, 3, 15), user_id=user_id,
+        session,
+        workspace_id,
+        horizon_days=1,
+        reference_date=date(2025, 3, 15),
+        user_id=user_id,
     )
     _, _, footer = await get_transactions(
-        session, workspace_id, user_id, from_date=MONTH, to_date=date(2025, 2, 28),
-        include_summary=True, user_pnl_only=True,
+        session,
+        workspace_id,
+        user_id,
+        from_date=MONTH,
+        to_date=date(2025, 2, 28),
+        include_summary=True,
+        user_pnl_only=True,
     )
     assert footer is not None
     readers = {
@@ -290,15 +400,18 @@ async def _expenses_by_reader(session: AsyncSession, user_id, workspace_id, dini
     # Another workspace's category has no budget row in the viewer's own.
     dining = await session.get(Category, dining_id)
     if dining is not None and dining.workspace_id == workspace_id:
-        session.add(Budget(
-            user_id=user_id, workspace_id=workspace_id, category_id=dining_id,
-            amount=Decimal("500"), month=MONTH,
-        ))
+        session.add(
+            Budget(
+                user_id=user_id,
+                workspace_id=workspace_id,
+                category_id=dining_id,
+                amount=Decimal("500"),
+                month=MONTH,
+            )
+        )
         await session.flush()
         rows = await budget_service.get_budget_vs_actual(session, workspace_id, user_id, month=MONTH)
-        readers["budget actual"] = float(
-            next(row for row in rows if row.category_id == dining_id).actual_amount
-        )
+        readers["budget actual"] = float(next(row for row in rows if row.category_id == dining_id).actual_amount)
         await session.rollback()
     return readers
 
@@ -306,10 +419,7 @@ async def _expenses_by_reader(session: AsyncSession, user_id, workspace_id, dini
 def _expected(readers: dict, expenses: float) -> dict:
     """The burn is the 90-day window's spending a day, to the cent."""
     burn = float((Decimal(str(expenses)) / 90).quantize(Decimal("0.01")))
-    return {
-        name: pytest.approx(burn if name == "cash-flow burn" else expenses)
-        for name in readers
-    }
+    return {name: pytest.approx(burn if name == "cash-flow burn" else expenses) for name in readers}
 
 
 @pytest.mark.parametrize("creator", ["payer", "member"])
@@ -329,7 +439,8 @@ async def test_a_split_reads_the_viewers_part_in_every_reader(session, clean_db,
 
 @pytest.mark.parametrize("creator", ["payer", "member"])
 async def test_a_split_reads_the_viewers_part_in_every_reader_on_postgresql(
-    postgres_sessions, creator,
+    postgres_sessions,
+    creator,
 ):
     async with postgres_sessions() as session:
         seats = await _shared_workspace_split(session, creator)

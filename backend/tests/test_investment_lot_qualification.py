@@ -181,9 +181,7 @@ async def test_retained_or_unavailable_quantities_cannot_certify_inventory(
     assert result["lots"][0]["quantity"] == 10
 
 
-async def test_snapshot_and_oversell_zero_never_certify_a_complete_history(
-    session, test_user, test_workspace
-):
+async def test_snapshot_and_oversell_zero_never_certify_a_complete_history(session, test_user, test_workspace):
     _, _, asset = await _portfolio(session, test_user, test_workspace, "10", ledger=False)
     result = await asset_tax_lots(session, asset.id, test_workspace.id)
     assert result is not None
@@ -262,20 +260,11 @@ async def test_active_and_withdrawn_refresh_preserve_reviewed_identity_only(
         assert _holding_conflicts(leg, asset) == []
         assert asset.external_metadata["provider_quantity_observation"]["quantity"] == "0"
     assert (
-        len(
-            (
-                await session.scalars(
-                    select(AssetTransaction).where(AssetTransaction.asset_id == asset.id)
-                )
-            ).all()
-        )
-        == 1
+        len((await session.scalars(select(AssetTransaction).where(AssetTransaction.asset_id == asset.id))).all()) == 1
     )
 
 
-@pytest.mark.parametrize(
-    "case", ["provider_id", "token", "ticker", "account", "workspace", "unproven_reconnect"]
-)
+@pytest.mark.parametrize("case", ["provider_id", "token", "ticker", "account", "workspace", "unproven_reconnect"])
 async def test_refresh_does_not_carry_reviewed_identity_across_conflicts(
     session,
     test_user,
@@ -351,9 +340,7 @@ async def test_sparse_quantity_and_failed_refresh_preserve_position_but_invalida
 
 
 @pytest.mark.parametrize("treatment", ["roth", "traditional", "hsa", "other", None])
-async def test_reportability_and_workspace_boundaries(
-    session, test_user, test_workspace, treatment
-):
+async def test_reportability_and_workspace_boundaries(session, test_user, test_workspace, treatment):
     connection, group, asset = await _portfolio(session, test_user, test_workspace, "10")
     if treatment is None:
         asset.group_id = None
@@ -374,9 +361,7 @@ async def test_reportability_and_workspace_boundaries(
         ("option", "sell", "-2"),
     ],
 )
-async def test_exact_api_qualification_preserves_decimal_precision_and_written_sign(
-    asset_type, kind, quantity
-):
+async def test_exact_api_qualification_preserves_decimal_precision_and_written_sign(asset_type, kind, quantity):
     wid, aid, cid, gid = [uuid.uuid4() for _ in range(4)]
     now = datetime.now(timezone.utc).isoformat()
     asset = Asset(
@@ -388,9 +373,7 @@ async def test_exact_api_qualification_preserves_decimal_precision_and_written_s
         type=asset_type,
         ticker="SYN",
         units=Decimal(quantity),
-        external_metadata={
-            "provider_quantity_observation": {"quantity": quantity, "collected_at": now}
-        },
+        external_metadata={"provider_quantity_observation": {"quantity": quantity, "collected_at": now}},
     )
     tx = AssetTransaction(
         id=uuid.uuid4(),
@@ -459,9 +442,7 @@ async def test_movement_read_keeps_missing_basis_and_settlement_qualification(
     assert not session.dirty
 
 
-async def test_retained_sources_contribute_coverage_without_becoming_another_ledger(
-    session, test_user, test_workspace
-):
+async def test_retained_sources_contribute_coverage_without_becoming_another_ledger(session, test_user, test_workspace):
     _, group, asset = await _portfolio(session, test_user, test_workspace, "10")
     tx = await session.scalar(select(AssetTransaction).where(AssetTransaction.asset_id == asset.id))
     source = InvestmentObservation(
@@ -517,9 +498,7 @@ async def test_retained_sources_contribute_coverage_without_becoming_another_led
         "foreign_source",
     ],
 )
-async def test_sync_adopts_reviewed_identity_only_with_real_scoped_proof(
-    session, test_user, test_workspace, case
-):
+async def test_sync_adopts_reviewed_identity_only_with_real_scoped_proof(session, test_user, test_workspace, case):
     connection, group, asset = await _portfolio(session, test_user, test_workspace, "10")
     assert asset.external_id is not None
     external_id = asset.external_id
@@ -598,11 +577,4 @@ async def test_sync_adopts_reviewed_identity_only_with_real_scoped_proof(
         assert "investment_evidence_created" not in asset.external_metadata
     else:
         assert asset.connection_id is None and asset.source == "import"
-    assert (
-        len(
-            (
-                await session.scalars(select(Asset).where(Asset.workspace_id == test_workspace.id))
-            ).all()
-        )
-        == 1
-    )
+    assert len((await session.scalars(select(Asset).where(Asset.workspace_id == test_workspace.id))).all()) == 1

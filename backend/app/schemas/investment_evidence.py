@@ -1,4 +1,5 @@
 """Source facts and reviewed links; decimal strings are part of the API contract."""
+
 from datetime import date, datetime
 from decimal import Decimal, DecimalException
 from typing import Literal
@@ -42,14 +43,32 @@ class EvidenceLegInput(BaseModel):
     destination_owner: str | None = Field(None, max_length=255)
     raw_units: str | None = Field(None, pattern=r"^[0-9]{1,128}$")
     decimals: int | None = Field(None, ge=0, le=255)
-    quantity_role: Literal["principal", "network_fee", "withdrawal_fee", "intermediary_fee", "token_transfer_fee", "balance_delta", "unknown"] | None = None
+    quantity_role: (
+        Literal[
+            "principal",
+            "network_fee",
+            "withdrawal_fee",
+            "intermediary_fee",
+            "token_transfer_fee",
+            "balance_delta",
+            "unknown",
+        ]
+        | None
+    ) = None
     fee_payer: str | None = Field(None, max_length=255)
     fee_semantics: Literal["separate", "none", "included", "unknown"] = "unknown"
     derivation: dict[str, str] = Field(default_factory=dict, max_length=10)
 
     @field_validator(
-        "quantity", "unit_price", "subtotal", "total", "fee",
-        "external_funding_amount", "acquisition_basis", "valuation_amount", mode="before",
+        "quantity",
+        "unit_price",
+        "subtotal",
+        "total",
+        "fee",
+        "external_funding_amount",
+        "acquisition_basis",
+        "valuation_amount",
+        mode="before",
     )
     @classmethod
     def exact_decimal(cls, value):
@@ -58,7 +77,7 @@ class EvidenceLegInput(BaseModel):
         if value is not None:
             try:
                 number = Decimal(value)
-            except (DecimalException, TypeError, ValueError):
+            except DecimalException, TypeError, ValueError:
                 raise ValueError("Financial amounts must be valid decimal strings") from None
             if not number.is_finite():
                 raise ValueError("Financial amounts must be finite")
@@ -119,11 +138,26 @@ class EvidenceObservationInput(BaseModel):
     @classmethod
     def bounded_source_fields(cls, value):
         allowed = {
-            "acquisition_date", "disposal_date", "acquisition_basis", "proceeds",
-            "quantity", "unit_price", "subtotal", "total", "fee", "fee_currency",
-            "valuation_currency", "valuation_amount", "external_funding_amount",
-            "external_funding_currency", "classification",
-            "execution_currency", "unit_price_currency", "subtotal_currency", "total_currency", "unit_price_origin",
+            "acquisition_date",
+            "disposal_date",
+            "acquisition_basis",
+            "proceeds",
+            "quantity",
+            "unit_price",
+            "subtotal",
+            "total",
+            "fee",
+            "fee_currency",
+            "valuation_currency",
+            "valuation_amount",
+            "external_funding_amount",
+            "external_funding_currency",
+            "classification",
+            "execution_currency",
+            "unit_price_currency",
+            "subtotal_currency",
+            "total_currency",
+            "unit_price_origin",
         }
         if value.keys() - allowed or any(v is not None and len(v) > 512 for v in value.values()):
             raise ValueError("Only bounded, named source evidence fields may be retained")

@@ -21,6 +21,7 @@ Two facts separate an option from every other Holding in the portfolio:
 `multiplier_for` answers 1 for every other asset type, which is what keeps
 this module inert on the holdings that already exist.
 """
+
 import re
 from datetime import date
 from decimal import Decimal

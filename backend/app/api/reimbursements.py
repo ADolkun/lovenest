@@ -25,9 +25,7 @@ async def list_reimbursements(
     session: AsyncSession = Depends(get_async_session),
 ):
     try:
-        return await reimbursement_service.get_reimbursements(
-            session, ctx.workspace.id, transaction_id
-        )
+        return await reimbursement_service.get_reimbursements(session, ctx.workspace.id, transaction_id)
     except LookupError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 
@@ -60,9 +58,7 @@ async def delete_reimbursement(
     session: AsyncSession = Depends(get_async_session),
 ):
     try:
-        await reimbursement_service.delete_reimbursement(
-            session, ctx.workspace.id, transaction_id, link_id
-        )
+        await reimbursement_service.delete_reimbursement(session, ctx.workspace.id, transaction_id, link_id)
     except LookupError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 
@@ -90,8 +86,6 @@ async def list_reimbursement_candidates(
     ]
     await _attach_reimbursement_links(session, ctx, items)
     return [
-        ReimbursementCandidate(
-            transaction=item, remaining=float(remaining), allocated_here=float(here)
-        )
+        ReimbursementCandidate(transaction=item, remaining=float(remaining), allocated_here=float(here))
         for item, (_, remaining, here) in zip(items, rows)
     ]

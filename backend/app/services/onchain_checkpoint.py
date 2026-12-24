@@ -13,10 +13,10 @@ from typing import Any
 
 from redis.exceptions import RedisError
 
-from app.core.config import get_settings
 from app.core import redis as redis_store
-from app.providers.onchain import CHAINS, rpc_url
+from app.core.config import get_settings
 from app.providers import onchain_reads
+from app.providers.onchain import CHAINS, rpc_url
 
 VERSION = 1
 TTL_SECONDS = 15 * 60
@@ -60,9 +60,14 @@ def assumptions(chain_key: str) -> str:
     """Internal source/decoder identity; never expose credential-bearing URLs."""
     chain = CHAINS[chain_key]
     identity = [
-        VERSION, onchain_reads.READ_STATE_VERSION,
-        chain.key, chain.kind, chain.explorer_chain_id, chain.decimals,
-        rpc_url(chain), chain.token_index_url,
+        VERSION,
+        onchain_reads.READ_STATE_VERSION,
+        chain.key,
+        chain.kind,
+        chain.explorer_chain_id,
+        chain.decimals,
+        rpc_url(chain),
+        chain.token_index_url,
         get_settings().etherscan_api_key if chain.kind == "evm" else None,
     ]
     return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
@@ -91,9 +96,15 @@ async def save(workspace_id: str, token: str, snapshot: dict[str, Any]) -> None:
         async with asyncio.timeout(STORE_TIMEOUT_SECONDS):
             redis = await redis_store.get_redis()
             await redis.eval(
-                _SAVE, 2, _key(workspace_id, token), _key(workspace_id, "index"),
-                raw, str(max(1, math.ceil(expires - now))), str(now * 1000),
-                str(MAX_PER_WORKSPACE), str(TTL_SECONDS),
+                _SAVE,
+                2,
+                _key(workspace_id, token),
+                _key(workspace_id, "index"),
+                raw,
+                str(max(1, math.ceil(expires - now))),
+                str(now * 1000),
+                str(MAX_PER_WORKSPACE),
+                str(TTL_SECONDS),
             )
     except (RedisError, TimeoutError, OSError) as exc:
         raise CheckpointError("storage_unavailable") from exc

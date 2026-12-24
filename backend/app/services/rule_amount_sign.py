@@ -34,6 +34,7 @@ partner of 0 reads as one more magnitude leaf needing a partner, and the
 rewrite never settles; a debit-only `x < 0` reads back as the magnitude
 `|x| < 0`.
 """
+
 import copy
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -167,9 +168,7 @@ def _classify(conditions_op: str, conditions: list) -> tuple[list[dict], list[di
     rule_direction = _direction(conditions) if conditions_op != "or" else None
     for node in conditions:
         if _is_group(node):
-            direction = rule_direction or (
-                _direction(node["conditions"]) if node.get("op") != "or" else None
-            )
+            direction = rule_direction or (_direction(node["conditions"]) if node.get("op") != "or" else None)
             leaves = [leaf for leaf in node["conditions"] if _is_sign_sensitive_amount(leaf)]
         else:
             direction = rule_direction
@@ -231,9 +230,7 @@ def _pairs(conditions_op: str, conditions: list, unscoped: list[dict]) -> list[_
     pairs: list[_Pair] = []
     top_join = _join_of(conditions_op)
     groups = [node for node in conditions if _is_group(node)]
-    containers = [(top_join, conditions)] + [
-        (_join_of(group.get("op")), group["conditions"]) for group in groups
-    ]
+    containers = [(top_join, conditions)] + [(_join_of(group.get("op")), group["conditions"]) for group in groups]
     for join, nodes in containers:
         leaves = [node for node in nodes if id(node) in candidates]
         for leaf in leaves:
@@ -293,7 +290,7 @@ def _expand(conditions_op: str, conditions: list, leaf: dict, partner: dict, joi
     if join == group_join:
         members.insert(_index(members, leaf) + 1, partner)
     elif group_join == top_join:
-        conditions[g:g + 1] = members
+        conditions[g : g + 1] = members
         _expand(conditions_op, conditions, leaf, partner, join)
     else:
         sibling = copy.deepcopy(group)
@@ -304,8 +301,9 @@ def _expand(conditions_op: str, conditions: list, leaf: dict, partner: dict, joi
 def _fix_zero_bounds(conditions_op: str, conditions: list, result: AmountSignRewrite) -> None:
     while True:
         debit_leaves, unscoped = _classify(conditions_op, conditions)
-        zero = [leaf for leaf in debit_leaves + unscoped
-                if _magnitude(leaf) == 0 and not _is_fixed_point(leaf, Decimal(0))]
+        zero = [
+            leaf for leaf in debit_leaves + unscoped if _magnitude(leaf) == 0 and not _is_fixed_point(leaf, Decimal(0))
+        ]
         if not zero:
             return
         result.changed = True
@@ -321,8 +319,9 @@ def _fix_zero_bounds(conditions_op: str, conditions: list, result: AmountSignRew
 def _sign_unscoped(conditions_op: str, conditions: list, result: AmountSignRewrite) -> None:
     while True:
         _, unscoped = _classify(conditions_op, conditions)
-        settled = {id(node) for pair in _pairs(conditions_op, conditions, unscoped)
-                   for node in (pair.leaf, pair.partner)}
+        settled = {
+            id(node) for pair in _pairs(conditions_op, conditions, unscoped) for node in (pair.leaf, pair.partner)
+        }
         pending: list[tuple[dict, Decimal]] = []
         for leaf in unscoped:
             if id(leaf) in settled:
@@ -341,9 +340,7 @@ def _sign_unscoped(conditions_op: str, conditions: list, result: AmountSignRewri
         for node in conditions:
             if _is_group(node):
                 joins.update((id(leaf), _join_of(node.get("op"))) for leaf in node["conditions"])
-        leaf, bound = next(
-            (item for item in pending if _JOIN[item[0]["op"]] == joins[id(item[0])]), pending[0]
-        )
+        leaf, bound = next((item for item in pending if _JOIN[item[0]["op"]] == joins[id(item[0])]), pending[0])
         partner = {**leaf, "op": _FLIPPED_OP[leaf["op"]], "value": _negated(leaf["value"], bound)}
         _expand(conditions_op, conditions, leaf, partner, _JOIN[leaf["op"]])
         result.changed = True
@@ -354,8 +351,7 @@ def _collapse_unscoped(conditions_op: str, conditions: list, result: AmountSignR
     pairs = _pairs(conditions_op, conditions, unscoped)
     settled = {id(node) for pair in pairs for node in (pair.leaf, pair.partner)}
     if any(
-        id(leaf) not in settled
-        and not ((bound := _magnitude(leaf)) is not None and _is_fixed_point(leaf, bound))
+        id(leaf) not in settled and not ((bound := _magnitude(leaf)) is not None and _is_fixed_point(leaf, bound))
         for leaf in unscoped
     ):
         result.unresolved = True

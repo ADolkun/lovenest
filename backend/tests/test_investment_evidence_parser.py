@@ -1,4 +1,5 @@
 """Synthetic evidence keeps source facts separate from ledger proposals."""
+
 from decimal import Decimal
 
 import pytest
@@ -10,7 +11,8 @@ def test_source_money_and_original_timestamp_survive_without_rounding():
     result = parse_observations_csv(
         b"ID,Asset,Timestamp,Quantity Transacted,Transaction Type,Total,Subtotal,Fees and/or Spread,Price Currency\n"
         b"csv-row-Q,TKN,2026-01-02T12:30:40.123456789+02:30,12.00000000000000000123456789,Buy,84,82,3,USD\n",
-        provider="coinbase", source_account_id="invented-account",
+        provider="coinbase",
+        source_account_id="invented-account",
     )
     assert result["errors"] == []
     observation = result["observations"][0]
@@ -43,10 +45,15 @@ def test_a_withdrawal_value_is_neither_acquisition_basis_nor_funding():
     assert observation.settlement_status == "pending"
 
 
-@pytest.mark.parametrize("header,field", [
-    ("USD Value", "valuation_amount"), ("Native Amount", "valuation_amount"),
-    ("Fair Market Value", "valuation_amount"), ("Subtotal", "subtotal"),
-])
+@pytest.mark.parametrize(
+    "header,field",
+    [
+        ("USD Value", "valuation_amount"),
+        ("Native Amount", "valuation_amount"),
+        ("Fair Market Value", "valuation_amount"),
+        ("Subtotal", "subtotal"),
+    ],
+)
 def test_legacy_value_aliases_do_not_masquerade_as_acquisition_basis(header, field):
     result = parse_observations_csv(
         f"Asset,Date,Quantity,Kind,{header}\nTKN,2026-01-02,12,Withdrawal,84\n".encode(),
@@ -56,12 +63,15 @@ def test_legacy_value_aliases_do_not_masquerade_as_acquisition_basis(header, fie
     assert leg.acquisition_basis is leg.external_funding_amount is None
 
 
-@pytest.mark.parametrize("raw,precision,reason", [
-    ("2026-01-02", "date", None),
-    ("2026-01-02T12:30:40", "second", "unresolved_timezone"),
-    ("", "unknown", "missing_event_time"),
-    ("not-a-date", "unknown", "invalid_event_time"),
-])
+@pytest.mark.parametrize(
+    "raw,precision,reason",
+    [
+        ("2026-01-02", "date", None),
+        ("2026-01-02T12:30:40", "second", "unresolved_timezone"),
+        ("", "unknown", "missing_event_time"),
+        ("not-a-date", "unknown", "invalid_event_time"),
+    ],
+)
 def test_a_clock_never_gets_an_invented_timezone_or_midnight(raw, precision, reason):
     result = parse_observations_csv(f"Asset,Date,Quantity\nTKN,{raw},12\n".encode())
     observation = result["observations"][0]
@@ -75,8 +85,7 @@ def test_a_clock_never_gets_an_invented_timezone_or_midnight(raw, precision, rea
 
 def test_a_tax_workpaper_row_retains_both_dates_without_synthesizing_orders():
     result = parse_observations_csv(
-        b"ID,Coin,Date Acquired,Date Sold,Quantity,Cost Basis,Proceeds\n"
-        b"lot-L,TKN,2025-01-02,2026-01-02,12,84,96\n",
+        b"ID,Coin,Date Acquired,Date Sold,Quantity,Cost Basis,Proceeds\nlot-L,TKN,2025-01-02,2026-01-02,12,84,96\n",
         source_kind="tax_workpaper",
     )
     assert len(result["observations"]) == 1

@@ -1,4 +1,5 @@
 """Lovenest adjustments to upstream's reconciliation module."""
+
 import pytest
 
 from app.models.reconciliation import (
@@ -18,9 +19,7 @@ def test_a_rule_can_target_lovenest_cash_accounts():
     assert clean["when"]["account_types"] == ["cash", "checking"]
 
     with pytest.raises(rule_service.RuleError):
-        rule_service.validate_config(
-            {"outcome": "link", "when": {"account_types": ["wallet"]}}, whole=False
-        )
+        rule_service.validate_config({"outcome": "link", "when": {"account_types": ["wallet"]}}, whole=False)
 
 
 @pytest.mark.parametrize(

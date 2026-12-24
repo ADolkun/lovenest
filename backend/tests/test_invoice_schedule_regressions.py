@@ -1,4 +1,5 @@
 """Calendar and attribution regressions found while integrating recurring invoices."""
+
 import uuid
 from datetime import date, datetime, timezone, tzinfo
 from typing import Self
@@ -10,7 +11,8 @@ from app.core import app_clock
 from app.models.app_settings import AppSetting
 from app.models.user import User
 from app.models.workspace import Workspace
-from app.services import admin_service, invoice_schedule_service as schedules
+from app.services import admin_service
+from app.services import invoice_schedule_service as schedules
 from app.tasks import invoice_schedule_tasks
 from tests.clock_helpers import instant_in
 
@@ -52,7 +54,9 @@ async def test_schedule_creation_keeps_the_workspace_first_period(
             "/api/invoice-schedules",
             headers=headers,
             json={
-                "name": "Monthly retainer", "frequency": "monthly", **dates,
+                "name": "Monthly retainer",
+                "frequency": "monthly",
+                **dates,
                 "lines": [{"description": "Service", "unit_price": "100"}],
             },
         )
@@ -76,9 +80,15 @@ async def test_schedule_worker_uses_each_workspace_calendar(
     test_workspace.timezone = zone
     session.add(AppSetting(key="timezone", value="UTC"))
     schedule = await schedules.create_schedule(
-        session, test_workspace.id, test_user.id,
-        {"name": "Retainer", "frequency": "monthly", "start_date": date(2026, 10, 5),
-         "lines": [{"description": "Service", "unit_price": "100"}]},
+        session,
+        test_workspace.id,
+        test_user.id,
+        {
+            "name": "Retainer",
+            "frequency": "monthly",
+            "start_date": date(2026, 10, 5),
+            "lines": [{"description": "Service", "unit_price": "100"}],
+        },
         today=date(2026, 10, 1),
     )
     await session.commit()
@@ -101,9 +111,15 @@ async def test_schedule_worker_reads_past_a_stale_application_timezone(
     setting = AppSetting(key="timezone", value=cached_zone)
     session.add(setting)
     schedule = await schedules.create_schedule(
-        session, test_workspace.id, test_user.id,
-        {"name": "Retainer", "frequency": "monthly", "start_date": date(2026, 10, 5),
-         "lines": [{"description": "Service", "unit_price": "100"}]},
+        session,
+        test_workspace.id,
+        test_user.id,
+        {
+            "name": "Retainer",
+            "frequency": "monthly",
+            "start_date": date(2026, 10, 5),
+            "lines": [{"description": "Service", "unit_price": "100"}],
+        },
         today=date(2026, 10, 1),
     )
     await session.commit()
@@ -122,24 +138,41 @@ async def test_schedule_worker_reads_past_a_stale_application_timezone(
 async def test_deleting_a_schedule_author_preserves_and_continues_billing(postgres_sessions):
     async with postgres_sessions() as session:
         admin = User(
-            id=uuid.uuid4(), email="admin@example.invalid", hashed_password="unused",
-            is_active=True, is_superuser=True, is_verified=True,
+            id=uuid.uuid4(),
+            email="admin@example.invalid",
+            hashed_password="unused",
+            is_active=True,
+            is_superuser=True,
+            is_verified=True,
         )
         author = User(
-            id=uuid.uuid4(), email="author@example.invalid", hashed_password="unused",
-            is_active=True, is_superuser=False, is_verified=True,
+            id=uuid.uuid4(),
+            email="author@example.invalid",
+            hashed_password="unused",
+            is_active=True,
+            is_superuser=False,
+            is_verified=True,
         )
         session.add_all([admin, author])
         await session.flush()
         workspace = Workspace(
-            id=uuid.uuid4(), name="Business", kind="business", created_by_user_id=admin.id,
+            id=uuid.uuid4(),
+            name="Business",
+            kind="business",
+            created_by_user_id=admin.id,
         )
         session.add(workspace)
         await session.flush()
         schedule = await schedules.create_schedule(
-            session, workspace.id, author.id,
-            {"name": "Retainer", "frequency": "monthly", "start_date": date(2026, 10, 5),
-             "lines": [{"description": "Service", "unit_price": "100"}]},
+            session,
+            workspace.id,
+            author.id,
+            {
+                "name": "Retainer",
+                "frequency": "monthly",
+                "start_date": date(2026, 10, 5),
+                "lines": [{"description": "Service", "unit_price": "100"}],
+            },
             today=date(2026, 10, 1),
         )
         author_id = author.id

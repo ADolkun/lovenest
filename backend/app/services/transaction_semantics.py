@@ -52,10 +52,7 @@ def _matches_markers(description: str, marker_groups: tuple[tuple[str, ...], ...
 def _is_bilt_card_payment(description: str) -> bool:
     normalized = description.upper()
     return (
-        "BILT CARD" in normalized
-        and "PMT" in normalized
-        and "HOUSING" not in normalized
-        and "RENT" not in normalized
+        "BILT CARD" in normalized and "PMT" in normalized and "HOUSING" not in normalized and "RENT" not in normalized
     )
 
 
@@ -63,8 +60,7 @@ def is_credit_card_payment(description: str, txn_type: str, account_type: str) -
     """Recognize card payments without confusing card purchases that mention payment."""
     if account_type == "credit_card":
         return txn_type == "credit" and (
-            _matches_markers(description, _CARD_CREDIT_PAYMENT_MARKERS)
-            or description.strip().upper() == "BILL PAYMENT"
+            _matches_markers(description, _CARD_CREDIT_PAYMENT_MARKERS) or description.strip().upper() == "BILL PAYMENT"
         )
     return txn_type == "debit" and (
         _matches_markers(description, _BANK_DEBIT_CARD_PAYMENT_MARKERS)
@@ -82,12 +78,8 @@ def is_credit_card_payment_pair(
     credit_account_name: str = "",
 ) -> bool:
     """Recognize a payment only when both sides provide compatible evidence."""
-    debit_payment = is_credit_card_payment(
-        debit_description, "debit", debit_account_type
-    )
-    credit_payment = is_credit_card_payment(
-        credit_description, "credit", credit_account_type
-    )
+    debit_payment = is_credit_card_payment(debit_description, "debit", debit_account_type)
+    credit_payment = is_credit_card_payment(credit_description, "credit", credit_account_type)
     if debit_payment and credit_payment:
         debit_issuer = credit_card_issuer(debit_description, debit_account_name)
         credit_issuer = credit_card_issuer(credit_description, credit_account_name)
@@ -122,17 +114,10 @@ def credit_card_issuer(description: str, account_name: str = "") -> str | None:
 @cached_expression
 def credit_card_payment_filter(entity: TransactionEntity = Transaction):
     """SQL predicate equivalent of :func:`is_credit_card_payment`."""
-    account_is_card = entity.account_id.in_(
-        select(Account.id).where(Account.type == "credit_card")
-    )
+    account_is_card = entity.account_id.in_(select(Account.id).where(Account.type == "credit_card"))
 
     def marker_filter(groups: tuple[tuple[str, ...], ...]):
-        return or_(
-            *(
-                and_(*(entity.description.ilike(f"%{marker}%") for marker in group))
-                for group in groups
-            )
-        )
+        return or_(*(and_(*(entity.description.ilike(f"%{marker}%") for marker in group)) for group in groups))
 
     return or_(
         and_(
@@ -163,9 +148,7 @@ def credit_card_payment_filter(entity: TransactionEntity = Transaction):
 @cached_expression
 def credit_card_refund_filter(entity: TransactionEntity = Transaction):
     """SQL predicate for card credits that are refunds, not repayments."""
-    account_is_card = entity.account_id.in_(
-        select(Account.id).where(Account.type == "credit_card")
-    )
+    account_is_card = entity.account_id.in_(select(Account.id).where(Account.type == "credit_card"))
     return and_(
         account_is_card,
         entity.type == "credit",
@@ -196,6 +179,7 @@ def transfer_provider(description: str) -> str | None:
 
 def has_matching_transfer_reference(first: str, second: str) -> bool:
     """Require a provider reference shared by both transfer descriptions."""
+
     def references(value: str) -> set[str]:
         normalized = value.upper()
         patterns = (
@@ -206,18 +190,12 @@ def has_matching_transfer_reference(first: str, second: str) -> bool:
             r"\bTRACE\s*#?\s*([A-Z0-9]{8,})\b",
             r"\bID\s*#?\s*([A-Z0-9]{8,})\b",
         )
-        return {
-            match.group(1)
-            for pattern in patterns
-            for match in re.finditer(pattern, normalized)
-        }
+        return {match.group(1) for pattern in patterns for match in re.finditer(pattern, normalized)}
 
     first_refs = references(first)
     second_refs = references(second)
     return any(
-        left == right or left.endswith(right) or right.endswith(left)
-        for left in first_refs
-        for right in second_refs
+        left == right or left.endswith(right) or right.endswith(left) for left in first_refs for right in second_refs
     )
 
 
@@ -234,8 +212,5 @@ def is_compatible_non_card_transfer(
     if provider == "cash_reward":
         descriptions = {first.strip().upper(), second.strip().upper()}
         apple_account = "APPLE CASH" in f"{first_account_name} {second_account_name}".upper()
-        return apple_account and (
-            descriptions == {"DEPOSIT"}
-            or descriptions == {"DEPOSIT", "DAILY CASH ADJUSTMENT"}
-        )
+        return apple_account and (descriptions == {"DEPOSIT"} or descriptions == {"DEPOSIT", "DAILY CASH ADJUSTMENT"})
     return has_matching_transfer_reference(first, second)

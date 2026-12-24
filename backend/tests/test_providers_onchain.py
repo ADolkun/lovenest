@@ -46,9 +46,7 @@ def _patched_client(handler):
 
     transport = httpx.MockTransport(handler)
     coordination = AsyncMock()
-    coordination.eval.side_effect = lambda script, *args: (
-        [1, 0] if script == onchain_transport._ACQUIRE_SCRIPT else 0
-    )
+    coordination.eval.side_effect = lambda script, *args: [1, 0] if script == onchain_transport._ACQUIRE_SCRIPT else 0
 
     def fake_client():
         return httpx.AsyncClient(transport=transport, timeout=5)
@@ -106,19 +104,15 @@ def _solana_handler(*, balances=None, signatures=None, txs=None, token_accounts=
             return httpx.Response(200, json=[])
         body = json.loads(request.content)
         if body["method"] == "getTokenAccountsByOwner":
-            return httpx.Response(
-                200, json={"result": {"value": token_accounts.get(body["params"][0], [])}, "id": 1}
-            )
+            return httpx.Response(200, json={"result": {"value": token_accounts.get(body["params"][0], [])}, "id": 1})
         method, params = body["method"], body["params"]
         if method == "getBalance":
-            return httpx.Response(
-                200, json={"result": {"value": balances.get(params[0], 0)}, "id": 1}
-            )
+            return httpx.Response(200, json={"result": {"value": balances.get(params[0], 0)}, "id": 1})
         if method == "getSignaturesForAddress":
             rows = sorted(signatures.get(params[0], []), key=lambda row: row["blockTime"], reverse=True)
             cursor = params[1].get("before")
             start = next((i + 1 for i, row in enumerate(rows) if row["signature"] == cursor), 0)
-            return httpx.Response(200, json={"result": rows[start:start + params[1]["limit"]], "id": 1})
+            return httpx.Response(200, json={"result": rows[start : start + params[1]["limit"]], "id": 1})
         if method == "getTransaction":
             return httpx.Response(200, json={"result": txs.get(params[0]), "id": 1})
         raise AssertionError(f"unexpected method {method}")
@@ -180,9 +174,7 @@ BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
 
 def test_a_connection_is_capped_at_a_reviewable_number_of_addresses():
-    blob = "\n".join(
-        f"{BASE58[i]}{A[1:]}" for i in range(onchain.MAX_WATCHED_ADDRESSES + 5)
-    )
+    blob = "\n".join(f"{BASE58[i]}{A[1:]}" for i in range(onchain.MAX_WATCHED_ADDRESSES + 5))
     with pytest.raises(ProviderUserActionRequired) as exc:
         parse_addresses(blob)
     assert exc.value.code == "onchain_too_many_addresses"
@@ -300,9 +292,7 @@ async def test_the_window_is_applied_before_the_per_transaction_fetch():
                 json={"result": [_sig("old", JAN23 - 86400), _sig("new", JAN23)], "id": 1},
             )
         fetched.append(body["params"][0])
-        return httpx.Response(
-            200, json={"result": _tx(JAN23, {A: -1_000_000_000, B: 1_000_000_000}), "id": 1}
-        )
+        return httpx.Response(200, json={"result": _tx(JAN23, {A: -1_000_000_000, B: 1_000_000_000}), "id": 1})
 
     since = datetime.fromtimestamp(JAN23 - 60, tz=timezone.utc)
     with _settings(), _patched_client(handler):
@@ -313,9 +303,7 @@ async def test_the_window_is_applied_before_the_per_transaction_fetch():
 def _full_page(span_seconds: int, newest: int = JAN23):
     """A page that came back at the cap, spread evenly over ``span_seconds``."""
     step = span_seconds / onchain.SOLANA_SIGNATURE_PAGE
-    return [
-        _sig(f"s{i}", int(newest - i * step)) for i in range(onchain.SOLANA_SIGNATURE_PAGE)
-    ]
+    return [_sig(f"s{i}", int(newest - i * step)) for i in range(onchain.SOLANA_SIGNATURE_PAGE)]
 
 
 @pytest.mark.asyncio
@@ -345,7 +333,7 @@ async def test_a_busy_wallet_spread_over_months_is_still_a_wallet_and_gets_follo
     rows = _full_page(120 * 86400)
     handler = _solana_handler(
         signatures={A: rows},
-        txs={row["signature"]: _tx(row["blockTime"], {A: -10**9, B: 10**9}) for row in rows},
+        txs={row["signature"]: _tx(row["blockTime"], {A: -(10**9), B: 10**9}) for row in rows},
     )
     since = datetime.fromtimestamp(JAN23 - 3600, tz=timezone.utc)
     with _settings(), _patched_client(handler):
@@ -376,7 +364,7 @@ async def test_a_short_page_is_the_whole_history_and_is_never_saturated():
     rows = [_sig(f"s{i}", JAN23 - i) for i in range(5)]
     handler = _solana_handler(
         signatures={A: rows},
-        txs={row["signature"]: _tx(row["blockTime"], {A: -10**9, B: 10**9}) for row in rows},
+        txs={row["signature"]: _tx(row["blockTime"], {A: -(10**9), B: 10**9}) for row in rows},
     )
     with _settings(), _patched_client(handler):
         assert (await onchain.transfers(SOL, A, limit=25)).saturated is None
@@ -389,9 +377,7 @@ def _blockscout_item(*, sender: str, recipient: str, value: str, at: int, **extr
     """One Blockscout row: parties are objects and the instant is ISO-8601."""
     return {
         "hash": "0xdead",
-        "timestamp": datetime.fromtimestamp(at, tz=timezone.utc)
-        .isoformat()
-        .replace("+00:00", "Z"),
+        "timestamp": datetime.fromtimestamp(at, tz=timezone.utc).isoformat().replace("+00:00", "Z"),
         "from": {"hash": sender},
         "to": {"hash": recipient},
         "value": value,
@@ -720,8 +706,7 @@ COIN = 100_000_000
 def _btc_tx(txid: str, block_time: int, vin, vout, confirmed: bool = True) -> dict:
     return {
         "txid": txid,
-        "status": ({"confirmed": True, "block_time": block_time} if confirmed
-                   else {"confirmed": False}),
+        "status": ({"confirmed": True, "block_time": block_time} if confirmed else {"confirmed": False}),
         "vin": [{"prevout": {"scriptpubkey_address": a, "value": v}} for a, v in vin],
         "vout": [{"scriptpubkey_address": a, "value": v} for a, v in vout],
     }
@@ -735,17 +720,20 @@ def _esplora_handler(*, stats=None, history=None):
     def handler(request: httpx.Request) -> httpx.Response:
         parts = request.url.path.strip("/").split("/")
         index = parts.index("address")
-        address, rest = parts[index + 1], parts[index + 2:]
+        address, rest = parts[index + 1], parts[index + 2 :]
         if not rest:
             funded, spent = stats.get(address, (0, 0))
-            return httpx.Response(200, json={
-                "chain_stats": {"funded_txo_sum": funded, "spent_txo_sum": spent},
-                "mempool_stats": {"funded_txo_sum": 0, "spent_txo_sum": 0},
-            })
+            return httpx.Response(
+                200,
+                json={
+                    "chain_stats": {"funded_txo_sum": funded, "spent_txo_sum": spent},
+                    "mempool_stats": {"funded_txo_sum": 0, "spent_txo_sum": 0},
+                },
+            )
         rows = list(history.get(address, []))
         if len(rest) >= 3 and rest[1] == "chain":
             ids = [row["txid"] for row in rows]
-            rows = rows[ids.index(rest[2]) + 1:] if rest[2] in ids else []
+            rows = rows[ids.index(rest[2]) + 1 :] if rest[2] in ids else []
         return httpx.Response(200, json=rows[: onchain.BITCOIN_HISTORY_PAGE])
 
     return handler
@@ -771,13 +759,11 @@ def _esplora_handler(*, stats=None, history=None):
         ("bc1zw508d6qejxtdg4y5r3zarvary0c5xw7kn40wf2", False, "v2 with the v0 checksum"),
         ("BC1SW50QA3JX3S", False, "v16 with the v0 checksum"),
         ("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kemeawh", False, "v0 with the v1+ checksum"),
-        ("BC130XLXVLHEMJA6C4DQV22UAPCTQUPFHLXM9H8Z3K2E72Q4K9HCZ7VQ7ZWS8R", False,
-         "witness version 17"),
+        ("BC130XLXVLHEMJA6C4DQV22UAPCTQUPFHLXM9H8Z3K2E72Q4K9HCZ7VQ7ZWS8R", False, "witness version 17"),
         # Checksum-valid but the program is not a program. These reach the index
         # as a rejected request, and a rejected read fails the whole sync.
         ("bc1q2teqrxlduq", False, "v0, 2-byte program"),
-        ("bc1qqqqqp399et2xygdj5xreqhjjvcmzhxw4aywxecjdzew6hylgvsesrxh6hy", False,
-         "v0, 41-byte program"),
+        ("bc1qqqqqp399et2xygdj5xreqhjjvcmzhxw4aywxecjdzew6hylgvsesrxh6hy", False, "v0, 41-byte program"),
         ("bc1pw5dgrnzv", False, "v1, 1-byte program"),
         ("bc1gmk9yu", False, "empty data section"),
         ("", False, "empty"),
@@ -814,11 +800,15 @@ def test_bech32_casing_is_folded_but_base58_casing_is_not():
 @pytest.mark.asyncio
 async def test_a_bitcoin_balance_is_unspent_outputs_including_the_still_pending_ones():
     """A spend that has broadcast but not confirmed is money already gone."""
+
     def handler(request):
-        return httpx.Response(200, json={
-            "chain_stats": {"funded_txo_sum": 3 * COIN, "spent_txo_sum": COIN},
-            "mempool_stats": {"funded_txo_sum": 0, "spent_txo_sum": COIN // 2},
-        })
+        return httpx.Response(
+            200,
+            json={
+                "chain_stats": {"funded_txo_sum": 3 * COIN, "spent_txo_sum": COIN},
+                "mempool_stats": {"funded_txo_sum": 0, "spent_txo_sum": COIN // 2},
+            },
+        )
 
     with _settings(), _patched_client(handler):
         assert await onchain.native_balance(BTC, BTC_A) == Decimal("1.5")
@@ -831,11 +821,16 @@ async def test_bitcoin_change_returning_to_an_input_address_is_not_a_payment():
     Without this the trace would follow the spender's own change and report it
     as a second destination of the same coins.
     """
-    history = {BTC_A: [_btc_tx(
-        "spend", JAN23,
-        vin=[(BTC_A, 10 * COIN)],
-        vout=[(BTC_B, 4 * COIN), (BTC_A, 6 * COIN)],
-    )]}
+    history = {
+        BTC_A: [
+            _btc_tx(
+                "spend",
+                JAN23,
+                vin=[(BTC_A, 10 * COIN)],
+                vout=[(BTC_B, 4 * COIN), (BTC_A, 6 * COIN)],
+            )
+        ]
+    }
     with _settings(), _patched_client(_esplora_handler(history=history)):
         page = await onchain.transfers(BTC, BTC_A, limit=25)
     [transfer] = page.items
@@ -846,11 +841,16 @@ async def test_bitcoin_change_returning_to_an_input_address_is_not_a_payment():
 @pytest.mark.asyncio
 async def test_a_bitcoin_spend_paying_several_outputs_is_several_transfers():
     """One transaction, two payees: dropping either would lose half the trail."""
-    history = {BTC_A: [_btc_tx(
-        "split", JAN23,
-        vin=[(BTC_A, 10 * COIN)],
-        vout=[(BTC_B, 6 * COIN), (BTC_C, 3 * COIN), (BTC_A, COIN)],
-    )]}
+    history = {
+        BTC_A: [
+            _btc_tx(
+                "split",
+                JAN23,
+                vin=[(BTC_A, 10 * COIN)],
+                vout=[(BTC_B, 6 * COIN), (BTC_C, 3 * COIN), (BTC_A, COIN)],
+            )
+        ]
+    }
     with _settings(), _patched_client(_esplora_handler(history=history)):
         page = await onchain.transfers(BTC, BTC_A, limit=25)
     assert {(t.recipient, t.amount) for t in page.items} == {
@@ -862,11 +862,16 @@ async def test_a_bitcoin_spend_paying_several_outputs_is_several_transfers():
 @pytest.mark.asyncio
 async def test_an_incoming_bitcoin_transfer_is_credited_to_its_largest_external_input():
     """A transaction has no sender field, so the biggest funder is the answer."""
-    history = {BTC_A: [_btc_tx(
-        "receive", JAN23,
-        vin=[(BTC_B, 9 * COIN), (BTC_C, COIN)],
-        vout=[(BTC_A, 7 * COIN), (BTC_B, 3 * COIN)],
-    )]}
+    history = {
+        BTC_A: [
+            _btc_tx(
+                "receive",
+                JAN23,
+                vin=[(BTC_B, 9 * COIN), (BTC_C, COIN)],
+                vout=[(BTC_A, 7 * COIN), (BTC_B, 3 * COIN)],
+            )
+        ]
+    }
     with _settings(), _patched_client(_esplora_handler(history=history)):
         page = await onchain.transfers(BTC, BTC_A, limit=25)
     [transfer] = page.items
@@ -876,11 +881,16 @@ async def test_an_incoming_bitcoin_transfer_is_credited_to_its_largest_external_
 
 @pytest.mark.asyncio
 async def test_a_bitcoin_self_consolidation_moved_nobody_else_s_money():
-    history = {BTC_A: [_btc_tx(
-        "sweep", JAN23,
-        vin=[(BTC_A, 3 * COIN), (BTC_A, 2 * COIN)],
-        vout=[(BTC_A, 5 * COIN)],
-    )]}
+    history = {
+        BTC_A: [
+            _btc_tx(
+                "sweep",
+                JAN23,
+                vin=[(BTC_A, 3 * COIN), (BTC_A, 2 * COIN)],
+                vout=[(BTC_A, 5 * COIN)],
+            )
+        ]
+    }
     with _settings(), _patched_client(_esplora_handler(history=history)):
         assert (await onchain.transfers(BTC, BTC_A, limit=25)).items == []
 
@@ -888,10 +898,7 @@ async def test_a_bitcoin_self_consolidation_moved_nobody_else_s_money():
 @pytest.mark.asyncio
 async def test_a_bitcoin_history_that_ran_out_is_the_whole_story_however_fast_it_was_written():
     """A short page is complete by definition, even at an exchange's rate."""
-    rows = [
-        _btc_tx(f"t{i}", JAN23 - i, vin=[(BTC_A, COIN)], vout=[(BTC_B, COIN)])
-        for i in range(3)
-    ]
+    rows = [_btc_tx(f"t{i}", JAN23 - i, vin=[(BTC_A, COIN)], vout=[(BTC_B, COIN)]) for i in range(3)]
     with _settings(), _patched_client(_esplora_handler(history={BTC_A: rows})):
         page = await onchain.transfers(BTC, BTC_A, limit=25)
     assert page.saturated is None
@@ -902,10 +909,7 @@ async def test_a_bitcoin_history_that_ran_out_is_the_whole_story_however_fast_it
 async def test_a_pooled_bitcoin_address_is_recognized_by_its_rate_and_stops_the_trace():
     """Every page came back full and the whole cap spans an hour: an exchange."""
     total = onchain.BITCOIN_HISTORY_PAGE * onchain.BITCOIN_HISTORY_MAX_PAGES
-    rows = [
-        _btc_tx(f"t{i}", JAN23 - i * 3, vin=[(BTC_A, COIN)], vout=[(BTC_B, COIN)])
-        for i in range(total)
-    ]
+    rows = [_btc_tx(f"t{i}", JAN23 - i * 3, vin=[(BTC_A, COIN)], vout=[(BTC_B, COIN)]) for i in range(total)]
     with _settings(), _patched_client(_esplora_handler(history={BTC_A: rows})):
         page = await onchain.transfers(BTC, BTC_A, limit=25)
     assert page.saturated == onchain.SATURATED_POOLED
@@ -940,10 +944,8 @@ async def test_bitcoin_paging_stops_once_it_has_reached_past_the_window():
 async def test_a_bitcoin_trace_follows_the_money_and_ignores_the_sender_s_own_change():
     """BTC_A → BTC_B → BTC_C, with change to BTC_CHANGE on the way."""
     history = {
-        BTC_A: [_btc_tx("a_out", JAN23, vin=[(BTC_A, 10 * COIN)],
-                        vout=[(BTC_B, 9 * COIN), (BTC_A, COIN)])],
-        BTC_B: [_btc_tx("b_out", JAN23 + 600, vin=[(BTC_B, 9 * COIN)],
-                        vout=[(BTC_C, 8 * COIN), (BTC_B, COIN)])],
+        BTC_A: [_btc_tx("a_out", JAN23, vin=[(BTC_A, 10 * COIN)], vout=[(BTC_B, 9 * COIN), (BTC_A, COIN)])],
+        BTC_B: [_btc_tx("b_out", JAN23 + 600, vin=[(BTC_B, 9 * COIN)], vout=[(BTC_C, 8 * COIN), (BTC_B, COIN)])],
         BTC_C: [],
         BTC_CHANGE: [],
     }
@@ -959,14 +961,17 @@ async def test_a_bitcoin_trace_follows_the_money_and_ignores_the_sender_s_own_ch
 async def test_a_bitcoin_holding_is_priced_in_usd_like_every_other_chain():
     provider = OnChainProvider()
     handler = _esplora_handler(stats={BTC_A: (2 * COIN, 0)})
-    with _settings(), _patched_client(handler), patch.object(
-        onchain, "usd_spot_prices", return_value={"BTC": Decimal("60000")}
+    with (
+        _settings(),
+        _patched_client(handler),
+        patch.object(onchain, "usd_spot_prices", return_value={"BTC": Decimal("60000")}),
     ):
         [holding] = await provider.get_holdings({"addresses": [f"bitcoin:{BTC_A}"]})
     assert holding.ticker == "BTC"
     assert holding.quantity == Decimal("2")
     assert holding.current_value == Decimal("120000")
     assert holding.currency == "USD"
+
 
 # ----- SPL and ERC-20 tokens ------------------------------------------------
 
@@ -992,8 +997,14 @@ def _token_account(mint: str, amount: str, decimals: int) -> dict:
 
 
 def _jupiter_row(mint: str, symbol: str, price, verified: bool) -> dict:
-    return {"id": mint, "symbol": symbol, "decimals": 6, "usdPrice": price,
-            "isVerified": verified, "tags": ["verified"] if verified else ["unknown"]}
+    return {
+        "id": mint,
+        "symbol": symbol,
+        "decimals": 6,
+        "usdPrice": price,
+        "isVerified": verified,
+        "tags": ["verified"] if verified else ["unknown"],
+    }
 
 
 def _token_handler(*, accounts=None, jupiter=None, blockscout=None, native=0):
@@ -1048,8 +1059,7 @@ async def test_several_token_accounts_for_one_mint_are_one_position():
     """A wallet can hold the same mint in several accounts; the position is their sum."""
     original, _ = onchain.SOLANA_TOKEN_PROGRAMS
     handler = _token_handler(
-        accounts={original: [_token_account(MINT_A, "1000000", 6),
-                             _token_account(MINT_A, "500000", 6)]},
+        accounts={original: [_token_account(MINT_A, "1000000", 6), _token_account(MINT_A, "500000", 6)]},
         jupiter=[_jupiter_row(MINT_A, "USDC", 1, True)],
     )
     with _settings(), _patched_client(handler):
@@ -1062,10 +1072,8 @@ async def test_a_mint_with_no_market_is_not_a_position():
     """The spam filter. A years-old address holds thousands of these."""
     original, _ = onchain.SOLANA_TOKEN_PROGRAMS
     handler = _token_handler(
-        accounts={original: [_token_account(MINT_A, "1000000", 6),
-                             _token_account(MINT_B, "9" * 12, 6)]},
-        jupiter=[_jupiter_row(MINT_A, "REAL", "0.5", True),
-                 _jupiter_row(MINT_B, "AIRDROP", None, False)],
+        accounts={original: [_token_account(MINT_A, "1000000", 6), _token_account(MINT_B, "9" * 12, 6)]},
+        jupiter=[_jupiter_row(MINT_A, "REAL", "0.5", True), _jupiter_row(MINT_B, "AIRDROP", None, False)],
     )
     with _settings(), _patched_client(handler):
         held = (await onchain.token_holdings(SOL, A)).items
@@ -1082,8 +1090,10 @@ async def test_an_unvouched_token_is_listed_with_its_quantity_and_never_valued()
         accounts={original: [_token_account(MINT_A, "1000000000", 6)]},
         jupiter=[_jupiter_row(MINT_A, "USDC", "1000000", False)],
     )
-    with _settings(), _patched_client(handler), patch.object(
-        onchain, "usd_spot_prices", return_value={"SOL": Decimal("100")}
+    with (
+        _settings(),
+        _patched_client(handler),
+        patch.object(onchain, "usd_spot_prices", return_value={"SOL": Decimal("100")}),
     ):
         [held] = (await onchain.token_holdings(SOL, A)).items
         holdings = await OnChainProvider().get_holdings({"addresses": [f"solana:{A}"]})
@@ -1143,8 +1153,14 @@ async def test_an_emptied_token_account_is_not_a_position():
 def _blockscout_row(symbol: str, value: str, rate, reputation: str, kind="ERC-20") -> dict:
     return {
         "value": value,
-        "token": {"address_hash": ERC20, "symbol": symbol, "decimals": "18",
-                  "exchange_rate": rate, "reputation": reputation, "type": kind},
+        "token": {
+            "address_hash": ERC20,
+            "symbol": symbol,
+            "decimals": "18",
+            "exchange_rate": rate,
+            "reputation": reputation,
+            "type": kind,
+        },
     }
 
 
@@ -1196,8 +1212,10 @@ async def test_a_wallet_holding_no_native_coin_still_reports_its_tokens():
         jupiter=[_jupiter_row(MINT_A, "USDC", "1", True)],
         native=0,
     )
-    with _settings(), _patched_client(handler), patch.object(
-        onchain, "usd_spot_prices", return_value={"SOL": Decimal("100")}
+    with (
+        _settings(),
+        _patched_client(handler),
+        patch.object(onchain, "usd_spot_prices", return_value={"SOL": Decimal("100")}),
     ):
         holdings = await OnChainProvider().get_holdings({"addresses": [f"solana:{A}"]})
     assert {h.ticker for h in holdings} == {"SOL", "USDC"}
@@ -1217,8 +1235,10 @@ async def test_the_two_reads_are_independent_even_though_either_can_fail_the_syn
         jupiter=[_jupiter_row(MINT_A, "USDC", "1", True)],
         native=2 * 10**9,
     )
-    with _settings(), _patched_client(handler), patch.object(
-        onchain, "usd_spot_prices", return_value={"SOL": Decimal("100")}
+    with (
+        _settings(),
+        _patched_client(handler),
+        patch.object(onchain, "usd_spot_prices", return_value={"SOL": Decimal("100")}),
     ):
         holdings = await OnChainProvider().get_holdings({"addresses": [f"solana:{A}"]})
     assert {h.ticker for h in holdings} == {"SOL", "USDC"}
@@ -1233,6 +1253,7 @@ async def test_the_two_reads_are_independent_even_though_either_can_fail_the_syn
 async def test_each_watched_address_becomes_one_holding_priced_in_usd():
     provider = OnChainProvider()
     credentials = {"addresses": [f"solana:{A}"]}
+
     async def fake_prices():
         return {"SOL": Decimal("150")}
 
@@ -1290,12 +1311,12 @@ async def test_a_token_index_outage_fails_the_sync_rather_than_emptying_the_wall
         body = json.loads(request.content)
         if body["method"] == "getBalance":
             return httpx.Response(200, json={"result": {"value": 10**9}, "id": 1})
-        return httpx.Response(
-            200, json={"result": {"value": [_token_account(MINT_A, "1000000", 6)]}, "id": 1}
-        )
+        return httpx.Response(200, json={"result": {"value": [_token_account(MINT_A, "1000000", 6)]}, "id": 1})
 
-    with _settings(), _patched_client(handler), patch.object(
-        onchain, "usd_spot_prices", return_value={"SOL": Decimal("100")}
+    with (
+        _settings(),
+        _patched_client(handler),
+        patch.object(onchain, "usd_spot_prices", return_value={"SOL": Decimal("100")}),
     ):
         with pytest.raises(Exception):
             await OnChainProvider().get_holdings({"addresses": [f"solana:{A}"]})
@@ -1432,9 +1453,7 @@ async def test_dust_below_the_floor_is_not_followed():
         "real": _tx(JAN23 + 1, {A: -5_000_000_000, B: 5_000_000_000}),
     }
     with _settings(), _patched_client(_solana_handler(signatures=signatures, txs=txs)):
-        result = await onchain_trace.trace(
-            "solana", A, max_hops=2, min_amount=Decimal("0.01")
-        )
+        result = await onchain_trace.trace("solana", A, max_hops=2, min_amount=Decimal("0.01"))
     assert [e.target for e in result.edges] == [f"solana:{B}"]
 
 
@@ -1483,16 +1502,12 @@ async def test_an_unreadable_hop_ends_that_branch_instead_of_the_whole_trace():
             if params[0] == B:
                 return httpx.Response(500)
             return httpx.Response(200, json={"result": [_sig("a_out", JAN23)], "id": 1})
-        return httpx.Response(
-            200, json={"result": _tx(JAN23, {A: -1_000_000_000, B: 1_000_000_000}), "id": 1}
-        )
+        return httpx.Response(200, json={"result": _tx(JAN23, {A: -1_000_000_000, B: 1_000_000_000}), "id": 1})
 
     with _settings(), _patched_client(handler):
         result = await onchain_trace.trace("solana", A, max_hops=3)
     assert len(result.edges) == 1
-    assert next(n for n in result.nodes if n.address == B).terminal_reason == (
-        onchain_trace.TERMINAL_UNAVAILABLE
-    )
+    assert next(n for n in result.nodes if n.address == B).terminal_reason == (onchain_trace.TERMINAL_UNAVAILABLE)
 
 
 @pytest.mark.asyncio
@@ -1521,8 +1536,8 @@ async def test_a_capped_window_keeps_the_transfers_nearest_the_arrival_not_the_n
 async def test_without_a_floor_the_newest_transfers_are_still_the_ones_kept():
     rows = [_sig("newest", JAN23), _sig("oldest", JAN23 - 86400)]
     txs = {
-        "newest": _tx(JAN23, {A: -10**9, B: 10**9}),
-        "oldest": _tx(JAN23 - 86400, {A: -10**9, C: 10**9}),
+        "newest": _tx(JAN23, {A: -(10**9), B: 10**9}),
+        "oldest": _tx(JAN23 - 86400, {A: -(10**9), C: 10**9}),
     }
     with _settings(), _patched_client(_solana_handler(signatures={A: rows}, txs=txs)):
         page = await onchain.transfers(SOL, A, limit=1)
@@ -1570,7 +1585,7 @@ async def test_a_trimmed_window_is_reported_as_incomplete():
     rows = [_sig(f"s{i}", JAN23 + i) for i in range(5)]
     handler = _solana_handler(
         signatures={A: rows},
-        txs={r["signature"]: _tx(r["blockTime"], {A: -10**9, B: 10**9}) for r in rows},
+        txs={r["signature"]: _tx(r["blockTime"], {A: -(10**9), B: 10**9}) for r in rows},
     )
     with _settings(), _patched_client(handler):
         page = await onchain.transfers(SOL, A, limit=2)
@@ -1603,9 +1618,7 @@ async def test_a_filter_that_matched_nothing_is_not_a_claim_that_nothing_moved()
     signatures = {A: [_sig("small", JAN23)], C: []}
     txs = {"small": _tx(JAN23, {A: -1_000_000, C: 1_000_000})}
     with _settings(), _patched_client(_solana_handler(signatures=signatures, txs=txs)):
-        result = await onchain_trace.trace(
-            "solana", A, max_hops=2, min_amount=Decimal("100")
-        )
+        result = await onchain_trace.trace("solana", A, max_hops=2, min_amount=Decimal("100"))
     root = next(n for n in result.nodes if n.address == A)
     assert root.terminal_reason == onchain_trace.TERMINAL_NO_MATCH
 
@@ -1678,14 +1691,12 @@ async def test_a_naive_window_is_read_as_utc_not_as_the_server_s_local_time():
     def handler(request):
         body = json.loads(request.content)
         if body["method"] == "getSignaturesForAddress":
-            return httpx.Response(
-                200, json={"result": [_sig("a", JAN23), _sig("b", JAN23 - 7200)], "id": 1}
-            )
+            return httpx.Response(200, json={"result": [_sig("a", JAN23), _sig("b", JAN23 - 7200)], "id": 1})
         if body["method"] == "getTransaction":
             seen.append(body)
             return httpx.Response(
                 200,
-                json={"result": _tx(JAN23, {A: -10**9, B: 10**9}), "id": 1},
+                json={"result": _tx(JAN23, {A: -(10**9), B: 10**9}), "id": 1},
             )
         return httpx.Response(200, json={"result": {"value": 0}, "id": 1})
 

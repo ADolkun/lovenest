@@ -4,8 +4,9 @@ Absence is not a settlement match. A cancelled hold, an adjusted authorization,
 and a split shipment all disappear the same way; retain the original row and
 ignore it only after repeated complete, fresh observations of its date window.
 """
-from datetime import date, datetime, timedelta, timezone
+
 import uuid
+from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import String, cast, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -46,7 +47,7 @@ def _source_date(transaction: Transaction) -> date | None:
             value = raw.get(key)
             if value is not None and not isinstance(value, bool) and int(value) > 0:
                 return datetime.fromtimestamp(int(value), timezone.utc).date()
-        except (ValueError, TypeError, OverflowError, OSError):
+        except ValueError, TypeError, OverflowError, OSError:
             pass
     return None
 
@@ -69,7 +70,11 @@ def pending_matches_bank_evidence(transaction: Transaction) -> bool:
 
 
 async def pending_recheck_since(
-    session: AsyncSession, account_id: uuid.UUID, since: date | None, *, now: datetime,
+    session: AsyncSession,
+    account_id: uuid.UUID,
+    since: date | None,
+    *,
+    now: datetime,
 ) -> date | None:
     """Revisit older holds instead of letting them escape the rolling cursor.
 
@@ -78,21 +83,32 @@ async def pending_recheck_since(
     """
     if since is None:
         return None
-    rows = (await session.scalars(select(Transaction).where(
-        Transaction.account_id == account_id,
-        Transaction.source == "sync",
-        Transaction.status == "pending",
-        Transaction.is_ignored.is_(False),
-    ))).all()
+    rows = (
+        await session.scalars(
+            select(Transaction).where(
+                Transaction.account_id == account_id,
+                Transaction.source == "sync",
+                Transaction.status == "pending",
+                Transaction.is_ignored.is_(False),
+            )
+        )
+    ).all()
     oldest = now.date() - timedelta(days=PENDING_RECHECK_DAYS)
-    dates = [day for row in rows if not (row.sync_metadata or {}).get("pending_manual_override")
-             if (day := _source_date(row)) is not None and oldest <= day]
+    dates = [
+        day
+        for row in rows
+        if not (row.sync_metadata or {}).get("pending_manual_override")
+        if (day := _source_date(row)) is not None and oldest <= day
+    ]
     return max(oldest, min([since, *dates]))
 
 
 async def _persist_state(
-    session: AsyncSession, row: Transaction, old_metadata: str | None,
-    state: dict, ignored: bool,
+    session: AsyncSession,
+    row: Transaction,
+    old_metadata: str | None,
+    state: dict,
+    ignored: bool,
 ) -> None:
     """Compare-and-swap: never replace ownership written after this read.
 
@@ -101,33 +117,50 @@ async def _persist_state(
     Financial fields guard legacy writers which do not stamp edit ownership.
     """
     metadata_text = cast(Transaction.sync_metadata, String)
-    await session.execute(update(Transaction).where(
-        Transaction.id == row.id,
-        Transaction.account_id == row.account_id,
-        Transaction.external_id == row.external_id,
-        Transaction.source == "sync", Transaction.status == "pending",
-        Transaction.amount == row.amount, Transaction.date == row.date,
-        Transaction.type == row.type, Transaction.currency == row.currency,
-        Transaction.is_ignored.is_(row.is_ignored),
-        metadata_text.is_(None) if old_metadata is None else metadata_text == old_metadata,
-    ).values(sync_metadata=state or None, is_ignored=ignored).execution_options(synchronize_session=False))
+    await session.execute(
+        update(Transaction)
+        .where(
+            Transaction.id == row.id,
+            Transaction.account_id == row.account_id,
+            Transaction.external_id == row.external_id,
+            Transaction.source == "sync",
+            Transaction.status == "pending",
+            Transaction.amount == row.amount,
+            Transaction.date == row.date,
+            Transaction.type == row.type,
+            Transaction.currency == row.currency,
+            Transaction.is_ignored.is_(row.is_ignored),
+            metadata_text.is_(None) if old_metadata is None else metadata_text == old_metadata,
+        )
+        .values(sync_metadata=state or None, is_ignored=ignored)
+        .execution_options(synchronize_session=False)
+    )
     # On a lost race, keep the newer user-owned state in this session too, so
     # the subsequent exact-ID sync branch cannot act on its stale identity map.
     await session.refresh(row, ["sync_metadata", "is_ignored", "status", "amount", "date", "type", "currency"])
 
 
 async def reconcile_pending(
-    session: AsyncSession, account_id: uuid.UUID,
-    incoming: list[TransactionData], coverage: TransactionCoverage | None,
+    session: AsyncSession,
+    account_id: uuid.UUID,
+    incoming: list[TransactionData],
+    coverage: TransactionCoverage | None,
 ) -> None:
-    rows = (await session.execute(select(
-        Transaction, cast(Transaction.sync_metadata, String).label("metadata_snapshot"),
-    ).where(
-        Transaction.account_id == account_id,
-        Transaction.source == "sync",
-        Transaction.status == "pending",
-        Transaction.external_id.is_not(None),
-    ).execution_options(populate_existing=True))).all()
+    rows = (
+        await session.execute(
+            select(
+                Transaction,
+                cast(Transaction.sync_metadata, String).label("metadata_snapshot"),
+            )
+            .where(
+                Transaction.account_id == account_id,
+                Transaction.source == "sync",
+                Transaction.status == "pending",
+                Transaction.external_id.is_not(None),
+            )
+            .execution_options(populate_existing=True)
+        )
+    ).all()
     by_id = {txn.external_id: txn for txn in incoming}
     for row, old_metadata in rows:
         state = dict(row.sync_metadata or {})
@@ -139,8 +172,7 @@ async def reconcile_pending(
             retired_at = _instant(state.get("pending_retired_at"))
             if state.get("pending_ignore_owned") and (
                 observed.status == "posted"
-                or (coverage is not None and retired_at is not None
-                    and coverage.observed_at > retired_at)
+                or (coverage is not None and retired_at is not None and coverage.observed_at > retired_at)
             ):
                 ignored = False
                 state["pending_ignore_owned"] = False

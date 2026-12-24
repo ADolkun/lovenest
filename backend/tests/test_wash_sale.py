@@ -5,6 +5,7 @@ side of the sale, the asset classes the rule reaches, and the fact that a buy in
 *any* wallet counts. The service section covers the cross-wallet lookup and the
 promise that nothing here adjusts a basis.
 """
+
 import uuid
 from datetime import date
 from decimal import Decimal
@@ -74,6 +75,7 @@ def _assess(
 # The window (no DB)
 # ---------------------------------------------------------------------------
 
+
 def test_window_reaches_thirty_days_either_side():
     assert window(SELL) == (date(2026, 5, 16), date(2026, 7, 15))
 
@@ -119,6 +121,7 @@ def test_a_loss_in_a_non_taxable_wallet_does_not_warn():
 # Asset class (no DB)
 # ---------------------------------------------------------------------------
 
+
 @pytest.mark.parametrize("asset_type", ["stock", "etf", "fund", "investment", "option"])
 def test_securities_are_covered(asset_type: str):
     # `investment` is the bucket every synced brokerage holding lands in, so
@@ -145,6 +148,7 @@ def test_uncovered_classes_never_warn(asset_type):
 # ---------------------------------------------------------------------------
 # Across wallets (no DB)
 # ---------------------------------------------------------------------------
+
 
 def test_a_buy_in_another_wallet_warns():
     result = _assess([_elsewhere(date(2026, 6, 20))])
@@ -177,7 +181,9 @@ def test_the_warning_names_every_other_wallet_holding_the_instrument():
         ],
     )
     assert [w["wallet"] for w in result["wallets"]] == [
-        "Individual", "ROTH IRA", "Individual - TOD",
+        "Individual",
+        "ROTH IRA",
+        "Individual - TOD",
     ]
     assert [w["unrecoverable"] for w in result["wallets"]] == [False, True, False]
 
@@ -207,10 +213,17 @@ def test_a_wallet_holding_it_without_a_recent_buy_is_named_but_does_not_warn():
 # Service: the cross-wallet lookup
 # ---------------------------------------------------------------------------
 
+
 async def _wallet(session, test_user, test_workspace, name: str, treatment: str) -> AssetGroup:
     wallet = AssetGroup(
-        id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
-        name=name, icon="wallet", color="#0EA5E9", position=0, source="manual",
+        id=uuid.uuid4(),
+        user_id=test_user.id,
+        workspace_id=test_workspace.id,
+        name=name,
+        icon="wallet",
+        color="#0EA5E9",
+        position=0,
+        source="manual",
         tax_treatment=treatment,
     )
     session.add(wallet)
@@ -231,19 +244,33 @@ async def _holding(
     average_price: str = "100",
 ) -> Asset:
     asset = Asset(
-        id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
-        name=ticker, type=asset_type, currency="USD", valuation_method="market_price",
-        ticker=ticker, group_id=group_id, position=0,
+        id=uuid.uuid4(),
+        user_id=test_user.id,
+        workspace_id=test_workspace.id,
+        name=ticker,
+        type=asset_type,
+        currency="USD",
+        valuation_method="market_price",
+        ticker=ticker,
+        group_id=group_id,
+        position=0,
         units=sum((Decimal(qty) for qty, _ in buys), Decimal("0")),
-        last_price=Decimal(last_price), average_price=Decimal(average_price),
+        last_price=Decimal(last_price),
+        average_price=Decimal(average_price),
     )
     session.add(asset)
     for qty, when in buys:
         session.add(
             AssetTransaction(
-                id=uuid.uuid4(), asset_id=asset.id, workspace_id=test_workspace.id,
-                kind="buy", quantity=Decimal(qty), price=Decimal(average_price),
-                fee=Decimal("0"), date=when, source="manual",
+                id=uuid.uuid4(),
+                asset_id=asset.id,
+                workspace_id=test_workspace.id,
+                kind="buy",
+                quantity=Decimal(qty),
+                price=Decimal(average_price),
+                fee=Decimal("0"),
+                date=when,
+                source="manual",
             )
         )
     await session.commit()
@@ -257,11 +284,19 @@ async def test_a_buy_in_the_ira_warns_against_selling_the_taxable_holding(
     taxable = await _wallet(session, test_user, test_workspace, "Individual", "taxable")
     ira = await _wallet(session, test_user, test_workspace, "ROTH IRA", "roth")
     selling = await _holding(
-        session, test_user, test_workspace, taxable.id, ticker="VOO",
+        session,
+        test_user,
+        test_workspace,
+        taxable.id,
+        ticker="VOO",
         buys=[("10", date(2025, 1, 5))],
     )
     await _holding(
-        session, test_user, test_workspace, ira.id, ticker="VOO",
+        session,
+        test_user,
+        test_workspace,
+        ira.id,
+        ticker="VOO",
         buys=[("3", date(2026, 6, 20))],
     )
 
@@ -278,17 +313,23 @@ async def test_a_buy_in_the_ira_warns_against_selling_the_taxable_holding(
 
 
 @pytest.mark.asyncio
-async def test_the_same_buy_outside_the_window_does_not_warn(
-    session: AsyncSession, test_workspace, test_user: User
-):
+async def test_the_same_buy_outside_the_window_does_not_warn(session: AsyncSession, test_workspace, test_user: User):
     taxable = await _wallet(session, test_user, test_workspace, "Individual", "taxable")
     ira = await _wallet(session, test_user, test_workspace, "ROTH IRA", "roth")
     selling = await _holding(
-        session, test_user, test_workspace, taxable.id, ticker="VOO",
+        session,
+        test_user,
+        test_workspace,
+        taxable.id,
+        ticker="VOO",
         buys=[("10", date(2025, 1, 5))],
     )
     await _holding(
-        session, test_user, test_workspace, ira.id, ticker="VOO",
+        session,
+        test_user,
+        test_workspace,
+        ira.id,
+        ticker="VOO",
         buys=[("3", date(2026, 1, 20))],
     )
 
@@ -302,12 +343,14 @@ async def test_the_same_buy_outside_the_window_does_not_warn(
 
 
 @pytest.mark.asyncio
-async def test_a_repurchase_in_the_selling_wallet_warns_too(
-    session: AsyncSession, test_workspace, test_user: User
-):
+async def test_a_repurchase_in_the_selling_wallet_warns_too(session: AsyncSession, test_workspace, test_user: User):
     taxable = await _wallet(session, test_user, test_workspace, "Individual", "taxable")
     selling = await _holding(
-        session, test_user, test_workspace, taxable.id, ticker="VTI",
+        session,
+        test_user,
+        test_workspace,
+        taxable.id,
+        ticker="VTI",
         buys=[("10", date(2025, 1, 5)), ("2", date(2026, 6, 1))],
     )
 
@@ -315,9 +358,7 @@ async def test_a_repurchase_in_the_selling_wallet_warns_too(
 
     assert result is not None
     assert result["warning"] is True
-    assert [(a["wallet"], a["same_wallet"]) for a in result["acquisitions"]] == [
-        ("Individual", True)
-    ]
+    assert [(a["wallet"], a["same_wallet"]) for a in result["acquisitions"]] == [("Individual", True)]
     # Named even though it is the selling wallet — otherwise the warning would
     # fire with nothing to point at.
     assert [w["wallet"] for w in result["wallets"]] == ["Individual"]
@@ -333,19 +374,37 @@ async def test_buys_either_side_of_a_split_are_reported_in_todays_units(
     taxable = await _wallet(session, test_user, test_workspace, "Individual", "taxable")
     ira = await _wallet(session, test_user, test_workspace, "ROTH IRA", "roth")
     selling = await _holding(
-        session, test_user, test_workspace, taxable.id, ticker="VOO",
+        session,
+        test_user,
+        test_workspace,
+        taxable.id,
+        ticker="VOO",
         buys=[("10", date(2025, 1, 5)), ("3", date(2026, 6, 1))],
     )
     replacement = await _holding(
-        session, test_user, test_workspace, ira.id, ticker="VOO",
+        session,
+        test_user,
+        test_workspace,
+        ira.id,
+        ticker="VOO",
         buys=[("4", date(2026, 6, 25))],
     )
     for holding in (selling, replacement):
-        session.add(AssetTransaction(
-            id=uuid.uuid4(), asset_id=holding.id, workspace_id=test_workspace.id,
-            kind="split", quantity=Decimal("0"), price=Decimal("0"), fee=Decimal("0"),
-            date=date(2026, 6, 10), old_units=1, new_units=2, source="manual",
-        ))
+        session.add(
+            AssetTransaction(
+                id=uuid.uuid4(),
+                asset_id=holding.id,
+                workspace_id=test_workspace.id,
+                kind="split",
+                quantity=Decimal("0"),
+                price=Decimal("0"),
+                fee=Decimal("0"),
+                date=date(2026, 6, 10),
+                old_units=1,
+                new_units=2,
+                source="manual",
+            )
+        )
     await session.commit()
 
     result = await wash_sale_exposure(session, selling.id, test_workspace.id, sell_date=SELL)
@@ -367,12 +426,22 @@ async def test_a_synced_holding_in_the_generic_bucket_is_covered(
     taxable = await _wallet(session, test_user, test_workspace, "Individual", "taxable")
     ira = await _wallet(session, test_user, test_workspace, "ROTH IRA", "roth")
     selling = await _holding(
-        session, test_user, test_workspace, taxable.id, ticker="VOO",
-        buys=[("10", date(2025, 1, 5))], asset_type="investment",
+        session,
+        test_user,
+        test_workspace,
+        taxable.id,
+        ticker="VOO",
+        buys=[("10", date(2025, 1, 5))],
+        asset_type="investment",
     )
     await _holding(
-        session, test_user, test_workspace, ira.id, ticker="VOO",
-        buys=[("3", date(2026, 6, 20))], asset_type="investment",
+        session,
+        test_user,
+        test_workspace,
+        ira.id,
+        ticker="VOO",
+        buys=[("3", date(2026, 6, 20))],
+        asset_type="investment",
     )
 
     result = await wash_sale_exposure(session, selling.id, test_workspace.id, sell_date=SELL)
@@ -383,18 +452,26 @@ async def test_a_synced_holding_in_the_generic_bucket_is_covered(
 
 
 @pytest.mark.asyncio
-async def test_crypto_held_in_two_wallets_does_not_warn(
-    session: AsyncSession, test_workspace, test_user: User
-):
+async def test_crypto_held_in_two_wallets_does_not_warn(session: AsyncSession, test_workspace, test_user: User):
     taxable = await _wallet(session, test_user, test_workspace, "Individual", "taxable")
     exchange = await _wallet(session, test_user, test_workspace, "Coinbase", "taxable")
     selling = await _holding(
-        session, test_user, test_workspace, taxable.id, ticker="BTC-USD",
-        buys=[("1", date(2025, 1, 5))], asset_type="crypto",
+        session,
+        test_user,
+        test_workspace,
+        taxable.id,
+        ticker="BTC-USD",
+        buys=[("1", date(2025, 1, 5))],
+        asset_type="crypto",
     )
     await _holding(
-        session, test_user, test_workspace, exchange.id, ticker="BTC-USD",
-        buys=[("1", date(2026, 6, 20))], asset_type="crypto",
+        session,
+        test_user,
+        test_workspace,
+        exchange.id,
+        ticker="BTC-USD",
+        buys=[("1", date(2026, 6, 20))],
+        asset_type="crypto",
     )
 
     result = await wash_sale_exposure(session, selling.id, test_workspace.id, sell_date=SELL)
@@ -406,18 +483,18 @@ async def test_crypto_held_in_two_wallets_does_not_warn(
 
 
 @pytest.mark.asyncio
-async def test_a_candidate_price_above_average_is_not_a_loss(
-    session: AsyncSession, test_workspace, test_user: User
-):
+async def test_a_candidate_price_above_average_is_not_a_loss(session: AsyncSession, test_workspace, test_user: User):
     taxable = await _wallet(session, test_user, test_workspace, "Individual", "taxable")
     selling = await _holding(
-        session, test_user, test_workspace, taxable.id, ticker="VOO",
+        session,
+        test_user,
+        test_workspace,
+        taxable.id,
+        ticker="VOO",
         buys=[("10", date(2025, 1, 5)), ("2", date(2026, 6, 1))],
     )
 
-    result = await wash_sale_exposure(
-        session, selling.id, test_workspace.id, sell_date=SELL, price=Decimal("140")
-    )
+    result = await wash_sale_exposure(session, selling.id, test_workspace.id, sell_date=SELL, price=Decimal("140"))
 
     assert result is not None
     assert result["at_loss"] is False
@@ -425,18 +502,24 @@ async def test_a_candidate_price_above_average_is_not_a_loss(
 
 
 @pytest.mark.asyncio
-async def test_no_basis_is_adjusted_by_the_check(
-    session: AsyncSession, test_workspace, test_user: User
-):
+async def test_no_basis_is_adjusted_by_the_check(session: AsyncSession, test_workspace, test_user: User):
     """Exposure is reported, never accounted for (#47, Out of Scope)."""
     taxable = await _wallet(session, test_user, test_workspace, "Individual", "taxable")
     ira = await _wallet(session, test_user, test_workspace, "ROTH IRA", "roth")
     selling = await _holding(
-        session, test_user, test_workspace, taxable.id, ticker="VOO",
+        session,
+        test_user,
+        test_workspace,
+        taxable.id,
+        ticker="VOO",
         buys=[("10", date(2025, 1, 5))],
     )
     replacement = await _holding(
-        session, test_user, test_workspace, ira.id, ticker="VOO",
+        session,
+        test_user,
+        test_workspace,
+        ira.id,
+        ticker="VOO",
         buys=[("3", date(2026, 6, 20))],
     )
 
@@ -455,18 +538,25 @@ async def test_no_basis_is_adjusted_by_the_check(
 async def test_another_workspaces_holding_of_the_same_ticker_is_invisible(
     session: AsyncSession, test_workspace, test_user: User
 ):
-    other = Workspace(
-        id=uuid.uuid4(), name="Other", kind="personal", created_by_user_id=test_user.id
-    )
+    other = Workspace(id=uuid.uuid4(), name="Other", kind="personal", created_by_user_id=test_user.id)
     session.add(other)
     await session.commit()
     taxable = await _wallet(session, test_user, test_workspace, "Individual", "taxable")
     selling = await _holding(
-        session, test_user, test_workspace, taxable.id, ticker="VOO",
+        session,
+        test_user,
+        test_workspace,
+        taxable.id,
+        ticker="VOO",
         buys=[("10", date(2025, 1, 5))],
     )
     await _holding(
-        session, test_user, other, None, ticker="VOO", buys=[("3", date(2026, 6, 20))],
+        session,
+        test_user,
+        other,
+        None,
+        ticker="VOO",
+        buys=[("3", date(2026, 6, 20))],
     )
 
     result = await wash_sale_exposure(session, selling.id, test_workspace.id, sell_date=SELL)
@@ -482,17 +572,21 @@ async def test_missing_asset_is_not_found(session: AsyncSession, test_workspace)
 
 
 @pytest.mark.asyncio
-async def test_a_contract_above_its_premium_is_not_a_loss(
-    session: AsyncSession, test_workspace, test_user: User
-):
+async def test_a_contract_above_its_premium_is_not_a_loss(session: AsyncSession, test_workspace, test_user: User):
     """Average Price is per contract where a quote is per share, so the two
     only compare once the quote is scaled. Unscaled, $5.00 reads as far below
     a $400.00 average and every profitable contract warns."""
     taxable = await _wallet(session, test_user, test_workspace, "Individual", "taxable")
     holding = await _holding(
-        session, test_user, test_workspace, taxable.id, ticker="NVDA250117C00140000",
-        buys=[("2", date(2026, 6, 20))], asset_type="option",
-        last_price="5.00", average_price="400",
+        session,
+        test_user,
+        test_workspace,
+        taxable.id,
+        ticker="NVDA250117C00140000",
+        buys=[("2", date(2026, 6, 20))],
+        asset_type="option",
+        last_price="5.00",
+        average_price="400",
     )
 
     result = await wash_sale_exposure(session, holding.id, test_workspace.id, sell_date=SELL)
@@ -511,9 +605,15 @@ async def test_buying_a_written_contract_back_dearer_is_the_loss(
     buy-back costs more than the premium it was opened for."""
     taxable = await _wallet(session, test_user, test_workspace, "Individual", "taxable")
     holding = await _holding(
-        session, test_user, test_workspace, taxable.id, ticker="NVDA250117C00140000",
-        buys=[("2", date(2026, 6, 20))], asset_type="option",
-        last_price="5.00", average_price="400",
+        session,
+        test_user,
+        test_workspace,
+        taxable.id,
+        ticker="NVDA250117C00140000",
+        buys=[("2", date(2026, 6, 20))],
+        asset_type="option",
+        last_price="5.00",
+        average_price="400",
     )
     holding.units = Decimal("-2")
     await session.commit()

@@ -1,4 +1,5 @@
 """Authenticated local evidence reads; opening activity never starts collection."""
+
 from datetime import datetime
 from typing import Literal
 from uuid import UUID
@@ -35,9 +36,21 @@ async def list_timeline(
 ):
     response.headers["Cache-Control"] = "no-store"
     return await service.list_timeline(
-        session, ctx.workspace.id, group_id=group_id, collection_id=collection_id, asset_id=asset_id,
-        canonical_asset_key=canonical_asset_key, source=source, status=status, kind=kind, direction=direction,
-        since=since, until=until, limit=limit, offset=offset, expected_revision=expected_revision,
+        session,
+        ctx.workspace.id,
+        group_id=group_id,
+        collection_id=collection_id,
+        asset_id=asset_id,
+        canonical_asset_key=canonical_asset_key,
+        source=source,
+        status=status,
+        kind=kind,
+        direction=direction,
+        since=since,
+        until=until,
+        limit=limit,
+        offset=offset,
+        expected_revision=expected_revision,
     )
 
 
@@ -52,7 +65,9 @@ async def get_timeline_source(
     session: AsyncSession = Depends(get_async_session),
 ):
     response.headers["Cache-Control"] = "no-store"
-    return await service.get_timeline_source(session, ctx.workspace.id, source_id, group_id=group_id, collection_id=collection_id, event_id=event_id)
+    return await service.get_timeline_source(
+        session, ctx.workspace.id, source_id, group_id=group_id, collection_id=collection_id, event_id=event_id
+    )
 
 
 @router.get("/{event_id}", response_model=TimelineEvent)
@@ -65,4 +80,6 @@ async def get_timeline_event(
     session: AsyncSession = Depends(get_async_session),
 ):
     response.headers["Cache-Control"] = "no-store"
-    return await service.get_timeline_event(session, ctx.workspace.id, event_id, group_id=group_id, collection_id=collection_id)
+    return await service.get_timeline_event(
+        session, ctx.workspace.id, event_id, group_id=group_id, collection_id=collection_id
+    )

@@ -13,6 +13,7 @@ warning about rather than merely computing:
 This reports exposure only. No disallowed amount is rolled into any basis and no
 adjusted basis is reported (#47, Out of Scope).
 """
+
 import uuid
 from datetime import date, timedelta
 from decimal import Decimal
@@ -136,9 +137,7 @@ def assess(
         "window_start": start,
         "window_end": end,
         "warning": bool(covered and reportable and at_loss and matches),
-        "acquisitions": [
-            {**a, "unrecoverable": is_unrecoverable(a.get("tax_treatment"))} for a in matches
-        ],
+        "acquisitions": [{**a, "unrecoverable": is_unrecoverable(a.get("tax_treatment"))} for a in matches],
         "wallets": list(named.values()),
     }
 
@@ -150,8 +149,7 @@ def _serialise(exposure: dict) -> dict:
         "window_start": exposure["window_start"].isoformat(),
         "window_end": exposure["window_end"].isoformat(),
         "acquisitions": [
-            {**a, "date": a["date"].isoformat(), "quantity": float(a["quantity"])}
-            for a in exposure["acquisitions"]
+            {**a, "date": a["date"].isoformat(), "quantity": float(a["quantity"])} for a in exposure["acquisitions"]
         ],
     }
 
@@ -202,14 +200,13 @@ async def wash_sale_exposure(
             )
         )
     ).all()
+
     # A Holding in no wallet is its own identity, so two ungrouped Holdings of
     # the same ticker stay two entries instead of collapsing into one "no wallet".
     def _identity(sibling: Asset) -> str:
         return str(sibling.group_id or sibling.id)
 
-    wallets = {
-        sibling.id: (name, _identity(sibling), tax) for sibling, name, tax in siblings
-    }
+    wallets = {sibling.id: (name, _identity(sibling), tax) for sibling, name, tax in siblings}
 
     ledger = (
         (
@@ -238,11 +235,7 @@ async def wash_sale_exposure(
     exposure = assess(
         asset_type=asset.type,
         reportable=treatment in REPORTABLE_TAX_TREATMENTS,
-        at_loss=(
-            price is not None
-            and average is not None
-            and direction * (_d(price) * multiplier - _d(average)) < 0
-        ),
+        at_loss=(price is not None and average is not None and direction * (_d(price) * multiplier - _d(average)) < 0),
         sell_date=sell_date,
         acquisitions=[
             {

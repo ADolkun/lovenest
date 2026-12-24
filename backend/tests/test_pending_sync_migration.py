@@ -1,13 +1,14 @@
 """Exercise migration DDL and JSON ownership semantics in disposable PostgreSQL."""
+
 import importlib.util
 import os
-from pathlib import Path
 import uuid
+from pathlib import Path
 
-from alembic.migration import MigrationContext
-from alembic.operations import Operations
 import pytest
 import sqlalchemy as sa
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
 from sqlalchemy.ext.asyncio import create_async_engine
 
 
@@ -33,21 +34,36 @@ async def test_pending_migration_roundtrip_preserves_user_ignores():
         async with engine.begin() as connection:
             await connection.execute(sa.text(f'CREATE SCHEMA "{schema}"'))
             await connection.execute(sa.text(f'SET LOCAL search_path TO "{schema}"'))
-            await connection.execute(sa.text("CREATE TABLE transactions (id integer PRIMARY KEY, is_ignored boolean NOT NULL)"))
-            await connection.execute(sa.text("INSERT INTO transactions VALUES (1, false), (2, true), (3, true), (4, false)"))
+            await connection.execute(
+                sa.text("CREATE TABLE transactions (id integer PRIMARY KEY, is_ignored boolean NOT NULL)")
+            )
+            await connection.execute(
+                sa.text("INSERT INTO transactions VALUES (1, false), (2, true), (3, true), (4, false)")
+            )
             await connection.run_sync(migrate, "upgrade")
-            assert await connection.scalar(sa.text("SELECT count(*) FROM transactions WHERE sync_metadata IS NULL")) == 4
-            await connection.execute(sa.text("""UPDATE transactions SET is_ignored=true,
+            assert (
+                await connection.scalar(sa.text("SELECT count(*) FROM transactions WHERE sync_metadata IS NULL")) == 4
+            )
+            await connection.execute(
+                sa.text("""UPDATE transactions SET is_ignored=true,
                 sync_metadata='{"pending_ignore_owned": true, "pending_retired_at": "2026-10-10T12:00:00+00:00"}'
-                WHERE id=1"""))
-            await connection.execute(sa.text("""UPDATE transactions SET
-                sync_metadata='{"pending_ignore_owned": false, "pending_manual_override": true}' WHERE id=3"""))
+                WHERE id=1""")
+            )
+            await connection.execute(
+                sa.text("""UPDATE transactions SET
+                sync_metadata='{"pending_ignore_owned": false, "pending_manual_override": true}' WHERE id=3""")
+            )
             await connection.run_sync(migrate, "downgrade")
             assert (await connection.execute(sa.text("SELECT id, is_ignored FROM transactions ORDER BY id"))).all() == [
-                (1, False), (2, True), (3, True), (4, False),
+                (1, False),
+                (2, True),
+                (3, True),
+                (4, False),
             ]
             await connection.run_sync(migrate, "upgrade")
-            assert await connection.scalar(sa.text("SELECT count(*) FROM transactions WHERE sync_metadata IS NULL")) == 4
+            assert (
+                await connection.scalar(sa.text("SELECT count(*) FROM transactions WHERE sync_metadata IS NULL")) == 4
+            )
             assert await connection.scalar(sa.text("SELECT count(*) FROM transactions WHERE is_ignored")) == 2
     finally:
         async with engine.begin() as connection:

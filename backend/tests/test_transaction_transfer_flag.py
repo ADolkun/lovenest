@@ -48,24 +48,48 @@ def _tx(user, account, description, txn_type, *, pair_id=None, category=None, am
 @pytest_asyncio.fixture
 async def rows(session: AsyncSession, test_user, test_workspace, test_account) -> dict:
     savings = Account(
-        id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
-        name="Savings", type="savings", balance=Decimal("0"), currency="BRL",
+        id=uuid.uuid4(),
+        user_id=test_user.id,
+        workspace_id=test_workspace.id,
+        name="Savings",
+        type="savings",
+        balance=Decimal("0"),
+        currency="BRL",
     )
     card = Account(
-        id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
-        name="Card", type="credit_card", balance=Decimal("0"), currency="BRL",
+        id=uuid.uuid4(),
+        user_id=test_user.id,
+        workspace_id=test_workspace.id,
+        name="Card",
+        type="credit_card",
+        balance=Decimal("0"),
+        currency="BRL",
     )
     transfers = Category(
-        id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
-        name="Transfers", icon="repeat", color="#0ea5e9", treat_as_transfer=True,
+        id=uuid.uuid4(),
+        user_id=test_user.id,
+        workspace_id=test_workspace.id,
+        name="Transfers",
+        icon="repeat",
+        color="#0ea5e9",
+        treat_as_transfer=True,
     )
     broker = Category(
-        id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
-        name="Broker", icon="repeat", color="#0ea5e9", treat_as_transfer=True,
+        id=uuid.uuid4(),
+        user_id=test_user.id,
+        workspace_id=test_workspace.id,
+        name="Broker",
+        icon="repeat",
+        color="#0ea5e9",
+        treat_as_transfer=True,
     )
     fees = Category(
-        id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
-        name="Fees", icon="tag", color="#000000",
+        id=uuid.uuid4(),
+        user_id=test_user.id,
+        workspace_id=test_workspace.id,
+        name="Fees",
+        icon="tag",
+        color="#000000",
     )
     session.add_all([savings, card, transfers, broker, fees])
     await session.flush()
@@ -90,13 +114,18 @@ async def rows(session: AsyncSession, test_user, test_workspace, test_account) -
     ):
         row = by_name[name]
         row.has_category_lines = True
-        session.add_all([
-            TransactionCategoryLine(
-                workspace_id=test_workspace.id, transaction_id=row.id,
-                category_id=category.id, amount=Decimal(amount), position=position,
-            )
-            for position, (category, amount) in enumerate(parts)
-        ])
+        session.add_all(
+            [
+                TransactionCategoryLine(
+                    workspace_id=test_workspace.id,
+                    transaction_id=row.id,
+                    category_id=category.id,
+                    amount=Decimal(amount),
+                    position=position,
+                )
+                for position, (category, amount) in enumerate(parts)
+            ]
+        )
     await session.commit()
     return {name: str(tx.id) for name, tx in by_name.items()}
 
@@ -105,30 +134,20 @@ _TRANSFERS = {"pair_out", "pair_in", "card_payment", "transfer_category", "split
 
 
 @pytest.mark.asyncio
-async def test_list_flag_matches_what_the_totals_exclude(
-    client: AsyncClient, auth_headers, rows
-):
+async def test_list_flag_matches_what_the_totals_exclude(client: AsyncClient, auth_headers, rows):
     resp = await client.get("/api/transactions?limit=500", headers=auth_headers)
     assert resp.status_code == 200
     flags = {t["id"]: t["is_transfer"] for t in resp.json()["items"]}
-    assert {name: flags[tx_id] for name, tx_id in rows.items()} == {
-        name: name in _TRANSFERS for name in rows
-    }
+    assert {name: flags[tx_id] for name, tx_id in rows.items()} == {name: name in _TRANSFERS for name in rows}
 
-    counted = await client.get(
-        "/api/transactions?user_pnl_only=true&limit=500", headers=auth_headers
-    )
+    counted = await client.get("/api/transactions?user_pnl_only=true&limit=500", headers=auth_headers)
     assert counted.status_code == 200
     counted_ids = {t["id"] for t in counted.json()["items"]}
-    assert {name for name, tx_id in rows.items() if tx_id in counted_ids} == (
-        set(rows) - _TRANSFERS
-    )
+    assert {name for name, tx_id in rows.items() if tx_id in counted_ids} == (set(rows) - _TRANSFERS)
 
 
 @pytest.mark.asyncio
-async def test_type_transfer_filter_lists_exactly_the_flagged_rows(
-    client: AsyncClient, auth_headers, rows
-):
+async def test_type_transfer_filter_lists_exactly_the_flagged_rows(client: AsyncClient, auth_headers, rows):
     resp = await client.get("/api/transactions?type=transfer&limit=500", headers=auth_headers)
     assert resp.status_code == 200
     flags = {t["id"]: t["is_transfer"] for t in resp.json()["items"]}
@@ -145,33 +164,42 @@ async def test_single_row_read_carries_the_flag(client: AsyncClient, auth_header
 
 
 @pytest.mark.asyncio
-async def test_calendar_reads_the_same_rule(
-    session: AsyncSession, test_user, test_workspace, rows
-):
+async def test_calendar_reads_the_same_rule(session: AsyncSession, test_user, test_workspace, rows):
     calendar = await get_transaction_calendar(
         session, test_workspace.id, test_user.id, month=date.today().replace(day=1)
     )
     today = next(day for day in calendar.days if day.date == date.today())
     flags = {str(item.id): item.is_transfer for item in today.items}
-    assert {name: flags[tx_id] for name, tx_id in rows.items()} == {
-        name: name in _TRANSFERS for name in rows
-    }
+    assert {name: flags[tx_id] for name, tx_id in rows.items()} == {name: name in _TRANSFERS for name in rows}
 
 
 @pytest.mark.asyncio
 async def test_counterpart_in_a_moved_account_is_not_named(
-    client: AsyncClient, auth_headers, session: AsyncSession,
-    test_user, test_workspace, test_account,
+    client: AsyncClient,
+    auth_headers,
+    session: AsyncSession,
+    test_user,
+    test_workspace,
+    test_account,
 ):
     elsewhere = Workspace(
-        id=uuid.uuid4(), name="Elsewhere", kind="personal",
-        created_by_user_id=test_user.id, default_currency="BRL", locale="pt-BR",
+        id=uuid.uuid4(),
+        name="Elsewhere",
+        kind="personal",
+        created_by_user_id=test_user.id,
+        default_currency="BRL",
+        locale="pt-BR",
     )
     session.add(elsewhere)
     await session.flush()
     moved = Account(
-        id=uuid.uuid4(), user_id=test_user.id, workspace_id=elsewhere.id,
-        name="Secret Elsewhere", type="savings", balance=Decimal("0"), currency="BRL",
+        id=uuid.uuid4(),
+        user_id=test_user.id,
+        workspace_id=elsewhere.id,
+        name="Secret Elsewhere",
+        type="savings",
+        balance=Decimal("0"),
+        currency="BRL",
     )
     session.add(moved)
     await session.flush()

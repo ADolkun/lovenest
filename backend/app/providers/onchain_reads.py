@@ -50,9 +50,14 @@ class TraceReads:
         if window not in histories and len(histories) >= MAX_HISTORY_WINDOWS:
             state["limited"] = True
             raise ValueError("Trace retained window limit reached; restart the trace.")
-        self.history = histories.setdefault(window, {
-            "fetched_at": datetime.now(timezone.utc).isoformat(), "pages": {}, "payloads": {},
-        })
+        self.history = histories.setdefault(
+            window,
+            {
+                "fetched_at": datetime.now(timezone.utc).isoformat(),
+                "pages": {},
+                "payloads": {},
+            },
+        )
         self.state = state
         self.transactions = state.setdefault("transactions", {})
         self.source = source
@@ -65,8 +70,12 @@ class TraceReads:
         return min(MAX_HISTORY_PAGES, completed + allowance)
 
     async def read(
-        self, key: str, fetch: Callable[[], Awaitable[Any]], valid: Callable[[Any], bool],
-        *, transaction: bool = False,
+        self,
+        key: str,
+        fetch: Callable[[], Awaitable[Any]],
+        valid: Callable[[Any], bool],
+        *,
+        transaction: bool = False,
     ) -> Any:
         cache = self.transactions if transaction else self.history["pages"]
         key = self.source + ":" + key if transaction else key

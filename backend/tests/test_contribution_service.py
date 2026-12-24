@@ -128,22 +128,16 @@ def test_net_contribution_is_contributions_minus_distributions():
 
 def test_a_distribution_lowers_net_contribution():
     before = cs.summarise([_row("contribution", 7000)], as_of=TODAY)["net"]
-    after = cs.summarise(
-        [_row("contribution", 7000), _row("distribution", 500)], as_of=TODAY
-    )["net"]
+    after = cs.summarise([_row("contribution", 7000), _row("distribution", 500)], as_of=TODAY)["net"]
     assert after == before - 500
 
 
 def test_return_is_shown_net_of_contributions():
     """A balance that rose only because money was paid in is not growth."""
-    summary = cs.summarise(
-        [_row("contribution", 10000)], as_of=TODAY, current_value=Decimal("10000")
-    )
+    summary = cs.summarise([_row("contribution", 10000)], as_of=TODAY, current_value=Decimal("10000"))
     assert summary["return_net_of_contributions"] == 0.0
 
-    grown = cs.summarise(
-        [_row("contribution", 10000)], as_of=TODAY, current_value=Decimal("11500")
-    )
+    grown = cs.summarise([_row("contribution", 10000)], as_of=TODAY, current_value=Decimal("11500"))
     assert grown["return_net_of_contributions"] == 1500.0
 
 
@@ -226,9 +220,7 @@ def test_totals_are_tracked_per_year():
 def test_a_prior_year_total_lands_in_the_year_it_counts_against():
     """A figure typed today for a year that predates provider coverage is
     still that year's progress against its limit."""
-    summary = cs.summarise(
-        [_row("contribution", 5500, when=TODAY, tax_year=2019)], as_of=TODAY
-    )
+    summary = cs.summarise([_row("contribution", 5500, when=TODAY, tax_year=2019)], as_of=TODAY)
     assert [y["tax_year"] for y in summary["years"]] == [2019]
     assert summary["years"][0]["own"] == 5500.0
 

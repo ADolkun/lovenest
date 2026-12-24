@@ -1,4 +1,5 @@
 """Real PostgreSQL races for pending lifecycle ownership (never the app DB)."""
+
 import asyncio
 import uuid
 from unittest.mock import patch
@@ -20,24 +21,47 @@ from tests.test_pending_transaction_service import DAY, NOW, coverage, incoming
 async def pending_pg(postgres_sessions):
     data = incoming()
     async with postgres_sessions() as session:
-        user = User(id=uuid.uuid4(), email=f"synthetic-{uuid.uuid4().hex}@example.test",
-                    hashed_password="synthetic-unused", is_active=True)
+        user = User(
+            id=uuid.uuid4(),
+            email=f"synthetic-{uuid.uuid4().hex}@example.test",
+            hashed_password="synthetic-unused",
+            is_active=True,
+        )
         session.add(user)
         await session.flush()
-        workspace = Workspace(id=uuid.uuid4(), name="Synthetic", created_by_user_id=user.id,
-                              default_currency="BRL")
+        workspace = Workspace(id=uuid.uuid4(), name="Synthetic", created_by_user_id=user.id, default_currency="BRL")
         session.add(workspace)
         await session.flush()
-        account = Account(id=uuid.uuid4(), user_id=user.id, workspace_id=workspace.id,
-                          name="Synthetic", type="checking", balance=0, currency="BRL")
+        account = Account(
+            id=uuid.uuid4(),
+            user_id=user.id,
+            workspace_id=workspace.id,
+            name="Synthetic",
+            type="checking",
+            balance=0,
+            currency="BRL",
+        )
         session.add(account)
         await session.flush()
-        tx = Transaction(id=uuid.uuid4(), user_id=user.id, workspace_id=workspace.id,
-                         account_id=account.id, external_id="hold", description=data.description,
-                         amount=data.amount, currency="BRL", date=DAY, type="debit", source="sync",
-                         status="pending", raw_data=data.raw_data,
-                         sync_metadata={"pending_missing_since": "2026-10-08T12:00:00+00:00",
-                                        "pending_last_missing_at": "2026-10-08T12:00:00+00:00"})
+        tx = Transaction(
+            id=uuid.uuid4(),
+            user_id=user.id,
+            workspace_id=workspace.id,
+            account_id=account.id,
+            external_id="hold",
+            description=data.description,
+            amount=data.amount,
+            currency="BRL",
+            date=DAY,
+            type="debit",
+            source="sync",
+            status="pending",
+            raw_data=data.raw_data,
+            sync_metadata={
+                "pending_missing_since": "2026-10-08T12:00:00+00:00",
+                "pending_last_missing_at": "2026-10-08T12:00:00+00:00",
+            },
+        )
         session.add(tx)
         await session.commit()
         return account.id, tx.id, workspace.id

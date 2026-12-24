@@ -12,8 +12,23 @@ import pytest
 
 from app.providers import onchain, onchain_reads
 from tests.test_providers_onchain import (
-    A, B, BASE, BTC, BTC_A, BTC_B, COIN, EVM, JAN23, SOL,
-    _blockscout_item, _btc_tx, _patched_client, _settings, _sig, _solana_handler, _tx,
+    BASE,
+    BTC,
+    BTC_A,
+    BTC_B,
+    COIN,
+    EVM,
+    JAN23,
+    SOL,
+    A,
+    B,
+    _blockscout_item,
+    _btc_tx,
+    _patched_client,
+    _settings,
+    _sig,
+    _solana_handler,
+    _tx,
 )
 
 pytestmark = pytest.mark.asyncio
@@ -118,10 +133,16 @@ async def test_cancellation_retains_completed_read_and_starts_no_later_batch(ext
 
     with _settings(), _patched_client(handler):
         async with onchain.session() as client:
-            task = asyncio.create_task(onchain.transfers(
-                SOL, A, limit=25, client=client, read_state=state,
-                deadline=None if external_cancel else time.monotonic() + 0.05,
-            ))
+            task = asyncio.create_task(
+                onchain.transfers(
+                    SOL,
+                    A,
+                    limit=25,
+                    client=client,
+                    read_state=state,
+                    deadline=None if external_cancel else time.monotonic() + 0.05,
+                )
+            )
             await asyncio.wait_for(started.wait(), 1)
             if external_cancel:
                 task.cancel()
@@ -194,7 +215,12 @@ async def test_continuation_pages_from_cursor_without_refreshing_the_head():
         calls.append((body["method"], body["params"]))
         return serve(request)
 
-    with _settings(), _patched_client(handler), patch.object(onchain, "SOLANA_SIGNATURE_PAGE", 3), patch.object(onchain, "SOLANA_HISTORY_MAX_PAGES", 1):
+    with (
+        _settings(),
+        _patched_client(handler),
+        patch.object(onchain, "SOLANA_SIGNATURE_PAGE", 3),
+        patch.object(onchain, "SOLANA_HISTORY_MAX_PAGES", 1),
+    ):
         bound = datetime.fromtimestamp(JAN23, timezone.utc)
         first = await onchain.transfers(SOL, A, limit=25, until=bound, read_state=state)
         assert not first.items and first.resumable
@@ -218,25 +244,44 @@ async def test_inline_history_retains_completed_page_or_stream_on_later_failure(
         calls[key] += 1
         if source == "etherscan":
             if action == "txlist":
-                return httpx.Response(200, json={"status": "1", "result": [{
-                    "hash": "synthetic-evm", "timeStamp": str(JAN23), "value": str(10**18),
-                    "from": EVM, "to": recipient, "isError": "0",
-                }]})
+                return httpx.Response(
+                    200,
+                    json={
+                        "status": "1",
+                        "result": [
+                            {
+                                "hash": "synthetic-evm",
+                                "timeStamp": str(JAN23),
+                                "value": str(10**18),
+                                "from": EVM,
+                                "to": recipient,
+                                "isError": "0",
+                            }
+                        ],
+                    },
+                )
             return httpx.Response(200, json={"status": "1", "result": []}) if recovered else httpx.Response(503)
         if source == "blockscout":
             if request.url.path.endswith("internal-transactions") or recovered and request.url.params:
                 return httpx.Response(200, json={"items": [], "next_page_params": None})
             if request.url.params:
                 return httpx.Response(503)
-            return httpx.Response(200, json={
-                "items": [_blockscout_item(sender=EVM, recipient=recipient, value=str(10**18), at=JAN23)],
-                "next_page_params": {"index": 2},
-            })
+            return httpx.Response(
+                200,
+                json={
+                    "items": [_blockscout_item(sender=EVM, recipient=recipient, value=str(10**18), at=JAN23)],
+                    "next_page_params": {"index": 2},
+                },
+            )
         if "/chain/" in request.url.path:
             return httpx.Response(200, json=[]) if recovered else httpx.Response(503)
         return httpx.Response(200, json=[_btc_tx("synthetic-bitcoin", JAN23, [(BTC_A, COIN)], [(BTC_B, COIN)])])
 
-    with _settings(etherscan_api_key="synthetic-key" if source == "etherscan" else ""), _patched_client(handler), patch.object(onchain, "BITCOIN_HISTORY_PAGE", 1):
+    with (
+        _settings(etherscan_api_key="synthetic-key" if source == "etherscan" else ""),
+        _patched_client(handler),
+        patch.object(onchain, "BITCOIN_HISTORY_PAGE", 1),
+    ):
         chain, address = (BTC, BTC_A) if source == "bitcoin" else (BASE, EVM)
         first = await onchain.transfers(chain, address, limit=25, read_state=state)
         assert len(first.items) == 1 and first.resumable and not first.complete
@@ -260,9 +305,16 @@ async def test_replay_keeps_useful_mixed_rows_and_their_explicit_gap(source):
             method, identity = body["method"], body["params"][0]
             calls[method, identity] += 1
             if method == "getSignaturesForAddress":
-                return httpx.Response(200, json={"result": [
-                    _sig("synthetic-good", JAN23), _sig("synthetic-bad", JAN23), None,
-                ]})
+                return httpx.Response(
+                    200,
+                    json={
+                        "result": [
+                            _sig("synthetic-good", JAN23),
+                            _sig("synthetic-bad", JAN23),
+                            None,
+                        ]
+                    },
+                )
             if identity == "synthetic-good":
                 good_returned.set()
                 return httpx.Response(200, json={"result": _tx(JAN23, {A: -COIN, B: COIN})})
@@ -274,24 +326,48 @@ async def test_replay_keeps_useful_mixed_rows_and_their_explicit_gap(source):
         if source == "etherscan":
             if action == "txlistinternal":
                 return httpx.Response(503)
-            return httpx.Response(200, json={"status": "1", "result": [{
-                "hash": "synthetic-good", "timeStamp": str(JAN23), "value": str(10**18),
-                "from": EVM, "to": recipient, "isError": "0",
-            }, None]})
+            return httpx.Response(
+                200,
+                json={
+                    "status": "1",
+                    "result": [
+                        {
+                            "hash": "synthetic-good",
+                            "timeStamp": str(JAN23),
+                            "value": str(10**18),
+                            "from": EVM,
+                            "to": recipient,
+                            "isError": "0",
+                        },
+                        None,
+                    ],
+                },
+            )
         if source == "blockscout":
             if request.url.path.endswith("internal-transactions"):
                 return httpx.Response(503)
-            return httpx.Response(200, json={
-                "items": [_blockscout_item(sender=EVM, recipient=recipient, value=str(10**18), at=JAN23), None],
-                "next_page_params": None,
-            })
+            return httpx.Response(
+                200,
+                json={
+                    "items": [_blockscout_item(sender=EVM, recipient=recipient, value=str(10**18), at=JAN23), None],
+                    "next_page_params": None,
+                },
+            )
         if "/chain/" in request.url.path:
             return httpx.Response(503)
-        return httpx.Response(200, json=[
-            _btc_tx("synthetic-good", JAN23, [(BTC_A, COIN)], [(BTC_B, COIN)]), None,
-        ])
+        return httpx.Response(
+            200,
+            json=[
+                _btc_tx("synthetic-good", JAN23, [(BTC_A, COIN)], [(BTC_B, COIN)]),
+                None,
+            ],
+        )
 
-    with _settings(etherscan_api_key="synthetic-key" if source == "etherscan" else ""), _patched_client(handler), patch.object(onchain, "BITCOIN_HISTORY_PAGE", 1):
+    with (
+        _settings(etherscan_api_key="synthetic-key" if source == "etherscan" else ""),
+        _patched_client(handler),
+        patch.object(onchain, "BITCOIN_HISTORY_PAGE", 1),
+    ):
         chain, address = (SOL, A) if source == "solana" else (BTC, BTC_A) if source == "bitcoin" else (BASE, EVM)
         first = await onchain.transfers(chain, address, limit=25, read_state=state)
         assert onchain.retained_transfers(chain, address, limit=25, read_state=json.loads(json.dumps(state))) == first
@@ -301,28 +377,47 @@ async def test_replay_keeps_useful_mixed_rows_and_their_explicit_gap(source):
     assert all(count == 1 for count in calls.values())
 
 
-@pytest.mark.parametrize("payload,accepted", [
-    pytest.param({"status": "1", "result": []}, True, id="success-empty-list"),
-    pytest.param({"status": 1, "result": []}, True, id="numeric-success-empty-list"),
-    pytest.param({"status": "0", "message": "No transactions found", "result": []}, True, id="empty-list"),
-    pytest.param({"status": "0", "message": "No transactions found", "result": None}, True, id="explicit-empty-null-result"),
-    pytest.param({"status": "0", "message": "No transactions found"}, True, id="explicit-empty-missing-result"),
-    pytest.param({"status": "0", "message": "No transactions found", "result": "No transactions found"}, True, id="empty-string"),
-    pytest.param({"status": "0", "result": "No transactions found"}, True, id="result-only-marker"),
-    pytest.param({"status": "0", "message": "NOTOK", "result": "No transactions found"}, True, id="result-marker-with-other-message"),
-    pytest.param({"status": 0, "message": "  NO TRANSACTIONS FOUND  ", "result": []}, True, id="normalized-status-and-message"),
-    pytest.param(None, False, id="raw-null"),
-    pytest.param([], False, id="raw-list"),
-    pytest.param({}, False, id="missing-fields"),
-    pytest.param({"status": "1", "result": None}, False, id="success-null-result"),
-    pytest.param({"status": "1", "result": {}}, False, id="success-malformed-result"),
-    pytest.param({"status": "0", "result": []}, False, id="empty-list-without-marker"),
-    pytest.param({"status": "0", "message": "NOTOK", "result": "Invalid API Key"}, False, id="provider-error"),
-    pytest.param({"status": "0", "message": "NOTOK", "result": []}, False, id="error-empty-list"),
-    pytest.param({"status": "0", "message": "No transactions found", "result": {}}, False, id="empty-marker-malformed-result"),
-    pytest.param({"status": "0", "result": " no transactions found "}, False, id="noncanonical-result-string"),
-    pytest.param({"message": "No transactions found", "result": []}, False, id="empty-marker-without-status"),
-])
+@pytest.mark.parametrize(
+    "payload,accepted",
+    [
+        pytest.param({"status": "1", "result": []}, True, id="success-empty-list"),
+        pytest.param({"status": 1, "result": []}, True, id="numeric-success-empty-list"),
+        pytest.param({"status": "0", "message": "No transactions found", "result": []}, True, id="empty-list"),
+        pytest.param(
+            {"status": "0", "message": "No transactions found", "result": None}, True, id="explicit-empty-null-result"
+        ),
+        pytest.param({"status": "0", "message": "No transactions found"}, True, id="explicit-empty-missing-result"),
+        pytest.param(
+            {"status": "0", "message": "No transactions found", "result": "No transactions found"},
+            True,
+            id="empty-string",
+        ),
+        pytest.param({"status": "0", "result": "No transactions found"}, True, id="result-only-marker"),
+        pytest.param(
+            {"status": "0", "message": "NOTOK", "result": "No transactions found"},
+            True,
+            id="result-marker-with-other-message",
+        ),
+        pytest.param(
+            {"status": 0, "message": "  NO TRANSACTIONS FOUND  ", "result": []},
+            True,
+            id="normalized-status-and-message",
+        ),
+        pytest.param(None, False, id="raw-null"),
+        pytest.param([], False, id="raw-list"),
+        pytest.param({}, False, id="missing-fields"),
+        pytest.param({"status": "1", "result": None}, False, id="success-null-result"),
+        pytest.param({"status": "1", "result": {}}, False, id="success-malformed-result"),
+        pytest.param({"status": "0", "result": []}, False, id="empty-list-without-marker"),
+        pytest.param({"status": "0", "message": "NOTOK", "result": "Invalid API Key"}, False, id="provider-error"),
+        pytest.param({"status": "0", "message": "NOTOK", "result": []}, False, id="error-empty-list"),
+        pytest.param(
+            {"status": "0", "message": "No transactions found", "result": {}}, False, id="empty-marker-malformed-result"
+        ),
+        pytest.param({"status": "0", "result": " no transactions found "}, False, id="noncanonical-result-string"),
+        pytest.param({"message": "No transactions found", "result": []}, False, id="empty-marker-without-status"),
+    ],
+)
 async def test_etherscan_empty_response_reuse_matches_decoder_across_serialized_continue(payload, accepted):
     state = {}
     calls = Counter()
@@ -355,7 +450,9 @@ async def test_etherscan_empty_response_reuse_matches_decoder_across_serialized_
 
 async def test_invalid_version_source_and_bounded_storage_cannot_silently_reuse():
     state = {}
-    serve = _solana_handler(signatures={A: [_sig("synthetic", JAN23)]}, txs={"synthetic": _tx(JAN23, {A: -COIN, B: COIN})})
+    serve = _solana_handler(
+        signatures={A: [_sig("synthetic", JAN23)]}, txs={"synthetic": _tx(JAN23, {A: -COIN, B: COIN})}
+    )
     with _settings(), _patched_client(serve):
         await onchain.transfers(SOL, A, limit=25, read_state=state)
         changed = {**state, "version": "different-decoder"}
@@ -400,9 +497,7 @@ async def test_valid_finalized_failed_or_unsupported_transaction_is_reused_witho
 async def test_total_page_and_window_caps_do_not_offer_ineffective_continuation():
     state = {}
     calls = Counter()
-    serve = _solana_handler(signatures={A: [
-        _sig(f"synthetic-{i}", JAN23 + i * 2 * 86400) for i in range(3)
-    ]})
+    serve = _solana_handler(signatures={A: [_sig(f"synthetic-{i}", JAN23 + i * 2 * 86400) for i in range(3)]})
 
     def handler(request):
         body = json.loads(request.content)
@@ -410,7 +505,8 @@ async def test_total_page_and_window_caps_do_not_offer_ineffective_continuation(
         return serve(request)
 
     with (
-        _settings(), _patched_client(handler),
+        _settings(),
+        _patched_client(handler),
         patch.object(onchain, "SOLANA_SIGNATURE_PAGE", 3),
         patch.object(onchain, "MAX_HISTORY_PAGES", 1),
         patch.object(onchain_reads, "MAX_HISTORY_PAGES", 1),

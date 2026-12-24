@@ -4,6 +4,7 @@ The pure section covers the boundary that decides what a sale costs — one year
 exactly, one day either side, and the leap-year anniversary — plus FIFO lot
 matching and partial sales. The service section covers the tax-character gate.
 """
+
 import uuid
 from datetime import date
 from decimal import Decimal
@@ -13,8 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.asset import Asset
 from app.models.asset_group import AssetGroup
-from app.models.user import User
 from app.models.asset_transaction import AssetTransaction
+from app.models.user import User
 from app.services.asset_transaction_service import _recompute
 from app.services.tax_lots import (
     _serialise,
@@ -28,8 +29,14 @@ from app.services.tax_lots import (
 
 def _tx(kind: str, qty: str, price: str, d: date, fee: str = "0") -> AssetTransaction:
     return AssetTransaction(
-        id=uuid.uuid4(), asset_id=uuid.uuid4(), workspace_id=uuid.uuid4(),
-        kind=kind, quantity=Decimal(qty), price=Decimal(price), fee=Decimal(fee), date=d,
+        id=uuid.uuid4(),
+        asset_id=uuid.uuid4(),
+        workspace_id=uuid.uuid4(),
+        kind=kind,
+        quantity=Decimal(qty),
+        price=Decimal(price),
+        fee=Decimal(fee),
+        date=d,
     )
 
 
@@ -38,12 +45,26 @@ def _tx(kind: str, qty: str, price: str, d: date, fee: str = "0") -> AssetTransa
 def test_movement_period_totals_and_gains_preserve_exact_quantities(acquired, period, sold):
     quantity = "12345678901234567890.123456789012345678"
     received = AssetTransaction(
-        id=uuid.uuid4(), kind="move_in", quantity=Decimal(quantity), price=None, fee=Decimal(0),
-        date=date(2025, 2, 3), movement={"performance_basis": "0", "lots": [{
-            "lot_id": "synthetic-source-fragment", "root_transaction_id": str(uuid.uuid4()),
-            "quantity": quantity, "acquisition_cost": "0", "acquired": acquired,
-            "lineage": [], "missing_links": [],
-        }]},
+        id=uuid.uuid4(),
+        kind="move_in",
+        quantity=Decimal(quantity),
+        price=None,
+        fee=Decimal(0),
+        date=date(2025, 2, 3),
+        movement={
+            "performance_basis": "0",
+            "lots": [
+                {
+                    "lot_id": "synthetic-source-fragment",
+                    "root_transaction_id": str(uuid.uuid4()),
+                    "quantity": quantity,
+                    "acquisition_cost": "0",
+                    "acquired": acquired,
+                    "lineage": [],
+                    "missing_links": [],
+                }
+            ],
+        },
     )
     transactions = [received]
     if sold:
@@ -55,7 +76,11 @@ def test_movement_period_totals_and_gains_preserve_exact_quantities(acquired, pe
     if sold:
         assert Decimal(scope["gain"]) == Decimal(quantity)
         for term in ("long", "short"):
-            assert scope[f"{term}_gain"] is None if period is None else Decimal(scope[f"{term}_gain"]) == (Decimal(quantity) if period == term else 0)
+            assert (
+                scope[f"{term}_gain"] is None
+                if period is None
+                else Decimal(scope[f"{term}_gain"]) == (Decimal(quantity) if period == term else 0)
+            )
     else:
         assert Decimal(result["known_basis_quantity"]) == Decimal(quantity)
 
@@ -63,6 +88,7 @@ def test_movement_period_totals_and_gains_preserve_exact_quantities(acquired, pe
 # ---------------------------------------------------------------------------
 # Holding period boundary (no DB)
 # ---------------------------------------------------------------------------
+
 
 def test_exactly_one_year_is_long_term():
     assert is_long_term(date(2025, 3, 10), date(2026, 3, 10)) is True
@@ -98,6 +124,7 @@ def test_days_until_long_term_is_zero_once_long():
 # ---------------------------------------------------------------------------
 # Open lots (no DB)
 # ---------------------------------------------------------------------------
+
 
 def test_each_buy_is_a_lot_at_its_own_date_and_price():
     pos = build_lots(
@@ -149,6 +176,7 @@ def test_a_holding_with_no_trades_has_no_lots():
 # Sales: lot matching, partial sales, holding-period split (no DB)
 # ---------------------------------------------------------------------------
 
+
 def test_a_sale_consumes_the_oldest_lot_first():
     pos = build_lots(
         [
@@ -159,9 +187,7 @@ def test_a_sale_consumes_the_oldest_lot_first():
         as_of=date(2026, 6, 1),
     )
     # The 2025 lot is gone; what is left is the short-term 2026 lot.
-    assert [(lot["acquired"], lot["quantity"]) for lot in pos["lots"]] == [
-        (date(2026, 1, 1), Decimal("10"))
-    ]
+    assert [(lot["acquired"], lot["quantity"]) for lot in pos["lots"]] == [(date(2026, 1, 1), Decimal("10"))]
     assert pos["sales"][0]["long_quantity"] == Decimal("10")
     assert pos["sales"][0]["short_quantity"] == Decimal("0")
 
@@ -171,9 +197,7 @@ def test_a_partial_sale_leaves_the_rest_of_the_lot_open():
         [_tx("buy", "10", "100", date(2025, 1, 1)), _tx("sell", "4", "150", date(2026, 6, 1))],
         as_of=date(2026, 6, 1),
     )
-    assert [(lot["acquired"], lot["quantity"]) for lot in pos["lots"]] == [
-        (date(2025, 1, 1), Decimal("6"))
-    ]
+    assert [(lot["acquired"], lot["quantity"]) for lot in pos["lots"]] == [(date(2025, 1, 1), Decimal("6"))]
     assert pos["sales"][0]["quantity"] == Decimal("4")
 
 
@@ -264,10 +288,12 @@ def test_the_split_still_sums_after_rounding_to_cents():
 # Option contracts: per-contract lots and IRC §1234 (no DB)
 # ---------------------------------------------------------------------------
 
+
 def test_a_lot_of_contracts_is_priced_per_contract():
     pos = build_lots(
         [_tx("buy", "2", "4.00", date(2024, 12, 17), fee="0.06")],
-        as_of=date(2024, 12, 31), asset_type="option",
+        as_of=date(2024, 12, 31),
+        asset_type="option",
     )
     lot = pos["lots"][0]
     assert lot["quantity"] == Decimal("2")
@@ -285,9 +311,7 @@ def test_the_contract_split_still_sums_back_to_the_ledgers_realised_gain():
     pos = build_lots(ledger, as_of=date(2026, 3, 2), asset_type="option")
     sale = pos["sales"][0]
     assert (sale["long_quantity"], sale["short_quantity"]) == (Decimal("2"), Decimal("1"))
-    assert pos["realised_long"] + pos["realised_short"] == _recompute(
-        ledger, asset_type="option"
-    )["realized_gain"]
+    assert pos["realised_long"] + pos["realised_short"] == _recompute(ledger, asset_type="option")["realized_gain"]
 
 
 def test_a_written_contract_held_over_a_year_is_still_short_term():
@@ -307,7 +331,8 @@ def test_a_written_contract_held_over_a_year_is_still_short_term():
 def test_a_written_contract_still_open_never_counts_down_to_long():
     pos = build_lots(
         [_tx("sell", "2", "1.10", date(2025, 1, 2), fee="0.04")],
-        as_of=date(2026, 6, 1), asset_type="option",
+        as_of=date(2026, 6, 1),
+        asset_type="option",
     )
     lot = pos["lots"][0]
     assert lot["written"] is True
@@ -328,7 +353,8 @@ def test_a_bought_contract_held_over_a_year_is_long_term():
             _tx("buy", "1", "1.00", date(2025, 1, 2)),
             _tx("sell", "1", "4.00", date(2026, 2, 2)),
         ],
-        as_of=date(2026, 2, 2), asset_type="option",
+        as_of=date(2026, 2, 2),
+        asset_type="option",
     )
     assert (pos["realised_long"], pos["realised_short"]) == (Decimal("300"), Decimal("0"))
 
@@ -337,10 +363,19 @@ def test_a_bought_contract_held_over_a_year_is_long_term():
 # Stock splits (no DB)
 # ---------------------------------------------------------------------------
 
+
 def _split(old: int, new: int, d: date) -> AssetTransaction:
     return AssetTransaction(
-        id=uuid.uuid4(), asset_id=uuid.uuid4(), workspace_id=uuid.uuid4(), kind="split",
-        quantity=Decimal(0), price=Decimal(0), fee=Decimal(0), date=d, old_units=old, new_units=new,
+        id=uuid.uuid4(),
+        asset_id=uuid.uuid4(),
+        workspace_id=uuid.uuid4(),
+        kind="split",
+        quantity=Decimal(0),
+        price=Decimal(0),
+        fee=Decimal(0),
+        date=d,
+        old_units=old,
+        new_units=new,
     )
 
 
@@ -416,10 +451,17 @@ def test_a_reverse_split_that_rounds_neither_creates_nor_loses_units():
 # Service: tax character gate
 # ---------------------------------------------------------------------------
 
+
 async def _wallet(session, test_user, test_workspace, name: str, treatment: str) -> AssetGroup:
     wallet = AssetGroup(
-        id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
-        name=name, icon="wallet", color="#0EA5E9", position=0, source="manual",
+        id=uuid.uuid4(),
+        user_id=test_user.id,
+        workspace_id=test_workspace.id,
+        name=name,
+        icon="wallet",
+        color="#0EA5E9",
+        position=0,
+        source="manual",
         tax_treatment=treatment,
     )
     session.add(wallet)
@@ -427,22 +469,34 @@ async def _wallet(session, test_user, test_workspace, name: str, treatment: str)
     return wallet
 
 
-async def _holding(
-    session, test_user, test_workspace, group_id, *, ticker: str, ledger: list[tuple]
-) -> Asset:
+async def _holding(session, test_user, test_workspace, group_id, *, ticker: str, ledger: list[tuple]) -> Asset:
     asset = Asset(
-        id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
-        name=ticker, type="stock", currency="USD", valuation_method="market_price",
-        ticker=ticker, group_id=group_id, units=Decimal("0"), position=0,
+        id=uuid.uuid4(),
+        user_id=test_user.id,
+        workspace_id=test_workspace.id,
+        name=ticker,
+        type="stock",
+        currency="USD",
+        valuation_method="market_price",
+        ticker=ticker,
+        group_id=group_id,
+        units=Decimal("0"),
+        position=0,
     )
     session.add(asset)
     units = Decimal("0")
     for kind, qty, price, when in ledger:
         session.add(
             AssetTransaction(
-                id=uuid.uuid4(), asset_id=asset.id, workspace_id=test_workspace.id,
-                kind=kind, quantity=Decimal(qty), price=Decimal(price), fee=Decimal("0"),
-                date=when, source="manual",
+                id=uuid.uuid4(),
+                asset_id=asset.id,
+                workspace_id=test_workspace.id,
+                kind=kind,
+                quantity=Decimal(qty),
+                price=Decimal(price),
+                fee=Decimal("0"),
+                date=when,
+                source="manual",
             )
         )
         units += Decimal(qty) if kind == "buy" else -Decimal(qty)
@@ -452,12 +506,14 @@ async def _holding(
 
 
 @pytest.mark.asyncio
-async def test_taxable_wallet_lists_its_lots(
-    session: AsyncSession, test_workspace, test_user: User
-):
+async def test_taxable_wallet_lists_its_lots(session: AsyncSession, test_workspace, test_user: User):
     wallet = await _wallet(session, test_user, test_workspace, "Brokerage", "taxable")
     asset = await _holding(
-        session, test_user, test_workspace, wallet.id, ticker="VOO",
+        session,
+        test_user,
+        test_workspace,
+        wallet.id,
+        ticker="VOO",
         ledger=[("buy", "10", "100", date(2025, 1, 1)), ("buy", "5", "200", date(2026, 3, 1))],
     )
 
@@ -481,7 +537,11 @@ async def test_non_taxable_wallet_surfaces_no_lots(
 ):
     wallet = await _wallet(session, test_user, test_workspace, treatment, treatment)
     asset = await _holding(
-        session, test_user, test_workspace, wallet.id, ticker="VTI",
+        session,
+        test_user,
+        test_workspace,
+        wallet.id,
+        ticker="VTI",
         ledger=[("buy", "10", "100", date(2025, 1, 1)), ("sell", "4", "150", date(2026, 6, 1))],
     )
 
@@ -496,11 +556,13 @@ async def test_non_taxable_wallet_surfaces_no_lots(
 
 
 @pytest.mark.asyncio
-async def test_holding_in_no_wallet_has_no_tax_character(
-    session: AsyncSession, test_workspace, test_user: User
-):
+async def test_holding_in_no_wallet_has_no_tax_character(session: AsyncSession, test_workspace, test_user: User):
     asset = await _holding(
-        session, test_user, test_workspace, None, ticker="ITOT",
+        session,
+        test_user,
+        test_workspace,
+        None,
+        ticker="ITOT",
         ledger=[("buy", "10", "100", date(2025, 1, 1))],
     )
 
@@ -520,7 +582,11 @@ async def test_a_holding_in_a_wallet_is_not_flagged_wallet_less(
 ):
     wallet = await _wallet(session, test_user, test_workspace, "Brokerage", treatment)
     asset = await _holding(
-        session, test_user, test_workspace, wallet.id, ticker="ITOT",
+        session,
+        test_user,
+        test_workspace,
+        wallet.id,
+        ticker="ITOT",
         ledger=[("buy", "10", "100", date(2025, 1, 1))],
     )
 
@@ -530,13 +596,9 @@ async def test_a_holding_in_a_wallet_is_not_flagged_wallet_less(
 
 
 @pytest.mark.asyncio
-async def test_snapshot_holding_is_flagged_rather_than_dated(
-    session: AsyncSession, test_workspace, test_user: User
-):
+async def test_snapshot_holding_is_flagged_rather_than_dated(session: AsyncSession, test_workspace, test_user: User):
     wallet = await _wallet(session, test_user, test_workspace, "Synced", "taxable")
-    asset = await _holding(
-        session, test_user, test_workspace, wallet.id, ticker="SCHD", ledger=[]
-    )
+    asset = await _holding(session, test_user, test_workspace, wallet.id, ticker="SCHD", ledger=[])
     asset.units = Decimal("42")
     await session.commit()
 

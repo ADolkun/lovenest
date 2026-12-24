@@ -8,8 +8,21 @@ import pytest
 
 from app.providers import onchain
 from tests.test_providers_onchain import (
-    A, B, BASE, BTC, BTC_A, BTC_B, COIN, EVM, JAN23, SOL,
-    _blockscout_item, _btc_tx, _settings, _sig, _tx,
+    BASE,
+    BTC,
+    BTC_A,
+    BTC_B,
+    COIN,
+    EVM,
+    JAN23,
+    SOL,
+    A,
+    B,
+    _blockscout_item,
+    _btc_tx,
+    _settings,
+    _sig,
+    _tx,
 )
 
 pytestmark = pytest.mark.asyncio
@@ -143,12 +156,17 @@ async def test_full_page_with_unknown_timestamp_keeps_gap_despite_exhaustion():
     assert result.coverage.missing_timestamps == 1 and not result.complete
 
 
-@pytest.mark.parametrize("pages", [
-    [[_sig("a", JAN23), _sig("b", JAN23 + DAY)]],
-    [[_sig(f"s{i}", JAN23 - i * DAY) for i in range(4)]],
-    [[_sig("a", JAN23 + 6 * DAY), _sig("b", JAN23 + 4 * DAY), _sig("c", JAN23 + 2 * DAY)],
-     [_sig("d", JAN23 + 3 * DAY)]],
-])
+@pytest.mark.parametrize(
+    "pages",
+    [
+        [[_sig("a", JAN23), _sig("b", JAN23 + DAY)]],
+        [[_sig(f"s{i}", JAN23 - i * DAY) for i in range(4)]],
+        [
+            [_sig("a", JAN23 + 6 * DAY), _sig("b", JAN23 + 4 * DAY), _sig("c", JAN23 + 2 * DAY)],
+            [_sig("d", JAN23 + 3 * DAY)],
+        ],
+    ],
+)
 async def test_reordered_or_oversized_signature_data_retains_invalid_gap(pages):
     result, _ = await _solana(pages, until=AT)
     assert result.coverage is not None
@@ -221,17 +239,26 @@ async def test_later_signature_page_error_keeps_earlier_evidence_and_gap():
 
 
 async def test_etherscan_permanent_error_is_not_empty_history():
-    with patch.object(onchain, "_get_json", AsyncMock(return_value={"status": "0", "message": "NOTOK", "result": "Invalid API Key"})):
+    with patch.object(
+        onchain, "_get_json", AsyncMock(return_value={"status": "0", "message": "NOTOK", "result": "Invalid API Key"})
+    ):
         with pytest.raises(RuntimeError, match="unexpected payload"):
             await onchain._etherscan_page(BASE, EVM, "txlist", "synthetic", None)
 
 
 async def test_etherscan_one_unfinished_stream_keeps_aggregate_partial():
-    rows = [{"hash": f"synthetic-{i}", "timeStamp": str(JAN23 - i * 2 * DAY), "value": "0", "from": EVM, "to": EVM} for i in range(3)]
+    rows = [
+        {"hash": f"synthetic-{i}", "timeStamp": str(JAN23 - i * 2 * DAY), "value": "0", "from": EVM, "to": EVM}
+        for i in range(3)
+    ]
     with (
         _settings(etherscan_api_key="synthetic"),
         patch.object(onchain, "EVM_HISTORY_PAGE", 3),
-        patch.object(onchain, "_get_json", AsyncMock(side_effect=[{"status": "1", "result": rows}, {"status": "1", "result": []}])),
+        patch.object(
+            onchain,
+            "_get_json",
+            AsyncMock(side_effect=[{"status": "1", "result": rows}, {"status": "1", "result": []}]),
+        ),
     ):
         result = await onchain.transfers(BASE, EVM, limit=25)
     assert result.coverage is not None
@@ -261,8 +288,17 @@ async def test_blockscout_missing_timestamp_is_not_confirmed_absence():
 
 
 async def test_blockscout_decoded_transfer_limit_has_transfer_units():
-    rows = [_blockscout_item(sender=EVM, recipient="synthetic-other", value="100", at=JAN23 - i * DAY) for i in range(2)]
-    with _settings(), patch.object(onchain, "_get_json", AsyncMock(side_effect=[{"items": rows, "next_page_params": None}, {"items": [], "next_page_params": None}])):
+    rows = [
+        _blockscout_item(sender=EVM, recipient="synthetic-other", value="100", at=JAN23 - i * DAY) for i in range(2)
+    ]
+    with (
+        _settings(),
+        patch.object(
+            onchain,
+            "_get_json",
+            AsyncMock(side_effect=[{"items": rows, "next_page_params": None}, {"items": [], "next_page_params": None}]),
+        ),
+    ):
         result = await onchain.transfers(BASE, EVM, limit=1)
     assert result.coverage is not None
     assert result.coverage.omitted_transfers == 1 and result.coverage.omitted_signatures is None
@@ -273,11 +309,19 @@ async def test_blockscout_decoded_transfer_limit_has_transfer_units():
 @pytest.mark.parametrize("exhausted", [False, True])
 async def test_blockscout_disorder_keeps_later_evidence_without_false_boundary(offsets, exhausted):
     pages = [
-        {"items": [
-            _blockscout_item(sender=EVM, recipient="synthetic-other", value="100",
-                             at=JAN23 + days * DAY, hash=f"page-{p}-row-{i}")
-            for i, days in enumerate(page)
-        ], "next_page_params": None if p == 1 and exhausted else {"block_number": 2 - p}}
+        {
+            "items": [
+                _blockscout_item(
+                    sender=EVM,
+                    recipient="synthetic-other",
+                    value="100",
+                    at=JAN23 + days * DAY,
+                    hash=f"page-{p}-row-{i}",
+                )
+                for i, days in enumerate(page)
+            ],
+            "next_page_params": None if p == 1 and exhausted else {"block_number": 2 - p},
+        }
         for p, page in enumerate(offsets)
     ]
     get = AsyncMock(side_effect=[*pages, {"items": [], "next_page_params": None}])
@@ -286,7 +330,9 @@ async def test_blockscout_disorder_keeps_later_evidence_without_false_boundary(o
     assert result.coverage is not None
     assert get.call_count == 3 and result.coverage.pages_read == 3
     assert [call.args[0].rsplit("/", 1)[-1] for call in get.call_args_list] == [
-        "transactions", "transactions", "internal-transactions",
+        "transactions",
+        "transactions",
+        "internal-transactions",
     ]
     assert {t.reference for t in result.items} == {
         f"page-{p}-row-{i}" for p, page in enumerate(offsets) for i, days in enumerate(page) if days >= 0
@@ -299,18 +345,29 @@ async def test_blockscout_disorder_keeps_later_evidence_without_false_boundary(o
         assert {"provider_page_limit", "window_not_reached"} <= set(result.coverage.stop_reasons)
 
 
-@pytest.mark.parametrize("second,following,complete", [
-    ([0, -2], None, True),
-    ([0, -2], {"block_number": 1}, True),
-    ([0], {"block_number": 1}, False),
-])
+@pytest.mark.parametrize(
+    "second,following,complete",
+    [
+        ([0, -2], None, True),
+        ([0, -2], {"block_number": 1}, True),
+        ([0], {"block_number": 1}, False),
+    ],
+)
 async def test_blockscout_inclusive_ties_need_strict_crossing_or_exhaustion(second, following, complete):
     pages = [
-        {"items": [
-            _blockscout_item(sender=EVM, recipient="synthetic-other", value="100",
-                             at=JAN23 + days * DAY, hash=f"page-{p}-row-{i}")
-            for i, days in enumerate(page)
-        ], "next_page_params": {"block_number": 2} if p == 0 else following}
+        {
+            "items": [
+                _blockscout_item(
+                    sender=EVM,
+                    recipient="synthetic-other",
+                    value="100",
+                    at=JAN23 + days * DAY,
+                    hash=f"page-{p}-row-{i}",
+                )
+                for i, days in enumerate(page)
+            ],
+            "next_page_params": {"block_number": 2} if p == 0 else following,
+        }
         for p, page in enumerate([[2, 0], second])
     ]
     get = AsyncMock(side_effect=[*pages, {"items": [], "next_page_params": None}])
@@ -335,7 +392,10 @@ async def test_bitcoin_malformed_page_is_not_exhausted():
 
 async def test_bitcoin_floor_crossing_is_not_provider_exhaustion():
     rows = [_btc_tx(f"s{i}", JAN23 - i * 2 * DAY, [(BTC_A, COIN)], [(BTC_B, COIN)]) for i in range(3)]
-    with patch.object(onchain, "BITCOIN_HISTORY_PAGE", 3), patch.object(onchain, "_esplora", AsyncMock(return_value=rows)):
+    with (
+        patch.object(onchain, "BITCOIN_HISTORY_PAGE", 3),
+        patch.object(onchain, "_esplora", AsyncMock(return_value=rows)),
+    ):
         result = await onchain.transfers(BTC, BTC_A, limit=25, since=AT - timedelta(days=3))
     assert result.coverage is not None
     assert result.complete and result.coverage.provider_exhausted is False
@@ -354,7 +414,11 @@ async def test_bitcoin_pending_timestamp_stays_unknown_in_history():
 
 async def test_bitcoin_nonpooled_page_budget_is_not_lost():
     rows = [_btc_tx(f"s{i}", JAN23 - i * 2 * DAY, [(BTC_A, COIN)], [(BTC_B, COIN)]) for i in range(3)]
-    with patch.object(onchain, "BITCOIN_HISTORY_PAGE", 3), patch.object(onchain, "BITCOIN_HISTORY_MAX_PAGES", 1), patch.object(onchain, "_esplora", AsyncMock(return_value=rows)):
+    with (
+        patch.object(onchain, "BITCOIN_HISTORY_PAGE", 3),
+        patch.object(onchain, "BITCOIN_HISTORY_MAX_PAGES", 1),
+        patch.object(onchain, "_esplora", AsyncMock(return_value=rows)),
+    ):
         result = await onchain.transfers(BTC, BTC_A, limit=25)
     assert len(result.items) == 3 and not result.complete
     assert result.saturated is None
@@ -374,7 +438,10 @@ async def test_bitcoin_malformed_inline_values_are_unknown_not_zero(value):
 
 async def test_bitcoin_repeated_page_does_not_duplicate_transfers():
     rows = [_btc_tx(f"s{i}", JAN23 - i * 2 * DAY, [(BTC_A, COIN)], [(BTC_B, COIN)]) for i in range(3)]
-    with patch.object(onchain, "BITCOIN_HISTORY_PAGE", 3), patch.object(onchain, "_esplora", AsyncMock(return_value=rows)):
+    with (
+        patch.object(onchain, "BITCOIN_HISTORY_PAGE", 3),
+        patch.object(onchain, "_esplora", AsyncMock(return_value=rows)),
+    ):
         result = await onchain.transfers(BTC, BTC_A, limit=25)
     assert not result.complete and len(result.items) == 3
     assert result.coverage is not None
@@ -413,11 +480,14 @@ async def test_missing_signature_and_payload_error_fields_are_gaps():
     assert set(result.coverage.stop_reasons) == {"invalid_row", "unsupported_payload"}
 
 
-@pytest.mark.parametrize("envelope", [
-    {"status": "0", "message": "NOTOK", "result": []},
-    {"result": []},
-    {"status": "0", "result": []},
-])
+@pytest.mark.parametrize(
+    "envelope",
+    [
+        {"status": "0", "message": "NOTOK", "result": []},
+        {"result": []},
+        {"status": "0", "result": []},
+    ],
+)
 async def test_empty_etherscan_list_without_success_envelope_is_unavailable(envelope):
     with _settings(etherscan_api_key="synthetic"), patch.object(onchain, "_get_json", AsyncMock(return_value=envelope)):
         with pytest.raises(RuntimeError, match="unexpected payload"):
@@ -433,7 +503,16 @@ async def test_etherscan_no_transactions_message_cannot_hide_nonempty_bad_data()
 
 async def test_inline_evm_failed_payload_still_has_an_examined_timestamp():
     row = _blockscout_item(sender=EVM, recipient="synthetic-other", value="100", at=JAN23, status="error")
-    with _settings(), patch.object(onchain, "_get_json", AsyncMock(side_effect=[{"items": [row], "next_page_params": None}, {"items": [], "next_page_params": None}])):
+    with (
+        _settings(),
+        patch.object(
+            onchain,
+            "_get_json",
+            AsyncMock(
+                side_effect=[{"items": [row], "next_page_params": None}, {"items": [], "next_page_params": None}]
+            ),
+        ),
+    ):
         result = await onchain.transfers(BASE, EVM, limit=25)
     assert result.complete and result.items == []
     assert result.coverage is not None
@@ -442,7 +521,16 @@ async def test_inline_evm_failed_payload_still_has_an_examined_timestamp():
 
 async def test_unrelated_evm_row_cannot_invent_a_transfer_to_the_requested_address():
     row = _blockscout_item(sender="synthetic-sender", recipient="synthetic-recipient", value="100", at=JAN23)
-    with _settings(), patch.object(onchain, "_get_json", AsyncMock(side_effect=[{"items": [row], "next_page_params": None}, {"items": [], "next_page_params": None}])):
+    with (
+        _settings(),
+        patch.object(
+            onchain,
+            "_get_json",
+            AsyncMock(
+                side_effect=[{"items": [row], "next_page_params": None}, {"items": [], "next_page_params": None}]
+            ),
+        ),
+    ):
         result = await onchain.transfers(BASE, EVM, limit=25)
     assert not result.complete and result.items == []
     assert result.coverage is not None
@@ -463,10 +551,14 @@ async def test_bitcoin_unsupported_party_cannot_prove_no_movement(party):
 @pytest.mark.parametrize("value,complete", [(0, True), (1, False), (None, False), ("0", False), (False, False)])
 async def test_bitcoin_payment_with_zero_value_op_return_keeps_its_native_transfer(value, complete):
     row = _btc_tx("payment-with-data", JAN23, [(BTC_A, COIN)], [(BTC_B, COIN)])
-    row["vout"].append({
-        "scriptpubkey": "6a", "scriptpubkey_asm": "OP_RETURN",
-        "scriptpubkey_type": "op_return", "value": value,
-    })
+    row["vout"].append(
+        {
+            "scriptpubkey": "6a",
+            "scriptpubkey_asm": "OP_RETURN",
+            "scriptpubkey_type": "op_return",
+            "value": value,
+        }
+    )
     with patch.object(onchain, "_esplora", AsyncMock(return_value=[row])):
         result = await onchain.transfers(BTC, BTC_A, limit=25)
     assert result.coverage is not None

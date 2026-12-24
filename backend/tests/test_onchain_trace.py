@@ -9,7 +9,16 @@ from app.providers.base import ProviderRateLimited
 from app.providers.onchain import OnchainDeadlineExceeded, Transfers
 from app.services import onchain_trace as trace
 from tests.test_providers_onchain import (
-    A, B, C, D, JAN23, _patched_client, _settings, _sig, _solana_handler, _tx,
+    JAN23,
+    A,
+    B,
+    C,
+    D,
+    _patched_client,
+    _settings,
+    _sig,
+    _solana_handler,
+    _tx,
 )
 
 pytestmark = pytest.mark.asyncio
@@ -30,20 +39,40 @@ def history(moves):
     return _solana_handler(signatures=signatures, txs=txs)
 
 
-@pytest.mark.parametrize("direction,moves,first,later", [
-    ("out", [("direct", A, B, 20, 10), ("indirect", A, C, 5, 9),
-             ("converge", C, B, 10, 8), ("unread", B, D, 15, 7)], 20, 10),
-    ("in", [("direct", B, A, 10, 10), ("indirect", C, A, 25, 9),
-            ("converge", B, C, 20, 8), ("unread", D, B, 15, 7)], 10, 20),
-])
+@pytest.mark.parametrize(
+    "direction,moves,first,later",
+    [
+        (
+            "out",
+            [("direct", A, B, 20, 10), ("indirect", A, C, 5, 9), ("converge", C, B, 10, 8), ("unread", B, D, 15, 7)],
+            20,
+            10,
+        ),
+        (
+            "in",
+            [("direct", B, A, 10, 10), ("indirect", C, A, 25, 9), ("converge", B, C, 20, 8), ("unread", D, B, 15, 7)],
+            10,
+            20,
+        ),
+    ],
+)
 async def test_convergence_keeps_the_first_window_and_names_the_unexpanded_range(
-    direction, moves, first, later,
+    direction,
+    moves,
+    first,
+    later,
 ):
     with _settings(), _patched_client(history(moves)):
         result = await trace.trace("solana", A, direction=direction, max_hops=4)
     node = next(node for node in result.nodes if node.address == B)
-    expected_first = trace.TraceWindow(moment(first), None) if direction == "out" else trace.TraceWindow(None, moment(first))
-    expected_later = trace.UnfinishedWindow(moment(later), None, "unexpanded_window") if direction == "out" else trace.UnfinishedWindow(None, moment(later), "unexpanded_window")
+    expected_first = (
+        trace.TraceWindow(moment(first), None) if direction == "out" else trace.TraceWindow(None, moment(first))
+    )
+    expected_later = (
+        trace.UnfinishedWindow(moment(later), None, "unexpanded_window")
+        if direction == "out"
+        else trace.UnfinishedWindow(None, moment(later), "unexpanded_window")
+    )
     assert node.effective_window == expected_first
     assert node.unfinished_windows == [expected_later]
     assert node.stop_reasons == ["unexpanded_window"]
@@ -64,7 +93,9 @@ async def test_child_windows_are_inclusive_and_do_not_inherit_the_other_root_bou
         result = await trace.trace("solana", A, direction=direction, since=at, until=at, max_hops=3)
     assert result.root_window == trace.TraceWindow(at, at)
     child = next(node for node in result.nodes if node.address == B)
-    assert child.effective_window == (trace.TraceWindow(at, None) if direction == "out" else trace.TraceWindow(None, at))
+    assert child.effective_window == (
+        trace.TraceWindow(at, None) if direction == "out" else trace.TraceWindow(None, at)
+    )
     assert {edge.reference for edge in result.edges} == {"root", "child", "same-time"}
     assert result.complete and not result.truncated
 
@@ -82,9 +113,18 @@ async def test_contained_revisits_and_duplicate_edges_do_not_create_false_gaps(d
 
 
 async def test_return_to_root_reports_a_window_beyond_its_original_ceiling_and_stays_bounded():
-    with _settings(), _patched_client(history([
-        ("start", A, B, 10, 10), ("return", B, A, 20, 9), ("later", A, C, 30, 8),
-    ])):
+    with (
+        _settings(),
+        _patched_client(
+            history(
+                [
+                    ("start", A, B, 10, 10),
+                    ("return", B, A, 20, 9),
+                    ("later", A, C, 30, 8),
+                ]
+            )
+        ),
+    ):
         result = await trace.trace("solana", A, since=moment(10), until=moment(10), max_hops=6)
     root = result.nodes[0]
     assert root.effective_window == result.root_window == trace.TraceWindow(moment(10), moment(10))
@@ -101,7 +141,9 @@ async def test_equal_candidate_order_has_the_same_branch_and_completeness():
             results.append(await trace.trace("solana", A, max_branches=1))
     assert results[0].edges == results[1].edges
     assert results[0].truncated == results[1].truncated
-    assert [node.unfinished_windows for node in results[0].nodes] == [node.unfinished_windows for node in results[1].nodes]
+    assert [node.unfinished_windows for node in results[0].nodes] == [
+        node.unfinished_windows for node in results[1].nodes
+    ]
     assert [edge.reference for edge in results[0].edges] == ["zeta"]
     assert results[0].nodes[0].branch_omitted_transfers == 1
     assert results[0].nodes[0].stop_reasons == ["branch_limit"]
@@ -111,7 +153,8 @@ async def test_equal_candidate_order_has_the_same_branch_and_completeness():
 @pytest.mark.parametrize("cap,reason", [("hops", "max_hops"), ("nodes", "node_limit")])
 async def test_unread_children_keep_their_effective_windows_at_each_traversal_cap(cap, reason):
     with (
-        _settings(), _patched_client(history([("start", A, B, 10, 10)])),
+        _settings(),
+        _patched_client(history([("start", A, B, 10, 10)])),
         patch.object(trace, "MAX_NODES", 1 if cap == "nodes" else 24),
     ):
         result = await trace.trace("solana", A, max_hops=1 if cap == "hops" else 3)
@@ -126,7 +169,7 @@ async def test_unread_children_keep_their_effective_windows_at_each_traversal_ca
 async def test_missing_payload_with_a_successful_edge_keeps_coverage_on_the_nonterminal():
     handler = _solana_handler(
         signatures={A: [_sig("good", JAN23), _sig("missing", JAN23)]},
-        txs={"good": _tx(JAN23, {A: -10**9, B: 10**9})},
+        txs={"good": _tx(JAN23, {A: -(10**9), B: 10**9})},
     )
     with _settings(), _patched_client(handler):
         result = await trace.trace("solana", A)
@@ -140,7 +183,11 @@ async def test_missing_payload_with_a_successful_edge_keeps_coverage_on_the_nont
 
 
 async def test_legacy_metadata_absence_never_becomes_confirmed_empty_history():
-    with _settings(), _patched_client(_solana_handler()), patch.object(trace, "transfers", AsyncMock(return_value=Transfers([]))):
+    with (
+        _settings(),
+        _patched_client(_solana_handler()),
+        patch.object(trace, "transfers", AsyncMock(return_value=Transfers([]))),
+    ):
         result = await trace.trace("solana", A)
     assert result.nodes[0].coverage is None
     assert result.nodes[0].stop_reasons == ["coverage_unavailable"]
@@ -148,11 +195,14 @@ async def test_legacy_metadata_absence_never_becomes_confirmed_empty_history():
     assert not result.complete
 
 
-@pytest.mark.parametrize("error,reason", [
-    (OnchainDeadlineExceeded(), "time_budget"),
-    (ProviderRateLimited("synthetic throttle"), "upstream_rate_limited"),
-    (RuntimeError("synthetic unreadable node"), "provider_unavailable"),
-])
+@pytest.mark.parametrize(
+    "error,reason",
+    [
+        (OnchainDeadlineExceeded(), "time_budget"),
+        (ProviderRateLimited("synthetic throttle"), "upstream_rate_limited"),
+        (RuntimeError("synthetic unreadable node"), "provider_unavailable"),
+    ],
+)
 async def test_interrupted_or_unavailable_reads_keep_completed_and_unfinished_windows(error, reason):
     original = trace.transfers
 
@@ -162,7 +212,8 @@ async def test_interrupted_or_unavailable_reads_keep_completed_and_unfinished_wi
         return await original(chain, address, **kwargs)
 
     with (
-        _settings(), _patched_client(history([("first", A, B, 20, 10), ("queued", A, C, 10, 9)])),
+        _settings(),
+        _patched_client(history([("first", A, B, 20, 10), ("queued", A, C, 10, 9)])),
         patch.object(trace, "transfers", read),
     ):
         result = await trace.trace("solana", A)
@@ -185,7 +236,8 @@ async def test_interrupted_or_unavailable_reads_keep_completed_and_unfinished_wi
 
 async def test_payload_cap_is_not_counted_as_branch_omission():
     with (
-        _settings(), _patched_client(history([("first", A, B, 10, 10), ("second", A, C, 20, 9)])),
+        _settings(),
+        _patched_client(history([("first", A, B, 10, 10), ("second", A, C, 20, 9)])),
         patch.object(trace, "TRANSFERS_PER_NODE", 1),
     ):
         result = await trace.trace("solana", A)
@@ -197,10 +249,13 @@ async def test_payload_cap_is_not_counted_as_branch_omission():
     assert len(result.edges) == 1 and not result.complete
 
 
-@pytest.mark.parametrize("signatures,terminal,complete", [
-    ([], "no_movement", True),
-    ([_sig("missing", JAN23)], "partial", False),
-])
+@pytest.mark.parametrize(
+    "signatures,terminal,complete",
+    [
+        ([], "no_movement", True),
+        ([_sig("missing", JAN23)], "partial", False),
+    ],
+)
 async def test_complete_empty_history_is_distinct_from_unreadable_history(signatures, terminal, complete):
     with _settings(), _patched_client(_solana_handler(signatures={A: signatures})):
         result = await trace.trace("solana", A)

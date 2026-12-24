@@ -27,6 +27,7 @@ valued here, at sync time, and carry a price the equity source never sees.
 No new dependency: ``jose`` signs the token, ``cryptography`` backs it, and
 ``httpx`` makes the calls — all three already ship with the app.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -261,9 +262,7 @@ def _parse_api_key(raw: str) -> tuple[str, str]:
     try:
         parsed = json.loads(cleaned)
     except json.JSONDecodeError as exc:
-        raise ValueError(
-            "Coinbase API key must be the JSON file downloaded from the CDP portal"
-        ) from exc
+        raise ValueError("Coinbase API key must be the JSON file downloaded from the CDP portal") from exc
     if not isinstance(parsed, dict):
         raise ValueError("Coinbase API key JSON must be an object")
     key_name = parsed.get("name") or parsed.get("apiKeyName")
@@ -313,9 +312,7 @@ def _sign_request(key_name: str, private_key: str, method: str, path: str) -> st
             headers={"kid": key_name, "nonce": secrets.token_hex(16)},
         )
     except Exception as exc:  # noqa: BLE001 — jose raises a wide family here
-        raise SessionExpiredError(
-            f"Coinbase API key could not sign a request: {exc}"
-        ) from exc
+        raise SessionExpiredError(f"Coinbase API key could not sign a request: {exc}") from exc
 
 
 def _rows(payload: Any, key: str = "data") -> list[dict]:
@@ -433,11 +430,7 @@ class CoinbaseProvider(BankProvider):
         and say plainly what is wrong when the answer is the wrong one.
         """
         payload = await self._get(KEY_PERMISSIONS_PATH, credentials=credentials)
-        granted = [
-            label
-            for label, key in (("trade", "can_trade"), ("transfer", "can_transfer"))
-            if payload.get(key)
-        ]
+        granted = [label for label, key in (("trade", "can_trade"), ("transfer", "can_transfer")) if payload.get(key)]
         if granted:
             raise ProviderUserActionRequired(
                 "This Coinbase API key grants "
@@ -485,9 +478,7 @@ class CoinbaseProvider(BankProvider):
 
     # ----- reads -------------------------------------------------------------
 
-    async def _walk(
-        self, path: str, credentials: dict, *, partial_ok: bool = False
-    ) -> list[dict]:
+    async def _walk(self, path: str, credentials: dict, *, partial_ok: bool = False) -> list[dict]:
         """Every row of a cursor-paged v2 collection, to exhaustion.
 
         An error part-way through propagates rather than returning what
@@ -515,8 +506,7 @@ class CoinbaseProvider(BankProvider):
             logger.warning("Coinbase walk of %s hit the %d-page cap", path, MAX_PAGES)
             return rows
         raise RuntimeError(
-            f"Coinbase still had pages of {path} after {MAX_PAGES}; refusing to "
-            "report a partial history"
+            f"Coinbase still had pages of {path} after {MAX_PAGES}; refusing to report a partial history"
         )
 
     async def _walk_accounts(self, credentials: dict) -> list[dict]:
@@ -589,11 +579,7 @@ class CoinbaseProvider(BankProvider):
                     name="Coinbase",
                     type="investment",
                     balance=sum(
-                        (
-                            quantity * price
-                            for _, _, quantity, price in positions
-                            if price is not None
-                        ),
+                        (quantity * price for _, _, quantity, price in positions if price is not None),
                         Decimal("0"),
                     ),
                     currency="USD",
@@ -646,7 +632,7 @@ class CoinbaseProvider(BankProvider):
                 continue
             try:
                 prices[code.upper()] = Decimal(1) / rate
-            except (DivisionByZero, InvalidOperation):
+            except DivisionByZero, InvalidOperation:
                 continue
         return prices
 
@@ -695,9 +681,7 @@ class CoinbaseProvider(BankProvider):
         """
         raw_accounts = await self._walk_accounts(credentials)
         prices = await self._usd_prices()
-        portfolio_id = self._portfolio_id(
-            [raw for raw in raw_accounts if str(raw.get("id") or "")]
-        )
+        portfolio_id = self._portfolio_id([raw for raw in raw_accounts if str(raw.get("id") or "")])
         holdings: list[HoldingData] = []
         for raw, code, quantity, price in self._crypto_positions(raw_accounts, prices):
             account_id = str(raw["id"])
@@ -750,8 +734,7 @@ class CoinbaseProvider(BankProvider):
                 # Cached so this line lands once, not once per later row.
                 cache[key] = None
                 logger.warning(
-                    "Coinbase backfill hit the %d-price cap; income rows past it "
-                    "reach no ledger",
+                    "Coinbase backfill hit the %d-price cap; income rows past it reach no ledger",
                     MAX_SPOT_LOOKUPS,
                 )
             return None
@@ -881,8 +864,7 @@ class CoinbaseProvider(BankProvider):
             or not MIN_LEDGER_VALUE <= quantity < MAX_LEDGER_VALUE
         ):
             logger.info(
-                "Coinbase %s %s states %s %s at %s, which the ledger cannot hold; "
-                "skipping",
+                "Coinbase %s %s states %s %s at %s, which the ledger cannot hold; skipping",
                 tx_type,
                 external_id,
                 quantity,
@@ -932,24 +914,26 @@ class CoinbaseProvider(BankProvider):
             account_id = str(raw_account.get("id") or "")
             if not account_id or self._is_fiat(raw_account):
                 continue
-            rows = await self._walk(
-                TRANSACTIONS_PATH.format(account_id=account_id), credentials
-            )
+            rows = await self._walk(TRANSACTIONS_PATH.format(account_id=account_id), credentials)
             for row_number, row in enumerate(rows, 1):
                 tx_type = str(row.get("type") or "").strip().lower()
                 income_name = _legacy_income_name(row)
                 tx_class = TX_INCOME if income_name else _classify_transaction(tx_type)
                 observation = self._source_observation(
-                    row, raw_account, portfolio_id, tx_type, tx_class, observed_at, row_number,
+                    row,
+                    raw_account,
+                    portfolio_id,
+                    tx_type,
+                    tx_class,
+                    observed_at,
+                    row_number,
                 )
                 observations.append(observation)
                 if tx_class == TX_UNKNOWN:
                     unknown_types[tx_type or "(none)"] += 1
                 if tx_class not in (TX_TRADE, TX_INCOME):
                     continue
-                trade = await self._trade(
-                    row, account_id, income_name or tx_type, tx_class, spot
-                )
+                trade = await self._trade(row, account_id, income_name or tx_type, tx_class, spot)
                 if trade is None:
                     left_off += 1
                     continue
@@ -962,19 +946,23 @@ class CoinbaseProvider(BankProvider):
                 if not isinstance(native, dict):
                     native = {}
                 observation.legs[0].unit_price_origin = (
-                    "derived_execution" if _iso_currency(native.get("currency")) == "USD"
+                    "derived_execution"
+                    if _iso_currency(native.get("currency")) == "USD"
                     and _to_decimal(native.get("amount")) not in (None, Decimal("0"))
                     else "derived_spot"
                 )
-                if any(
-                    currency.upper() != "USD" for key, currency in observation.source_fields.items()
-                    if key in {"unit_price_currency", "subtotal_currency", "total_currency"} and currency
-                ) and "monetary_currency_conflict" not in observation.reason_codes:
+                if (
+                    any(
+                        currency.upper() != "USD"
+                        for key, currency in observation.source_fields.items()
+                        if key in {"unit_price_currency", "subtotal_currency", "total_currency"} and currency
+                    )
+                    and "monetary_currency_conflict" not in observation.reason_codes
+                ):
                     observation.reason_codes.append("monetary_currency_conflict")
         if unknown_types:
             logger.warning(
-                "Coinbase reported transaction types this build cannot read as a "
-                "trade, so they reached no ledger: %s",
+                "Coinbase reported transaction types this build cannot read as a trade, so they reached no ledger: %s",
                 ", ".join(f"{name} x{count}" for name, count in sorted(unknown_types.items())),
             )
         if left_off:
@@ -1002,8 +990,11 @@ class CoinbaseProvider(BankProvider):
         detail = raw.get(tx_type) if isinstance(raw.get(tx_type), dict) else {}
         quantity = _to_decimal(amount.get("amount"))
         time_fields, reasons = evidence_time(raw.get("created_at"))
-        fields = {"quantity": str(amount["amount"]) if amount.get("amount") is not None else None,
-                  "classification": tx_type or None, "valuation_currency": native.get("currency")}
+        fields = {
+            "quantity": str(amount["amount"]) if amount.get("amount") is not None else None,
+            "classification": tx_type or None,
+            "valuation_currency": native.get("currency"),
+        }
 
         def money(name, reported):
             cell = reported.get("amount") if isinstance(reported, dict) else reported
@@ -1030,13 +1021,15 @@ class CoinbaseProvider(BankProvider):
             order_ref = detail.get("id")
         reported_price = detail.get("price", detail.get("fill_price", raw.get("price")))
         for name, value in {
-            "unit_price": reported_price, "subtotal": detail.get("subtotal", raw.get("subtotal")),
+            "unit_price": reported_price,
+            "subtotal": detail.get("subtotal", raw.get("subtotal")),
             "total": detail.get("total", raw.get("total")),
         }.items():
             if isinstance(value, dict) and value.get("currency"):
                 fields[f"{name}_currency"] = value["currency"]
         execution_currencies = {
-            value.upper() for key, value in fields.items()
+            value.upper()
+            for key, value in fields.items()
             if key in {"unit_price_currency", "subtotal_currency", "total_currency"} and value
         }
         if len(execution_currencies) > 1:
@@ -1047,12 +1040,17 @@ class CoinbaseProvider(BankProvider):
         elif tx_class == TX_INCOME:
             classification = "income_reversal" if quantity is not None and quantity < 0 else "income"
         elif tx_class == TX_UNRECORDED:
-            classification = "transfer" if (
-                tx_type in {"send", "receive", "request", "transfer", "vault_withdrawal"}
-                or tx_type.endswith(("_transfer", "_deposit", "_withdrawal"))
-            ) else tx_type
+            classification = (
+                "transfer"
+                if (
+                    tx_type in {"send", "receive", "request", "transfer", "vault_withdrawal"}
+                    or tx_type.endswith(("_transfer", "_deposit", "_withdrawal"))
+                )
+                else tx_type
+            )
         leg = EvidenceLegInput(
-            key="amount", asset_symbol=CoinbaseProvider._asset_code(amount) or currency.get("code"),
+            key="amount",
+            asset_symbol=CoinbaseProvider._asset_code(amount) or currency.get("code"),
             provider_asset_id=currency.get("id"),
             direction="in" if quantity is not None and quantity > 0 else "out" if quantity else "unknown",
             classification=classification,
@@ -1063,36 +1061,56 @@ class CoinbaseProvider(BankProvider):
             subtotal=money("subtotal", detail.get("subtotal", raw.get("subtotal"))),
             total=money("total", detail.get("total", raw.get("total"))),
             valuation_amount=money("valuation_amount", native.get("amount")),
-            valuation_currency=native.get("currency"), fee=money("fee", fee),
+            valuation_currency=native.get("currency"),
+            fee=money("fee", fee),
             fee_currency=fee.get("currency") if isinstance(fee, dict) else None,
-            chain=network.get("chain"), token_address=amount.get("token_address"),
+            chain=network.get("chain"),
+            token_address=amount.get("token_address"),
             transaction_ref=network.get("hash") or network.get("transaction_hash"),
             execution_id=external_id,
-            leg_ref=network.get("leg_ref"), token_program=amount.get("token_program"),
+            leg_ref=network.get("leg_ref"),
+            token_program=amount.get("token_program"),
             source_address=(raw.get("from") or {}).get("address") if isinstance(raw.get("from"), dict) else None,
             destination_address=(raw.get("to") or {}).get("address") if isinstance(raw.get("to"), dict) else None,
-            raw_units=amount.get("raw_units"), decimals=amount.get("decimals"),
+            raw_units=amount.get("raw_units"),
+            decimals=amount.get("decimals"),
             quantity_role="principal" if classification == "transfer" else None,
             fee_payer=network.get("fee_payer"),
-            fee_semantics="separate" if network.get("fee_semantics") == "separate" else "none" if network.get("fee_semantics") == "none" else "included" if network.get("fee_semantics") == "included" else "unknown",
+            fee_semantics="separate"
+            if network.get("fee_semantics") == "separate"
+            else "none"
+            if network.get("fee_semantics") == "none"
+            else "included"
+            if network.get("fee_semantics") == "included"
+            else "unknown",
         )
         # The fallback locates an observation with no provider id; it never
         # impersonates that missing id. No unrestricted source payload is kept.
-        fallback = hashlib.sha256(json.dumps([row_number, raw.get("created_at"), fields], sort_keys=True).encode()).hexdigest()
+        fallback = hashlib.sha256(
+            json.dumps([row_number, raw.get("created_at"), fields], sort_keys=True).encode()
+        ).hexdigest()
         if external_id is None:
             reasons.append("missing_source_identity")
         reference = f"coinbase:{account_id}:{external_id or fallback}"
         return EvidenceObservationInput(
-            reference=reference, source="coinbase_api", provider="coinbase",
-            source_account_id=account_id, account_external_id=portfolio_id,
-            holding_external_id=account_id, source_local_id=external_id,
+            reference=reference,
+            source="coinbase_api",
+            provider="coinbase",
+            source_account_id=account_id,
+            account_external_id=portfolio_id,
+            holding_external_id=account_id,
+            source_local_id=external_id,
             source_locator=f"/v2/accounts/{account_id}/transactions/{external_id or ('#row=' + str(row_number))}",
-            observed_at=observed_at, **time_fields,
-            provider_status=raw.get("status"), network_status=network.get("status"),
+            observed_at=observed_at,
+            **time_fields,
+            provider_status=raw.get("status"),
+            network_status=network.get("status"),
             settlement_status=evidence_settlement(raw.get("status"), network.get("status")),
             order_ref=str(order_ref) if order_ref else None,
             coverage=["fiat_wallet_history_not_collected", "account_list_coverage_unverified"],
-            reason_codes=reasons, source_fields=fields, legs=[leg],
+            reason_codes=reasons,
+            source_fields=fields,
+            legs=[leg],
         )
 
     async def get_transactions(

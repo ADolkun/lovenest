@@ -37,13 +37,6 @@ from typing import Any, AsyncGenerator, Iterable, Optional, TypeIs
 import httpx
 
 from app.core.config import Settings, get_settings
-from app.providers.coinbase import usd_spot_prices
-from app.providers.onchain_reads import MAX_HISTORY_PAGES, ReadPending, TraceReads, interruption_code
-from app.providers.onchain_transport import (
-    OnchainDeadlineExceeded as OnchainDeadlineExceeded,
-    OnchainRateLimited as OnchainRateLimited,
-    request_json,
-)
 from app.providers.base import (
     AccountData,
     BankProvider,
@@ -55,6 +48,11 @@ from app.providers.base import (
     ProviderUserActionRequired,
     TransactionData,
 )
+from app.providers.coinbase import usd_spot_prices
+from app.providers.onchain_reads import MAX_HISTORY_PAGES, ReadPending, TraceReads, interruption_code
+from app.providers.onchain_transport import OnchainDeadlineExceeded as OnchainDeadlineExceeded
+from app.providers.onchain_transport import OnchainRateLimited as OnchainRateLimited
+from app.providers.onchain_transport import request_json
 
 logger = logging.getLogger(__name__)
 
@@ -487,7 +485,9 @@ class Transfers:
     @property
     def complete(self) -> bool:
         return (
-            self.saturated is None and not self.trimmed and not self.unreadable
+            self.saturated is None
+            and not self.trimmed
+            and not self.unreadable
             and (self.coverage is None or self.coverage.complete)
         )
 
@@ -595,8 +595,7 @@ def parse_addresses(raw: str) -> list[WatchedAddress]:
             chain = CHAINS.get(chain_key.strip().lower())
             if chain is None:
                 raise ProviderUserActionRequired(
-                    f"Line {line_no}: unknown chain {chain_key.strip()!r}. "
-                    f"Supported: {', '.join(sorted(CHAINS))}.",
+                    f"Line {line_no}: unknown chain {chain_key.strip()!r}. Supported: {', '.join(sorted(CHAINS))}.",
                     code="onchain_unknown_chain",
                 )
         else:
@@ -634,8 +633,10 @@ def parse_addresses(raw: str) -> list[WatchedAddress]:
 
 def _is_decimal_digits(value: object) -> TypeIs[str | int]:
     return (
-        isinstance(value, (str, int)) and not isinstance(value, bool)
-        and str(value).isascii() and str(value).isdecimal()
+        isinstance(value, (str, int))
+        and not isinstance(value, bool)
+        and str(value).isascii()
+        and str(value).isdecimal()
     )
 
 
@@ -648,7 +649,7 @@ def _scale(raw: Any, decimals: int) -> Optional[Decimal]:
     """
     try:
         units = Decimal(int(raw, 16) if isinstance(raw, str) and raw.startswith("0x") else int(raw))
-    except (TypeError, ValueError, ArithmeticError):
+    except TypeError, ValueError, ArithmeticError:
         return None
     return units.scaleb(-decimals)
 
@@ -692,33 +693,62 @@ async def _request_json(
     if client is None:
         async with _client() as own:
             return await _request_json(
-                method, url, label, own, endpoint=endpoint, deadline=deadline,
-                json_body=json_body, params=params, rpc=rpc,
+                method,
+                url,
+                label,
+                own,
+                endpoint=endpoint,
+                deadline=deadline,
+                json_body=json_body,
+                params=params,
+                rpc=rpc,
             )
     return await request_json(
-        client, method, url, endpoint=endpoint, label=label, deadline=deadline,
-        attempts=RPC_RETRY_ATTEMPTS, backoff=RPC_RETRY_BACKOFF_SECONDS,
-        timeout=ONCHAIN_HTTP_TIMEOUT, concurrency=TX_FETCH_CONCURRENCY,
-        json_body=json_body, params=params, rpc=rpc,
+        client,
+        method,
+        url,
+        endpoint=endpoint,
+        label=label,
+        deadline=deadline,
+        attempts=RPC_RETRY_ATTEMPTS,
+        backoff=RPC_RETRY_BACKOFF_SECONDS,
+        timeout=ONCHAIN_HTTP_TIMEOUT,
+        concurrency=TX_FETCH_CONCURRENCY,
+        json_body=json_body,
+        params=params,
+        rpc=rpc,
     )
 
 
 async def _json_rpc(
-    chain: Chain, method: str, params: list[Any], *, client: Optional[httpx.AsyncClient] = None,
+    chain: Chain,
+    method: str,
+    params: list[Any],
+    *,
+    client: Optional[httpx.AsyncClient] = None,
     deadline: float | None = None,
 ) -> Any:
     """One JSON-RPC call, with a node's failure modes mapped to ours."""
     body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
     endpoint = rpc_url(chain)
     payload = await _request_json(
-        "POST", endpoint, f"{chain.display_name} RPC", client,
-        endpoint=endpoint, deadline=deadline, json_body=body, rpc=True,
+        "POST",
+        endpoint,
+        f"{chain.display_name} RPC",
+        client,
+        endpoint=endpoint,
+        deadline=deadline,
+        json_body=body,
+        rpc=True,
     )
     return payload.get("result") if isinstance(payload, dict) else None
 
 
 async def native_balance(
-    chain: Chain, address: str, *, client: Optional[httpx.AsyncClient] = None,
+    chain: Chain,
+    address: str,
+    *,
+    client: Optional[httpx.AsyncClient] = None,
     deadline: float | None = None,
 ) -> Optional[Decimal]:
     """Native-coin balance in whole coins, or None when the node won't say."""
@@ -729,9 +759,7 @@ async def native_balance(
         result = await _json_rpc(chain, "getBalance", [address], client=client, deadline=deadline)
         raw = result.get("value") if isinstance(result, dict) else None
     else:
-        raw = await _json_rpc(
-            chain, "eth_getBalance", [address, "latest"], client=client, deadline=deadline
-        )
+        raw = await _json_rpc(chain, "eth_getBalance", [address, "latest"], client=client, deadline=deadline)
     return _scale(raw, chain.decimals) if raw is not None else None
 
 
@@ -747,7 +775,7 @@ def _history_time(raw: Any) -> datetime | None:
         return None
     try:
         return datetime.fromtimestamp(int(raw), tz=timezone.utc)
-    except (ValueError, OverflowError, OSError):
+    except ValueError, OverflowError, OSError:
         return None
 
 
@@ -778,9 +806,7 @@ def _closest_to_horizon(rows: list, limit: int, since: Optional[datetime]) -> li
     return rows[-limit:] if since is not None else rows[:limit]
 
 
-def _saturation(
-    timestamps: list[int], page_size: int, since: Optional[datetime]
-) -> Optional[str]:
+def _saturation(timestamps: list[int], page_size: int, since: Optional[datetime]) -> Optional[str]:
     """Why a page of history cannot answer, or None when it can.
 
     Only a page that came back full is suspect — a short page is the whole
@@ -828,7 +854,12 @@ async def transfers(
     reads = TraceReads(read_state if read_state is not None else {}, chain.key, source, window)
     reader = {"solana": _solana_transfers, "bitcoin": _bitcoin_transfers}.get(chain.kind, _evm_transfers)
     arguments: dict[str, Any] = dict(
-        limit=limit, since=since, until=until, client=client, deadline=deadline, reads=reads,
+        limit=limit,
+        since=since,
+        until=until,
+        client=client,
+        deadline=deadline,
+        reads=reads,
     )
     error: BaseException | None = None
     try:
@@ -846,11 +877,18 @@ async def transfers(
     if reads.state.get("limited") and page.coverage:
         page.coverage.gap("retention_limit")
     page = Transfers(
-        items=page.items, saturated=page.saturated, trimmed=page.trimmed,
-        unreadable=page.unreadable, coverage=page.coverage,
-        interruption=reads.interruption, retry_after_seconds=reads.retry_after_seconds,
-        resumable=not reads.state.get("limited", False) and "retention_limit" not in reasons and bool(
-            reads.interruption or {"provider_page_limit", "missing_payload"}.intersection(reasons)
+        items=page.items,
+        saturated=page.saturated,
+        trimmed=page.trimmed,
+        unreadable=page.unreadable,
+        coverage=page.coverage,
+        interruption=reads.interruption,
+        retry_after_seconds=reads.retry_after_seconds,
+        resumable=not reads.state.get("limited", False)
+        and "retention_limit" not in reasons
+        and bool(
+            reads.interruption
+            or {"provider_page_limit", "missing_payload"}.intersection(reasons)
             or (page.coverage and (page.coverage.failed_payloads or page.coverage.pending_payloads))
         ),
     )
@@ -869,21 +907,34 @@ def _read_json(value: Any) -> str:
 
 
 def _read_identity(
-    chain: Chain, address: str, limit: int, since: datetime | None, until: datetime | None,
+    chain: Chain,
+    address: str,
+    limit: int,
+    since: datetime | None,
+    until: datetime | None,
 ) -> tuple[str, str]:
     source = rpc_url(chain)
     if chain.kind == "evm":
         key = get_settings().etherscan_api_key
         source = f"{ETHERSCAN_V2_URL}:{key}" if key else str(chain.token_index_url)
     source = chain.key + ":" + hashlib.sha256(source.encode()).hexdigest()
-    bounds = [moment.replace(tzinfo=moment.tzinfo or timezone.utc).astimezone(timezone.utc).isoformat()
-              if moment is not None else None for moment in (since, until)]
+    bounds = [
+        moment.replace(tzinfo=moment.tzinfo or timezone.utc).astimezone(timezone.utc).isoformat()
+        if moment is not None
+        else None
+        for moment in (since, until)
+    ]
     return source, json.dumps([source, normalize_address(chain, address), limit, *bounds])
 
 
 def retained_transfers(
-    chain: Chain, address: str, *, limit: int, read_state: dict[str, Any],
-    since: datetime | None = None, until: datetime | None = None,
+    chain: Chain,
+    address: str,
+    *,
+    limit: int,
+    read_state: dict[str, Any],
+    since: datetime | None = None,
+    until: datetime | None = None,
 ) -> Transfers | None:
     """Last partial page, including successes saved before deadline cancellation."""
     _, window = _read_identity(chain, address, limit, since, until)
@@ -891,14 +942,27 @@ def retained_transfers(
     if saved is None:
         return None
     payload = dict(saved)
-    payload["items"] = [Transfer(
-        chain_key=item["chain_key"], reference=item["reference"], sender=item["sender"],
-        recipient=item["recipient"], amount=Decimal(item["amount"]),
-        occurred_at=datetime.fromisoformat(item["occurred_at"]),
-    ) for item in saved["items"]]
+    payload["items"] = [
+        Transfer(
+            chain_key=item["chain_key"],
+            reference=item["reference"],
+            sender=item["sender"],
+            recipient=item["recipient"],
+            amount=Decimal(item["amount"]),
+            occurred_at=datetime.fromisoformat(item["occurred_at"]),
+        )
+        for item in saved["items"]
+    ]
     if saved["coverage"] is not None:
-        dates = {"requested_since", "requested_until", "fetched_at", "observed_oldest",
-                 "observed_newest", "examined_oldest", "examined_newest"}
+        dates = {
+            "requested_since",
+            "requested_until",
+            "fetched_at",
+            "observed_oldest",
+            "observed_newest",
+            "examined_oldest",
+            "examined_newest",
+        }
         coverage: dict[str, Any] = {
             key: datetime.fromisoformat(value) if key in dates and value is not None else value
             for key, value in saved["coverage"].items()
@@ -929,7 +993,11 @@ async def _solana_transfers(
     CPI from a program and never appears as a top-level transfer.
     """
     coverage = TransferCoverage(
-        since, until, signatures_read=0, payloads_requested=0, payloads_read=0,
+        since,
+        until,
+        signatures_read=0,
+        payloads_requested=0,
+        payloads_read=0,
         omitted_signatures=0,
     )
     if reads:
@@ -945,22 +1013,35 @@ async def _solana_transfers(
         if coverage.next_cursor is not None:
             params["before"] = coverage.next_cursor
         try:
+
             async def read_page():
                 return await _json_rpc(
-                    chain, "getSignaturesForAddress", [address, params],
-                    client=client, deadline=deadline,
+                    chain,
+                    "getSignaturesForAddress",
+                    [address, params],
+                    client=client,
+                    deadline=deadline,
                 )
-            signatures = await reads.read(
-                f"solana:{coverage.next_cursor or ''}", read_page,
-                lambda value: isinstance(value, list) and all(
-                    isinstance(row, dict) and isinstance(row.get("signature"), str)
-                    and bool(row["signature"]) for row in value
-                ),
-            ) if reads else await read_page()
+
+            signatures = (
+                await reads.read(
+                    f"solana:{coverage.next_cursor or ''}",
+                    read_page,
+                    lambda value: (
+                        isinstance(value, list)
+                        and all(
+                            isinstance(row, dict) and isinstance(row.get("signature"), str) and bool(row["signature"])
+                            for row in value
+                        )
+                    ),
+                )
+                if reads
+                else await read_page()
+            )
         except ReadPending:
             coverage.gap(reads.interruption if reads and reads.interruption else "provider_unavailable")
             break
-        except (ProviderRateLimited, OnchainDeadlineExceeded):
+        except ProviderRateLimited, OnchainDeadlineExceeded:
             raise
         except Exception:
             if page_number == 0:
@@ -1051,26 +1132,37 @@ async def _solana_transfers(
     async def fetch(signature: str) -> Any:
         async def read_transaction():
             return await _json_rpc(
-                chain, "getTransaction", [signature, {
-                    "encoding": "jsonParsed", "maxSupportedTransactionVersion": 0,
-                    "commitment": "finalized",
-                }], client=client, deadline=deadline,
+                chain,
+                "getTransaction",
+                [
+                    signature,
+                    {
+                        "encoding": "jsonParsed",
+                        "maxSupportedTransactionVersion": 0,
+                        "commitment": "finalized",
+                    },
+                ],
+                client=client,
+                deadline=deadline,
             )
+
         try:
-            tx = await reads.read(signature, read_transaction, _solana_payload_valid, transaction=True) if reads else await read_transaction()
+            tx = (
+                await reads.read(signature, read_transaction, _solana_payload_valid, transaction=True)
+                if reads
+                else await read_transaction()
+            )
         except ReadPending:
             return None
         except BaseException as exc:
             if reads:
                 reads.history["payloads"][signature] = (
-                    "pending_payload" if isinstance(exc, asyncio.CancelledError)
-                    else interruption_code(exc)
+                    "pending_payload" if isinstance(exc, asyncio.CancelledError) else interruption_code(exc)
                 )
             raise
         if reads:
             reads.history["payloads"][signature] = (
-                "missing_payload" if tx is None else "completed" if _solana_payload_valid(tx)
-                else "unsupported_payload"
+                "missing_payload" if tx is None else "completed" if _solana_payload_valid(tx) else "unsupported_payload"
             )
         return tx
 
@@ -1079,7 +1171,7 @@ async def _solana_transfers(
     coverage.payloads_requested = len(wanted)
     fetched: list[Any] = []
     for start in range(0, len(wanted), TX_FETCH_CONCURRENCY):
-        tasks = [asyncio.create_task(fetch(row["signature"])) for row in wanted[start:start + TX_FETCH_CONCURRENCY]]
+        tasks = [asyncio.create_task(fetch(row["signature"])) for row in wanted[start : start + TX_FETCH_CONCURRENCY]]
         try:
             fetched.extend(await asyncio.gather(*tasks))
         finally:
@@ -1148,16 +1240,15 @@ def _solana_payload_valid(tx: Any) -> bool:
     if not (isinstance(keys, list) and isinstance(pre, list) and isinstance(post, list)):
         return False
     return (
-        bool(keys) and len(keys) == len(pre) == len(post)
+        bool(keys)
+        and len(keys) == len(pre) == len(post)
         and all(isinstance(key, dict) and isinstance(key.get("pubkey"), str) and key["pubkey"] for key in keys)
         and len({key["pubkey"] for key in keys}) == len(keys)
         and all(type(value) is int and value >= 0 for value in pre + post)
     )
 
 
-def _solana_deltas(
-    chain: Chain, address: str, signature: str, tx: Any
-) -> Optional[list[Transfer]]:
+def _solana_deltas(chain: Chain, address: str, signature: str, tx: Any) -> Optional[list[Transfer]]:
     """Attribute one transaction's lamport movement to a counterparty.
 
     Returns ``[]`` when the transaction genuinely did not move this address's
@@ -1193,7 +1284,8 @@ def _solana_deltas(
     pubkeys = [k.get("pubkey") for k in raw_keys if isinstance(k, dict)]
     keys = [key for key in pubkeys if isinstance(key, str) and key]
     if (
-        not keys or not (len(raw_keys) == len(pubkeys) == len(keys) == len(pre) == len(post))
+        not keys
+        or not (len(raw_keys) == len(pubkeys) == len(keys) == len(pre) == len(post))
         or len(set(keys)) != len(keys)
         or any(isinstance(value, bool) or not isinstance(value, int) or value < 0 for value in pre + post)
     ):
@@ -1206,9 +1298,7 @@ def _solana_deltas(
     if mine == 0:
         return []
     opposing = [
-        (key, delta)
-        for key, delta in deltas.items()
-        if key != address and delta != 0 and (delta > 0) != (mine > 0)
+        (key, delta) for key, delta in deltas.items() if key != address and delta != 0 and (delta > 0) != (mine > 0)
     ]
     if not opposing:
         return None
@@ -1272,8 +1362,12 @@ async def _evm_transfers(
         if amount is not None and amount.is_finite() and amount == 0:
             continue
         if (
-            amount is None or not amount.is_finite() or amount < 0
-            or not recipient or not sender or not row.get("hash")
+            amount is None
+            or not amount.is_finite()
+            or amount < 0
+            or not recipient
+            or not sender
+            or not row.get("hash")
             or address.lower() not in (sender, recipient)
         ):
             coverage.unsupported_payloads += 1
@@ -1332,11 +1426,22 @@ async def _evm_history(
             page_limit = reads.page_limit(action, 1) if reads else 1
             for page_number in range(1, page_limit + 1):
                 # A later page can resolve a previous page-limit/window gap.
-                stream.stop_reasons = [reason for reason in stream.stop_reasons if reason not in ("provider_page_limit", "window_not_reached")]
+                stream.stop_reasons = [
+                    reason
+                    for reason in stream.stop_reasons
+                    if reason not in ("provider_page_limit", "window_not_reached")
+                ]
                 try:
                     page = await _etherscan_page(
-                        chain, address, action, api_key, client, deadline=deadline,
-                        coverage=stream, reads=reads, page_number=page_number,
+                        chain,
+                        address,
+                        action,
+                        api_key,
+                        client,
+                        deadline=deadline,
+                        coverage=stream,
+                        reads=reads,
+                        page_number=page_number,
                     )
                 except (ReadPending, RuntimeError) as exc:
                     # Invalid envelopes recur during replay; keep completed
@@ -1393,8 +1498,10 @@ async def _evm_history(
             if moment is not None:
                 coverage.observe(moment)
     coverage.provider_exhausted = (
-        False if any(s.provider_exhausted is False for s in streams)
-        else True if len(streams) == 2 and all(s.provider_exhausted is True for s in streams)
+        False
+        if any(s.provider_exhausted is False for s in streams)
+        else True
+        if len(streams) == 2 and all(s.provider_exhausted is True for s in streams)
         else None
     )
     coverage.since_reached = (
@@ -1445,20 +1552,29 @@ async def _blockscout_history(
     page_limit = reads.page_limit(path, BLOCKSCOUT_HISTORY_MAX_PAGES) if reads else BLOCKSCOUT_HISTORY_MAX_PAGES
     for page_number in range(page_limit):
         try:
+
             async def read_page():
-                return await _get_json(
-                    url, "Blockscout", client, params=params, endpoint=index, deadline=deadline
+                return await _get_json(url, "Blockscout", client, params=params, endpoint=index, deadline=deadline)
+
+            payload = (
+                await reads.read(
+                    f"{path}:{json.dumps(params, sort_keys=True)}",
+                    read_page,
+                    lambda value: (
+                        isinstance(value, dict)
+                        and isinstance(value.get("items"), list)
+                        and "next_page_params" in value
+                        and (value["next_page_params"] is None or isinstance(value["next_page_params"], dict))
+                    ),
                 )
-            payload = await reads.read(
-                f"{path}:{json.dumps(params, sort_keys=True)}", read_page,
-                lambda value: isinstance(value, dict) and isinstance(value.get("items"), list)
-                and "next_page_params" in value and (value["next_page_params"] is None or isinstance(value["next_page_params"], dict)),
-            ) if reads else await read_page()
+                if reads
+                else await read_page()
+            )
         except ReadPending:
             coverage.gap(reads.interruption if reads and reads.interruption else "provider_unavailable")
             coverage.finish(False)
             return rows, verdict, True
-        except (ProviderRateLimited, OnchainDeadlineExceeded):
+        except ProviderRateLimited, OnchainDeadlineExceeded:
             raise
         except Exception:
             if page_number == 0:
@@ -1496,7 +1612,8 @@ async def _blockscout_history(
         # back than this page reached, and paging is the remedy for that.
         verdict = (
             _saturation([row["timeStamp"] for row in page], BLOCKSCOUT_PAGE, None)
-            if not coverage.stop_reasons else None
+            if not coverage.stop_reasons
+            else None
         )
         if verdict == SATURATED_POOLED:
             coverage.gap("high_activity")
@@ -1515,7 +1632,9 @@ async def _blockscout_history(
             coverage.finish(None)
             return rows, verdict, True
         if (
-            since is not None and page and not coverage.stop_reasons
+            since is not None
+            and page
+            and not coverage.stop_reasons
             and min(r["timeStamp"] for r in page) < since.timestamp()
         ):
             coverage.finish(False)
@@ -1549,16 +1668,14 @@ def _blockscout_row(item: Any) -> Optional[dict]:
         return None
     try:
         occurred = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-    except (ValueError, OverflowError):
+    except ValueError, OverflowError:
         return None
     occurred = occurred.replace(tzinfo=timezone.utc) if occurred.tzinfo is None else occurred
     parties: dict[str, Any] = {}
     for side in ("from", "to"):
         raw = item.get(side)
         parties[side] = raw.get("hash") if isinstance(raw, dict) else raw
-    failed = (
-        item.get("status") == "error" or item.get("success") is False or bool(item.get("error"))
-    )
+    failed = item.get("status") == "error" or item.get("success") is False or bool(item.get("error"))
     return {
         "value": item.get("value"),
         "timeStamp": int(occurred.timestamp()),
@@ -1573,7 +1690,8 @@ def _etherscan_empty(payload: Any) -> bool:
     """Recognize an explicit empty-history response for decoding and reuse."""
     result = payload.get("result") if isinstance(payload, dict) else None
     return (
-        isinstance(payload, dict) and str(payload.get("status")) == "0"
+        isinstance(payload, dict)
+        and str(payload.get("status")) == "0"
         and any(str(payload.get(key, "")).strip().lower() == "no transactions found" for key in ("message", "result"))
         and (result is None or result == [] or result == "No transactions found")
     )
@@ -1607,18 +1725,31 @@ async def _etherscan_page(
         "sort": "desc",
         "apikey": api_key,
     }
+
     async def read_page():
         return await _get_json(
-            ETHERSCAN_V2_URL, "Etherscan", client, params=params,
-            endpoint=f"{ETHERSCAN_V2_URL}\0{api_key}", deadline=deadline,
+            ETHERSCAN_V2_URL,
+            "Etherscan",
+            client,
+            params=params,
+            endpoint=f"{ETHERSCAN_V2_URL}\0{api_key}",
+            deadline=deadline,
         )
-    payload = await reads.read(
-        f"{action}:{page_number}", read_page,
-        lambda value: isinstance(value, dict) and (
-            str(value.get("status")) == "1" and isinstance(value.get("result"), list)
-            or _etherscan_empty(value)
-        ),
-    ) if reads else await read_page()
+
+    payload = (
+        await reads.read(
+            f"{action}:{page_number}",
+            read_page,
+            lambda value: (
+                isinstance(value, dict)
+                and (
+                    str(value.get("status")) == "1" and isinstance(value.get("result"), list) or _etherscan_empty(value)
+                )
+            ),
+        )
+        if reads
+        else await read_page()
+    )
     result = payload.get("result") if isinstance(payload, dict) else None
     coverage = coverage if coverage is not None else TransferCoverage()
     if isinstance(payload, dict) and str(payload.get("status")) == "1" and isinstance(result, list):
@@ -1660,29 +1791,28 @@ async def _get_json(
 
     The source base, not its per-address path/query, defines the shared limit.
     """
-    return await _request_json(
-        "GET", url, label, client, endpoint=endpoint or url, deadline=deadline, params=params
-    )
+    return await _request_json("GET", url, label, client, endpoint=endpoint or url, deadline=deadline, params=params)
 
 
 async def _esplora(
     chain: Chain, path: str, client: Optional[httpx.AsyncClient], *, deadline: float | None = None
 ) -> Any:
     endpoint = rpc_url(chain).rstrip("/")
-    return await _get_json(
-        f"{endpoint}{path}", "Bitcoin indexer", client, endpoint=endpoint, deadline=deadline
-    )
+    return await _get_json(f"{endpoint}{path}", "Bitcoin indexer", client, endpoint=endpoint, deadline=deadline)
 
 
 def _sats(raw: Any) -> int:
     try:
         return int(raw)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return 0
 
 
 async def _bitcoin_balance(
-    chain: Chain, address: str, *, client: Optional[httpx.AsyncClient],
+    chain: Chain,
+    address: str,
+    *,
+    client: Optional[httpx.AsyncClient],
     deadline: float | None = None,
 ) -> Optional[Decimal]:
     """Sum the address's unspent outputs, confirmed and pending alike.
@@ -1705,8 +1835,13 @@ async def _bitcoin_balance(
 
 
 async def _bitcoin_history(
-    chain: Chain, address: str, since: Optional[datetime], client: Optional[httpx.AsyncClient],
-    *, deadline: float | None = None, coverage: TransferCoverage | None = None,
+    chain: Chain,
+    address: str,
+    since: Optional[datetime],
+    client: Optional[httpx.AsyncClient],
+    *,
+    deadline: float | None = None,
+    coverage: TransferCoverage | None = None,
     reads: TraceReads | None = None,
 ) -> tuple[list[dict], bool]:
     """Recent transactions touching the address, and whether that was all of them.
@@ -1728,13 +1863,20 @@ async def _bitcoin_history(
         path = f"/address/{address}/txs"
         if cursor:
             path = f"{path}/chain/{cursor}"
+
         async def read_page():
             return await _esplora(chain, path, client, deadline=deadline)
+
         try:
-            page = await reads.read(
-                f"bitcoin:{cursor or ''}", read_page,
-                lambda value: isinstance(value, list) and all(isinstance(row, dict) for row in value),
-            ) if reads else await read_page()
+            page = (
+                await reads.read(
+                    f"bitcoin:{cursor or ''}",
+                    read_page,
+                    lambda value: isinstance(value, list) and all(isinstance(row, dict) for row in value),
+                )
+                if reads
+                else await read_page()
+            )
         except ReadPending:
             coverage.gap(reads.interruption if reads and reads.interruption else "provider_unavailable")
             coverage.finish(False)
@@ -1770,7 +1912,11 @@ async def _bitcoin_history(
         rows.extend(valid)
         # The first page also carries unconfirmed transactions, so it can be
         # longer than a page; only the confirmed tail can be paged past.
-        confirmed = [tx for tx in page if isinstance(tx, dict) and isinstance(tx.get("status"), dict) and tx["status"].get("confirmed") is True]
+        confirmed = [
+            tx
+            for tx in page
+            if isinstance(tx, dict) and isinstance(tx.get("status"), dict) and tx["status"].get("confirmed") is True
+        ]
         if len(confirmed) < BITCOIN_HISTORY_PAGE:
             coverage.finish(True)
             return rows, True
@@ -1892,8 +2038,11 @@ async def _bitcoin_transfers(
     # the whole story, however fast it was written.
     saturated = (
         _saturation(timestamps, len(timestamps), None)
-        if not exhausted and timestamps and len(timestamps) == len(rows)
-        and "provider_page_limit" in coverage.stop_reasons else None
+        if not exhausted
+        and timestamps
+        and len(timestamps) == len(rows)
+        and "provider_page_limit" in coverage.stop_reasons
+        else None
     )
     if saturated:
         coverage.gap("high_activity")
@@ -1912,19 +2061,31 @@ async def _bitcoin_transfers(
         inputs, outputs = row["vin"], row["vout"]
         # A zero-valued OP_RETURN carries data, not a payment to an unknown
         # party. Keep the ordinary payments alongside this known output shape.
-        values = [entry.get("prevout") for entry in inputs if isinstance(entry, dict) and not entry.get("is_coinbase")] + [
-            entry for entry in outputs if not (
-                isinstance(entry, dict) and type(entry.get("value")) is int and entry["value"] == 0
+        values = [
+            entry.get("prevout") for entry in inputs if isinstance(entry, dict) and not entry.get("is_coinbase")
+        ] + [
+            entry
+            for entry in outputs
+            if not (
+                isinstance(entry, dict)
+                and type(entry.get("value")) is int
+                and entry["value"] == 0
                 and entry.get("scriptpubkey_type") == "op_return"
-                and isinstance(entry.get("scriptpubkey"), str) and entry["scriptpubkey"].startswith("6a")
+                and isinstance(entry.get("scriptpubkey"), str)
+                and entry["scriptpubkey"].startswith("6a")
             )
         ]
         if (
-            not inputs or not outputs or any(not isinstance(entry, dict) for entry in inputs)
+            not inputs
+            or not outputs
+            or any(not isinstance(entry, dict) for entry in inputs)
             or any(
-                not isinstance(entry, dict) or isinstance(entry.get("value"), bool)
-                or not isinstance(entry.get("value"), int) or entry["value"] < 0
-                or not isinstance(entry.get("scriptpubkey_address"), str) or not entry["scriptpubkey_address"]
+                not isinstance(entry, dict)
+                or isinstance(entry.get("value"), bool)
+                or not isinstance(entry.get("value"), int)
+                or entry["value"] < 0
+                or not isinstance(entry.get("scriptpubkey_address"), str)
+                or not entry["scriptpubkey_address"]
                 for entry in values
             )
         ):
@@ -1943,7 +2104,10 @@ async def _bitcoin_transfers(
 
 
 async def token_holdings(
-    chain: Chain, address: str, *, client: Optional[httpx.AsyncClient] = None,
+    chain: Chain,
+    address: str,
+    *,
+    client: Optional[httpx.AsyncClient] = None,
     budget: TokenReadBudget | None = None,
 ) -> TokenRead:
     """Priced positions, ranked only after verification, with explicit gaps."""
@@ -1975,14 +2139,17 @@ def _parsed_token_account(entry: Any) -> Optional[tuple[str, Decimal]]:
     mint = info.get("mint")
     raw, decimals = amount.get("amount"), amount.get("decimals")
     if (
-        isinstance(raw, bool) or not isinstance(raw, (str, int))
-        or not str(raw).isascii() or not str(raw).isdecimal()
-        or type(decimals) is not int or not 0 <= decimals <= 255
+        isinstance(raw, bool)
+        or not isinstance(raw, (str, int))
+        or not str(raw).isascii()
+        or not str(raw).isdecimal()
+        or type(decimals) is not int
+        or not 0 <= decimals <= 255
     ):
         return None
     try:
         quantity = _scale(raw, decimals)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
     if not isinstance(mint, str) or not mint or quantity is None:
         return None
@@ -1990,7 +2157,11 @@ def _parsed_token_account(entry: Any) -> Optional[tuple[str, Decimal]]:
 
 
 async def _solana_token_holdings(
-    chain: Chain, address: str, client: Optional[httpx.AsyncClient], *, budget: TokenReadBudget,
+    chain: Chain,
+    address: str,
+    client: Optional[httpx.AsyncClient],
+    *,
+    budget: TokenReadBudget,
 ) -> TokenRead:
     """Read the inventory before bounded identity/pricing batches.
 
@@ -2024,22 +2195,28 @@ async def _solana_token_holdings(
     known, reasons = await _jupiter_tokens(list(quantities), client, budget=budget)
     if any(mint not in known or known[mint]["price"] is None for mint in quantities):
         reasons.add("token_price_unavailable")
-    return TokenRead(items=[
-        TokenHolding(
-            chain_key=chain.key,
-            contract=mint,
-            symbol=meta["symbol"],
-            quantity=quantity,
-            usd_price=meta["price"],
-            trusted=meta["trusted"],
-        )
-        for mint, quantity in quantities.items()
-        if (meta := known.get(mint)) is not None and meta["price"] is not None
-    ], reasons=reasons)
+    return TokenRead(
+        items=[
+            TokenHolding(
+                chain_key=chain.key,
+                contract=mint,
+                symbol=meta["symbol"],
+                quantity=quantity,
+                usd_price=meta["price"],
+                trusted=meta["trusted"],
+            )
+            for mint, quantity in quantities.items()
+            if (meta := known.get(mint)) is not None and meta["price"] is not None
+        ],
+        reasons=reasons,
+    )
 
 
 async def _jupiter_tokens(
-    mints: list[str], client: Optional[httpx.AsyncClient], *, budget: TokenReadBudget,
+    mints: list[str],
+    client: Optional[httpx.AsyncClient],
+    *,
+    budget: TokenReadBudget,
 ) -> tuple[dict[str, dict], set[str]]:
     """Symbol, USD price and a verification verdict per mint.
 
@@ -2053,10 +2230,7 @@ async def _jupiter_tokens(
     mints = [mint for mint in mints if mint not in found]
     reasons: set[str] = set()
     for batch_number, start in enumerate(range(0, len(mints), JUPITER_QUERY_BATCH)):
-        if (
-            batch_number >= MAX_JUPITER_BATCHES_PER_ADDRESS
-            or budget.batches_remaining <= 0
-        ):
+        if batch_number >= MAX_JUPITER_BATCHES_PER_ADDRESS or budget.batches_remaining <= 0:
             reasons.add("token_request_limit")
             break
         batch = mints[start : start + JUPITER_QUERY_BATCH]
@@ -2065,8 +2239,12 @@ async def _jupiter_tokens(
             budget.batches_remaining -= 1
             budget.batches_read += 1
             payload = await _get_json(
-                JUPITER_TOKEN_URL, "Jupiter", client, params={"query": ",".join(batch)},
-                endpoint=JUPITER_TOKEN_URL, deadline=budget.deadline,
+                JUPITER_TOKEN_URL,
+                "Jupiter",
+                client,
+                params={"query": ",".join(batch)},
+                endpoint=JUPITER_TOKEN_URL,
+                deadline=budget.deadline,
             )
         except OnchainDeadlineExceeded:
             reasons.add("time_budget")
@@ -2088,18 +2266,14 @@ async def _jupiter_tokens(
                 reasons.add("token_index_unreadable")
                 continue
             mint, symbol = row.get("id"), row.get("symbol")
-            if (
-                not isinstance(mint, str) or mint not in batch
-                or not isinstance(symbol, str) or not symbol
-            ):
+            if not isinstance(mint, str) or mint not in batch or not isinstance(symbol, str) or not symbol:
                 reasons.add("token_index_unreadable")
                 continue
             tags = row.get("tags")
             found[mint] = {
                 "symbol": symbol,
                 "price": _decimal_or_none(row.get("usdPrice")),
-                "trusted": row.get("isVerified") is True
-                or (isinstance(tags, list) and "verified" in tags),
+                "trusted": row.get("isVerified") is True or (isinstance(tags, list) and "verified" in tags),
             }
             if found[mint]["price"] is not None:
                 budget.prices[mint] = found[mint]
@@ -2107,7 +2281,11 @@ async def _jupiter_tokens(
 
 
 async def _evm_token_holdings(
-    chain: Chain, address: str, client: Optional[httpx.AsyncClient], *, budget: TokenReadBudget,
+    chain: Chain,
+    address: str,
+    client: Optional[httpx.AsyncClient],
+    *,
+    budget: TokenReadBudget,
 ) -> TokenRead:
     """ERC-20 balances from Blockscout, which is keyless on every chain here.
 
@@ -2153,7 +2331,7 @@ async def _evm_token_holdings(
             if not 0 <= int(decimals) <= 255:
                 raise ValueError("Invalid token decimals")
             quantity = _scale(raw, int(decimals))
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             found.reasons.add("token_inventory_unreadable")
             continue
         price = _decimal_or_none(token.get("exchange_rate"))
@@ -2183,7 +2361,7 @@ def _decimal_or_none(raw: Any) -> Optional[Decimal]:
         return None
     try:
         value = Decimal(str(raw))
-    except (TypeError, ValueError, ArithmeticError):
+    except TypeError, ValueError, ArithmeticError:
         return None
     return value if value.is_finite() and value >= 0 else None
 
@@ -2252,7 +2430,8 @@ class OnChainProvider(BankProvider):
         self.account_holdings_observation = observation.metadata
         total = (
             sum((h.current_value for h in observation.holdings), Decimal("0"))
-            if observation.metadata["complete"] else None
+            if observation.metadata["complete"]
+            else None
         )
         return [
             AccountData(
@@ -2288,8 +2467,7 @@ class OnChainProvider(BankProvider):
             **credentials,
             "addresses": sorted(entry.external_id for entry in watched),
             "sources": sorted(
-                (entry.chain.key, rpc_url(entry.chain), entry.chain.token_index_url)
-                for entry in watched
+                (entry.chain.key, rpc_url(entry.chain), entry.chain.token_index_url) for entry in watched
             ),
             "jupiter": JUPITER_TOKEN_URL,
         }
@@ -2353,8 +2531,11 @@ class OnChainProvider(BankProvider):
 
     @staticmethod
     async def _native_holding(
-        entry: WatchedAddress, prices: dict[str, Decimal], client: httpx.AsyncClient,
-        *, deadline: float,
+        entry: WatchedAddress,
+        prices: dict[str, Decimal],
+        client: httpx.AsyncClient,
+        *,
+        deadline: float,
     ) -> Optional[HoldingData]:
         """The address's native-coin position, valued at Coinbase's spot.
 
@@ -2388,7 +2569,10 @@ class OnChainProvider(BankProvider):
 
     @staticmethod
     async def _token_holdings(
-        entry: WatchedAddress, client: httpx.AsyncClient, *, budget: TokenReadBudget,
+        entry: WatchedAddress,
+        client: httpx.AsyncClient,
+        *,
+        budget: TokenReadBudget,
     ) -> tuple[list[HoldingData], set[str]]:
         """The address's token positions, valued only where the index vouches.
 

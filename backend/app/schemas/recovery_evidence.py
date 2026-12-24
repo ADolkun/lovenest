@@ -1,4 +1,5 @@
 """Recovery observations and reviewed assertions, never financial instructions."""
+
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
@@ -8,21 +9,31 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_valida
 
 from app.schemas.investment_evidence import EvidenceLegInput, EvidenceObservationInput
 
+
 def exact_amount(value):
     if isinstance(value, bool):
-        raise ValueError('A boolean is not a financial amount')
+        raise ValueError("A boolean is not a financial amount")
     return EvidenceLegInput.exact_decimal(value)
 
 
 Amount = Annotated[Decimal, BeforeValidator(exact_amount)]
-Role = Literal['allowed_claim', 'platform_ledger', 'recovery_notice', 'receiving_receipt', 'disposition', 'cash_proceeds', 'equity_statement', 'tax_workpaper']
-State = Literal['confirmed', 'candidate', 'conflict', 'missing']
-AssertionStatus = Literal['reported', 'modeled', 'unverified', 'supported', 'conflict', 'missing']
+Role = Literal[
+    "allowed_claim",
+    "platform_ledger",
+    "recovery_notice",
+    "receiving_receipt",
+    "disposition",
+    "cash_proceeds",
+    "equity_statement",
+    "tax_workpaper",
+]
+State = Literal["confirmed", "candidate", "conflict", "missing"]
+AssertionStatus = Literal["reported", "modeled", "unverified", "supported", "conflict", "missing"]
 Text = Annotated[str, Field(max_length=500)]
 
 
 class Contract(BaseModel):
-    model_config = ConfigDict(extra='forbid', str_max_length=2000)
+    model_config = ConfigDict(extra="forbid", str_max_length=2000)
 
 
 class RecoveryDetails(Contract):
@@ -51,23 +62,23 @@ class RecoveryEntryInput(Contract):
     round_key: Text | None = None
     round_asset_key: Text | None = None
     role: Role
-    reported_state: State = 'candidate'
+    reported_state: State = "candidate"
     details: RecoveryDetails = Field(default_factory=RecoveryDetails)
     missing_evidence: list[Text] = Field(default_factory=list, max_length=100)
 
-    @model_validator(mode='after')
+    @model_validator(mode="after")
     def source(self):
         if (self.observation_id is None) == (self.observation is None):
-            raise ValueError('Supply an existing observation ID or a new observation, exclusively')
+            raise ValueError("Supply an existing observation ID or a new observation, exclusively")
         if self.round_asset_key and not self.round_key:
-            raise ValueError('A round asset requires a round key')
+            raise ValueError("A round asset requires a round key")
         return self
 
 
 class RecoveryApplication(Contract):
     leg_id: UUID | None = None
     application_id: UUID | None = None
-    status: Literal['unapplied', 'applied', 'reversed', 'unsupported'] = 'unsupported'
+    status: Literal["unapplied", "applied", "reversed", "unsupported"] = "unsupported"
     reason_codes: list[str] = Field(default_factory=list)
 
 
@@ -104,13 +115,36 @@ class RecoveryEntryRead(Contract):
 
 class RecoveryReviewInput(Contract):
     key: str = Field(min_length=1, max_length=255)
-    kind: Literal['relation', 'assertion', 'correction', 'allocation']
+    kind: Literal["relation", "assertion", "correction", "allocation"]
     entry_id: UUID
     target_entry_id: UUID | None = None
     supersedes_id: UUID | None = None
-    relation_kind: Literal['claim_notice', 'notice_receipt', 'receipt_disposition', 'disposition_proceeds', 'candidate_acquisition', 'owned_transfer_reference', 'documentary_equity_distribution', 'documentary_receipt_disposition'] | None = None
+    relation_kind: (
+        Literal[
+            "claim_notice",
+            "notice_receipt",
+            "receipt_disposition",
+            "disposition_proceeds",
+            "candidate_acquisition",
+            "owned_transfer_reference",
+            "documentary_equity_distribution",
+            "documentary_receipt_disposition",
+        ]
+        | None
+    ) = None
     relation_state: State | None = None
-    assertion_kind: Literal['reported_cost', 'provisional_allocation', 'valuation', 'account_mapping', 'lot_mapping', 'accounting_assumption', 'filing_assertion'] | None = None
+    assertion_kind: (
+        Literal[
+            "reported_cost",
+            "provisional_allocation",
+            "valuation",
+            "account_mapping",
+            "lot_mapping",
+            "accounting_assumption",
+            "filing_assertion",
+        ]
+        | None
+    ) = None
     assertion_status: AssertionStatus | None = None
     value: Amount | None = None
     currency: Text | None = None
@@ -130,52 +164,57 @@ class RecoveryReviewInput(Contract):
     adjustment_evidence: Text | None = None
     documentary_quantity: Amount | None = None
 
-    @model_validator(mode='before')
+    @model_validator(mode="before")
     @classmethod
     def signed_adjustment(cls, data):
-        if isinstance(data, dict) and data.get('quantity_adjustment') is not None:
-            raw = data['quantity_adjustment']
+        if isinstance(data, dict) and data.get("quantity_adjustment") is not None:
+            raw = data["quantity_adjustment"]
             if isinstance(raw, (float, bool)):
-                raise ValueError('Quantity adjustment must be an exact decimal string')
+                raise ValueError("Quantity adjustment must be an exact decimal string")
             try:
                 number = Decimal(raw)
-            except (ValueError, TypeError, ArithmeticError):
-                raise ValueError('Quantity adjustment must be a valid decimal') from None
+            except ValueError, TypeError, ArithmeticError:
+                raise ValueError("Quantity adjustment must be a valid decimal") from None
             EvidenceLegInput.exact_decimal(number.copy_abs())
         return data
 
-    @model_validator(mode='after')
+    @model_validator(mode="after")
     def semantics(self):
-        if self.relation_kind in {'documentary_equity_distribution', 'documentary_receipt_disposition'}:
+        if self.relation_kind in {"documentary_equity_distribution", "documentary_receipt_disposition"}:
             if self.quantity_adjustment is not None or self.adjustment_evidence or self.owned_transfer_id:
-                raise ValueError('Documentary associations cannot carry fee adjustments or owned-transfer lineage')
-        if self.documentary_quantity is not None and self.relation_kind != 'documentary_receipt_disposition':
-            raise ValueError('A documentary quantity belongs only to a documentary receipt/disposition association')
-        if self.kind == 'relation':
+                raise ValueError("Documentary associations cannot carry fee adjustments or owned-transfer lineage")
+        if self.documentary_quantity is not None and self.relation_kind != "documentary_receipt_disposition":
+            raise ValueError("A documentary quantity belongs only to a documentary receipt/disposition association")
+        if self.kind == "relation":
             if not self.relation_kind or not self.relation_state:
-                raise ValueError('A relation requires a kind and independent relation state')
-            if self.target_entry_id is None and self.relation_state not in {'missing', 'candidate'}:
-                raise ValueError('A confirmed or conflicting relation needs a target')
+                raise ValueError("A relation requires a kind and independent relation state")
+            if self.target_entry_id is None and self.relation_state not in {"missing", "candidate"}:
+                raise ValueError("A confirmed or conflicting relation needs a target")
             if self.assertion_kind or self.assertion_status or self.field or self.proposed_value is not None:
-                raise ValueError('Relation and assertion/correction fields are separate')
+                raise ValueError("Relation and assertion/correction fields are separate")
         else:
             if self.relation_kind or self.relation_state or self.owned_transfer_id:
-                raise ValueError('Only relations may carry relationship fields')
+                raise ValueError("Only relations may carry relationship fields")
             if not self.assertion_status:
-                raise ValueError('Assertions, corrections and models require a status')
-            if self.kind == 'assertion' and not self.assertion_kind:
-                raise ValueError('An assertion requires its kind')
-            if self.kind == 'correction' and not self.field:
-                raise ValueError('A correction requires a named field/reference')
-            if self.kind == 'allocation' and self.assertion_status not in {'modeled', 'unverified', 'conflict', 'missing'}:
-                raise ValueError('An allocation is a review model, not a finalized tax or basis decision')
-        if self.assertion_status == 'supported' and not self.supporting_observation_ids:
-            raise ValueError('A supported assertion requires source observations')
+                raise ValueError("Assertions, corrections and models require a status")
+            if self.kind == "assertion" and not self.assertion_kind:
+                raise ValueError("An assertion requires its kind")
+            if self.kind == "correction" and not self.field:
+                raise ValueError("A correction requires a named field/reference")
+            if self.kind == "allocation" and self.assertion_status not in {
+                "modeled",
+                "unverified",
+                "conflict",
+                "missing",
+            }:
+                raise ValueError("An allocation is a review model, not a finalized tax or basis decision")
+        if self.assertion_status == "supported" and not self.supporting_observation_ids:
+            raise ValueError("A supported assertion requires source observations")
         if self.quantity_adjustment is not None and not self.adjustment_evidence:
-            raise ValueError('A quantity adjustment requires documented rounding or fee evidence')
+            raise ValueError("A quantity adjustment requires documented rounding or fee evidence")
         for values in (self.supporting_observation_ids, self.required_entry_ids, self.required_review_ids):
             if len(values) != len(set(values)):
-                raise ValueError('Repeated evidence references are not allowed')
+                raise ValueError("Repeated evidence references are not allowed")
         return self
 
 

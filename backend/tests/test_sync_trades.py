@@ -129,17 +129,13 @@ def _trade(
         kind=kind,
         quantity=Decimal(quantity),
         price=Decimal(price),
-        occurred_at=datetime(
-            when.year, when.month, when.day, hour, minute, tzinfo=timezone.utc
-        ),
+        occurred_at=datetime(when.year, when.month, when.day, hour, minute, tzinfo=timezone.utc),
         notes=notes,
     )
 
 
 async def _ledger(session: AsyncSession) -> list[AssetTransaction]:
-    rows = await session.execute(
-        select(AssetTransaction).order_by(AssetTransaction.date, AssetTransaction.external_id)
-    )
+    rows = await session.execute(select(AssetTransaction).order_by(AssetTransaction.date, AssetTransaction.external_id))
     return list(rows.scalars().all())
 
 
@@ -150,12 +146,8 @@ async def _sync(
     synced_account_ids: set[str] | None = None,
 ) -> None:
     """One full pass in production order: holdings, then the ledger."""
-    await _sync_holdings(
-        session, user_id, connection, connection.credentials or {}, synced_account_ids
-    )
-    await _sync_trades(
-        session, connection, connection.credentials or {}, synced_account_ids
-    )
+    await _sync_holdings(session, user_id, connection, connection.credentials or {}, synced_account_ids)
+    await _sync_trades(session, connection, connection.credentials or {}, synced_account_ids)
     await session.commit()
 
 
@@ -201,23 +193,20 @@ async def test_a_second_sync_over_the_same_payload_changes_nothing(
     _MockProvider._trades = [
         _trade("tx-1"),
         _trade(
-            "tx-2", when=date(2024, 6, 1),
+            "tx-2",
+            when=date(2024, 6, 1),
             notes="Coinbase staking_reward — income at receipt",
         ),
     ]
 
     await _sync(session, test_user.id, connection)
-    before = [
-        (t.id, t.external_id, t.quantity, t.price, t.notes) for t in await _ledger(session)
-    ]
+    before = [(t.id, t.external_id, t.quantity, t.price, t.notes) for t in await _ledger(session)]
     asset_before = (await session.execute(select(Asset))).scalar_one()
     position_before = (asset_before.units, asset_before.average_price, asset_before.realized_gain)
 
     await _sync(session, test_user.id, connection)
 
-    after = [
-        (t.id, t.external_id, t.quantity, t.price, t.notes) for t in await _ledger(session)
-    ]
+    after = [(t.id, t.external_id, t.quantity, t.price, t.notes) for t in await _ledger(session)]
     assert after == before
     assert before[1][-1] == "Coinbase staking_reward — income at receipt"
     asset_after = (await session.execute(select(Asset))).scalar_one()

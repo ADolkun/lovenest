@@ -5,6 +5,7 @@ used. Optional real-lefthook checks run when lefthook is available on PATH (or
 LOVENEST_TEST_LEFTHOOK names it; CI installs it), and the real-prek migration check
 when prek is (or LOVENEST_TEST_PREK names it). Set LOVENEST_TEST_BASH to exercise e.g. /bin/bash.
 """
+
 from __future__ import annotations
 
 import contextlib
@@ -14,23 +15,23 @@ import io
 import json
 import os
 import pty
-import select
-import signal
 import re
-import struct
-import termios
-from pathlib import Path
+import select
 import shutil
+import signal
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
 import urllib.response
+from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -58,7 +59,7 @@ case "$1" in
 esac
 """
 
-FAKE_DOCKER = r'''
+FAKE_DOCKER = r"""
 import json, os, pathlib, sys, time
 state_path = pathlib.Path(os.environ['FAKE_DOCKER_STATE'])
 state = json.loads(state_path.read_text())
@@ -176,7 +177,7 @@ elif command == 'exec':
 elif command == 'port':
     print('0.0.0.0:' + values.get('FRONTEND_PORT', '3000'))
 else: sys.exit(91)
-'''
+"""
 
 
 class ReadinessProbeTests(unittest.TestCase):
@@ -197,7 +198,9 @@ class ReadinessProbeTests(unittest.TestCase):
                 headers = email.message.Message()
                 status = 200
                 if host == "frontend":
-                    if force_redirect or (canonical not in {"localhost", "127.0.0.1"} and request.get_header("Host") != canonical):
+                    if force_redirect or (
+                        canonical not in {"localhost", "127.0.0.1"} and request.get_header("Host") != canonical
+                    ):
                         headers["Location"] = frontend_url + urllib.parse.urlsplit(request.full_url).path
                         status = 308
                 elif host != "tax-planner":
@@ -212,7 +215,9 @@ class ReadinessProbeTests(unittest.TestCase):
         build_opener = urllib.request.build_opener
         with (
             mock.patch.dict(os.environ, {"FRONTEND_URL": frontend_url}),
-            mock.patch("urllib.request.build_opener", side_effect=lambda *handlers: build_opener(*handlers, Transport())),
+            mock.patch(
+                "urllib.request.build_opener", side_effect=lambda *handlers: build_opener(*handlers, Transport())
+            ),
             mock.patch("time.monotonic", side_effect=[0, 0, 61]),
             mock.patch("time.sleep"),
             contextlib.redirect_stdout(io.StringIO()),
@@ -230,15 +235,19 @@ class ReadinessProbeTests(unittest.TestCase):
                     calls, error = self.probe(url, public_healthy=public_healthy)
                     self.assertIsNone(error)
                     self.assertEqual(len(calls), 3)
-                    self.assertTrue(all(urllib.parse.urlsplit(url).hostname in {"frontend", "tax-planner"} for url, _ in calls))
+                    self.assertTrue(
+                        all(urllib.parse.urlsplit(url).hostname in {"frontend", "tax-planner"} for url, _ in calls)
+                    )
                     expected = urllib.parse.urlsplit(url).hostname
-                    self.assertEqual([host for target, host in calls if urllib.parse.urlsplit(target).hostname == "frontend"], [expected, expected])
+                    self.assertEqual(
+                        [host for target, host in calls if urllib.parse.urlsplit(target).hostname == "frontend"],
+                        [expected, expected],
+                    )
 
     def test_redirect_cannot_validate_a_wrong_public_instance(self):
         calls, error = self.probe("https://finance.example.test", force_redirect=True, public_healthy=True)
         self.assertIn("Not ready:", error)
         self.assertTrue(all(urllib.parse.urlsplit(url).hostname in {"frontend", "tax-planner"} for url, _ in calls))
-
 
 
 class OutputTests(unittest.TestCase):
@@ -252,9 +261,16 @@ class OutputTests(unittest.TestCase):
             # integration test below separately observes real-time updates.
             script = 'exec 3>&1; source "$1"; log="$2"; unset SECONDS; SECONDS=0; output_init; '
             if lose_size_before_phase:
-                script += 'stty cols 0 <&3; '
+                script += "stty cols 0 <&3; "
             script += 'phase_begin "Build images" build; SECONDS=2; phase_end; output_total OK'
-            command = [os.environ.get("LOVENEST_TEST_BASH", "bash"), "-c", script, "fixture", str(ROOT / "tools/deploy/output.sh"), str(Path(directory) / "run.log")]
+            command = [
+                os.environ.get("LOVENEST_TEST_BASH", "bash"),
+                "-c",
+                script,
+                "fixture",
+                str(ROOT / "tools/deploy/output.sh"),
+                str(Path(directory) / "run.log"),
+            ]
             if not tty:
                 return subprocess.run(command, env=env, capture_output=True, text=True, check=True).stdout
             master, slave = pty.openpty()
@@ -285,19 +301,24 @@ class OutputTests(unittest.TestCase):
 
     def test_color_is_optional_and_tty_only(self):
         self.assertIn("\x1b[", self.output(tty=True))
-        for env in ({"NO_COLOR": "1"}, {"NO_COLOR": ""}, {"CI": "true"}, {"TERM": "dumb"}, {"LOVENEST_PROGRESS": "plain"}):
+        for env in (
+            {"NO_COLOR": "1"},
+            {"NO_COLOR": ""},
+            {"CI": "true"},
+            {"TERM": "dumb"},
+            {"LOVENEST_PROGRESS": "plain"},
+        ):
             with self.subTest(env=env):
                 text = self.output(env, tty=True)
                 self.assertNotIn("\x1b", text)
                 self.assertIn("OK 2s", text)
-
 
     def animation(self, ending="success", resize=False, width=20):
         with tempfile.TemporaryDirectory(prefix="lovenest-animation-test-") as directory:
             env = dict(os.environ, TERM="xterm")
             for name in ("CI", "NO_COLOR", "LOVENEST_PROGRESS"):
                 env.pop(name, None)
-            script = r'''set -euo pipefail
+            script = r"""set -euo pipefail
 exec 3>&1
 source "$1"
 log="$2"
@@ -312,11 +333,19 @@ sleep 1.6
 if [[ "$3" == failure ]]; then exit 7; fi
 phase_end
 printf 'complete\n'
-'''
+"""
             master, slave = pty.openpty()
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
             before = termios.tcgetattr(slave)
-            command = [os.environ.get("LOVENEST_TEST_BASH", "bash"), "-c", script, "fixture", str(ROOT / "tools/deploy/output.sh"), str(Path(directory) / "run.log"), ending]
+            command = [
+                os.environ.get("LOVENEST_TEST_BASH", "bash"),
+                "-c",
+                script,
+                "fixture",
+                str(ROOT / "tools/deploy/output.sh"),
+                str(Path(directory) / "run.log"),
+                ending,
+            ]
             process = subprocess.Popen(command, env=env, stdout=slave, stderr=slave)
             started = time.monotonic()
             chunks = []
@@ -405,7 +434,11 @@ printf 'complete\n'
 
     def test_progress_activity_is_allowlisted_and_tracks_unfinished_steps(self):
         cases = [
-            ("build", "#1 [backend stage-1 4/6] RUN uv sync --compile-bytecode --private-token=SECRET\n#2 [frontend] exporting to image\n#2 DONE 0.1s\n", "backend: installing dependencies and compiling bytecode"),
+            (
+                "build",
+                "#1 [backend stage-1 4/6] RUN uv sync --compile-bytecode --private-token=SECRET\n#2 [frontend] exporting to image\n#2 DONE 0.1s\n",
+                "backend: installing dependencies and compiling bytecode",
+            ),
             ("build", "#1 [backend] exporting to image\n#1 unpacking to SECRET\n", "backend: unpacking image"),
             ("build", "#1 [backend] exporting to image\n#1 DONE 0.1s\n", "waiting for Docker build to finish"),
             ("build", "#1 [backend] exporting to image\n#1 CACHED\n", "waiting for Docker build to finish"),
@@ -413,8 +446,16 @@ printf 'complete\n'
             ("build", "#1 [backend]SECRET RUN uv sync\n", "waiting for Docker build to finish"),
             ("build", "#1 [frontend]\x1b[31mSECRET RUN npm ci\n", "waiting for Docker build to finish"),
             ("build", "#1 [tax-planner]SECRET\x07 RUN uv sync\n", "waiting for Docker build to finish"),
-            ("start", " Container SECRET-backend-1 Waiting \n Container SECRET-db-1 Healthy \n", "backend: waiting for readiness"),
-            ("start", " Container SECRET-backend-1 Waiting \n Container SECRET-backend-1 Healthy \n", "waiting for Docker startup/readiness checks"),
+            (
+                "start",
+                " Container SECRET-backend-1 Waiting \n Container SECRET-db-1 Healthy \n",
+                "backend: waiting for readiness",
+            ),
+            (
+                "start",
+                " Container SECRET-backend-1 Waiting \n Container SECRET-backend-1 Healthy \n",
+                "waiting for Docker startup/readiness checks",
+            ),
             ("start", " Container SECRET-celery-worker-1 Starting \n", "celery-worker: starting container"),
             ("start", "SECRET private application log\n", "waiting for Docker startup/readiness checks"),
         ]
@@ -422,18 +463,43 @@ printf 'complete\n'
             with self.subTest(mode=mode, lines=lines):
                 phase = "Build images" if mode == "build" else "Start + health"
                 text = "#0 [backend] RUN uv sync --compile-bytecode\n[fixture] START " + phase + "\n" + lines
-                result = subprocess.run(["awk", "-v", "mode=" + mode, "-f", str(ROOT / "tools/deploy/progress.awk")], input=text, capture_output=True, text=True, check=True)
+                result = subprocess.run(
+                    ["awk", "-v", "mode=" + mode, "-f", str(ROOT / "tools/deploy/progress.awk")],
+                    input=text,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
                 self.assertEqual(result.stdout.strip(), expected)
                 self.assertNotIn("SECRET", result.stdout)
                 self.assertNotIn("\x1b", result.stdout)
 
     def test_progress_cleanup_is_prompt_on_success_failure_and_signal(self):
         for ending in ("phase_end", "exit 7", "kill -TERM $$"):
-            with self.subTest(ending=ending), tempfile.TemporaryDirectory(prefix="lovenest-progress-cleanup-") as directory:
+            with (
+                self.subTest(ending=ending),
+                tempfile.TemporaryDirectory(prefix="lovenest-progress-cleanup-") as directory,
+            ):
                 pid_file = Path(directory) / "pid"
-                script = 'set -euo pipefail; exec 3>&1; source "$1"; log="$2"; SECONDS=0; output_init; trap progress_stop EXIT; trap "exit 143" TERM; phase_begin "Build images" build; printf "%s\n" "$progress_pid" > "$3"; ' + ending
+                script = (
+                    'set -euo pipefail; exec 3>&1; source "$1"; log="$2"; SECONDS=0; output_init; trap progress_stop EXIT; trap "exit 143" TERM; phase_begin "Build images" build; printf "%s\n" "$progress_pid" > "$3"; '
+                    + ending
+                )
                 start = time.monotonic()
-                result = subprocess.run([os.environ.get("LOVENEST_TEST_BASH", "bash"), "-c", script, "fixture", str(ROOT / "tools/deploy/output.sh"), str(Path(directory) / "run.log"), str(pid_file)], capture_output=True, text=True, timeout=4)
+                result = subprocess.run(
+                    [
+                        os.environ.get("LOVENEST_TEST_BASH", "bash"),
+                        "-c",
+                        script,
+                        "fixture",
+                        str(ROOT / "tools/deploy/output.sh"),
+                        str(Path(directory) / "run.log"),
+                        str(pid_file),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=4,
+                )
                 self.assertLess(time.monotonic() - start, 4)
                 self.assertEqual(result.returncode, 0 if ending == "phase_end" else 7 if ending == "exit 7" else 143)
                 with self.assertRaises(ProcessLookupError):
@@ -463,14 +529,25 @@ class DeployTests(unittest.TestCase):
         config = self.base / "gitconfig"
         config.write_text("[user]\nname=Fixture\nemail=fixture@example.invalid\n[commit]\ngpgsign=false\n")
         self.env = {
-            **os.environ, "PATH": str(binary) + os.pathsep + os.environ["PATH"],
-            "FAKE_DOCKER_STATE": str(self.state_file), "GIT_CONFIG_GLOBAL": str(config),
+            **os.environ,
+            "PATH": str(binary) + os.pathsep + os.environ["PATH"],
+            "FAKE_DOCKER_STATE": str(self.state_file),
+            "GIT_CONFIG_GLOBAL": str(config),
             "GIT_CONFIG_NOSYSTEM": "1",
         }
         for key in ("LEFTHOOK", "LEFTHOOK_BIN"):
             self.env.pop(key, None)
         for key in list(self.env):
-            if key in {"SKIP", "COMPOSE_PROFILES", "COMPOSE_PROJECT_NAME", "FRONTEND_PORT", "FRONTEND_URL", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"}:
+            if key in {
+                "SKIP",
+                "COMPOSE_PROFILES",
+                "COMPOSE_PROJECT_NAME",
+                "FRONTEND_PORT",
+                "FRONTEND_URL",
+                "GIT_DIR",
+                "GIT_WORK_TREE",
+                "GIT_INDEX_FILE",
+            }:
                 self.env.pop(key)
         self.git("init", "-q", "-b", "lovenest", cwd=self.origin)
         shutil.copytree(ROOT / "tools/deploy", self.origin / "tools/deploy")
@@ -481,7 +558,9 @@ class DeployTests(unittest.TestCase):
         dev = self.origin / "tools/dev"
         dev.mkdir()
         (dev / "sync.sh").write_text('printf "sync\\n" >> "$(git rev-parse --git-common-dir)/sync-fixture.log"\n')
-        deploy_job = [line for line in (ROOT / "lefthook.yml").read_text().splitlines() if "tools/deploy/post-merge.sh" in line]
+        deploy_job = [
+            line for line in (ROOT / "lefthook.yml").read_text().splitlines() if "tools/deploy/post-merge.sh" in line
+        ]
         self.assertEqual(len(deploy_job), 1, "lefthook.yml must run tools/deploy/post-merge.sh once")
         (self.origin / "lefthook.yml").write_text(
             "post-merge:\n  jobs:\n    - name: sync-deps\n      run: sh tools/dev/sync.sh\n"
@@ -496,8 +575,11 @@ class DeployTests(unittest.TestCase):
 
     def run_command(self, *args, cwd=None, expected=0, extra_env=None):
         result = subprocess.run(
-            args, cwd=cwd or self.repo, env={**self.env, **(extra_env or {})},
-            text=True, capture_output=True,
+            args,
+            cwd=cwd or self.repo,
+            env={**self.env, **(extra_env or {})},
+            text=True,
+            capture_output=True,
         )
         if expected is not None:
             self.assertEqual(result.returncode, expected, (args, result.stdout, result.stderr))
@@ -534,7 +616,11 @@ class DeployTests(unittest.TestCase):
         result = self.script("setup.sh")
         path = self.repo / ".env"
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
-        values = dict(line.split("=", 1) for line in path.read_text().splitlines() if line and not line.startswith("#") and "=" in line)
+        values = dict(
+            line.split("=", 1)
+            for line in path.read_text().splitlines()
+            if line and not line.startswith("#") and "=" in line
+        )
         secrets = [values[key] for key in ("SECRET_KEY", "POSTGRES_PASSWORD", "AGENTS_MCP_JWT_SECRET")]
         self.assertEqual(len(set(secrets)), 3)
         for secret in secrets:
@@ -552,7 +638,9 @@ class DeployTests(unittest.TestCase):
         self.assertEqual((self.repo / ".env").read_bytes(), before)
 
     def test_existing_settings_ports_profiles_and_no_shell_source(self):
-        before = self.env_file("COMPOSE_PROFILES=agents\nAGENTS_ENABLED=true\nAGENTS_MCP_JWT_SECRET=fixture-agent-secret\nFRONTEND_PORT=3132\nBACKEND_PORT=8182\nFRONTEND_URL=https://finance.example.test\nUNUSED=$(touch should-not-exist)\n")
+        before = self.env_file(
+            "COMPOSE_PROFILES=agents\nAGENTS_ENABLED=true\nAGENTS_MCP_JWT_SECRET=fixture-agent-secret\nFRONTEND_PORT=3132\nBACKEND_PORT=8182\nFRONTEND_URL=https://finance.example.test\nUNUSED=$(touch should-not-exist)\n"
+        )
         result = self.script("setup.sh")
         self.assertEqual((self.repo / ".env").read_text(), before)
         self.assertFalse((self.repo / "should-not-exist").exists())
@@ -718,8 +806,10 @@ class DeployTests(unittest.TestCase):
 
     def test_custom_prek_and_hookspath_hooks_are_preserved(self):
         hook = self.repo / ".git/hooks/post-merge"
-        for text, message in (("#!/bin/sh\necho custom\n", "custom post-merge hook"),
-                              ("#!/bin/sh\n# File generated by prek: fixture\nexit 0\n", "prek uninstall")):
+        for text, message in (
+            ("#!/bin/sh\necho custom\n", "custom post-merge hook"),
+            ("#!/bin/sh\n# File generated by prek: fixture\nexit 0\n", "prek uninstall"),
+        ):
             with self.subTest(hook=message):
                 hook.write_text(text)
                 result = self.script("install-pull-hook.sh", "enable", expected=None)
@@ -794,7 +884,6 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(self.calls("up"), [])
         self.assertEqual(receipt.read_bytes(), before)
 
-
     def commit_file(self, path, content="changed\n"):
         target = self.repo / path
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -833,7 +922,10 @@ class DeployTests(unittest.TestCase):
         timings = log.with_suffix(".timings.tsv")
         rows = [line.split("\t") for line in timings.read_text().splitlines()]
         self.assertEqual(rows[0], ["Phase", "Seconds", "Status"])
-        self.assertEqual([row[0] for row in rows[1:]], ["Prepare", "Build images", "Start + health", "Check endpoints", "Verify deployment", "Total"])
+        self.assertEqual(
+            [row[0] for row in rows[1:]],
+            ["Prepare", "Build images", "Start + health", "Check endpoints", "Verify deployment", "Total"],
+        )
         self.assertTrue(all(row[1].isdigit() and row[2] == "OK" for row in rows[1:]))
         self.assertLessEqual(sum(int(row[1]) for row in rows[1:-1]), int(rows[-1][1]))
         for path in (log, timings):
@@ -865,13 +957,23 @@ class DeployTests(unittest.TestCase):
         self.state.update(
             delay_seconds={"build": 6, "up": 6},
             progress_lines={
-                "build": ["#10 [backend stage-1 4/6] RUN uv sync --compile-bytecode --token=SECRET", "#10 0.1 SECRET private build output"],
+                "build": [
+                    "#10 [backend stage-1 4/6] RUN uv sync --compile-bytecode --token=SECRET",
+                    "#10 0.1 SECRET private build output",
+                ],
                 "up": [" Container SECRET-backend-1 Waiting ", "SECRET private application output"],
             },
         )
         self.save_state()
         started = time.monotonic()
-        process = subprocess.Popen([str(self.repo / "tools/deploy/deploy.sh")], cwd=self.repo, env={**self.env, "NO_COLOR": "1", "CI": "true"}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        process = subprocess.Popen(
+            [str(self.repo / "tools/deploy/deploy.sh")],
+            cwd=self.repo,
+            env={**self.env, "NO_COLOR": "1", "CI": "true"},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
         lines = []
         live = []
         try:
@@ -923,7 +1025,14 @@ class DeployTests(unittest.TestCase):
     def test_startup_polling_does_not_relax_health_guarantees(self):
         compose = (ROOT / "docker-compose.prod.yml").read_text()
         backend = compose.split("  backend:\n", 1)[1].split("  tax-planner:\n", 1)[0]
-        for expected in ("uvicorn app.main:app", "interval: 5s", "timeout: 6s", "start_period: 30s", "start_interval: 1s", "retries: 12"):
+        for expected in (
+            "uvicorn app.main:app",
+            "interval: 5s",
+            "timeout: 6s",
+            "start_period: 30s",
+            "start_interval: 1s",
+            "retries: 12",
+        ):
             self.assertIn(expected, backend)
         self.assertNotIn("stop_grace_period:", backend)
         migrate = compose.split("  migrate:\n", 1)[1].split("  backend:\n", 1)[0]
@@ -980,7 +1089,14 @@ class DeployTests(unittest.TestCase):
 
     def test_runtime_and_unknown_files_cannot_skip(self):
         self.baseline_for_skip()
-        for path in ("backend/app/new.py", "frontend/src/new.ts", "extras/tax/app.py", "new-unknown-file", "tools/deploy/new.sh", "backend/.dockerignore"):
+        for path in (
+            "backend/app/new.py",
+            "frontend/src/new.ts",
+            "extras/tax/app.py",
+            "new-unknown-file",
+            "tools/deploy/new.sh",
+            "backend/.dockerignore",
+        ):
             with self.subTest(path=path):
                 self.commit_file(path)
                 self.clear_calls()
@@ -1012,7 +1128,11 @@ class DeployTests(unittest.TestCase):
 
     def test_missing_or_retagged_image_and_replaced_container_cannot_skip(self):
         self.baseline_for_skip()
-        for key, value in (("missing_image", True), ("image_revision", "sha256:replacement"), ("container_revision", 2)):
+        for key, value in (
+            ("missing_image", True),
+            ("image_revision", "sha256:replacement"),
+            ("container_revision", 2),
+        ):
             with self.subTest(key=key):
                 self.state = json.loads(self.state_file.read_text())
                 self.state[key] = value
@@ -1121,8 +1241,15 @@ class DeployTests(unittest.TestCase):
         self.script("install-pull-hook.sh", "enable")
         config = self.repo / "tools/dev/git-hooks.yaml"
         config.write_text("repos: []\n")
-        self.run_command(PREK, "install", "--config", "tools/dev/git-hooks.yaml", "-t", "post-merge",
-                         extra_env={"PREK_HOME": str(self.base / "prek-cache")})
+        self.run_command(
+            PREK,
+            "install",
+            "--config",
+            "tools/dev/git-hooks.yaml",
+            "-t",
+            "post-merge",
+            extra_env={"PREK_HOME": str(self.base / "prek-cache")},
+        )
         config.unlink()
         result = self.script("install-pull-hook.sh", "status", expected=None)
         self.assertNotEqual(result.returncode, 0)
@@ -1155,8 +1282,12 @@ class DeployTests(unittest.TestCase):
         self.script("install-pull-hook.sh", "enable")
         self.run_command(LEFTHOOK, "install")
         self.script("install-pull-hook.sh", "status")
-        result = self.script("install-pull-hook.sh", "status", expected=None,
-                             extra_env={"LEFTHOOK_BIN": str(self.base / "uninstalled-lefthook")})
+        result = self.script(
+            "install-pull-hook.sh",
+            "status",
+            expected=None,
+            extra_env={"LEFTHOOK_BIN": str(self.base / "uninstalled-lefthook")},
+        )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("cannot find lefthook", result.stdout)
         config = self.repo / "lefthook.yml"

@@ -23,7 +23,6 @@ from app.models.user import User
 from app.schemas.asset import AssetCreate, AssetUpdate, AssetValueCreate
 from app.services import asset_service
 from app.services.asset_service import refresh_all_market_prices
-
 from tests.test_market_price_assets import FakeMarketProvider, _quote
 
 
@@ -43,15 +42,11 @@ async def _claim(session: AsyncSession, workspace, user, **kwargs):
         currency="USD",
         **kwargs,
     )
-    return await asset_service.create_asset(
-        session, workspace.id, user.id, data, market_provider=provider
-    )
+    return await asset_service.create_asset(session, workspace.id, user.id, data, market_provider=provider)
 
 
 @pytest.mark.asyncio
-async def test_hand_set_value_survives_a_market_refresh(
-    session: AsyncSession, test_user: User, test_workspace
-):
+async def test_hand_set_value_survives_a_market_refresh(session: AsyncSession, test_user: User, test_workspace):
     """The scheduled refresh does not reach a holding the user values."""
     claim = await _claim(session, test_workspace, test_user, current_value=Decimal("4200"))
 
@@ -94,19 +89,21 @@ async def test_a_refresh_does_not_rewrite_a_hand_set_value_as_its_own(
         AssetValueCreate(amount=Decimal("999"), date=date.today()),
     )
 
-    await refresh_all_market_prices(
-        session, market_provider=FakeMarketProvider({"AAPL": _quote("AAPL", 190.0)})
-    )
+    await refresh_all_market_prices(session, market_provider=FakeMarketProvider({"AAPL": _quote("AAPL", 190.0)}))
 
     rows = (
-        await session.execute(
-            select(AssetValue).where(
-                AssetValue.asset_id == created.id,
-                AssetValue.date == date.today(),
-                AssetValue.source == "manual",
+        (
+            await session.execute(
+                select(AssetValue).where(
+                    AssetValue.asset_id == created.id,
+                    AssetValue.date == date.today(),
+                    AssetValue.source == "manual",
+                )
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     assert [float(r.amount) for r in rows] == [999.0]
 
 
@@ -119,33 +116,37 @@ async def test_a_hand_valued_holding_cannot_be_created_with_a_ticker(
     user's figure, so it is refused outright."""
     with pytest.raises(HTTPException) as exc:
         await _claim(
-            session, test_workspace, test_user,
-            name="USA (Solana)", ticker="USA", provider=_knows_usa(),
+            session,
+            test_workspace,
+            test_user,
+            name="USA (Solana)",
+            ticker="USA",
+            provider=_knows_usa(),
         )
     assert exc.value.status_code == 422
     assert "USA" in exc.value.detail
 
 
 @pytest.mark.asyncio
-async def test_a_symbol_nothing_quotes_stays_a_label(
-    session: AsyncSession, test_user: User, test_workspace
-):
+async def test_a_symbol_nothing_quotes_stays_a_label(session: AsyncSession, test_user: User, test_workspace):
     """The rule is about resolvability, not about tickers. An unlisted token
     keeps the symbol its exchange used — which is what
     `asset_import_service._new_holding` already does for an unpriced order,
     and the API must not disagree with the importer."""
     holding = await _claim(
-        session, test_workspace, test_user,
-        name="Aleo", ticker="ALEO", provider=_knows_usa(),
+        session,
+        test_workspace,
+        test_user,
+        name="Aleo",
+        ticker="ALEO",
+        provider=_knows_usa(),
     )
     assert holding.ticker == "ALEO"
     assert holding.valuation_method == "manual"
 
 
 @pytest.mark.asyncio
-async def test_a_provider_outage_does_not_refuse_the_holding(
-    session: AsyncSession, test_user: User, test_workspace
-):
+async def test_a_provider_outage_does_not_refuse_the_holding(session: AsyncSession, test_user: User, test_workspace):
     """Failing to reach Yahoo is not evidence the symbol resolves."""
 
     class _Broken(FakeMarketProvider):
@@ -153,7 +154,11 @@ async def test_a_provider_outage_does_not_refuse_the_holding(
             raise RuntimeError("yahoo is down")
 
     holding = await _claim(
-        session, test_workspace, test_user, ticker="ALEO", provider=_Broken({}),
+        session,
+        test_workspace,
+        test_user,
+        ticker="ALEO",
+        provider=_Broken({}),
     )
     assert holding.ticker == "ALEO"
 
@@ -166,24 +171,30 @@ async def test_a_hand_valued_holding_cannot_be_given_a_ticker_later(
 
     with pytest.raises(HTTPException) as exc:
         await asset_service.update_asset(
-            session, claim.id, test_workspace.id, test_user.id,
-            AssetUpdate(ticker="USA"), market_provider=_knows_usa(),
+            session,
+            claim.id,
+            test_workspace.id,
+            test_user.id,
+            AssetUpdate(ticker="USA"),
+            market_provider=_knows_usa(),
         )
     assert exc.value.status_code == 422
 
     # Clearing one is still allowed — that is how a mis-imported symbol goes away.
     cleared = await asset_service.update_asset(
-        session, claim.id, test_workspace.id, test_user.id,
-        AssetUpdate(ticker=None), market_provider=_knows_usa(),
+        session,
+        claim.id,
+        test_workspace.id,
+        test_user.id,
+        AssetUpdate(ticker=None),
+        market_provider=_knows_usa(),
     )
     assert cleared is not None
     assert cleared.ticker is None
 
 
 @pytest.mark.asyncio
-async def test_a_market_priced_holding_keeps_its_ticker_on_edit(
-    session: AsyncSession, test_user: User, test_workspace
-):
+async def test_a_market_priced_holding_keeps_its_ticker_on_edit(session: AsyncSession, test_user: User, test_workspace):
     """The guard is about the hand-valued method, not about tickers."""
     provider = FakeMarketProvider({"AAPL": _quote("AAPL", 180.0)})
     created = await asset_service.create_asset(
@@ -200,17 +211,19 @@ async def test_a_market_priced_holding_keeps_its_ticker_on_edit(
         market_provider=provider,
     )
     updated = await asset_service.update_asset(
-        session, created.id, test_workspace.id, test_user.id,
-        AssetUpdate(ticker="AAPL"), market_provider=provider,
+        session,
+        created.id,
+        test_workspace.id,
+        test_user.id,
+        AssetUpdate(ticker="AAPL"),
+        market_provider=provider,
     )
     assert updated is not None
     assert updated.ticker == "AAPL"
 
 
 @pytest.mark.asyncio
-async def test_a_hand_set_value_reports_when_it_was_entered(
-    session: AsyncSession, test_user: User, test_workspace
-):
+async def test_a_hand_set_value_reports_when_it_was_entered(session: AsyncSession, test_user: User, test_workspace):
     """The day a figure is *about* is not the day it was typed: a balance
     entered today for last month must still read as entered today."""
     claim = await _claim(session, test_workspace, test_user)
@@ -258,9 +271,7 @@ async def test_re_entering_a_day_corrects_it_rather_than_doubling_it(
 
 
 @pytest.mark.asyncio
-async def test_the_newest_row_wins_when_two_share_a_date(
-    session: AsyncSession, test_user: User, test_workspace
-):
+async def test_the_newest_row_wins_when_two_share_a_date(session: AsyncSession, test_user: User, test_workspace):
     """Regression: the tiebreak used to be `ORDER BY id DESC` on a random
     UUID4, so which of two same-day rows read as current was a coin flip that
     could land differently on the next request."""

@@ -124,7 +124,7 @@ def _retry_after(header: str | None) -> tuple[float | None, bool]:
             # Obsolete HTTP-date asctime syntax has no explicit GMT suffix.
             moment = moment.replace(tzinfo=timezone.utc)
         delay = max(0.0, moment.timestamp() - time.time())
-    except (TypeError, ValueError, OverflowError):
+    except TypeError, ValueError, OverflowError:
         return None, False
     if not math.isfinite(delay) or delay > MAX_COOLDOWN_SECONDS:
         return OVERFLOW_COOLDOWN_SECONDS, True
@@ -162,10 +162,7 @@ def _is_rpc_throttle(payload: Any) -> bool:
     if not isinstance(code, int):
         return False
     normalized = message.strip().casefold()
-    return any(
-        normalized == prefix or normalized.startswith(prefix + ".")
-        for prefix in messages.get(code, ())
-    )
+    return any(normalized == prefix or normalized.startswith(prefix + ".") for prefix in messages.get(code, ()))
 
 
 async def _finish(client: redis.Redis, key: str, token: str, cooldown: float) -> float:
@@ -232,9 +229,7 @@ async def request_json(
                         break
                     wait = int(wait_ms) / 1000
                     if wait >= remaining:
-                        raise OnchainRateLimited(
-                            f"{label} rate-limited the request", math.ceil(wait)
-                        )
+                        raise OnchainRateLimited(f"{label} rate-limited the request", math.ceil(wait))
                     # A wake is not a permit: atomically recheck both limits.
                     await asyncio.sleep(min(wait or random.uniform(0.1, 0.2), remaining))
 
@@ -249,7 +244,7 @@ async def request_json(
                             params=params,
                             timeout=min(timeout, _remaining(attempt_deadline)),
                         )
-                except (TimeoutError, httpx.TimeoutException):
+                except TimeoutError, httpx.TimeoutException:
                     _remaining(deadline)
                     raise RuntimeError(f"{label} request timed out") from None
                 except httpx.HTTPError:
@@ -276,9 +271,7 @@ async def request_json(
                     return payload
 
                 guidance, overflow = _retry_after(response.headers.get("Retry-After"))
-                fallback = min(
-                    RPC_BACKOFF_MAX_SECONDS, backoff * 2**attempt + random.uniform(0, backoff / 4)
-                )
+                fallback = min(RPC_BACKOFF_MAX_SECONDS, backoff * 2**attempt + random.uniform(0, backoff / 4))
                 cooldown = guidance if guidance is not None else fallback
                 # Publish before release, including the last failed attempt.
                 wait = await _finish(coordinator, key, token, cooldown)
@@ -294,7 +287,7 @@ async def request_json(
                         # Also remove a grant whose response was lost on cancel.
                         async with asyncio.timeout(CLEANUP_TIMEOUT_SECONDS):
                             await _finish(coordinator, key, token, cooldown)
-                    except (RedisError, TimeoutError):
+                    except RedisError, TimeoutError:
                         pass  # A crashed/cancelled owner's lease expires shortly.
     except (RedisError, TimeoutError) as exc:
         if isinstance(exc, OnchainDeadlineExceeded):
@@ -305,5 +298,5 @@ async def request_json(
         try:
             async with asyncio.timeout(CLEANUP_TIMEOUT_SECONDS):
                 await coordinator.aclose()
-        except (RedisError, TimeoutError):
+        except RedisError, TimeoutError:
             pass

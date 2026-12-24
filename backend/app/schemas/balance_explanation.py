@@ -1,4 +1,5 @@
 """Read-only valuation provenance; absent source facts stay unknown."""
+
 import uuid
 from datetime import date, datetime
 from typing import Literal
@@ -27,7 +28,10 @@ class BalanceExplanation(BaseModel):
     connection_id: uuid.UUID | None = None
     association: Literal["resolved", "missing_or_ambiguous"] = "missing_or_ambiguous"
     basis: Literal[
-        "reported_account_total", "connector_calculated_subtotal", "cash_ledger", "unknown",
+        "reported_account_total",
+        "connector_calculated_subtotal",
+        "cash_ledger",
+        "unknown",
     ] = "unknown"
     amount: float | None = None
     currency: str | None = None
@@ -46,6 +50,11 @@ class BalanceExplanation(BaseModel):
     holdings_coverage: Literal["complete", "partial", "unavailable"] = "unavailable"
     residual_cash: float | None = None
     reconciliation: Literal[
-        "matched", "residual_derived", "difference", "not_comparable", "shared_derivation", "separate_cash_ledger",
+        "matched",
+        "residual_derived",
+        "difference",
+        "not_comparable",
+        "shared_derivation",
+        "separate_cash_ledger",
     ] = "not_comparable"
     difference: float | None = None

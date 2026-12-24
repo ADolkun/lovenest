@@ -4,9 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-_SPEC = importlib.util.spec_from_file_location(
-    "shard_conftest", Path(__file__).parents[1] / "conftest.py"
-)
+_SPEC = importlib.util.spec_from_file_location("shard_conftest", Path(__file__).parents[1] / "conftest.py")
 assert _SPEC and _SPEC.loader
 shard = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(shard)
@@ -19,9 +17,7 @@ def _select(spec: str | None, nodeids: list[str], monkeypatch: pytest.MonkeyPatc
         monkeypatch.setenv("PYTEST_SHARD", spec)
     items = [SimpleNamespace(nodeid=nodeid) for nodeid in nodeids]
     deselected: list[object] = []
-    config = SimpleNamespace(
-        hook=SimpleNamespace(pytest_deselected=lambda items: deselected.extend(items))
-    )
+    config = SimpleNamespace(hook=SimpleNamespace(pytest_deselected=lambda items: deselected.extend(items)))
     shard.pytest_collection_modifyitems(config, items)
     assert len(items) + len(deselected) == len(nodeids)
     return [item.nodeid for item in items]

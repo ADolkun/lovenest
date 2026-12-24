@@ -1,4 +1,5 @@
 """Bounded research selects retained facts; it supplies no ownership or tax proof."""
+
 from datetime import datetime, timezone
 from decimal import Decimal, DecimalException
 from typing import Literal
@@ -39,9 +40,12 @@ class InvestigationRequest(BaseModel):
             raise ValueError("Minimum amounts must be exact decimal strings")
         try:
             value = {key: Decimal(quantity) for key, quantity in value.items()}
-        except (DecimalException, TypeError, ValueError):
+        except DecimalException, TypeError, ValueError:
             raise ValueError("Minimum amounts must be valid decimal strings") from None
-        if any(not quantity.is_finite() or quantity < 0 or not isinstance(key, str) or len(key) > 128 for key, quantity in value.items()):
+        if any(
+            not quantity.is_finite() or quantity < 0 or not isinstance(key, str) or len(key) > 128
+            for key, quantity in value.items()
+        ):
             raise ValueError("Minimum amounts must be finite nonnegative quantities keyed by canonical asset")
         return value
 

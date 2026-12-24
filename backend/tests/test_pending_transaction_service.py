@@ -1,4 +1,5 @@
 """Synthetic pending lifecycle cases, including real sync orchestration."""
+
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -13,11 +14,15 @@ from app.providers.base import TransactionCoverage, TransactionData
 from app.schemas.transaction import TransactionUpdate
 from app.services.connection_service import sync_connection
 from app.services.pending_transaction_service import (
-    pending_recheck_since, preserve_pending_override, reconcile_pending,
+    pending_recheck_since,
+    preserve_pending_override,
+    reconcile_pending,
 )
 from app.services.transaction_service import toggle_ignore_transaction, update_transaction
 from tests.test_connection_service import (
-    _cc_provider_mock, _make_simplefin_connection, _patch_sync_helpers,
+    _cc_provider_mock,
+    _make_simplefin_connection,
+    _patch_sync_helpers,
 )
 
 NOW = datetime(2026, 10, 10, 12, tzinfo=timezone.utc)
@@ -31,10 +36,20 @@ def coverage(observed=NOW, start=date(2026, 9, 1), end=date(2026, 11, 1)):
 def incoming(key="hold", amount="100", status="pending", day=DAY):
     epoch = int(datetime.combine(day, datetime.min.time(), timezone.utc).timestamp())
     return TransactionData(
-        external_id=key, description="Sample merchant", amount=Decimal(amount),
-        date=day, type="debit", currency="BRL", status=status,
-        raw_data={"id": key, "transacted_at": epoch, "posted": epoch if status == "posted" else 0,
-                  "pending": status == "pending", "amount": f"-{amount}"},
+        external_id=key,
+        description="Sample merchant",
+        amount=Decimal(amount),
+        date=day,
+        type="debit",
+        currency="BRL",
+        status=status,
+        raw_data={
+            "id": key,
+            "transacted_at": epoch,
+            "posted": epoch if status == "posted" else 0,
+            "pending": status == "pending",
+            "amount": f"-{amount}",
+        },
     )
 
 
@@ -42,18 +57,35 @@ def incoming(key="hold", amount="100", status="pending", day=DAY):
 async def pending_case(session, test_user, test_workspace):
     conn = await _make_simplefin_connection(session, test_user.id)
     account = Account(
-        id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
-        connection_id=conn.id, external_id="cc-acc-1", name="Credit Card",
-        type="credit_card", balance=Decimal("0"), currency="BRL",
+        id=uuid.uuid4(),
+        user_id=test_user.id,
+        workspace_id=test_workspace.id,
+        connection_id=conn.id,
+        external_id="cc-acc-1",
+        name="Credit Card",
+        type="credit_card",
+        balance=Decimal("0"),
+        currency="BRL",
     )
     session.add(account)
     data = incoming()
     row = Transaction(
-        id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
-        account_id=account.id, external_id=data.external_id, description="My custom label",
-        original_description=data.description, amount=data.amount, date=DAY, type="debit",
-        source="sync", status="pending", currency="BRL", raw_data=data.raw_data,
-        notes="Keep this annotation", is_ignored=False,
+        id=uuid.uuid4(),
+        user_id=test_user.id,
+        workspace_id=test_workspace.id,
+        account_id=account.id,
+        external_id=data.external_id,
+        description="My custom label",
+        original_description=data.description,
+        amount=data.amount,
+        date=DAY,
+        type="debit",
+        source="sync",
+        status="pending",
+        currency="BRL",
+        raw_data=data.raw_data,
+        notes="Keep this annotation",
+        is_ignored=False,
     )
     session.add(row)
     await session.commit()
@@ -77,7 +109,9 @@ async def test_missing_requires_distinct_fresh_observations_and_grace(session, p
     assert row.sync_metadata == retired
 
 
-@pytest.mark.parametrize("unsafe", ["no_coverage", "outside", "recent", "manual", "already_ignored", "posted", "no_source_date"])
+@pytest.mark.parametrize(
+    "unsafe", ["no_coverage", "outside", "recent", "manual", "already_ignored", "posted", "no_source_date"]
+)
 async def test_unsafe_absence_never_retires(session, pending_case, unsafe):
     _, account, row = pending_case
     window = coverage()
@@ -117,8 +151,7 @@ async def test_retired_id_can_return_without_duplicate_or_losing_audit(session, 
     _, account, row = pending_case
     await reconcile_pending(session, account.id, [], coverage())
     await reconcile_pending(session, account.id, [], coverage(NOW + timedelta(days=2)))
-    await reconcile_pending(session, account.id, [incoming(status=status)],
-                            coverage(NOW + timedelta(days=3)))
+    await reconcile_pending(session, account.id, [incoming(status=status)], coverage(NOW + timedelta(days=3)))
     assert not row.is_ignored
     assert row.sync_metadata["pending_ignore_owned"] is False
     assert row.sync_metadata["pending_retired_at"]
@@ -150,7 +183,11 @@ async def test_manual_toggle_takes_ownership_from_sync(session, pending_case, te
 
 @pytest.mark.parametrize("edit", [{"date": DAY + timedelta(days=1)}, {"amount": Decimal("80")}])
 async def test_provider_owned_edit_is_rejected_without_taking_ownership(
-    session, pending_case, test_user, test_workspace, edit,
+    session,
+    pending_case,
+    test_user,
+    test_workspace,
+    edit,
 ):
     _, _, row = pending_case
     with pytest.raises(ValueError, match="synchronized transaction"):
@@ -166,7 +203,10 @@ async def test_recheck_rewinds_to_bank_date_with_bounded_history(session, pendin
     row.date = DAY + timedelta(days=100)  # bank date remains the authority
     assert await pending_recheck_since(session, account.id, since, now=NOW) == DAY
     assert await pending_recheck_since(session, account.id, None, now=NOW) is None
-    assert await pending_recheck_since(session, account.id, since, now=NOW + timedelta(days=400)) == (NOW + timedelta(days=35)).date()
+    assert (
+        await pending_recheck_since(session, account.id, since, now=NOW + timedelta(days=400))
+        == (NOW + timedelta(days=35)).date()
+    )
     preserve_pending_override(row)
     assert await pending_recheck_since(session, account.id, since, now=NOW) == since
 
@@ -177,7 +217,9 @@ async def _sync(session, conn, user, workspace, provider):
         await sync_connection(session, conn.id, workspace.id, user.id)
 
 
-async def test_split_settlements_remain_distinct_then_absent_hold_retires(session, pending_case, test_user, test_workspace):
+async def test_split_settlements_remain_distinct_then_absent_hold_retires(
+    session, pending_case, test_user, test_workspace
+):
     conn, account, row = pending_case
     # Two shipments reuse the date-only timestamp. Neither is the whole hold.
     shipments = [incoming("shipment-a", "40", "posted"), incoming("shipment-b", "60", "posted")]
@@ -187,16 +229,31 @@ async def test_split_settlements_remain_distinct_then_absent_hold_retires(sessio
     assert row.status == "pending" and not row.is_ignored
     provider.transaction_coverage = {"cc-acc-1": coverage(NOW + timedelta(days=2))}
     await _sync(session, conn, test_user, test_workspace, provider)
-    rows = (await session.scalars(select(Transaction).where(Transaction.account_id == account.id, Transaction.source == "sync"))).all()
+    rows = (
+        await session.scalars(
+            select(Transaction).where(Transaction.account_id == account.id, Transaction.source == "sync")
+        )
+    ).all()
     assert len(rows) == 3
     assert row.is_ignored and row.notes == "Keep this annotation"
     assert sum(t.amount for t in rows if not t.is_ignored) == Decimal("100")
     # Repeat feed leaves the audit row and both shipments intact.
     await _sync(session, conn, test_user, test_workspace, provider)
-    assert len((await session.scalars(select(Transaction).where(Transaction.account_id == account.id, Transaction.source == "sync"))).all()) == 3
+    assert (
+        len(
+            (
+                await session.scalars(
+                    select(Transaction).where(Transaction.account_id == account.id, Transaction.source == "sync")
+                )
+            ).all()
+        )
+        == 3
+    )
 
 
-async def test_same_id_posting_restores_retired_row_refreshes_raw_and_keeps_edits(session, pending_case, test_user, test_workspace):
+async def test_same_id_posting_restores_retired_row_refreshes_raw_and_keeps_edits(
+    session, pending_case, test_user, test_workspace
+):
     conn, account, row = pending_case
     await reconcile_pending(session, account.id, [], coverage())
     await reconcile_pending(session, account.id, [], coverage(NOW + timedelta(days=2)))
@@ -230,10 +287,14 @@ async def test_import_pending_off_still_reconciles_existing_holds(session, pendi
     assert row.is_ignored
 
 
-@pytest.mark.parametrize("edit", [
-    {"amount_primary": Decimal("123")}, {"fx_rate_used": Decimal("1.23")},
-    {"effective_bill_date": date(2026, 10, 25)},
-])
+@pytest.mark.parametrize(
+    "edit",
+    [
+        {"amount_primary": Decimal("123")},
+        {"fx_rate_used": Decimal("1.23")},
+        {"effective_bill_date": date(2026, 10, 25)},
+    ],
+)
 async def test_other_financial_edits_take_ownership(session, pending_case, test_user, test_workspace, edit):
     _, account, row = pending_case
     await update_transaction(session, row.id, test_workspace.id, test_user.id, TransactionUpdate(**edit))
@@ -255,10 +316,15 @@ async def test_posted_to_pending_manual_override_survives_sync(session, pending_
     assert row.status == "pending"
 
 
-@pytest.mark.parametrize("field,value", [
-    ("amount", Decimal("80")), ("date", DAY + timedelta(days=1)),
-    ("type", "credit"), ("effective_bill_date", date(2026, 10, 25)),
-])
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("amount", Decimal("80")),
+        ("date", DAY + timedelta(days=1)),
+        ("type", "credit"),
+        ("effective_bill_date", date(2026, 10, 25)),
+    ],
+)
 async def test_legacy_financial_changes_are_not_retired(session, pending_case, field, value):
     _, account, row = pending_case
     setattr(row, field, value)
@@ -268,37 +334,70 @@ async def test_legacy_financial_changes_are_not_retired(session, pending_case, f
     assert not row.is_ignored and not row.sync_metadata
 
 
-async def test_cascaded_transfer_edit_leaves_pending_partner_to_the_provider(session, pending_case, test_user, test_workspace):
+async def test_cascaded_transfer_edit_leaves_pending_partner_to_the_provider(
+    session, pending_case, test_user, test_workspace
+):
     _, _, row = pending_case
     row.transfer_pair_id = uuid.uuid4()
-    other = Account(id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
-                    name="Other", type="checking", currency="BRL", balance=Decimal("0"))
+    other = Account(
+        id=uuid.uuid4(),
+        user_id=test_user.id,
+        workspace_id=test_workspace.id,
+        name="Other",
+        type="checking",
+        currency="BRL",
+        balance=Decimal("0"),
+    )
     session.add(other)
-    partner = Transaction(id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
-                          account_id=other.id, description="Other leg", amount=row.amount, date=DAY,
-                          type="credit", currency="BRL", status="posted", source="manual",
-                          transfer_pair_id=row.transfer_pair_id)
+    partner = Transaction(
+        id=uuid.uuid4(),
+        user_id=test_user.id,
+        workspace_id=test_workspace.id,
+        account_id=other.id,
+        description="Other leg",
+        amount=row.amount,
+        date=DAY,
+        type="credit",
+        currency="BRL",
+        status="posted",
+        source="manual",
+        transfer_pair_id=row.transfer_pair_id,
+    )
     session.add(partner)
     await session.commit()
-    await update_transaction(session, partner.id, test_workspace.id, test_user.id,
-                             TransactionUpdate(amount=Decimal("120")))
+    await update_transaction(
+        session, partner.id, test_workspace.id, test_user.id, TransactionUpdate(amount=Decimal("120"))
+    )
     # The synced leg's amount stays the provider's, so the hold keeps its lifecycle.
     assert partner.amount == Decimal("120") and row.amount == Decimal("100")
     assert not (row.sync_metadata or {}).get("pending_manual_override")
 
 
-async def test_complete_but_stale_snapshot_advances_cursor_without_cleanup(session, pending_case, test_user, test_workspace):
+async def test_complete_but_stale_snapshot_advances_cursor_without_cleanup(
+    session, pending_case, test_user, test_workspace
+):
     conn, account, hold = pending_case
     previous_sync = datetime.now(timezone.utc) - timedelta(days=10)
     conn.last_sync_at = previous_sync
     for key, pair in [("orphan", None), ("paired", uuid.uuid4())]:
-        session.add(Transaction(
-            id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
-            account_id=account.id, external_id=key, description="Sample merchant",
-            original_description="Sample merchant", amount=Decimal("100"), date=DAY,
-            type="debit", source="sync", status="posted", currency="BRL",
-            transfer_pair_id=pair,
-        ))
+        session.add(
+            Transaction(
+                id=uuid.uuid4(),
+                user_id=test_user.id,
+                workspace_id=test_workspace.id,
+                account_id=account.id,
+                external_id=key,
+                description="Sample merchant",
+                original_description="Sample merchant",
+                amount=Decimal("100"),
+                date=DAY,
+                type="debit",
+                source="sync",
+                status="posted",
+                currency="BRL",
+                transfer_pair_id=pair,
+            )
+        )
     await session.commit()
     provider = _cc_provider_mock(bills=[], transactions=[incoming("paired", status="posted")])
     # Structural fetch succeeded, but source timestamp wasn't fresh enough for
@@ -341,7 +440,9 @@ async def test_legacy_manual_amount_is_not_overwritten_on_posting(session, pendi
     assert row.amount == Decimal("80") and row.status == "pending"
 
 
-async def test_bulk_split_assignment_protects_pending_ownership(session, pending_case, client, auth_headers, test_user, test_workspace):
+async def test_bulk_split_assignment_protects_pending_ownership(
+    session, pending_case, client, auth_headers, test_user, test_workspace
+):
     from app.services.transaction_service import bulk_add_to_group
     from tests.test_transactions_bulk_add_to_group import _create_group_with_members
 
@@ -356,7 +457,9 @@ async def test_bulk_split_assignment_protects_pending_ownership(session, pending
 
 
 @pytest.mark.parametrize("retired", [False, True])
-async def test_pending_transfer_sibling_cannot_delete_real_settlement(session, pending_case, test_user, test_workspace, retired):
+async def test_pending_transfer_sibling_cannot_delete_real_settlement(
+    session, pending_case, test_user, test_workspace, retired
+):
     conn, account, hold = pending_case
     hold.transfer_pair_id = uuid.uuid4()
     hold.type = "credit"

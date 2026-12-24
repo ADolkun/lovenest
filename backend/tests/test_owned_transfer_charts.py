@@ -1,4 +1,5 @@
 """The real movement ledger reaches both chart readers without hiding source values."""
+
 import uuid
 from datetime import date
 from decimal import Decimal
@@ -10,8 +11,11 @@ from app.models.bank_connection import BankConnection
 from app.models.investment_evidence import InvestmentLeg, InvestmentObservation
 from app.services.asset_service import _load_asset_native_values, get_asset_value_trend
 from tests.test_owned_transfers_integration import (
-    confirm_transfer, pair, select_lots, transfers as transfers,
+    confirm_transfer,
+    pair,
+    select_lots,
 )
+from tests.test_owned_transfers_integration import transfers as transfers
 
 
 @pytest.mark.asyncio
@@ -20,9 +24,14 @@ async def test_both_history_readers_qualify_movements_and_preserve_source_values
     v = transfers
     request = await select_lots(v, await pair(v, v.a, v.b))
     await confirm_transfer(v, request)
-    v.session.add(AssetValue(
-        asset_id=v.b.id, date=date(2025, 2, 3), amount=Decimal("495"), price=Decimal("99"),
-    ))
+    v.session.add(
+        AssetValue(
+            asset_id=v.b.id,
+            date=date(2025, 2, 3),
+            amount=Decimal("495"),
+            price=Decimal("99"),
+        )
+    )
     if source_state == "unknown_basis":
         # A changed acquisition invalidates its cost without invalidating settled units.
         v.acquisition.price = Decimal("30")
@@ -32,8 +41,12 @@ async def test_both_history_readers_qualify_movements_and_preserve_source_values
         observation.payload = {**observation.payload, "network_status": "unconfirmed"}
     elif source_state == "provider_mismatch":
         connection = BankConnection(
-            workspace_id=v.workspace.id, user_id=v.user.id, provider="onchain",
-            external_id="synthetic-chart-provider", institution_name="Synthetic chart source", credentials={},
+            workspace_id=v.workspace.id,
+            user_id=v.user.id,
+            provider="onchain",
+            external_id="synthetic-chart-provider",
+            institution_name="Synthetic chart source",
+            credentials={},
         )
         v.session.add(connection)
         await v.session.flush()

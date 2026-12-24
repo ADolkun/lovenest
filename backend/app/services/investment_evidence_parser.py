@@ -1,4 +1,5 @@
 """Read source facts without turning transfers or lot assertions into orders."""
+
 import csv
 import hashlib
 import io
@@ -37,8 +38,11 @@ def evidence_time(raw: str | None, formats=(), zone: str | None = None) -> tuple
         result["time_precision"] = "date"
         return result, []
     result["time_precision"] = (
-        "fractional" if re.search(r":\d\d[.,]\d", value)
-        else "second" if re.search(r"\d:\d\d:\d\d", value) else "minute"
+        "fractional"
+        if re.search(r":\d\d[.,]\d", value)
+        else "second"
+        if re.search(r"\d:\d\d:\d\d", value)
+        else "minute"
     )
     if parsed.tzinfo is None and zone in {"UTC", "GMT", "Z"}:
         parsed = parsed.replace(tzinfo=timezone.utc)
@@ -75,7 +79,8 @@ def evidence_decimal(raw) -> Decimal | None:
 
 
 def evidence_settlement(
-    provider_status: str | None, network_status: str | None,
+    provider_status: str | None,
+    network_status: str | None,
 ) -> Literal["settled", "pending", "failed", "unknown"]:
     provider = (provider_status or "").strip().lower()
     network = (network_status or "").strip().lower()
@@ -116,7 +121,10 @@ _EXTRA_COLUMNS = {
     "external_funding_currency": ("external funding currency", "funding currency"),
     "provider_status": ("status", "provider status"),
     "network_status": ("network status",),
-    "chain": ("chain", "blockchain",),
+    "chain": (
+        "chain",
+        "blockchain",
+    ),
     "token_address": ("token address", "mint", "contract address"),
     "provider_asset_id": ("asset id", "currency id"),
     "isin": ("isin",),
@@ -124,8 +132,12 @@ _EXTRA_COLUMNS = {
     "historical_workspace_label": ("source workspace", "historical workspace"),
 }
 _MONEY_FIELDS = {
-    "price": "unit_price", "cost_basis": "acquisition_basis", "total": "total",
-    "subtotal": "subtotal", "fee": "fee", "valuation_amount": "valuation_amount",
+    "price": "unit_price",
+    "cost_basis": "acquisition_basis",
+    "total": "total",
+    "subtotal": "subtotal",
+    "fee": "fee",
+    "valuation_amount": "valuation_amount",
     "external_funding_amount": "external_funding_amount",
 }
 
@@ -146,13 +158,23 @@ def parse_observations_csv(
     headers let a person correct a valid but wrongly detected mapping too.
     """
     from app.services.asset_import_service import (
-        _COLUMN_CANDIDATES, _classify_kind, _date_formats, _decode, _normalize_header,
+        _COLUMN_CANDIDATES,
+        _classify_kind,
+        _date_formats,
+        _decode,
+        _normalize_header,
     )
     from app.services.import_service import _sniff_csv_dialect, infer_date_order
 
-    validated_kind = TypeAdapter(Literal[
-        "primary_activity", "balance_snapshot", "remaining_lots", "tax_workpaper", "recovery_notice",
-    ]).validate_python(source_kind)
+    validated_kind = TypeAdapter(
+        Literal[
+            "primary_activity",
+            "balance_snapshot",
+            "remaining_lots",
+            "tax_workpaper",
+            "recovery_notice",
+        ]
+    ).validate_python(source_kind)
     text = _decode(content)
     reader = csv.DictReader(io.StringIO(text), dialect=_sniff_csv_dialect(text))
     reader.fieldnames = [f.strip() if f else f for f in (reader.fieldnames or [])]
@@ -160,8 +182,7 @@ def parse_observations_csv(
     if not headers or len(set(headers)) != len(headers):
         raise ValueError("CSV requires distinct column headers")
     candidates = {
-        field: names for field, names in _COLUMN_CANDIDATES.items()
-        if field not in {"external_id", "notes", "name"}
+        field: names for field, names in _COLUMN_CANDIDATES.items() if field not in {"external_id", "notes", "name"}
     }
     # An unqualified Amount is often money, and ISIN is not a ticker.
     candidates["quantity"] = tuple(n for n in candidates["quantity"] if n != "amount")
@@ -169,7 +190,18 @@ def parse_observations_csv(
     candidates["cost_basis"] = ("cost basis", "cost basis remaining", "total cost", "basis", "book cost")
     for field, names in _EXTRA_COLUMNS.items():
         candidates[field] = candidates.get(field, ()) + names
-    for field in ("token_program", "source_address", "destination_address", "source_owner", "destination_owner", "raw_units", "decimals", "quantity_role", "fee_payer", "fee_semantics"):
+    for field in (
+        "token_program",
+        "source_address",
+        "destination_address",
+        "source_owner",
+        "destination_owner",
+        "raw_units",
+        "decimals",
+        "quantity_role",
+        "fee_payer",
+        "fee_semantics",
+    ):
         candidates[field] = (field, field.replace("_", " "))
     normalized = {_normalize_header(header): header for header in headers}
     mapping = dict(column_mapping or {})
@@ -219,7 +251,9 @@ def parse_observations_csv(
                 values[target_field] = evidence_decimal(raw)
             except ValueError as exc:
                 values[target_field] = None
-                reason = "ambiguous_decimal_separator" if str(exc) == "Ambiguous decimal separator" else "invalid_decimal"
+                reason = (
+                    "ambiguous_decimal_separator" if str(exc) == "Ambiguous decimal separator" else "invalid_decimal"
+                )
                 reasons.append(reason if reason == "ambiguous_decimal_separator" else f"invalid_{target_field}")
                 errors.append({"row": index, "reason": reason, "field": source_field})
         quantity = values.pop("quantity")
@@ -239,9 +273,17 @@ def parse_observations_csv(
             elif words & {"in", "deposit", "receive", "received"}:
                 direction = "in"
         classification = (
-            "buy" if meaning == "buy" else "sell" if meaning == "sell"
-            else "acquisition" if meaning == "acquire" else "transfer" if meaning == "transfer"
-            else "conversion" if meaning == "signed" else meaning or "unknown"
+            "buy"
+            if meaning == "buy"
+            else "sell"
+            if meaning == "sell"
+            else "acquisition"
+            if meaning == "acquire"
+            else "transfer"
+            if meaning == "transfer"
+            else "conversion"
+            if meaning == "signed"
+            else meaning or "unknown"
         )
         for field, value in values.items():
             if value is not None and value < 0:
@@ -250,9 +292,15 @@ def parse_observations_csv(
                 if field not in {"total", "subtotal", "valuation_amount", "external_funding_amount"}:
                     reasons.append(f"negative_{field}")
         execution_currencies = {
-            cell(row, field).upper() for field in (
-                "currency", "execution_currency", "unit_price_currency", "subtotal_currency", "total_currency",
-            ) if cell(row, field)
+            cell(row, field).upper()
+            for field in (
+                "currency",
+                "execution_currency",
+                "unit_price_currency",
+                "subtotal_currency",
+                "total_currency",
+            )
+            if cell(row, field)
         }
         if len(execution_currencies) > 1:
             reasons.append("monetary_currency_conflict")
@@ -265,58 +313,90 @@ def parse_observations_csv(
         source_fields = {
             target: cell(row, source_field) or None
             for source_field, target in {
-                "quantity": "quantity", "date": "acquisition_date", "date_sold": "disposal_date",
-                "proceeds": "proceeds", "kind": "classification",
-                "currency": "execution_currency", "fee_currency": "fee_currency",
-                "execution_currency": "execution_currency", "valuation_currency": "valuation_currency",
-                "unit_price_currency": "unit_price_currency", "subtotal_currency": "subtotal_currency",
+                "quantity": "quantity",
+                "date": "acquisition_date",
+                "date_sold": "disposal_date",
+                "proceeds": "proceeds",
+                "kind": "classification",
+                "currency": "execution_currency",
+                "fee_currency": "fee_currency",
+                "execution_currency": "execution_currency",
+                "valuation_currency": "valuation_currency",
+                "unit_price_currency": "unit_price_currency",
+                "subtotal_currency": "subtotal_currency",
                 "total_currency": "total_currency",
-                "external_funding_currency": "external_funding_currency", **_MONEY_FIELDS,
-            }.items() if mapping.get(source_field)
+                "external_funding_currency": "external_funding_currency",
+                **_MONEY_FIELDS,
+            }.items()
+            if mapping.get(source_field)
         }
         provider_status, network_status = cell(row, "provider_status") or None, cell(row, "network_status") or None
         external_id = cell(row, "external_id") or cell(row, "execution_id") or None
         try:
-            observations.append(EvidenceObservationInput(
-                reference=f"csv:{digest}:{index}", source="csv", provider=provider,
-                source_kind=validated_kind, source_account_id=source_account_id,
-                source_local_id=external_id, source_locator=f"{source_locator or 'csv'}#row={index}",
-                observed_at=observed_at, **time_fields,
-                provider_status=provider_status, network_status=network_status,
-                settlement_status=evidence_settlement(provider_status, network_status),
-                order_ref=cell(row, "order_ref") or None,
-                historical_workspace_label=cell(row, "historical_workspace_label") or None,
-                coverage=["source_history_bounds_unknown"] + (["unmapped_columns"] if unmapped else []),
-                reason_codes=list(dict.fromkeys(reasons)), source_fields=source_fields,
-                legs=[EvidenceLegInput.model_validate({
-                    "key": cell(row, "leg_ref") or "row", "asset_symbol": cell(row, "ticker").upper() or None,
-                    "direction": direction, "classification": classification,
-                    "quantity": quantity.copy_abs() if quantity is not None else None, **values,
-                    "execution_currency": execution_currency, "valuation_currency": valuation_currency,
-                    "unit_price_origin": "reported" if values.get("unit_price") is not None else "unknown",
-                    "fee_currency": cell(row, "fee_currency") or None,
-                    "external_funding_currency": cell(row, "external_funding_currency") or None,
-                    "chain": cell(row, "chain") or None, "token_address": cell(row, "token_address") or None,
-                    "provider_asset_id": cell(row, "provider_asset_id") or None, "isin": cell(row, "isin") or None,
-                    "transaction_ref": cell(row, "transaction_ref") or None,
-                    "leg_ref": cell(row, "leg_ref") or None,
-                    "execution_id": cell(row, "execution_id") or None,
-                    "token_program": cell(row, "token_program") or None,
-                    "source_address": cell(row, "source_address") or None,
-                    "destination_address": cell(row, "destination_address") or None,
-                    "source_owner": cell(row, "source_owner") or None,
-                    "destination_owner": cell(row, "destination_owner") or None,
-                    "raw_units": cell(row, "raw_units") or None,
-                    "decimals": cell(row, "decimals") or None,
-                    "quantity_role": cell(row, "quantity_role") or None,
-                    "fee_payer": cell(row, "fee_payer") or None,
-                    "fee_semantics": cell(row, "fee_semantics") or "unknown",
-                })],
-            ))
+            observations.append(
+                EvidenceObservationInput(
+                    reference=f"csv:{digest}:{index}",
+                    source="csv",
+                    provider=provider,
+                    source_kind=validated_kind,
+                    source_account_id=source_account_id,
+                    source_local_id=external_id,
+                    source_locator=f"{source_locator or 'csv'}#row={index}",
+                    observed_at=observed_at,
+                    **time_fields,
+                    provider_status=provider_status,
+                    network_status=network_status,
+                    settlement_status=evidence_settlement(provider_status, network_status),
+                    order_ref=cell(row, "order_ref") or None,
+                    historical_workspace_label=cell(row, "historical_workspace_label") or None,
+                    coverage=["source_history_bounds_unknown"] + (["unmapped_columns"] if unmapped else []),
+                    reason_codes=list(dict.fromkeys(reasons)),
+                    source_fields=source_fields,
+                    legs=[
+                        EvidenceLegInput.model_validate(
+                            {
+                                "key": cell(row, "leg_ref") or "row",
+                                "asset_symbol": cell(row, "ticker").upper() or None,
+                                "direction": direction,
+                                "classification": classification,
+                                "quantity": quantity.copy_abs() if quantity is not None else None,
+                                **values,
+                                "execution_currency": execution_currency,
+                                "valuation_currency": valuation_currency,
+                                "unit_price_origin": "reported" if values.get("unit_price") is not None else "unknown",
+                                "fee_currency": cell(row, "fee_currency") or None,
+                                "external_funding_currency": cell(row, "external_funding_currency") or None,
+                                "chain": cell(row, "chain") or None,
+                                "token_address": cell(row, "token_address") or None,
+                                "provider_asset_id": cell(row, "provider_asset_id") or None,
+                                "isin": cell(row, "isin") or None,
+                                "transaction_ref": cell(row, "transaction_ref") or None,
+                                "leg_ref": cell(row, "leg_ref") or None,
+                                "execution_id": cell(row, "execution_id") or None,
+                                "token_program": cell(row, "token_program") or None,
+                                "source_address": cell(row, "source_address") or None,
+                                "destination_address": cell(row, "destination_address") or None,
+                                "source_owner": cell(row, "source_owner") or None,
+                                "destination_owner": cell(row, "destination_owner") or None,
+                                "raw_units": cell(row, "raw_units") or None,
+                                "decimals": cell(row, "decimals") or None,
+                                "quantity_role": cell(row, "quantity_role") or None,
+                                "fee_payer": cell(row, "fee_payer") or None,
+                                "fee_semantics": cell(row, "fee_semantics") or "unknown",
+                            }
+                        )
+                    ],
+                )
+            )
         except ValidationError as exc:
             for error in exc.errors(include_input=False, include_url=False):
-                errors.append({"row": index, "reason": "invalid_source_field", "field": ".".join(map(str, error["loc"]))})
+                errors.append(
+                    {"row": index, "reason": "invalid_source_field", "field": ".".join(map(str, error["loc"]))}
+                )
     return {
-        "observations": observations, "errors": errors, "csv_columns": headers,
-        "column_mapping": mapping, "unmapped_columns": unmapped,
+        "observations": observations,
+        "errors": errors,
+        "csv_columns": headers,
+        "column_mapping": mapping,
+        "unmapped_columns": unmapped,
     }

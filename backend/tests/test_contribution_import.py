@@ -7,6 +7,7 @@ crossed the account's boundary — is pinned first, then the endpoints.
 Every figure and account label here is invented. The file shape is real; the
 data is not.
 """
+
 import uuid
 from datetime import date
 from decimal import Decimal
@@ -63,6 +64,7 @@ _MIXED_HISTORY = _history(
 # Pure: reading the file (no DB)
 # ---------------------------------------------------------------------------
 
+
 def test_reads_only_the_rows_that_crossed_the_boundary():
     columns, matched, skipped = parse_history_csv(_MIXED_HISTORY)
 
@@ -90,10 +92,12 @@ def test_reads_only_the_rows_that_crossed_the_boundary():
 
 
 def test_a_paired_transfer_is_read_by_its_sign_not_its_wording():
-    _, matched, _ = parse_history_csv(_history(
-        _row("04/02/2025", "TRANSFERRED TO VS ROLLOVER IRA CURRENT CONTRIBUTION", "-6535.95"),
-        _row("04/02/2025", "CASH CONTRIBUTION CURRENT YEAR", "6535.95"),
-    ))
+    _, matched, _ = parse_history_csv(
+        _history(
+            _row("04/02/2025", "TRANSFERRED TO VS ROLLOVER IRA CURRENT CONTRIBUTION", "-6535.95"),
+            _row("04/02/2025", "CASH CONTRIBUTION CURRENT YEAR", "6535.95"),
+        )
+    )
 
     # Both rows say "contribution"; only the positive one is one. Reading the
     # word would book the same 6,535.95 into the account twice.
@@ -104,21 +108,25 @@ def test_a_paired_transfer_is_read_by_its_sign_not_its_wording():
 
 
 def test_finds_the_header_under_a_title_line():
-    _, matched, _ = parse_history_csv(_history(
-        _row("03/14/2025", "CASH CONTRIBUTION CURRENT YEAR", "1000.00"),
-        preamble="﻿\n\nBrokerage account activity report\n\n",
-    ))
+    _, matched, _ = parse_history_csv(
+        _history(
+            _row("03/14/2025", "CASH CONTRIBUTION CURRENT YEAR", "1000.00"),
+            preamble="﻿\n\nBrokerage account activity report\n\n",
+        )
+    )
 
     assert len(matched) == 1
     assert matched[0].row_number == 6
 
 
 def test_a_malformed_cell_is_told_apart_from_a_row_this_does_not_model():
-    _, _, skipped = parse_history_csv(_history(
-        _row("03/14/2025", "CASH CONTRIBUTION CURRENT YEAR", "n/a"),
-        _row("not a date", "CASH CONTRIBUTION CURRENT YEAR", "1000.00"),
-        _row("03/14/2025", _DIVIDEND, "12.00"),
-    ))
+    _, _, skipped = parse_history_csv(
+        _history(
+            _row("03/14/2025", "CASH CONTRIBUTION CURRENT YEAR", "n/a"),
+            _row("not a date", "CASH CONTRIBUTION CURRENT YEAR", "1000.00"),
+            _row("03/14/2025", _DIVIDEND, "12.00"),
+        )
+    )
 
     assert [s.reason for s in skipped] == [
         "could not read the amount",
@@ -164,9 +172,7 @@ def test_a_broker_that_calls_it_acct_still_gets_the_refusal():
         "03/14/2025,ROTH IRA,CASH CONTRIBUTION CURRENT YEAR,6535.95\n"
         "02/13/2025,Individual - TOD,Electronic Funds Transfer Received,10000.00\n"
     )
-    _headers, matched, _skipped = parse_history_csv(
-        (header + "\n" + body).encode("utf-8")
-    )
+    _headers, matched, _skipped = parse_history_csv((header + "\n" + body).encode("utf-8"))
 
     assert sorted(row.account or "" for row in matched) == ["Individual - TOD", "ROTH IRA"]
 
@@ -179,9 +185,7 @@ def test_a_balance_column_is_not_mistaken_for_the_account():
         "03/14/2025,CASH CONTRIBUTION CURRENT YEAR,6535.95,11000.00\n"
         "04/02/2025,CASH CONTRIBUTION PRIOR YEAR,1500.00,12500.00\n"
     )
-    _headers, matched, _skipped = parse_history_csv(
-        (header + "\n" + body).encode("utf-8")
-    )
+    _headers, matched, _skipped = parse_history_csv((header + "\n" + body).encode("utf-8"))
 
     assert {row.account for row in matched} == {None}
 
@@ -192,8 +196,7 @@ def test_a_row_the_file_names_no_account_for_is_not_merged_in():
     _headers, matched, skipped = parse_history_csv(
         _history(
             _row("03/14/2025", "CASH CONTRIBUTION CURRENT YEAR", "6535.95"),
-            _row("02/13/2025", "Electronic Funds Transfer Received", "10000.00",
-                 account="Individual - TOD"),
+            _row("02/13/2025", "Electronic Funds Transfer Received", "10000.00", account="Individual - TOD"),
             _row("01/09/2025", "Electronic Funds Transfer Received", "3000.00", account=""),
         )
     )
@@ -206,6 +209,7 @@ def test_a_row_the_file_names_no_account_for_is_not_merged_in():
 # ---------------------------------------------------------------------------
 # API
 # ---------------------------------------------------------------------------
+
 
 @pytest_asyncio.fixture
 async def wallet(session: AsyncSession, test_user, test_workspace) -> uuid.UUID:
@@ -234,17 +238,13 @@ def _upload(content: bytes, wallet: uuid.UUID, account: str | None = None) -> di
 #: What three of six real Fidelity downloads look like: one file, two accounts.
 _TWO_ACCOUNT_HISTORY = _history(
     _row("03/14/2025", "CASH CONTRIBUTION CURRENT YEAR", "6535.95"),
-    _row("03/06/2025", "TRANSFERRED TO VS ROLLOVER IRA CURRENT CONTRIBUTION", "-6535.95",
-         account="Individual - TOD"),
-    _row("02/13/2025", "Electronic Funds Transfer Received", "10000.00",
-         account="Individual - TOD"),
+    _row("03/06/2025", "TRANSFERRED TO VS ROLLOVER IRA CURRENT CONTRIBUTION", "-6535.95", account="Individual - TOD"),
+    _row("02/13/2025", "Electronic Funds Transfer Received", "10000.00", account="Individual - TOD"),
 )
 
 
 @pytest.mark.asyncio
-async def test_a_file_covering_two_accounts_asks_rather_than_merging(
-    client, auth_headers, wallet
-):
+async def test_a_file_covering_two_accounts_asks_rather_than_merging(client, auth_headers, wallet):
     """The preview names the accounts instead of guessing between them, so the
     panel can offer the choice without scraping it out of an error."""
     response = await client.post(
@@ -261,9 +261,7 @@ async def test_a_file_covering_two_accounts_asks_rather_than_merging(
 
 
 @pytest.mark.asyncio
-async def test_importing_a_two_account_file_without_choosing_is_refused(
-    client, auth_headers, session, wallet
-):
+async def test_importing_a_two_account_file_without_choosing_is_refused(client, auth_headers, session, wallet):
     """An import writes into one Wallet. Filing the brokerage account's
     transfers under an IRA would put them against the wrong annual limit and
     the wrong withdrawable basis, so the write path refuses where the preview
@@ -281,9 +279,7 @@ async def test_importing_a_two_account_file_without_choosing_is_refused(
 
 
 @pytest.mark.asyncio
-async def test_naming_the_account_keeps_only_its_rows(
-    client, auth_headers, session, wallet
-):
+async def test_naming_the_account_keeps_only_its_rows(client, auth_headers, session, wallet):
     preview = await client.post(
         "/api/contributions/import/preview",
         headers=auth_headers,
@@ -345,12 +341,8 @@ async def test_preview_writes_nothing(client, auth_headers, session, wallet):
 
 
 @pytest.mark.asyncio
-async def test_import_writes_the_contributions_and_can_be_undone(
-    client, auth_headers, session, wallet
-):
-    response = await client.post(
-        "/api/contributions/import", headers=auth_headers, **_upload(_MIXED_HISTORY, wallet)
-    )
+async def test_import_writes_the_contributions_and_can_be_undone(client, auth_headers, session, wallet):
+    response = await client.post("/api/contributions/import", headers=auth_headers, **_upload(_MIXED_HISTORY, wallet))
 
     assert response.status_code == 200
     body = response.json()
@@ -366,30 +358,22 @@ async def test_import_writes_the_contributions_and_can_be_undone(
     assert {r.source for r in rows} == {"import"}
     assert {str(r.import_id) for r in rows} == {body["import_id"]}
 
-    undo = await client.delete(
-        f"/api/import-logs/{body['import_id']}", headers=auth_headers
-    )
+    undo = await client.delete(f"/api/import-logs/{body['import_id']}", headers=auth_headers)
 
     assert undo.status_code == 204
     assert await _stored(session, wallet) == []
 
 
 @pytest.mark.asyncio
-async def test_the_same_amount_for_two_tax_years_is_two_contributions(
-    client, auth_headers, session, wallet
-):
+async def test_the_same_amount_for_two_tax_years_is_two_contributions(client, auth_headers, session, wallet):
     """Between January and April 15 a wallet takes an identical amount on the
     same day for two different years. `tax_year` is the only thing telling
     them apart, so it has to be in the duplicate key."""
     prior = _history(_row("04/01/2026", "CASH CONTRIBUTION PRIOR YEAR", "7000.00"))
     current = _history(_row("04/01/2026", "CASH CONTRIBUTION CURRENT YEAR", "7000.00"))
 
-    first = await client.post(
-        "/api/contributions/import", headers=auth_headers, **_upload(prior, wallet)
-    )
-    second = await client.post(
-        "/api/contributions/import", headers=auth_headers, **_upload(current, wallet)
-    )
+    first = await client.post("/api/contributions/import", headers=auth_headers, **_upload(prior, wallet))
+    second = await client.post("/api/contributions/import", headers=auth_headers, **_upload(current, wallet))
 
     assert first.json()["created"] == 1
     assert (second.json()["created"], second.json()["duplicates"]) == (1, 0)
@@ -398,23 +382,15 @@ async def test_the_same_amount_for_two_tax_years_is_two_contributions(
 
 @pytest.mark.asyncio
 async def test_reimporting_the_same_file_creates_nothing(client, auth_headers, wallet):
-    first = await client.post(
-        "/api/contributions/import", headers=auth_headers, **_upload(_MIXED_HISTORY, wallet)
-    )
-    second = await client.post(
-        "/api/contributions/import", headers=auth_headers, **_upload(_MIXED_HISTORY, wallet)
-    )
+    first = await client.post("/api/contributions/import", headers=auth_headers, **_upload(_MIXED_HISTORY, wallet))
+    second = await client.post("/api/contributions/import", headers=auth_headers, **_upload(_MIXED_HISTORY, wallet))
 
     assert first.json()["created"] == 4
-    assert second.json() == {
-        "import_id": None, "created": 0, "duplicates": 4, "skipped": 5
-    }
+    assert second.json() == {"import_id": None, "created": 0, "duplicates": 4, "skipped": 5}
 
 
 @pytest.mark.asyncio
-async def test_two_identical_rows_in_one_file_are_two_contributions(
-    client, auth_headers, session, wallet
-):
+async def test_two_identical_rows_in_one_file_are_two_contributions(client, auth_headers, session, wallet):
     # Lovenest ADR 0005: the fingerprint is content, and repeats are counted rather than
     # collapsed — someone really can pay the same amount in twice on one day.
     twice = _history(
@@ -422,38 +398,26 @@ async def test_two_identical_rows_in_one_file_are_two_contributions(
         _row("03/14/2025", "CASH CONTRIBUTION CURRENT YEAR", "250.00"),
     )
 
-    first = await client.post(
-        "/api/contributions/import", headers=auth_headers, **_upload(twice, wallet)
-    )
+    first = await client.post("/api/contributions/import", headers=auth_headers, **_upload(twice, wallet))
     assert first.json()["created"] == 2
     assert len(await _stored(session, wallet)) == 2
 
     # And the second upload of that same pair adds neither.
-    second = await client.post(
-        "/api/contributions/import", headers=auth_headers, **_upload(twice, wallet)
-    )
+    second = await client.post("/api/contributions/import", headers=auth_headers, **_upload(twice, wallet))
     assert (second.json()["created"], second.json()["duplicates"]) == (0, 2)
 
 
 @pytest.mark.asyncio
-async def test_one_stored_row_leaves_the_other_copy_importable(
-    client, auth_headers, session, wallet
-):
+async def test_one_stored_row_leaves_the_other_copy_importable(client, auth_headers, session, wallet):
     once = _history(_row("03/14/2025", "CASH CONTRIBUTION CURRENT YEAR", "250.00"))
     twice = _history(
         _row("03/14/2025", "CASH CONTRIBUTION CURRENT YEAR", "250.00"),
         _row("03/14/2025", "CASH CONTRIBUTION CURRENT YEAR", "250.00"),
     )
 
-    await client.post(
-        "/api/contributions/import", headers=auth_headers, **_upload(once, wallet)
-    )
-    preview = await client.post(
-        "/api/contributions/import/preview", headers=auth_headers, **_upload(twice, wallet)
-    )
-    second = await client.post(
-        "/api/contributions/import", headers=auth_headers, **_upload(twice, wallet)
-    )
+    await client.post("/api/contributions/import", headers=auth_headers, **_upload(once, wallet))
+    preview = await client.post("/api/contributions/import/preview", headers=auth_headers, **_upload(twice, wallet))
+    second = await client.post("/api/contributions/import", headers=auth_headers, **_upload(twice, wallet))
 
     assert [r["duplicate"] for r in preview.json()["matched"]] == [True, False]
     assert (second.json()["created"], second.json()["duplicates"]) == (1, 1)
@@ -473,9 +437,7 @@ async def test_a_missing_column_is_a_400_naming_it(client, auth_headers, wallet)
 
 
 @pytest.mark.asyncio
-async def test_a_wallet_in_another_workspace_is_not_found(
-    client, other_workspace_headers, session, wallet
-):
+async def test_a_wallet_in_another_workspace_is_not_found(client, other_workspace_headers, session, wallet):
     response = await client.post(
         "/api/contributions/import",
         headers=other_workspace_headers,

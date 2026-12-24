@@ -16,8 +16,9 @@ import httpx
 import pytest
 import redis
 
-from app.providers import onchain, onchain_transport as rpc
-from tests.test_providers_onchain import A, JAN23, _settings, _sig, _tx
+from app.providers import onchain
+from app.providers import onchain_transport as rpc
+from tests.test_providers_onchain import JAN23, A, _settings, _sig, _tx
 
 
 class FakeClock:
@@ -55,13 +56,23 @@ def clocked_rpc(monkeypatch):
     clock = FakeClock()
     coordination = FakeCoordination(clock)
     monkeypatch.setattr(rpc, "_redis_client", lambda: coordination)
-    monkeypatch.setattr(rpc, "time", SimpleNamespace(
-        monotonic=lambda: clock.now, time=lambda: clock.epoch + clock.now,
-    ))
+    monkeypatch.setattr(
+        rpc,
+        "time",
+        SimpleNamespace(
+            monotonic=lambda: clock.now,
+            time=lambda: clock.epoch + clock.now,
+        ),
+    )
     monkeypatch.setattr(onchain, "time", SimpleNamespace(monotonic=lambda: clock.now))
-    monkeypatch.setattr(rpc, "asyncio", SimpleNamespace(
-        timeout=asyncio.timeout, sleep=clock.sleep,
-    ))
+    monkeypatch.setattr(
+        rpc,
+        "asyncio",
+        SimpleNamespace(
+            timeout=asyncio.timeout,
+            sleep=clock.sleep,
+        ),
+    )
     monkeypatch.setattr(rpc.random, "uniform", lambda low, high: low)
     return clock, coordination
 
@@ -69,16 +80,28 @@ def clocked_rpc(monkeypatch):
 async def _balance(handler, *, deadline=45):
     with _settings(onchain_rpc_urls={"solana": "https://synthetic.invalid/rpc"}):
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            return await onchain.native_balance(onchain.CHAINS["solana"], A,
-                                                client=client, deadline=deadline)
+            return await onchain.native_balance(onchain.CHAINS["solana"], A, client=client, deadline=deadline)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("header,delay", [
-    ("10", 10), ("1", 1), ("date", 10), ("obsolete-date", 10),
-    ("asctime-date", 10), ("bad", 1.5), (None, 1.5), ("", 1.5), ("-2", 1.5),
-    ("1.5", 1.5), ("NaN", 1.5), ("0", 0), ("past", 0),
-])
+@pytest.mark.parametrize(
+    "header,delay",
+    [
+        ("10", 10),
+        ("1", 1),
+        ("date", 10),
+        ("obsolete-date", 10),
+        ("asctime-date", 10),
+        ("bad", 1.5),
+        (None, 1.5),
+        ("", 1.5),
+        ("-2", 1.5),
+        ("1.5", 1.5),
+        ("NaN", 1.5),
+        ("0", 0),
+        ("past", 0),
+    ],
+)
 async def test_retry_after_delays_the_actual_next_attempt(clocked_rpc, header, delay):
     clock, _ = clocked_rpc
     if header in ("date", "obsolete-date", "asctime-date", "past"):
@@ -102,10 +125,11 @@ async def test_retry_after_delays_the_actual_next_attempt(clocked_rpc, header, d
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("header,expected", [("120", 120), ("9" * 1000, 60)],
-                         ids=["long-valid", "numeric-overflow"])
+@pytest.mark.parametrize("header,expected", [("120", 120), ("9" * 1000, 60)], ids=["long-valid", "numeric-overflow"])
 async def test_excessive_guidance_stops_this_call_and_publishes_a_finite_cooldown(
-    clocked_rpc, header, expected,
+    clocked_rpc,
+    header,
+    expected,
 ):
     clock, coordinator = clocked_rpc
     attempts = []
@@ -157,16 +181,19 @@ async def test_missing_retry_guidance_uses_jitter_and_caps_large_backoff(clocked
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("code,message,retryable", [
-    (429, "rate limited", True),
-    (-32007, "Per-second request limit reached", True),
-    (-32008, "Per-minute request limit reached", True),
-    (-32011, "Method rate limit reached", True),
-    (-32007, "Slot was skipped", False),
-    (-32011, "Network error", False),
-    (-32005, "Node is unhealthy", False),
-    (-32602, "Per-second request limit reached", False),
-])
+@pytest.mark.parametrize(
+    "code,message,retryable",
+    [
+        (429, "rate limited", True),
+        (-32007, "Per-second request limit reached", True),
+        (-32008, "Per-minute request limit reached", True),
+        (-32011, "Method rate limit reached", True),
+        (-32007, "Slot was skipped", False),
+        (-32011, "Network error", False),
+        (-32005, "Node is unhealthy", False),
+        (-32602, "Per-second request limit reached", False),
+    ],
+)
 async def test_only_qualified_rpc_throttles_retry(clocked_rpc, code, message, retryable):
     attempts = []
 
@@ -205,12 +232,21 @@ async def test_collection_attempt_budget_counts_retries_across_reads(clocked_rpc
         return httpx.Response(429, headers={"Retry-After": "0"})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+
         async def read():
             return await rpc.request_json(
-                client, "POST", "https://synthetic.invalid/rpc",
-                endpoint="https://synthetic.invalid/rpc", label="Synthetic RPC",
-                deadline=45, attempts=3, backoff=1.5, timeout=30,
-                concurrency=5, rpc=True, budget=budget,
+                client,
+                "POST",
+                "https://synthetic.invalid/rpc",
+                endpoint="https://synthetic.invalid/rpc",
+                label="Synthetic RPC",
+                deadline=45,
+                attempts=3,
+                backoff=1.5,
+                timeout=30,
+                concurrency=5,
+                rpc=True,
+                budget=budget,
             )
 
         assert await read() == {"result": []}
@@ -243,14 +279,14 @@ async def test_signature_returned_past_deadline_starts_no_payload(clocked_rpc, r
     with _settings():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             with pytest.raises(onchain.OnchainDeadlineExceeded):
-                await onchain.transfers(onchain.CHAINS["solana"], A, limit=25,
-                                        client=client, deadline=45)
+                await onchain.transfers(onchain.CHAINS["solana"], A, limit=25, client=client, deadline=45)
     assert calls == ["getSignaturesForAddress"]
 
 
 @pytest.mark.asyncio
 async def test_coordination_outage_does_not_bypass_the_budget_or_expose_its_url(
-    clocked_rpc, monkeypatch,
+    clocked_rpc,
+    monkeypatch,
 ):
     _, coordinator = clocked_rpc
     calls = []
@@ -268,7 +304,8 @@ async def test_coordination_outage_does_not_bypass_the_budget_or_expose_its_url(
 
 @pytest.mark.asyncio
 async def test_waiting_for_a_full_endpoint_cannot_start_a_request_after_deadline(
-    clocked_rpc, monkeypatch,
+    clocked_rpc,
+    monkeypatch,
 ):
     clock, coordinator = clocked_rpc
     calls = []
@@ -325,14 +362,12 @@ def _coordination_worker():
 
     Settings.model_config.update(env_file=None, secrets_dir=None)
     mode, endpoint = sys.argv[1:]
-    settings = SimpleNamespace(redis_url=os.environ["REDIS_TEST_URL"],
-                               onchain_rpc_urls={"solana": endpoint})
+    settings = SimpleNamespace(redis_url=os.environ["REDIS_TEST_URL"], onchain_rpc_urls={"solana": endpoint})
     throttled = False
     group = "other" if mode == "other" else "shared"
 
     def emit(event, **values):
-        print(json.dumps({"event": event, "at": time.monotonic(),
-                          "mode": mode, "group": group, **values}), flush=True)
+        print(json.dumps({"event": event, "at": time.monotonic(), "mode": mode, "group": group, **values}), flush=True)
 
     async def handler(request):
         nonlocal throttled
@@ -344,9 +379,7 @@ def _coordination_worker():
                 throttled = True
                 return httpx.Response(429, headers={"Retry-After": "1"})
             if method == "getSignaturesForAddress":
-                return httpx.Response(200, json={"result": [
-                    _sig(f"synthetic-{i}", JAN23) for i in range(6)
-                ]})
+                return httpx.Response(200, json={"result": [_sig(f"synthetic-{i}", JAN23) for i in range(6)]})
             if method == "getTransaction":
                 return httpx.Response(200, json={"result": _tx(JAN23, {A: 0})})
             return httpx.Response(200, json={"result": {"value": 0}})
@@ -365,8 +398,7 @@ def _coordination_worker():
         patch.object(rpc, "get_settings", lambda: settings),
         patch.object(onchain, "TX_FETCH_CONCURRENCY", 2),
         patch.object(onchain, "RPC_RETRY_BACKOFF_SECONDS", 0),
-        patch.object(onchain, "_client", lambda: httpx.AsyncClient(
-            transport=httpx.MockTransport(handler))),
+        patch.object(onchain, "_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler))),
     ):
         emit("ready")
         assert sys.stdin.readline().strip() == "start"
@@ -387,11 +419,18 @@ def test_traces_and_balances_share_redis_across_processes_and_event_loops(isolat
     try:
         for mode in modes:
             process = subprocess.Popen(
-                [sys.executable, "-c",
-                 "from tests.test_onchain_rpc import _coordination_worker; _coordination_worker()",
-                 mode, other_endpoint if mode == "other" else endpoint],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                text=True, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+                [
+                    sys.executable,
+                    "-c",
+                    "from tests.test_onchain_rpc import _coordination_worker; _coordination_worker()",
+                    mode,
+                    other_endpoint if mode == "other" else endpoint,
+                ],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
             )
             processes.append(process)
         for process in processes:
@@ -436,10 +475,12 @@ def test_traces_and_balances_share_redis_across_processes_and_event_loops(isolat
     assert sum(event["event"] == "done" for event in events) == 4
     if throttle:
         assert expected_release is not None
-        shared_starts = [event["at"] for event in events if event["event"] == "start"
-                         and event["group"] == "shared" and event["mode"] != "trace-throttle"]
-        other_starts = [event["at"] for event in events if event["event"] == "start"
-                        and event["group"] == "other"]
+        shared_starts = [
+            event["at"]
+            for event in events
+            if event["event"] == "start" and event["group"] == "shared" and event["mode"] != "trace-throttle"
+        ]
+        other_starts = [event["at"] for event in events if event["event"] == "start" and event["group"] == "other"]
         assert min(shared_starts) >= expected_release - 0.03
         assert min(other_starts) < expected_release
 
@@ -464,7 +505,8 @@ def test_real_redis_lease_expiry_cooldown_maximum_and_owner_release(isolated_red
 
 @pytest.mark.asyncio
 async def test_cancelled_grant_acknowledgement_releases_the_real_redis_permit(
-    isolated_redis, monkeypatch,
+    isolated_redis,
+    monkeypatch,
 ):
     from redis import asyncio as aioredis
 
@@ -494,9 +536,14 @@ async def test_cancelled_grant_acknowledgement_releases_the_real_redis_permit(
     try:
         with _settings(onchain_rpc_urls={"solana": endpoint}):
             async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-                task = asyncio.create_task(onchain.native_balance(
-                    onchain.CHAINS["solana"], A, client=client, deadline=time.monotonic() + 2,
-                ))
+                task = asyncio.create_task(
+                    onchain.native_balance(
+                        onchain.CHAINS["solana"],
+                        A,
+                        client=client,
+                        deadline=time.monotonic() + 2,
+                    )
+                )
                 try:
                     await asyncio.wait_for(acquired.wait(), 1)
                 finally:

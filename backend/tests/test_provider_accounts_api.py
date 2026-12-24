@@ -1,4 +1,5 @@
 """Provider account discovery endpoint (issue #51)."""
+
 import uuid
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
@@ -13,9 +14,7 @@ from app.models.user import User
 from app.providers.base import AccountData
 
 
-def _account(
-    external_id: str, name: str = "Checking", has_holdings: bool | None = None
-) -> AccountData:
+def _account(external_id: str, name: str = "Checking", has_holdings: bool | None = None) -> AccountData:
     return AccountData(
         external_id=external_id,
         name=name,
@@ -35,14 +34,10 @@ def _provider(accounts: list[AccountData]) -> AsyncMock:
 
 async def _list_accounts(client: AsyncClient, headers: dict, connection_id, provider):
     with patch("app.services.connection_service.get_provider", return_value=provider):
-        return await client.get(
-            f"/api/connections/{connection_id}/provider-accounts", headers=headers
-        )
+        return await client.get(f"/api/connections/{connection_id}/provider-accounts", headers=headers)
 
 
-async def _set_settings(
-    session: AsyncSession, connection: BankConnection, settings: dict
-) -> None:
+async def _set_settings(session: AsyncSession, connection: BankConnection, settings: dict) -> None:
     connection.settings = settings
     session.add(connection)
     await session.commit()
@@ -271,9 +266,7 @@ async def test_already_imported_account_is_excluded_without_seen_ids(
 
 
 @pytest.mark.asyncio
-async def test_issues_one_provider_request(
-    client: AsyncClient, auth_headers, test_connection: BankConnection
-):
+async def test_issues_one_provider_request(client: AsyncClient, auth_headers, test_connection: BankConnection):
     """SimpleFIN's per-account filter has its own rate-limit bucket — never fan out."""
     provider = _provider([_account(f"acc-{i}") for i in range(5)])
 
@@ -306,9 +299,7 @@ async def test_missing_provider_account_stays_in_the_allowlist(
     test_connection: BankConnection,
 ):
     """A provider outage must not silently drop the user's selection."""
-    await _set_settings(
-        session, test_connection, {"account_allowlist": ["acc-1", "acc-gone"]}
-    )
+    await _set_settings(session, test_connection, {"account_allowlist": ["acc-1", "acc-gone"]})
     provider = _provider([_account("acc-1")])
 
     resp = await _list_accounts(client, auth_headers, test_connection.id, provider)
@@ -319,15 +310,11 @@ async def test_missing_provider_account_stays_in_the_allowlist(
 
 
 @pytest.mark.asyncio
-async def test_non_member_gets_404(
-    client: AsyncClient, other_workspace_headers, test_connection: BankConnection
-):
+async def test_non_member_gets_404(client: AsyncClient, other_workspace_headers, test_connection: BankConnection):
     """Tenancy convention: a connection outside your workspace does not exist."""
     provider = _provider([_account("acc-1")])
 
-    resp = await _list_accounts(
-        client, other_workspace_headers, test_connection.id, provider
-    )
+    resp = await _list_accounts(client, other_workspace_headers, test_connection.id, provider)
 
     assert resp.status_code == 404
 
@@ -395,7 +382,7 @@ async def test_pending_count_treats_an_empty_allowlist_as_a_real_selection(
     session: AsyncSession,
     test_connection: BankConnection,
 ):
-    """"Sync nothing" still leaves a newly appeared account awaiting review."""
+    """ "Sync nothing" still leaves a newly appeared account awaiting review."""
     await _set_settings(
         session,
         test_connection,

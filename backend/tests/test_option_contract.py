@@ -5,6 +5,7 @@ recognising one is what decides an asset's class, its multiplier and its name.
 A shape that matched an ordinary ticker would silently multiply a stock's cost
 basis by a hundred, so the rejections matter more than the acceptances.
 """
+
 from datetime import date
 from decimal import Decimal
 
@@ -39,9 +40,15 @@ def test_real_contracts_are_recognised(symbol: str):
 @pytest.mark.parametrize(
     "ticker",
     [
-        "NVDA", "SPCX", "BTC-USD", "PETR4.SA", "SPAXX", "FZROX",
+        "NVDA",
+        "SPCX",
+        "BTC-USD",
+        "PETR4.SA",
+        "SPAXX",
+        "FZROX",
         "TD:A1B2C3D4:2029-01-01",
-        None, "",
+        None,
+        "",
         # Right shape, wrong right: only a call or a put exists.
         "NVDA250117X00140000",
         # A strike of seven digits, not eight.

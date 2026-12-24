@@ -210,9 +210,7 @@ def summarise(
         "distributions": cents(distributions),
         "net": cents(net),
         "current_value": None if current_value is None else cents(_d(current_value)),
-        "return_net_of_contributions": (
-            None if current_value is None else cents(_d(current_value) - paid_in)
-        ),
+        "return_net_of_contributions": (None if current_value is None else cents(_d(current_value) - paid_in)),
         "years": [
             {
                 "tax_year": year,
@@ -240,16 +238,12 @@ def withdrawable_basis(rows: Iterable, *, as_of: _date) -> Decimal:
 # ---------------------------------------------------------------------------
 
 
-async def _treatments_by_group(
-    session: AsyncSession, workspace_id: uuid.UUID
-) -> dict[uuid.UUID, Optional[str]]:
+async def _treatments_by_group(session: AsyncSession, workspace_id: uuid.UUID) -> dict[uuid.UUID, Optional[str]]:
     return {
         group_id: treatment
         for group_id, treatment in (
             await session.execute(
-                select(AssetGroup.id, AssetGroup.tax_treatment).where(
-                    AssetGroup.workspace_id == workspace_id
-                )
+                select(AssetGroup.id, AssetGroup.tax_treatment).where(AssetGroup.workspace_id == workspace_id)
             )
         ).all()
     }
@@ -283,9 +277,7 @@ async def _load(
         query = query.where(AssetContribution.group_id == group_id)
     if tax_year is not None:
         query = query.where(AssetContribution.tax_year == tax_year)
-    result = await session.execute(
-        query.order_by(AssetContribution.date.desc(), AssetContribution.created_at.desc())
-    )
+    result = await session.execute(query.order_by(AssetContribution.date.desc(), AssetContribution.created_at.desc()))
     return list(result.scalars().all())
 
 
@@ -301,9 +293,7 @@ async def list_contributions(
     return [_to_read(row, as_of) for row in rows]
 
 
-async def _require_group(
-    session: AsyncSession, group_id: uuid.UUID, workspace_id: uuid.UUID
-) -> AssetGroup:
+async def _require_group(session: AsyncSession, group_id: uuid.UUID, workspace_id: uuid.UUID) -> AssetGroup:
     """The wallet, or the same 404 a wallet outside the workspace gets.
 
     `group_id` arrives from a request and is a bare foreign key, so checking
@@ -379,9 +369,7 @@ async def update_contribution(
     return _to_read(row, as_of)
 
 
-async def delete_contribution(
-    session: AsyncSession, contribution_id: uuid.UUID, workspace_id: uuid.UUID
-) -> bool:
+async def delete_contribution(session: AsyncSession, contribution_id: uuid.UUID, workspace_id: uuid.UUID) -> bool:
     row = await session.get(AssetContribution, contribution_id)
     if row is None or row.workspace_id != workspace_id:
         return False
@@ -418,22 +406,16 @@ async def summaries(
     # of one workspace would read different returns off identical rows. For
     # the same reason a holding with no rate into the reader's currency is
     # still in `current_value`, so only an unvalued one makes it incomplete.
-    wallets = {
-        g.id: g for g in await asset_group_service.get_groups(session, workspace_id, user_id)
-    }
+    wallets = {g.id: g for g in await asset_group_service.get_groups(session, workspace_id, user_id)}
 
     out = []
     for group_id, group_rows in by_group.items():
         wallet = wallets.get(group_id)
-        comparable = (
-            wallet is not None and wallet.currency is not None and wallet.unvalued_count == 0
-        )
+        comparable = wallet is not None and wallet.currency is not None and wallet.unvalued_count == 0
         summary = summarise(
             group_rows,
             as_of=as_of,
-            current_value=(
-                Decimal(str(wallet.current_value)) if wallet is not None and comparable else None
-            ),
+            current_value=(Decimal(str(wallet.current_value)) if wallet is not None and comparable else None),
         )
         out.append(
             ContributionSummaryRead(
@@ -449,10 +431,7 @@ async def summaries(
 async def _currencies_by_group(
     session: AsyncSession, workspace_id: uuid.UUID, user_id: uuid.UUID
 ) -> dict[uuid.UUID, Optional[str]]:
-    return {
-        g.id: g.currency
-        for g in await asset_group_service.get_groups(session, workspace_id, user_id)
-    }
+    return {g.id: g.currency for g in await asset_group_service.get_groups(session, workspace_id, user_id)}
 
 
 async def _to_primary(
@@ -534,24 +513,24 @@ async def annual_by_tax_treatment(
         treatment = treatments.get(row.group_id)
         if treatment is None or row.kind != "contribution":
             continue
-        totals[treatment] += await _to_primary(
-            session, _d(row.amount), currencies.get(row.group_id), primary_currency
-        )
+        totals[treatment] += await _to_primary(session, _d(row.amount), currencies.get(row.group_id), primary_currency)
     return dict(totals)
 
 
-async def delete_by_import(
-    session: AsyncSession, import_id: uuid.UUID, workspace_id: uuid.UUID
-) -> int:
+async def delete_by_import(session: AsyncSession, import_id: uuid.UUID, workspace_id: uuid.UUID) -> int:
     """Take back every contribution one import wrote."""
     rows = (
-        await session.execute(
-            select(AssetContribution).where(
-                AssetContribution.import_id == import_id,
-                AssetContribution.workspace_id == workspace_id,
+        (
+            await session.execute(
+                select(AssetContribution).where(
+                    AssetContribution.import_id == import_id,
+                    AssetContribution.workspace_id == workspace_id,
+                )
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     for row in rows:
         await session.delete(row)
     return len(rows)

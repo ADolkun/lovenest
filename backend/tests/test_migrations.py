@@ -13,12 +13,7 @@ def test_migrations_have_single_head():
 
 
 def test_invoice_attachment_downgrade_skips_numbers_that_overflow_integer(monkeypatch):
-    path = (
-        Path(__file__).resolve().parents[1]
-        / "alembic"
-        / "versions"
-        / "093_invoice_attachments.py"
-    )
+    path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "093_invoice_attachments.py"
     spec = importlib.util.spec_from_file_location("invoice_attachment_migration", path)
     assert spec is not None and spec.loader is not None
     migration = importlib.util.module_from_spec(spec)

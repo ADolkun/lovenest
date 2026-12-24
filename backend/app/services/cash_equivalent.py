@@ -19,14 +19,34 @@ CASH_EQUIVALENT_TYPE = "cash_equivalent"
 CASH_EQUIVALENT_TICKERS = frozenset(
     {
         # Fidelity
-        "SPAXX", "FDRXX", "FZFXX", "SPRXX", "SPCXX", "FDLXX", "FZDXX",
+        "SPAXX",
+        "FDRXX",
+        "FZFXX",
+        "SPRXX",
+        "SPCXX",
+        "FDLXX",
+        "FZDXX",
         # Vanguard
-        "VMFXX", "VMRXX", "VUSXX", "VMSXX",
+        "VMFXX",
+        "VMRXX",
+        "VUSXX",
+        "VMSXX",
         # Schwab
-        "SWVXX", "SNVXX", "SNSXX", "SWGXX",
+        "SWVXX",
+        "SNVXX",
+        "SNSXX",
+        "SWGXX",
         # Stablecoins
-        "USDT", "USDC", "DAI", "BUSD", "TUSD", "USDP", "PYUSD", "FDUSD",
-        "GUSD", "EURC",
+        "USDT",
+        "USDC",
+        "DAI",
+        "BUSD",
+        "TUSD",
+        "USDP",
+        "PYUSD",
+        "FDUSD",
+        "GUSD",
+        "EURC",
     }
 )
 

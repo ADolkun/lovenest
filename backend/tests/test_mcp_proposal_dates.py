@@ -33,11 +33,7 @@ async def test_undated_proposal_uses_the_workspace_day(
     field: str,
 ) -> None:
     # 26 hours apart, so the two never share a date and one always differs from the server's.
-    zone = next(
-        name
-        for name in ("Pacific/Kiritimati", "Etc/GMT+12")
-        if today_in(ZoneInfo(name)) != date.today()
-    )
+    zone = next(name for name in ("Pacific/Kiritimati", "Etc/GMT+12") if today_in(ZoneInfo(name)) != date.today())
     test_workspace.timezone = zone
     await session.commit()
 

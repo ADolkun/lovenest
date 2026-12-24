@@ -14,11 +14,10 @@ import urllib.request
 from contextlib import contextmanager
 from datetime import date, timedelta
 
+import tax_engine
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-
-import tax_engine
 
 logger = logging.getLogger(__name__)
 
@@ -71,21 +70,15 @@ _CARD_CREDIT_PAYMENT_MARKERS = (
     ("PENDING PAYMENT",),
 )
 _LEDGER_PARAMS = {
+    **{f"card_pmt_{i}": [f"%{marker}%" for marker in group] for i, group in enumerate(_CARD_CREDIT_PAYMENT_MARKERS)},
     **{
-        f"card_pmt_{i}": [f"%{marker}%" for marker in group]
-        for i, group in enumerate(_CARD_CREDIT_PAYMENT_MARKERS)
-    },
-    **{
-        f"bank_pmt_{i}": [f"%{marker}%" for marker in group]
-        for i, group in enumerate(_BANK_DEBIT_CARD_PAYMENT_MARKERS)
+        f"bank_pmt_{i}": [f"%{marker}%" for marker in group] for i, group in enumerate(_BANK_DEBIT_CARD_PAYMENT_MARKERS)
     },
 }
 
 
 def _matches_any(t, prefix):
-    return " OR ".join(
-        f"{t}.description ILIKE ALL (%({key})s)" for key in _LEDGER_PARAMS if key.startswith(prefix)
-    )
+    return " OR ".join(f"{t}.description ILIKE ALL (%({key})s)" for key in _LEDGER_PARAMS if key.startswith(prefix))
 
 
 # Ledger query fragments over a transaction alias, its account and its
@@ -349,7 +342,8 @@ def writeoffs(auth=Depends(require_auth)):
 
     try:
         with db_conn() as conn, conn.cursor() as cur:
-            cur.execute(f"""
+            cur.execute(
+                f"""
                 SELECT c.name, t.date, t.description, {signed_amount}
                 FROM transactions t
                 JOIN accounts a ON a.id = t.account_id
@@ -364,7 +358,9 @@ def writeoffs(auth=Depends(require_auth)):
                   AND g.name = 'Business / Schedule C'
                   {ws_sql}
                 ORDER BY c.name, t.date DESC
-            """, params)
+            """,
+                params,
+            )
             schedule_c = _net_groups(
                 (
                     (category, amount, {"date": day.isoformat(), "description": description or ""})
@@ -375,7 +371,8 @@ def writeoffs(auth=Depends(require_auth)):
             )
 
             # Tags live as free text in notes, so they are extracted in Python.
-            cur.execute(f"""
+            cur.execute(
+                f"""
                 SELECT t.notes, t.date, t.description, {signed_amount}
                 FROM transactions t
                 JOIN accounts a ON a.id = t.account_id
@@ -389,7 +386,9 @@ def writeoffs(auth=Depends(require_auth)):
                   AND t.notes ILIKE '%%#ded%%'
                   {ws_sql}
                 ORDER BY t.date DESC
-            """, params)
+            """,
+                params,
+            )
             tagged = []
             for notes, day, description, amount in cur.fetchall():
                 if not amount:
@@ -431,12 +430,19 @@ def _reportable_gain(auth):
             key: float(data[key]) if data.get(key) is not None else None
             for key in ("reportable_gain", "non_reportable_gain")
         }
-        for key in ("known_reportable_gain", "known_non_reportable_gain", "basis_complete", "non_reportable_basis_complete"):
+        for key in (
+            "known_reportable_gain",
+            "known_non_reportable_gain",
+            "basis_complete",
+            "non_reportable_basis_complete",
+        ):
             if key in data:
                 result[key] = data[key]
         if result["reportable_gain"] is None or data.get("basis_complete") is False:
             result["reportable_gain"] = None
-            result["gain_error"] = "original acquisition evidence is incomplete; a known subtotal is not a complete reportable gain"
+            result["gain_error"] = (
+                "original acquisition evidence is incomplete; a known subtotal is not a complete reportable gain"
+            )
         if result["non_reportable_gain"] is None or data.get("non_reportable_basis_complete") is False:
             result["non_reportable_gain"] = None
             result["non_reportable_gain_error"] = "excluded gains have incomplete acquisition evidence"

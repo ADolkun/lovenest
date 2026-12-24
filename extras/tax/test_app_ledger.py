@@ -5,6 +5,7 @@ P&L counts; write-offs keep their own inclusion rules.
 The query tests need Postgres: point TAX_TEST_DATABASE_URL at a disposable
 database. Every table is TEMP, so nothing outlives the test's session.
 """
+
 import ast
 import os
 import pathlib
@@ -16,10 +17,7 @@ from unittest import mock
 import app
 
 TEST_DB = os.environ.get("TAX_TEST_DATABASE_URL", "")
-SEMANTICS = (
-    pathlib.Path(__file__).resolve().parents[2]
-    / "backend" / "app" / "services" / "transaction_semantics.py"
-)
+SEMANTICS = pathlib.Path(__file__).resolve().parents[2] / "backend" / "app" / "services" / "transaction_semantics.py"
 WS = str(uuid.uuid4())
 
 SCHEMA = """
@@ -74,13 +72,12 @@ class CardPaymentMarkersTest(unittest.TestCase):
         backend = {
             node.targets[0].id: ast.literal_eval(node.value)
             for node in tree.body
-            if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
+            if isinstance(node, ast.Assign)
+            and isinstance(node.targets[0], ast.Name)
             and node.targets[0].id.endswith("_PAYMENT_MARKERS")
         }
         self.assertEqual(backend["_CARD_CREDIT_PAYMENT_MARKERS"], app._CARD_CREDIT_PAYMENT_MARKERS)
-        self.assertEqual(
-            backend["_BANK_DEBIT_CARD_PAYMENT_MARKERS"], app._BANK_DEBIT_CARD_PAYMENT_MARKERS
-        )
+        self.assertEqual(backend["_BANK_DEBIT_CARD_PAYMENT_MARKERS"], app._BANK_DEBIT_CARD_PAYMENT_MARKERS)
 
 
 @unittest.skipUnless(TEST_DB, "set TAX_TEST_DATABASE_URL to a disposable Postgres")
@@ -102,8 +99,7 @@ class LedgerQueryTest(unittest.TestCase):
     def _row(self, table, **values):
         values.setdefault("id", uuid.uuid4())
         self.conn.execute(
-            f"INSERT INTO {table} ({', '.join(values)}) "
-            f"VALUES ({', '.join(f'%({k})s' for k in values)})",
+            f"INSERT INTO {table} ({', '.join(values)}) VALUES ({', '.join(f'%({k})s' for k in values)})",
             values,
         )
         return values["id"]
@@ -112,14 +108,22 @@ class LedgerQueryTest(unittest.TestCase):
         extra.setdefault("date", "2026-03-01")
         extra.setdefault("description", "TEST")
         return self._row(
-            "transactions", workspace_id=WS, account_id=account or self.checking,
-            category_id=category, type=type_, amount=amount, **extra,
+            "transactions",
+            workspace_id=WS,
+            account_id=account or self.checking,
+            category_id=category,
+            type=type_,
+            amount=amount,
+            **extra,
         )
 
     def _link(self, reimbursement, expense, amount):
         self._row(
-            "transaction_reimbursements", workspace_id=WS,
-            reimbursement_id=reimbursement, expense_id=expense, amount=amount,
+            "transaction_reimbursements",
+            workspace_id=WS,
+            reimbursement_id=reimbursement,
+            expense_id=expense,
+            amount=amount,
         )
 
     @contextmanager
@@ -127,12 +131,14 @@ class LedgerQueryTest(unittest.TestCase):
         yield self.conn
 
     def _call(self, endpoint):
-        with mock.patch.object(app, "DATABASE_URL", "postgresql://test"), \
-             mock.patch.object(app, "HUB_WORKSPACE_ID", WS), \
-             mock.patch.object(app, "db_conn", self._db), \
-             mock.patch.object(app, "_ytd_end", return_value="2027-01-01"), \
-             mock.patch.object(app, "_reportable_gain", return_value={}), \
-             mock.patch.object(app, "_reportable_income", return_value={}):
+        with (
+            mock.patch.object(app, "DATABASE_URL", "postgresql://test"),
+            mock.patch.object(app, "HUB_WORKSPACE_ID", WS),
+            mock.patch.object(app, "db_conn", self._db),
+            mock.patch.object(app, "_ytd_end", return_value="2027-01-01"),
+            mock.patch.object(app, "_reportable_gain", return_value={}),
+            mock.patch.object(app, "_reportable_income", return_value={}),
+        ):
             result = endpoint({"X-Workspace-Id": WS})
         self.assertNotIn("error", result)
         return result
@@ -222,13 +228,20 @@ class LedgerQueryTest(unittest.TestCase):
 
         result = self._call(app.writeoffs)
 
-        self.assertEqual(result["schedule_c"], [{
-            "category": "Software", "total": 250.0, "count": 2,
-            "items": [
-                {"date": "2026-02-10", "description": "TEST", "amount": -50.0},
-                {"date": "2026-02-01", "description": "TEST", "amount": 300.0},
+        self.assertEqual(
+            result["schedule_c"],
+            [
+                {
+                    "category": "Software",
+                    "total": 250.0,
+                    "count": 2,
+                    "items": [
+                        {"date": "2026-02-10", "description": "TEST", "amount": -50.0},
+                        {"date": "2026-02-01", "description": "TEST", "amount": 300.0},
+                    ],
+                }
             ],
-        }])
+        )
         self.assertEqual(result["totals"]["schedule_c_total"], 250)
 
     def test_writeoffs_keep_rows_user_pnl_leaves_out(self):
@@ -258,8 +271,9 @@ class LedgerQueryTest(unittest.TestCase):
 
         result = self._call(app.writeoffs)
 
-        self.assertEqual([(t["tag"], t["total"], t["count"]) for t in result["deduction_tags"]],
-                         [("#ded-charity", 50.0, 2)])
+        self.assertEqual(
+            [(t["tag"], t["total"], t["count"]) for t in result["deduction_tags"]], [("#ded-charity", 50.0, 2)]
+        )
         self.assertEqual(result["totals"]["ded_total"], 50)
 
 

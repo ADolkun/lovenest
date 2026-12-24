@@ -28,10 +28,7 @@ def matches(conditions_op, conditions, *, magnitude: bool, monkeypatch) -> list:
     with monkeypatch.context() as patch:
         if magnitude:
             patch.setattr(rule_engine, "_signed_amount", lambda tx, raw: rule_engine._to_decimal(raw))
-        return [
-            i for i, tx in enumerate(TRANSACTIONS)
-            if evaluate_conditions(conditions_op, conditions, tx)
-        ]
+        return [i for i, tx in enumerate(TRANSACTIONS) if evaluate_conditions(conditions_op, conditions, tx)]
 
 
 SAME_MEANING_RULES = [
@@ -40,8 +37,13 @@ SAME_MEANING_RULES = [
     ("and", [DEBIT, amount("equals", "50.00")]),
     ("and", [DEBIT, amount("not_equals", 50)]),
     ("and", [{"op": "or", "conditions": [amount("lt", "10"), amount("gt", "200")]}, DEBIT]),
-    ("or", [{"op": "and", "conditions": [DEBIT, amount("gte", "100")]},
-            {"field": "description", "op": "contains", "value": "NOPE"}]),
+    (
+        "or",
+        [
+            {"op": "and", "conditions": [DEBIT, amount("gte", "100")]},
+            {"field": "description", "op": "contains", "value": "NOPE"},
+        ],
+    ),
 ]
 
 
@@ -66,19 +68,25 @@ def test_rewrite_keeps_value_types_and_does_not_mutate_input():
     result = to_signed_amounts("and", conditions)
 
     assert result.conditions[1:] == [
-        amount("lte", "-50.00"), amount("gt", -100), amount("gte", -2.5), amount("lt", "-7"),
+        amount("lte", "-50.00"),
+        amount("gt", -100),
+        amount("gte", -2.5),
+        amount("lt", "-7"),
     ]
     assert conditions[1] == amount("gte", "50.00")
 
 
-@pytest.mark.parametrize(("conditions_op", "conditions"), [
-    ("and", [DEBIT, amount("lte", "-50")]),
-    ("and", [CREDIT, amount("gte", "50")]),
-    ("and", [DEBIT, amount("equals", 0)]),
-    ("and", [DEBIT, {"field": "description", "op": "contains", "value": "50"}]),
-    ("and", [DEBIT, amount("contains", "50")]),
-    ("and", [{"field": "type", "op": "equals", "value": "debit"}]),
-])
+@pytest.mark.parametrize(
+    ("conditions_op", "conditions"),
+    [
+        ("and", [DEBIT, amount("lte", "-50")]),
+        ("and", [CREDIT, amount("gte", "50")]),
+        ("and", [DEBIT, amount("equals", 0)]),
+        ("and", [DEBIT, {"field": "description", "op": "contains", "value": "50"}]),
+        ("and", [DEBIT, amount("contains", "50")]),
+        ("and", [{"field": "type", "op": "equals", "value": "debit"}]),
+    ],
+)
 def test_rules_already_meaning_the_same_are_left_alone(conditions_op, conditions):
     result = to_signed_amounts(conditions_op, conditions)
 
@@ -86,12 +94,15 @@ def test_rules_already_meaning_the_same_are_left_alone(conditions_op, conditions
     assert result.conditions == conditions
 
 
-@pytest.mark.parametrize(("conditions_op", "conditions"), [
-    ("and", [amount("gte", "-5")]),
-    ("and", [{"field": "description", "op": "contains", "value": "SHOP"}, amount("lt", -1)]),
-    ("and", [DEBIT, amount("gte", "50"), amount("lte", "-10")]),
-    ("and", [DEBIT, amount("gte", "fifty")]),
-])
+@pytest.mark.parametrize(
+    ("conditions_op", "conditions"),
+    [
+        ("and", [amount("gte", "-5")]),
+        ("and", [{"field": "description", "op": "contains", "value": "SHOP"}, amount("lt", -1)]),
+        ("and", [DEBIT, amount("gte", "50"), amount("lte", "-10")]),
+        ("and", [DEBIT, amount("gte", "fifty")]),
+    ],
+)
 def test_rules_that_cannot_keep_their_meaning_are_reported_not_rewritten(conditions_op, conditions):
     result = to_signed_amounts(conditions_op, conditions)
 
@@ -130,10 +141,7 @@ def mixed_matches(conditions_op, conditions, *, magnitude: bool, monkeypatch) ->
     with monkeypatch.context() as patch:
         if magnitude:
             patch.setattr(rule_engine, "_signed_amount", lambda tx, raw: rule_engine._to_decimal(raw))
-        return [
-            i for i, tx in enumerate(MIXED_TRANSACTIONS)
-            if evaluate_conditions(conditions_op, conditions, tx)
-        ]
+        return [i for i, tx in enumerate(MIXED_TRANSACTIONS) if evaluate_conditions(conditions_op, conditions, tx)]
 
 
 # Every place an amount leaf can sit, by the operator of its container and of
@@ -185,10 +193,14 @@ def test_unscoped_amount_from_a_netflix_style_rule_matches_the_debit_again(monke
     result = to_signed_amounts("and", conditions)
 
     assert result.conditions == [
-        SHOP, {"op": "or", "conditions": [amount("equals", "50.00"), amount("equals", "-50.00")]},
+        SHOP,
+        {"op": "or", "conditions": [amount("equals", "50.00"), amount("equals", "-50.00")]},
     ]
-    debits = [i for i in mixed_matches("and", result.conditions, magnitude=False, monkeypatch=monkeypatch)
-              if MIXED_TRANSACTIONS[i].type == "debit"]
+    debits = [
+        i
+        for i in mixed_matches("and", result.conditions, magnitude=False, monkeypatch=monkeypatch)
+        if MIXED_TRANSACTIONS[i].type == "debit"
+    ]
     assert debits
 
 
@@ -211,19 +223,25 @@ def test_unscoped_partners_keep_value_types():
     result = to_signed_amounts("or", conditions)
 
     assert result.conditions == [
-        amount("gte", "50.00"), amount("lte", "-50.00"),
-        amount("gt", 7), amount("lt", -7),
+        amount("gte", "50.00"),
+        amount("lte", "-50.00"),
+        amount("gt", 7),
+        amount("lt", -7),
         {"op": "and", "conditions": [amount("lte", 2.5), amount("gte", -2.5)]},
-        amount("equals", "+3"), amount("equals", "-3"),
+        amount("equals", "+3"),
+        amount("equals", "-3"),
     ]
 
 
-@pytest.mark.parametrize(("op", "expected"), [
-    ("lte", [amount("equals", "0.00")]),
-    ("gt", [amount("not_equals", "0.00")]),
-    ("lt", [amount("equals", "0.00"), amount("not_equals", "0.00")]),
-    ("gte", [{"op": "or", "conditions": [amount("equals", "0.00"), amount("not_equals", "0.00")]}]),
-])
+@pytest.mark.parametrize(
+    ("op", "expected"),
+    [
+        ("lte", [amount("equals", "0.00")]),
+        ("gt", [amount("not_equals", "0.00")]),
+        ("lt", [amount("equals", "0.00"), amount("not_equals", "0.00")]),
+        ("gte", [{"op": "or", "conditions": [amount("equals", "0.00"), amount("not_equals", "0.00")]}]),
+    ],
+)
 def test_a_zero_bound_is_written_with_equality_only(op, expected):
     result = to_signed_amounts("and", [amount(op, "0.00")])
 
@@ -231,12 +249,15 @@ def test_a_zero_bound_is_written_with_equality_only(op, expected):
     assert result.conditions == expected
 
 
-@pytest.mark.parametrize(("op", "expected"), [
-    ("lte", [DEBIT, amount("equals", 0)]),
-    ("gt", [DEBIT, amount("not_equals", 0)]),
-    ("lt", [DEBIT, amount("equals", 0), amount("not_equals", 0)]),
-    ("gte", [DEBIT, {"op": "or", "conditions": [amount("equals", 0), amount("not_equals", 0)]}]),
-])
+@pytest.mark.parametrize(
+    ("op", "expected"),
+    [
+        ("lte", [DEBIT, amount("equals", 0)]),
+        ("gt", [DEBIT, amount("not_equals", 0)]),
+        ("lt", [DEBIT, amount("equals", 0), amount("not_equals", 0)]),
+        ("gte", [DEBIT, {"op": "or", "conditions": [amount("equals", 0), amount("not_equals", 0)]}]),
+    ],
+)
 def test_a_debit_zero_bound_is_written_with_equality(op, expected, monkeypatch):
     conditions = [DEBIT, amount(op, 0)]
     before = mixed_matches("and", conditions, magnitude=True, monkeypatch=monkeypatch)
@@ -250,14 +271,32 @@ def test_a_debit_zero_bound_is_written_with_equality(op, expected, monkeypatch):
     assert to_magnitude_amounts("and", result.conditions).conditions == expected
 
 
-@pytest.mark.parametrize(("conditions_op", "conditions"), [
-    ("and", [{"op": "or", "conditions": [DEBIT, CAFE]},
-             {"op": "or", "conditions": [amount("lt", "0"), amount("lt", "0"), amount("gt", "0")]}]),
-    ("and", [{"op": "or", "conditions": [amount("lt", "50"), amount("lt", "10"), CAFE, amount("lte", "0")]},
-             amount("equals", "0")]),
-    ("or", [{"op": "and", "conditions": [CAFE, amount("gte", "0")]},
-            {"op": "and", "conditions": [amount("not_equals", "0"), amount("gt", "0"), amount("gt", "0")]}]),
-])
+@pytest.mark.parametrize(
+    ("conditions_op", "conditions"),
+    [
+        (
+            "and",
+            [
+                {"op": "or", "conditions": [DEBIT, CAFE]},
+                {"op": "or", "conditions": [amount("lt", "0"), amount("lt", "0"), amount("gt", "0")]},
+            ],
+        ),
+        (
+            "and",
+            [
+                {"op": "or", "conditions": [amount("lt", "50"), amount("lt", "10"), CAFE, amount("lte", "0")]},
+                amount("equals", "0"),
+            ],
+        ),
+        (
+            "or",
+            [
+                {"op": "and", "conditions": [CAFE, amount("gte", "0")]},
+                {"op": "and", "conditions": [amount("not_equals", "0"), amount("gt", "0"), amount("gt", "0")]},
+            ],
+        ),
+    ],
+)
 def test_zero_bounds_beside_other_amounts_settle_and_keep_their_meaning(conditions_op, conditions, monkeypatch):
     before = mixed_matches(conditions_op, conditions, magnitude=True, monkeypatch=monkeypatch)
 

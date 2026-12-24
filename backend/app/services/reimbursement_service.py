@@ -7,6 +7,7 @@ relies on: for every row, the links touching it add up to no more than its
 amount, so the share it keeps is never negative and net cash flow is
 conserved.
 """
+
 import uuid
 from collections import defaultdict
 from collections.abc import Collection
@@ -68,9 +69,7 @@ def _eligible_row():
     )
 
 
-async def _eligibility_flags(
-    session: AsyncSession, transaction_ids: list[uuid.UUID]
-) -> dict[uuid.UUID, Any]:
+async def _eligibility_flags(session: AsyncSession, transaction_ids: list[uuid.UUID]) -> dict[uuid.UUID, Any]:
     result = await session.execute(
         select(
             Transaction.id,
@@ -98,10 +97,7 @@ def _ineligibility(tx: Transaction, flags: Any) -> Optional[str]:
     if flags.card_payment:
         return "is a credit card payment."
     if flags.split:
-        return (
-            "is split with a group. Use a group settlement to record what "
-            "others paid back."
-        )
+        return "is split with a group. Use a group settlement to record what others paid back."
     if tx.is_ignored:
         return "is ignored."
     if tx.exclude_from_pnl:
@@ -111,9 +107,7 @@ def _ineligibility(tx: Transaction, flags: Any) -> Optional[str]:
     return None
 
 
-async def linked_totals(
-    session: AsyncSession, transaction_ids: list[uuid.UUID]
-) -> dict[uuid.UUID, Decimal]:
+async def linked_totals(session: AsyncSession, transaction_ids: list[uuid.UUID]) -> dict[uuid.UUID, Decimal]:
     """Sum of link amounts per row, whichever side of the link it is on.
     Rows without links are absent."""
     if not transaction_ids:
@@ -146,16 +140,11 @@ async def lock_rows(session: AsyncSession, transaction_ids: list[uuid.UUID]) -> 
     if not transaction_ids:
         return
     await session.execute(
-        select(Transaction.id)
-        .where(Transaction.id.in_(transaction_ids))
-        .order_by(Transaction.id)
-        .with_for_update()
+        select(Transaction.id).where(Transaction.id.in_(transaction_ids)).order_by(Transaction.id).with_for_update()
     )
 
 
-async def ensure_unlinked(
-    session: AsyncSession, transaction_ids: list[uuid.UUID], message: str
-) -> None:
+async def ensure_unlinked(session: AsyncSession, transaction_ids: list[uuid.UUID], message: str) -> None:
     """Refuse when any of these rows is linked, and keep them unlinked until
     the caller commits."""
     await lock_rows(session, transaction_ids)
@@ -204,7 +193,14 @@ async def links_for_transactions(
             .order_by(Transaction.date, Transaction.created_at)
         )
         for (
-            own_id, link_id, amount, counterpart_id, description, on, currency, category_name,
+            own_id,
+            link_id,
+            amount,
+            counterpart_id,
+            description,
+            on,
+            currency,
+            category_name,
             applies,
         ) in result.all():
             links[own_id].append(
@@ -226,9 +222,7 @@ async def get_reimbursements(
     session: AsyncSession, workspace_id: uuid.UUID, transaction_id: uuid.UUID
 ) -> list[dict[str, Any]]:
     found = await session.scalar(
-        select(Transaction.id).where(
-            Transaction.id == transaction_id, Transaction.workspace_id == workspace_id
-        )
+        select(Transaction.id).where(Transaction.id == transaction_id, Transaction.workspace_id == workspace_id)
     )
     if found is None:
         raise LookupError("Transaction not found")
@@ -270,16 +264,12 @@ async def replace_reimbursements(
     if credit is None:
         raise LookupError("Transaction not found")
     if credit.type != "credit":
-        raise ReimbursementError(
-            "Only a credit can reimburse expenses. This transaction is a debit."
-        )
+        raise ReimbursementError("Only a credit can reimburse expenses. This transaction is a debit.")
     if any(expense_id not in locked for expense_id in requested):
         raise ReimbursementError("One of the expenses no longer exists in this workspace.")
 
     existing_result = await session.execute(
-        select(TransactionReimbursement).where(
-            TransactionReimbursement.reimbursement_id == credit.id
-        )
+        select(TransactionReimbursement).where(TransactionReimbursement.reimbursement_id == credit.id)
     )
     existing = {link.expense_id: link for link in existing_result.scalars().all()}
     # Eligibility gates making a link. One made earlier stays editable after
@@ -293,15 +283,11 @@ async def replace_reimbursements(
             flags = await _eligibility_flags(session, [credit.id, *new_expense_ids])
             reason = _ineligibility(credit, flags[credit.id])
             if reason:
-                raise ReimbursementError(
-                    f"This credit can't be linked as a reimbursement: it {reason}"
-                )
+                raise ReimbursementError(f"This credit can't be linked as a reimbursement: it {reason}")
         for expense_id in requested:
             expense = locked[expense_id]
             if expense.type != "debit":
-                raise ReimbursementError(
-                    f'"{expense.description}" is not an expense, so a credit can\'t reimburse it.'
-                )
+                raise ReimbursementError(f'"{expense.description}" is not an expense, so a credit can\'t reimburse it.')
             if expense.currency != credit.currency:
                 raise ReimbursementError(
                     f'"{expense.description}" is in {expense.currency} and this credit is '
@@ -310,9 +296,7 @@ async def replace_reimbursements(
                 )
             reason = _ineligibility(expense, flags[expense_id]) if expense_id in flags else None
             if reason:
-                raise ReimbursementError(
-                    f'"{expense.description}" can\'t be reimbursed: it {reason}'
-                )
+                raise ReimbursementError(f'"{expense.description}" can\'t be reimbursed: it {reason}')
 
         credit_amount = abs(Decimal(credit.amount))
         total = sum(requested.values(), Decimal("0"))
@@ -336,9 +320,7 @@ async def replace_reimbursements(
             available = abs(Decimal(expense.amount)) - claimed_elsewhere[expense_id]
             if amount > available:
                 if available <= 0:
-                    raise ReimbursementError(
-                        f'"{expense.description}" is already fully reimbursed by other credits.'
-                    )
+                    raise ReimbursementError(f'"{expense.description}" is already fully reimbursed by other credits.')
                 raise ReimbursementError(
                     f'"{expense.description}" has {_money(available, expense.currency)} left '
                     f"to reimburse, less than the {_money(amount, expense.currency)} asked for."
@@ -397,16 +379,12 @@ async def reimbursement_candidates(
     """Expenses this credit could repay, best guesses first, each with what is
     still unclaimed by other credits and what this credit already links."""
     credit = await session.scalar(
-        select(Transaction).where(
-            Transaction.id == credit_id, Transaction.workspace_id == workspace_id
-        )
+        select(Transaction).where(Transaction.id == credit_id, Transaction.workspace_id == workspace_id)
     )
     if credit is None:
         raise LookupError("Transaction not found")
     if credit.type != "credit":
-        raise ReimbursementError(
-            "Only a credit can reimburse expenses. This transaction is a debit."
-        )
+        raise ReimbursementError("Only a credit can reimburse expenses. This transaction is a debit.")
 
     def linked(*conditions):
         return (
@@ -456,9 +434,7 @@ async def reimbursement_candidates(
     # before the credit's date, nearest first; the few days after follow.
     on_or_before = Transaction.date <= credit.date
     same_category = (
-        case((Transaction.category_id == credit.category_id, 0), else_=1)
-        if credit.category_id is not None
-        else None
+        case((Transaction.category_id == credit.category_id, 0), else_=1) if credit.category_id is not None else None
     )
     ordering = [
         case((allocated_here > 0, 0), else_=1),
@@ -488,39 +464,30 @@ async def reimbursement_candidates(
     return rows
 
 
-async def ensure_update_keeps_links(
-    session: AsyncSession, tx: Transaction, update_data: dict
-) -> None:
+async def ensure_update_keeps_links(session: AsyncSession, tx: Transaction, update_data: dict) -> None:
     """Refuse an edit that would leave this row's links invalid."""
     if not _LINK_SENSITIVE_FIELDS & update_data.keys():
         return
     # Locks out a concurrent link edit between reading the total and writing
     # the new amount.
-    await session.execute(
-        select(Transaction.id).where(Transaction.id == tx.id).with_for_update()
-    )
+    await session.execute(select(Transaction.id).where(Transaction.id == tx.id).with_for_update())
     linked = (await linked_totals(session, [tx.id])).get(tx.id)
     if not linked:
         return
     first = "Remove its reimbursement links first."
     if "type" in update_data and update_data["type"] != tx.type:
-        raise ReimbursementError(
-            f"This transaction is linked as a reimbursement, so its type can't change. {first}"
-        )
+        raise ReimbursementError(f"This transaction is linked as a reimbursement, so its type can't change. {first}")
     if "currency" in update_data and update_data["currency"] != tx.currency:
         raise ReimbursementError(
-            "This transaction is linked as a reimbursement, so its currency can't "
-            f"change. {first}"
+            f"This transaction is linked as a reimbursement, so its currency can't change. {first}"
         )
     if update_data.get("status", "posted") != "posted":
         raise ReimbursementError(
-            "This transaction is linked as a reimbursement, so it can't go back to "
-            f"pending. {first}"
+            f"This transaction is linked as a reimbursement, so it can't go back to pending. {first}"
         )
     if "date" in update_data and update_data["date"] > app_today():
         raise ReimbursementError(
-            "This transaction is linked as a reimbursement, so it can't move to a "
-            f"future date. {first}"
+            f"This transaction is linked as a reimbursement, so it can't move to a future date. {first}"
         )
     if "amount" in update_data and abs(Decimal(str(update_data["amount"]))) < linked:
         raise ReimbursementError(
@@ -559,9 +526,7 @@ async def fit_links_to_amount(session: AsyncSession, transaction: Transaction) -
             await session.delete(link)
 
 
-async def rehome_links_for_accounts(
-    session: AsyncSession, account_ids: Collection[uuid.UUID]
-) -> None:
+async def rehome_links_for_accounts(session: AsyncSession, account_ids: Collection[uuid.UUID]) -> None:
     """Bring the links on these accounts' rows along after rows moved workspace.
 
     A link is read, edited and deleted from its rows' workspace, so one left
@@ -591,20 +556,12 @@ async def rehome_links_for_accounts(
     )
     await session.execute(
         delete(TransactionReimbursement)
-        .where(
-            TransactionReimbursement.id.in_(
-                touched.where(reimbursement.workspace_id != expense.workspace_id)
-            )
-        )
+        .where(TransactionReimbursement.id.in_(touched.where(reimbursement.workspace_id != expense.workspace_id)))
         .execution_options(synchronize_session="fetch")
     )
     await session.execute(
         update(TransactionReimbursement)
-        .where(
-            TransactionReimbursement.id.in_(
-                touched.where(link.workspace_id != reimbursement.workspace_id)
-            )
-        )
+        .where(TransactionReimbursement.id.in_(touched.where(link.workspace_id != reimbursement.workspace_id)))
         .values(
             workspace_id=select(Transaction.workspace_id)
             .where(Transaction.id == TransactionReimbursement.reimbursement_id)
