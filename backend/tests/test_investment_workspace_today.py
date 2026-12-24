@@ -6,6 +6,7 @@ and from the unfrozen host date, so any other source of "today" shows.
 """
 
 import uuid
+from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime, tzinfo
 from decimal import Decimal
 from typing import Any, Self
@@ -36,14 +37,18 @@ class _FrozenClock(datetime):
 
 
 @pytest_asyncio.fixture
-async def headers(session: AsyncSession, test_workspace: Workspace, auth_headers):
+async def headers(
+    session: AsyncSession, test_workspace: Workspace, auth_headers: dict[str, str]
+) -> AsyncIterator[dict[str, str]]:
     test_workspace.timezone = WORKSPACE_ZONE
     await session.commit()
     with patch("app.core.app_clock.datetime", _FrozenClock):
         yield {**auth_headers, "X-Workspace-Id": str(test_workspace.id)}
 
 
-async def _wallet(session: AsyncSession, test_user: User, test_workspace, treatment: str = "taxable") -> AssetGroup:
+async def _wallet(
+    session: AsyncSession, test_user: User, test_workspace: Workspace, treatment: str = "taxable"
+) -> AssetGroup:
     wallet = AssetGroup(
         id=uuid.uuid4(),
         user_id=test_user.id,
@@ -60,7 +65,9 @@ async def _wallet(session: AsyncSession, test_user: User, test_workspace, treatm
     return wallet
 
 
-async def _holding(session: AsyncSession, test_user: User, test_workspace, wallet, *, bought: date) -> Asset:
+async def _holding(
+    session: AsyncSession, test_user: User, test_workspace: Workspace, wallet: AssetGroup, *, bought: date
+) -> Asset:
     asset = Asset(
         id=uuid.uuid4(),
         user_id=test_user.id,
@@ -95,7 +102,9 @@ async def _holding(session: AsyncSession, test_user: User, test_workspace, walle
 
 
 @pytest.mark.asyncio
-async def test_the_projection_feed_reports_the_workspace_day_and_tax_year(client: AsyncClient, headers) -> None:
+async def test_the_projection_feed_reports_the_workspace_day_and_tax_year(
+    client: AsyncClient, headers: dict[str, str]
+) -> None:
     feed = (await client.get("/api/assets/projection-feed", headers=headers)).json()
 
     assert feed["as_of"] == WORKSPACE_TODAY.isoformat()
@@ -103,7 +112,7 @@ async def test_the_projection_feed_reports_the_workspace_day_and_tax_year(client
 
 
 @pytest.mark.asyncio
-async def test_contributions_judge_vesting_on_the_workspace_day(client: AsyncClient, headers) -> None:
+async def test_contributions_judge_vesting_on_the_workspace_day(client: AsyncClient, headers: dict[str, str]) -> None:
     wallet = await client.post(
         "/api/asset-groups",
         json={"name": "401(k)", "tax_treatment": "traditional"},
@@ -150,7 +159,7 @@ async def test_contributions_judge_vesting_on_the_workspace_day(client: AsyncCli
 
 @pytest.mark.asyncio
 async def test_open_lots_are_aged_to_the_workspace_day(
-    client: AsyncClient, headers, session: AsyncSession, test_user: User, test_workspace: Workspace
+    client: AsyncClient, headers: dict[str, str], session: AsyncSession, test_user: User, test_workspace: Workspace
 ) -> None:
     wallet = await _wallet(session, test_user, test_workspace)
     bought = date(2024, 12, 1)
@@ -166,7 +175,7 @@ async def test_open_lots_are_aged_to_the_workspace_day(
 
 @pytest.mark.asyncio
 async def test_a_wash_sale_check_defaults_to_selling_on_the_workspace_day(
-    client: AsyncClient, headers, session: AsyncSession, test_user: User, test_workspace: Workspace
+    client: AsyncClient, headers: dict[str, str], session: AsyncSession, test_user: User, test_workspace: Workspace
 ) -> None:
     wallet = await _wallet(session, test_user, test_workspace)
     asset = await _holding(session, test_user, test_workspace, wallet, bought=date(2024, 6, 1))
@@ -179,7 +188,7 @@ async def test_a_wash_sale_check_defaults_to_selling_on_the_workspace_day(
 
 @pytest.mark.asyncio
 async def test_trailing_income_runs_through_the_workspace_day(
-    client: AsyncClient, headers, session: AsyncSession, test_user: User, test_workspace: Workspace
+    client: AsyncClient, headers: dict[str, str], session: AsyncSession, test_user: User, test_workspace: Workspace
 ) -> None:
     wallet = await _wallet(session, test_user, test_workspace)
     asset = Asset(

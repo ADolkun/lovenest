@@ -1,10 +1,12 @@
 """The /api/onchain surface. The chain walk itself is faked — see test_providers_onchain."""
 
 import uuid
+from contextlib import AbstractContextManager
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
+from typing import Literal
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -22,8 +24,8 @@ A = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 B = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
 
 
-def _traces(result_or_error):
-    async def fake_trace(*args, **kwargs):
+def _traces(result_or_error: onchain_trace.TraceResult | Exception) -> AbstractContextManager[object]:
+    async def fake_trace(*args: object, **kwargs: object) -> onchain_trace.TraceResult:
         if isinstance(result_or_error, Exception):
             raise result_or_error
         return result_or_error
@@ -204,7 +206,7 @@ async def test_a_throttled_node_surfaces_as_429_with_the_fix_named(
 )
 @pytest.mark.asyncio
 async def test_the_hop_and_branch_caps_are_enforced_by_the_schema(
-    client: AsyncClient, auth_headers, overrides: dict[str, int]
+    client: AsyncClient, auth_headers: dict[str, str], overrides: dict[str, int]
 ) -> None:
     response = await client.post(
         "/api/onchain/trace",
@@ -342,8 +344,8 @@ async def test_upstream_retry_guidance_is_structured_and_never_quotes_the_provid
 @pytest.mark.asyncio
 async def test_deployment_admission_is_distinct_and_does_not_start_a_trace(
     client: AsyncClient,
-    auth_headers,
-    _mock_redis,
+    auth_headers: dict[str, str],
+    _mock_redis: AsyncMock,
 ) -> None:
     from unittest.mock import AsyncMock
 
@@ -373,8 +375,8 @@ async def test_unavailable_configuration_does_not_echo_raw_exception_text(
 @pytest.mark.asyncio
 async def test_budget_response_identifies_whether_history_or_only_balance_context_stopped(
     client: AsyncClient,
-    auth_headers,
-    phase: str,
+    auth_headers: dict[str, str],
+    phase: Literal["history", "balances"],
 ) -> None:
     result = onchain_trace.TraceResult(
         root=f"solana:{A}",
@@ -414,7 +416,7 @@ async def test_budget_response_identifies_whether_history_or_only_balance_contex
     ],
 )
 async def test_inverted_trace_dates_are_rejected_before_the_service(
-    client: AsyncClient, auth_headers, since: str, until: str
+    client: AsyncClient, auth_headers: dict[str, str], since: str, until: str
 ) -> None:
     with patch.object(onchain_trace, "trace", AsyncMock()) as walk:
         response = await client.post(
@@ -441,7 +443,7 @@ async def test_inverted_trace_dates_are_rejected_before_the_service(
 )
 async def test_api_normalizes_naive_and_offset_dates_and_keeps_inclusive_boundaries(
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     since: str,
     until: str,
 ) -> None:
@@ -510,7 +512,7 @@ async def test_provider_service_and_api_preserve_partial_native_evidence(
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("pooled", "reason"), [(False, "provider_page_limit"), (True, "high_activity")])
 async def test_api_keeps_cursor_and_unreached_or_high_activity_history_facts(
-    client: AsyncClient, auth_headers, pooled: bool, reason: str
+    client: AsyncClient, auth_headers: dict[str, str], pooled: bool, reason: str
 ) -> None:
     from app.providers import onchain
     from tests.test_providers_onchain import JAN23, _patched_client, _settings, _sig, _solana_handler
