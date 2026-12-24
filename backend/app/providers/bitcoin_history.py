@@ -18,9 +18,12 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
+import httpx
+
 from app.providers import onchain
 from app.providers.onchain_reads import MAX_HISTORY_PAGES, interruption_code
 from app.providers.onchain_transport import (
+    JsonValue,
     OnchainDeadlineExceeded,
     OnchainRequestLimitExceeded,
     RequestBudget,
@@ -51,12 +54,12 @@ MAX_RESEARCH_NODES = 24
 ASSET = {"chain": "bitcoin", "native": True, "mint": None, "token_program": None}
 
 
-def _satoshis(value):
+def _satoshis(value: object) -> int | None:
     value = _integer(value)
     return value if value is not None and value <= MAX_SATOSHIS else None
 
 
-def _hex(value):
+def _hex(value: object) -> str | None:
     if not isinstance(value, str) or len(value) % 2:
         return None
     try:
@@ -66,7 +69,7 @@ def _hex(value):
     return raw.hex() if len(raw) * 2 == len(value) else None
 
 
-def _endpoint(output):
+def _endpoint(output: dict[str, Any]) -> str | None:
     address = output.get("scriptpubkey_address")
     if isinstance(address, str) and address:
         return address
@@ -74,12 +77,12 @@ def _endpoint(output):
     return "scripthash:" + hashlib.sha256(bytes.fromhex(script)).digest()[::-1].hex() if script is not None else None
 
 
-def _outpoint(txid, index) -> str:
+def _outpoint(txid: str, index: int) -> str:
     return f"{txid}:{index}"
 
 
-def _inventory(owner, supplied):
-    inventory = {
+def _inventory(owner: str, supplied: list[dict[str, Any]]) -> dict[str, Any]:
+    inventory: dict[str, Any] = {
         owner: {
             "address": owner,
             "kind": "owner",
@@ -122,7 +125,7 @@ def _inventory(owner, supplied):
     return inventory
 
 
-def _owned(output, inventory):
+def _owned(output: dict[str, Any], inventory: dict[str, Any]) -> bool:
     address, script = output.get("scriptpubkey_address"), _hex(output.get("scriptpubkey"))
     return any(
         (address is not None and address == entry.get("address"))
@@ -131,22 +134,22 @@ def _owned(output, inventory):
     )
 
 
-def _compact_size(value):
+def _compact_size(value: int) -> bytes:
     if value < 253:
         return bytes([value])
     size, marker = (2, 253) if value <= 65535 else (4, 254) if value <= 2**32 - 1 else (8, 255)
     return bytes([marker]) + value.to_bytes(size, "little")
 
 
-def _transaction_hashes(payload):
+def _transaction_hashes(payload: dict[str, Any]) -> tuple[str, str] | tuple[None, None]:
     """Reconstruct Esplora wire fields; never call txid a witness hash."""
 
-    def number(value, size, signed=False):
+    def number(value: object, size: int, signed: bool = False) -> bytes:
         if isinstance(value, bool) or not isinstance(value, int):
             raise ValueError("Missing wire integer")
         return value.to_bytes(size, "little", signed=signed)
 
-    def blob(value):
+    def blob(value: object) -> bytes:
         value = _hex(value)
         if value is None:
             raise ValueError("Missing wire bytes")
@@ -157,7 +160,8 @@ def _transaction_hashes(payload):
         inputs, outputs = payload["vin"], payload["vout"]
         if not isinstance(inputs, list) or not inputs or not isinstance(outputs, list) or not outputs:
             return None, None
-        encoded_inputs, witnesses = [], []
+        encoded_inputs: list[bytes] = []
+        witnesses: list[bytes] = []
         for item in inputs:
             previous = bytes.fromhex(item["txid"])
             if len(previous) != 32:
@@ -183,7 +187,7 @@ def _transaction_hashes(payload):
             else head + body + tail
         )
 
-        def hashed(raw):
+        def hashed(raw: bytes) -> str:
             return hashlib.sha256(hashlib.sha256(raw).digest()).digest()[::-1].hex()
 
         return hashed(head + body + tail), hashed(wire)
@@ -193,15 +197,15 @@ def _transaction_hashes(payload):
 
 def decode_bitcoin_transaction(
     txid: str,
-    payload: dict,
+    payload: dict[str, Any],
     *,
     payload_digest: str,
     owner: str,
-    inventory: dict | None = None,
-    anchor: dict | None = None,
-    block_status: dict | None = None,
-    prevouts: dict | None = None,
-) -> dict:
+    inventory: dict[str, Any] | None = None,
+    anchor: dict[str, Any] | None = None,
+    block_status: dict[str, Any] | None = None,
+    prevouts: dict[str | None, Any] | None = None,
+) -> dict[str, Any]:
     """Pure replay; raw outpoints and scripts stay inspectable without owners."""
     inventory = inventory if inventory is not None else _inventory(owner, [])
     anchor, prevouts = anchor or {}, prevouts or {}
@@ -559,13 +563,13 @@ def decode_bitcoin_transaction(
     return result
 
 
-def bitcoin_source_identity():
+def bitcoin_source_identity() -> str:
     return "bitcoin:" + _digest({"endpoint": onchain.rpc_url(onchain.CHAINS["bitcoin"]), "decoder": DECODER_VERSION})
 
 
-def bitcoin_prevout_fingerprints(version):
+def bitcoin_prevout_fingerprints(version: dict[str, Any]) -> dict[str, str]:
     """Compare known outpoint fields from outputs, spends and lookup enrichment."""
-    facts = {}
+    facts: dict[str, str] = {}
     for item in [*version.get("inputs", []), *version.get("outputs", [])]:
         outpoint = item.get("outpoint")
         if not outpoint or item.get("is_coinbase"):
@@ -600,18 +604,18 @@ class _BitcoinCollection:
 
     def __init__(
         self,
-        owner,
+        owner: str,
         *,
-        source_identity,
-        since,
-        until,
-        supplied_accounts,
-        state,
-        reobserve,
-        budget,
-        deadline,
-        research=False,
-        byte_limit=None,
+        source_identity: str,
+        since: datetime | None,
+        until: datetime | None,
+        supplied_accounts: list[dict[str, Any]] | None,
+        state: dict[str, Any] | None,
+        reobserve: bool,
+        budget: RequestBudget | None,
+        deadline: float | None,
+        research: bool = False,
+        byte_limit: int | None = None,
     ) -> None:
         for bound in (since, until):
             if bound is not None and bound.utcoffset() is None:
@@ -635,9 +639,9 @@ class _BitcoinCollection:
             if deadline is not None
             else time.monotonic() + TIME_BUDGET_SECONDS
         )
-        self.reads = {}
-        self.block_checks = {}
-        self.processed = set()
+        self.reads: dict[str, tuple[JsonValue, str]] = {}
+        self.block_checks: dict[tuple[str, object], tuple[dict[str, Any] | None, list[str]]] = {}
+        self.processed: set[str] = set()
         supplied = sorted(supplied_accounts or [], key=lambda entry: json.dumps(entry, sort_keys=True))
         requested = {
             "since": self.since.isoformat() if self.since else None,
@@ -698,7 +702,7 @@ class _BitcoinCollection:
             }
         ]
 
-    def retain(self, path, response):
+    def retain(self, path: str, response: JsonValue) -> str:
         raw = {"method": "GET", "params": {"path": path}, "response": response}
         digest = _digest(raw)
         if digest in self.archive["payloads"]:
@@ -731,7 +735,7 @@ class _BitcoinCollection:
         self.archive["bytes"] += size
         return digest
 
-    async def read(self, client, path, *, fresh=False):
+    async def read(self, client: httpx.AsyncClient, path: str, *, fresh: bool = False) -> tuple[JsonValue, str]:
         if time.monotonic() >= self.deadline:
             raise OnchainDeadlineExceeded
         if not fresh and path in self.reads:
@@ -755,7 +759,9 @@ class _BitcoinCollection:
             self.reads[path] = response, digest
         return response, digest
 
-    async def optional(self, client, path, *, fresh=False):
+    async def optional(
+        self, client: httpx.AsyncClient, path: str, *, fresh: bool = False
+    ) -> tuple[JsonValue, str | None]:
         try:
             return await self.read(client, path, fresh=fresh)
         except OnchainDeadlineExceeded, OnchainRequestLimitExceeded, _Stopped:
@@ -763,7 +769,7 @@ class _BitcoinCollection:
         except Exception:
             return None, None
 
-    async def anchor(self, client) -> None:
+    async def anchor(self, client: httpx.AsyncClient) -> None:
         if self.archive["anchor"] is None or self.reobserve:
             blocks, ref = await self.optional(client, "/blocks")
             tip = blocks[0] if isinstance(blocks, list) and blocks and isinstance(blocks[0], dict) else {}
@@ -798,7 +804,7 @@ class _BitcoinCollection:
         elif anchor["active"] is None:
             self.archive["gaps"].append("anchor_status_unavailable")
 
-    async def block(self, client, status):
+    async def block(self, client: httpx.AsyncClient, status: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
         blockhash = status.get("block_hash")
         if status.get("confirmed") is not True or not isinstance(blockhash, str) or not blockhash:
             return None, []
@@ -826,7 +832,15 @@ class _BitcoinCollection:
         return result
 
     async def transaction(
-        self, client, txid, *, payload=None, digest=None, payload_path=None, discovery=None, force=False
+        self,
+        client: httpx.AsyncClient,
+        txid: str,
+        *,
+        payload: object = None,
+        digest: str | None = None,
+        payload_path: str | None = None,
+        discovery: dict[str, Any] | None = None,
+        force: bool = False,
     ) -> bool:
         transaction = self.archive["transactions"].setdefault(
             "bitcoin:" + txid,
@@ -863,7 +877,7 @@ class _BitcoinCollection:
         # Retain the transaction/page before optional prevout/status reads so a
         # deadline can never throw away a successful sibling or page tail.
         transaction["pending_payload"] = {"payload_digest": digest, "path": payload_path}
-        prevouts = {}
+        prevouts: dict[str | None, Any] = {}
         for item in payload.get("vin", []) if isinstance(payload.get("vin"), list) else []:
             if not isinstance(item, dict) or item.get("is_coinbase") is True:
                 continue
@@ -970,7 +984,7 @@ class _BitcoinCollection:
         self.processed.add(txid)
         return not (unresolved_prevout or unresolved_status)
 
-    async def stream(self, client, key, entry, kind) -> None:
+    async def stream(self, client: httpx.AsyncClient, key: str, entry: dict[str, Any], kind: str) -> None:
         stream_key = key + ":" + kind
         stream = self.archive["streams"].setdefault(
             stream_key,
@@ -1069,7 +1083,7 @@ class _BitcoinCollection:
                 return
         stream["stop_reason"] = "page_limit"
 
-    async def pending(self, client, stream) -> None:
+    async def pending(self, client: httpx.AsyncClient, stream: dict[str, Any]) -> None:
         for item in list(stream["pending"]):
             source = self.archive["payloads"][item["payload_digest"]]["response"]
             if await self.transaction(
@@ -1119,7 +1133,7 @@ class _BitcoinCollection:
                     transaction["revision_status"] = "conflicting_or_reorganized"
                     transaction["canonical_conflict"] = settled[0] if len(settled) == 1 else None
 
-    def finish(self):
+    def finish(self) -> dict[str, Any]:
         self.conflicts()
         archive = self.archive
         archive["limits"]["attempts_used"] = self.budget.attempts - self.start_attempts
@@ -1181,7 +1195,7 @@ class _BitcoinCollection:
         ]
         return archive
 
-    async def research(self, client, outpoint, direction, limits) -> None:
+    async def research(self, client: httpx.AsyncClient, outpoint: str, direction: str, limits: dict[str, Any]) -> None:
         research = self.archive.setdefault(
             "research",
             {
@@ -1222,7 +1236,7 @@ class _BitcoinCollection:
                 continue
             if txid not in research["nodes"]:
                 research["nodes"].append(txid)
-            next_points = []
+            next_points: list[str] = []
             allocation = selected["allocation"]
             if version["ownership_allocation"] == "mixed_or_unresolved_inputs":
                 allocation = "unresolved_after_mixed_inputs"
@@ -1311,7 +1325,7 @@ class _BitcoinCollection:
             {json.dumps(item, sort_keys=True): item for item in research["boundaries"]}.values()
         )
 
-    async def run(self, research=None):
+    async def run(self, research: dict[str, Any] | None = None) -> dict[str, Any]:
         timeout = asyncio.timeout_at(self.deadline)
         try:
             async with timeout, onchain.session() as client:
@@ -1384,14 +1398,14 @@ async def collect_bitcoin_history(
     source_identity: str,
     since: datetime | None = None,
     until: datetime | None = None,
-    supplied_accounts: list[dict] | None = None,
-    state: dict | None = None,
+    supplied_accounts: list[dict[str, Any]] | None = None,
+    state: dict[str, Any] | None = None,
     reobserve: bool = False,
     budget: RequestBudget | None = None,
     deadline: float | None = None,
     research: bool = False,
     byte_limit: int | None = None,
-) -> dict:
+) -> dict[str, Any]:
     collector = _BitcoinCollection(
         owner,
         source_identity=source_identity,
@@ -1414,17 +1428,17 @@ async def continue_bitcoin_history(
     outpoint: str,
     direction: str,
     source_identity: str,
-    state: dict | None = None,
+    state: dict[str, Any] | None = None,
     since: datetime | None = None,
     until: datetime | None = None,
-    supplied_accounts: list[dict] | None = None,
+    supplied_accounts: list[dict[str, Any]] | None = None,
     budget: RequestBudget | None = None,
     deadline: float | None = None,
     byte_limit: int | None = None,
     max_hops: int = 6,
     max_branches: int = 5,
     max_nodes: int = 24,
-) -> dict:
+) -> dict[str, Any]:
     if direction not in {"in", "out"} or not isinstance(outpoint, str) or ":" not in outpoint:
         raise ValueError("Bitcoin continuation requires an outpoint and in/out direction")
     txid, index = outpoint.rsplit(":", 1)

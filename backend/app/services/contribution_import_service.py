@@ -12,6 +12,7 @@ import csv
 import io
 import uuid
 from collections import Counter
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
 from fastapi import HTTPException, status
@@ -40,6 +41,7 @@ from app.services.contribution_service import classify_flow, classify_party, tax
 from app.services.import_service import _sniff_csv_dialect
 
 _CENTS = Decimal("0.01")
+_Fingerprint = tuple[str, str, Decimal, date, int]
 
 #: What `_decode` strips off the front, as bytes.
 _PREAMBLE_BYTES = b"\xef\xbb\xbf\r\n \t"
@@ -275,7 +277,7 @@ def _amount(row: ContributionImportRow) -> Decimal:
     return Decimal(str(row.amount))
 
 
-def _fingerprint(kind: str, party: str, amount: Decimal, when, tax_year: int) -> tuple:
+def _fingerprint(kind: str, party: str, amount: Decimal, when: date, tax_year: int) -> _Fingerprint:
     """What makes two contributions the same contribution (Lovenest ADR 0005).
 
     The wallet is not in the key because the count is only ever taken within
@@ -293,7 +295,9 @@ def _fingerprint(kind: str, party: str, amount: Decimal, when, tax_year: int) ->
     )
 
 
-async def _already_imported(session: AsyncSession, workspace_id: uuid.UUID, group_id: uuid.UUID) -> Counter:
+async def _already_imported(
+    session: AsyncSession, workspace_id: uuid.UUID, group_id: uuid.UUID
+) -> Counter[_Fingerprint]:
     rows = (
         (
             await session.execute(
@@ -309,7 +313,7 @@ async def _already_imported(session: AsyncSession, workspace_id: uuid.UUID, grou
     return Counter(_fingerprint(row.kind, row.party, Decimal(str(row.amount)), row.date, row.tax_year) for row in rows)
 
 
-def _mark_duplicates(matched: list[ContributionImportRow], stored: Counter) -> int:
+def _mark_duplicates(matched: list[ContributionImportRow], stored: Counter[_Fingerprint]) -> int:
     """Flag the rows the wallet already holds, counting repeats (Lovenest ADR 0005).
 
     A matched row consumes one stored occurrence rather than merely testing for
@@ -347,7 +351,7 @@ async def preview(
     warnings = []
     total_rows = len(matched) + len(skipped)
     if not (account or "").strip() and len(accounts) > 1:
-        matched = []
+        matched: list[ContributionImportRow] = []
         warnings.append(ContributionImportWarning(code="choose_account", count=len(accounts)))
     else:
         matched = _narrow_to_account(matched, skipped, account)

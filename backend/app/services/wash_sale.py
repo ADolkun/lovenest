@@ -17,6 +17,7 @@ adjusted basis is reported (#47, Out of Scope).
 import uuid
 from datetime import date, timedelta
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -91,9 +92,9 @@ def assess(
     reportable: bool,
     at_loss: bool,
     sell_date: date,
-    acquisitions: list[dict],
-    holdings: list[dict],
-) -> dict:
+    acquisitions: list[dict[str, Any]],
+    holdings: list[dict[str, Any]],
+) -> dict[str, Any]:
     """Decide whether a candidate sale is exposed, from facts already gathered.
 
     `acquisitions` are every buy of the same instrument in *any* wallet, each
@@ -118,7 +119,7 @@ def assess(
         (a for a in acquisitions if covered and in_window(a["date"], sell_date)),
         key=lambda a: a["date"],
     )
-    named: dict = {}
+    named: dict[str, Any] = {}
     for entry in [*matches, *holdings]:
         named.setdefault(
             entry["wallet_id"],
@@ -143,7 +144,7 @@ def assess(
     }
 
 
-def _serialise(exposure: dict) -> dict:
+def _serialise(exposure: dict[str, Any]) -> dict[str, Any]:
     return {
         **exposure,
         "sell_date": exposure["sell_date"].isoformat(),
@@ -162,7 +163,7 @@ async def wash_sale_exposure(
     *,
     sell_date: date | None = None,
     price: Decimal | None = None,
-) -> dict | None:
+) -> dict[str, Any] | None:
     """Wash Sale exposure of selling this Holding on `sell_date` at `price`.
 
     The candidate price defaults to the last quote, and the sale counts as a

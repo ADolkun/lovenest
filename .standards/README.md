@@ -40,7 +40,8 @@ A repository holds a copy of this folder in `.standards/`. Never edit the copy: 
 5. CI needs the history: `fetch-depth: 0` on the checkout, and a fork also fetches its upstream.
 6. A suppression written for the strict run can read as unused in the whole-tree run (`RUF100`): `lint.external` there
    names every whole ruff family that run does not select (`"ANN"`), not one code at a time; a family it selects only in
-   part still lists its missing codes one by one.
+   part still lists its missing codes one by one. With `[old_lines]` a family may be named by its prefix, because
+   the strict run then reports unused suppressions itself.
 7. Where a whole-tree limit is lower than the strict run's (ruff allows 5 arguments by default), the two runs contradict
    each other on a `noqa`: set the same limits in the repository's config.
 8. A repository that sets pyrefly's `strict-callable-subtyping = false` needs an `[[off]]` for what that allowed.
@@ -63,9 +64,9 @@ may_miss = ["ANN", "implicit-any-parameter"]   # delete a rule when the old code
 ```
 
 `base` and `upstream` name remote branches. `[old_lines]` has this one key; its names are written as in `[[off]]`, and
-one that no installed tool knows is an error. A ruff prefix takes all the letters of a code, and maybe some digits
-(`PLR`, `PLR09`; not `PL`); a pyrefly name covers only itself (`implicit-any` is not `implicit-any-parameter`). An
-`[[off]]` is for old and new lines; `may_miss` only for old ones.
+one that no installed tool knows is an error, and so is one named more than once. A ruff prefix takes all the letters
+of a code, and maybe some digits (`PLR`, `PLR09`; not `PL`); a pyrefly name covers only itself (`implicit-any` is not
+`implicit-any-parameter`). An `[[off]]` is for old and new lines; `may_miss` only for old ones.
 
 JavaScript and TypeScript get the comment and suppression rules in `rules/` only; the whole-tree linter in `check`
 covers the rest.

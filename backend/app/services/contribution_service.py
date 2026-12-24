@@ -12,7 +12,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from datetime import date as _date
 from decimal import Decimal
-from typing import cast
+from typing import Any, cast
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -139,7 +139,7 @@ def is_vested(vested_on: _date | None, as_of: _date) -> bool:
     return vested_on is None or vested_on <= as_of
 
 
-def _d(value) -> Decimal:
+def _d(value: object) -> Decimal:
     return value if isinstance(value, Decimal) else Decimal(str(value or 0))
 
 
@@ -148,11 +148,11 @@ def cents(value: Decimal) -> float:
 
 
 def summarise(
-    rows: Iterable,
+    rows: Iterable[AssetContribution],
     *,
     as_of: _date,
     current_value: Decimal | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Net Contribution for one wallet, and the parts it is made of.
 
     `net` is CONTEXT.md's Net Contribution — what the account's own money
@@ -179,7 +179,7 @@ def summarise(
 
     for row in rows:
         amount = _d(row.amount)
-        year = per_year[int(row.tax_year)]
+        year = per_year[row.tax_year]
         if row.kind == "distribution":
             distributions += amount
             year["distributions"] += amount
@@ -216,7 +216,7 @@ def summarise(
     }
 
 
-def withdrawable_basis(rows: Iterable, *, as_of: _date) -> Decimal:
+def withdrawable_basis(rows: Iterable[AssetContribution], *, as_of: _date) -> Decimal:
     """What a Roth IRA can pay out before retirement age without penalty.
 
     Net Contribution floored at zero: distributions can only take back money

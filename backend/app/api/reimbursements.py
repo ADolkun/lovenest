@@ -1,4 +1,5 @@
 import uuid
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,7 +23,7 @@ async def list_reimbursements(
     transaction_id: uuid.UUID,
     ctx: WorkspaceContext = Depends(current_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> list[dict[str, Any]]:
     try:
         return await reimbursement_service.get_reimbursements(session, ctx.workspace.id, transaction_id)
     except LookupError as e:
@@ -35,7 +36,7 @@ async def replace_reimbursements(
     data: ReimbursementAllocationsUpdate,
     ctx: WorkspaceContext = Depends(current_writable_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> list[dict[str, Any]]:
     try:
         return await reimbursement_service.replace_reimbursements(
             session,
@@ -69,7 +70,7 @@ async def list_reimbursement_candidates(
     limit: int = Query(20, ge=1, le=100),
     ctx: WorkspaceContext = Depends(current_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> list[ReimbursementCandidate]:
     try:
         rows = await reimbursement_service.reimbursement_candidates(
             session, ctx.workspace.id, transaction_id, q=q, limit=limit

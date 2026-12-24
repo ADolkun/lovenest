@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.providers.base import ProviderRateLimited
-from app.providers.onchain_transport import OnchainDeadlineExceeded, OnchainRateLimited
+from app.providers.onchain_transport import JsonValue, OnchainDeadlineExceeded, OnchainRateLimited
 
 READ_STATE_VERSION = "native-trace-1:finalized:jsonParsed:0"
 MAX_READ_BYTES = 2 * 1024 * 1024
@@ -76,7 +76,7 @@ class TraceReads:
         valid: Callable[[Any], bool],
         *,
         transaction: bool = False,
-    ) -> Any:
+    ) -> JsonValue:
         cache = self.transactions if transaction else self.history["pages"]
         key = self.source + ":" + key if transaction else key
         if key in cache:

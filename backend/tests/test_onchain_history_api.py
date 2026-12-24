@@ -7,13 +7,14 @@ import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
-from typing import Any, Never
+from typing import Any, Never, cast
 from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
 from fastapi import HTTPException
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account
 from app.models.asset import Asset
@@ -640,7 +641,7 @@ async def test_summary_listing_hashes_payloads_once_without_reconciling_raw_arch
 
     monkeypatch.setattr(service, "_json_bytes", count)
     monkeypatch.setattr(service, "reconcile_history", no_reconciliation)
-    result = await service.list_history(session, uuid.uuid4())
+    result = await service.list_history(cast("AsyncSession", session), uuid.uuid4())
     assert len(result) == 100
     assert serialized == 100 * 100  # Every payload once, not once for every summary.
     assert all(row.coverage["settlement"] == "partial" for row in result)

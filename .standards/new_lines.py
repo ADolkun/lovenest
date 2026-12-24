@@ -173,6 +173,9 @@ def read_may_miss(table: dict[str, object], source: str) -> list[str]:
 
 def refuse_unknown(rules: list[str]) -> None:
     """A name that no installed tool can report would stay on `may_miss` for good."""
+    problems: list[str] = []
+    if repeated := sorted({rule for rule in rules if rules.count(rule) > 1}):
+        problems.append(f"`may_miss` names {', '.join(map(repr, repeated))} more than once: name each rule once")
     done = run([tool("ruff", "ruff"), "rule", "--all", "--output-format", "json"], "ruff")
     rows = cast("list[dict[str, Any]]", read_json(done, "ruff"))
     codes = [row["code"] for row in rows if row["code"] and "Removed" not in row["status"]]
@@ -181,19 +184,24 @@ def refuse_unknown(rules: list[str]) -> None:
         for file in (HERE / "rules").glob("*.yml")
         for found in re.findall(r"^id: (\S+)", file.read_text(encoding="utf-8"), re.MULTILINE)
     }
-    rest = [rule for rule in rules if rule not in ids and not any(names(rule, "ruff", code) for code in codes)]
-    if not rest:
-        return
-    # pyrefly lists no rules, but refuses a configuration that names one it does not have.
-    with tempfile.TemporaryDirectory() as temporary:
-        generated, empty = Path(temporary, "pyrefly.toml"), Path(temporary, "empty.py")
-        generated.write_text("\n".join(["[errors]", *(f'{json.dumps(rule)} = "error"' for rule in rest)]), "utf-8")
-        empty.touch()
-        done = run([tool("pyrefly", "pyrefly"), "check", "-c", str(generated), str(empty)], "pyrefly")
-    if done.returncode:
-        unknown = re.search(r"unknown variant `([^`]*)`", done.stdout + done.stderr)
-        why = f"`may_miss` names a rule that no tool knows: {unknown[1]!r}" if unknown else done.stderr.strip()[-2000:]
-        msg = f"{REPO_CONFIG}: {why}"
+    once = dict.fromkeys(rules)
+    rest = [rule for rule in once if rule not in ids and not any(names(rule, "ruff", code) for code in codes)]
+    if rest:
+        # pyrefly lists no rules, but refuses a configuration that names one it does not have.
+        with tempfile.TemporaryDirectory() as temporary:
+            generated, empty = Path(temporary, "pyrefly.toml"), Path(temporary, "empty.py")
+            generated.write_text("\n".join(["[errors]", *(f'{json.dumps(rule)} = "error"' for rule in rest)]), "utf-8")
+            empty.touch()
+            done = run([tool("pyrefly", "pyrefly"), "check", "-c", str(generated), str(empty)], "pyrefly")
+        if done.returncode:
+            # pyrefly stops at the first name it does not know, and lists all those it does.
+            listed = re.search(r"unknown variant `[^`]*`, expected one of (.*)", done.stdout + done.stderr)
+            known = set(re.findall(r"`([^`]*)`", listed[1])) if listed else set[str]()
+            unknown = ", ".join(repr(rule) for rule in rest if rule not in known)
+            why = f"`may_miss` names a rule that no tool knows: {unknown}" if listed else done.stderr.strip()[-2000:]
+            problems.append(why)
+    if problems:
+        msg = f"{REPO_CONFIG}: {'; '.join(problems)}"
         raise UncheckedError(msg)
 
 

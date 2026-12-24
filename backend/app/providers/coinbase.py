@@ -38,7 +38,7 @@ import time
 from collections import Counter
 from datetime import UTC, date, datetime
 from decimal import Decimal, DivisionByZero, InvalidOperation
-from typing import Any
+from typing import Any, Never
 from urllib.parse import urlsplit
 
 import httpx
@@ -189,7 +189,7 @@ TX_CLASSES: dict[str, str] = {
 }
 
 
-def _classify_transaction(raw_type: Any) -> str:
+def _classify_transaction(raw_type: object) -> str:
     """What one transaction type means for a position.
 
     A type absent from the table is ``TX_UNKNOWN``, which reaches no ledger
@@ -212,7 +212,7 @@ def _trade_notes(tx_type: str, tx_class: str) -> str | None:
     return f"Coinbase {tx_type}"
 
 
-def _legacy_income_name(raw: dict) -> str | None:
+def _legacy_income_name(raw: dict[str, Any]) -> str | None:
     """Name an old reward that Coinbase filed as a generic ``send``.
 
     Generic incoming sends remain transfers: their displayed USD value is not
@@ -315,7 +315,7 @@ def _sign_request(key_name: str, private_key: str, method: str, path: str) -> st
         raise SessionExpiredError(f"Coinbase API key could not sign a request: {exc}") from exc
 
 
-def _rows(payload: Any, key: str = "data") -> list[dict]:
+def _rows(payload: object, key: str = "data") -> list[dict[str, Any]]:
     """Read a list of objects out of a payload, tolerating a malformed shape.
 
     Coinbase wraps everything in ``{"data": [...]}``, but an error page or a
@@ -330,7 +330,7 @@ def _rows(payload: Any, key: str = "data") -> list[dict]:
     return [row for row in rows if isinstance(row, dict)]
 
 
-def _utc_timestamp(value: Any) -> datetime | None:
+def _utc_timestamp(value: object) -> datetime | None:
     """A v2 timestamp in UTC, or None when it isn't one.
 
     UTC rather than the user's own zone: it is what Coinbase states, and an
@@ -360,7 +360,7 @@ class CoinbaseProvider(BankProvider):
         return "token"
 
     @staticmethod
-    def _key_pair(credentials: dict) -> tuple[str, str]:
+    def _key_pair(credentials: dict[str, Any]) -> tuple[str, str]:
         creds = credentials or {}
         key_name = creds.get("key_name") or ""
         private_key = decrypt(creds.get("private_key_enc")) or creds.get("private_key") or ""
@@ -382,9 +382,9 @@ class CoinbaseProvider(BankProvider):
         self,
         path: str,
         *,
-        credentials: dict | None = None,
-        params: dict | None = None,
-    ) -> dict:
+        credentials: dict[str, Any] | None = None,
+        params: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """One signed (or public) GET, with Coinbase's failure modes mapped.
 
         ``credentials=None`` is the public path — the exchange-rate table
@@ -412,10 +412,10 @@ class CoinbaseProvider(BankProvider):
             raise RuntimeError(f"Coinbase returned a non-JSON response for {path}") from exc
         return payload if isinstance(payload, dict) else {}
 
-    def get_oauth_url(self, *args, **kwargs):
+    def get_oauth_url(self, *args: object, **kwargs: object) -> Never:
         raise NotImplementedError("Coinbase uses paste-a-key flow, not OAuth redirect")
 
-    async def _assert_read_only(self, credentials: dict) -> str:
+    async def _assert_read_only(self, credentials: dict[str, Any]) -> str:
         """Reject a key that can do anything but look, and return its portfolio id.
 
         A connection exists to read balances. A key that can trade or move
@@ -466,11 +466,11 @@ class CoinbaseProvider(BankProvider):
             logo_url=favicon_url_for("https://www.coinbase.com"),
         )
 
-    async def refresh_credentials(self, credentials: dict) -> dict:
+    async def refresh_credentials(self, credentials: dict[str, Any]) -> dict[str, Any]:
         self._key_pair(credentials)
         return credentials
 
-    async def _walk(self, path: str, credentials: dict, *, partial_ok: bool = False) -> list[dict]:
+    async def _walk(self, path: str, credentials: dict[str, Any], *, partial_ok: bool = False) -> list[dict[str, Any]]:
         """Every row of a cursor-paged v2 collection, to exhaustion.
 
         An error part-way through propagates rather than returning what
@@ -481,7 +481,7 @@ class CoinbaseProvider(BankProvider):
         The cursor is tracked so a server that keeps handing back one it
         already gave stops the walk instead of looping on it.
         """
-        rows: list[dict] = []
+        rows: list[dict[str, Any]] = []
         seen_cursors: set[str] = set()
         params: dict[str, str] = {"limit": str(PAGE_LIMIT)}
         for _ in range(MAX_PAGES):
@@ -501,7 +501,7 @@ class CoinbaseProvider(BankProvider):
             f"Coinbase still had pages of {path} after {MAX_PAGES}; refusing to report a partial history"
         )
 
-    async def _walk_accounts(self, credentials: dict) -> list[dict]:
+    async def _walk_accounts(self, credentials: dict[str, Any]) -> list[dict[str, Any]]:
         """Every Coinbase account, following the cursor to exhaustion.
 
         Zero-balance wallets are kept: Coinbase mints one per asset the user
@@ -514,31 +514,31 @@ class CoinbaseProvider(BankProvider):
         return await self._walk(ACCOUNTS_PATH, credentials, partial_ok=True)
 
     @staticmethod
-    def _balance(raw: dict) -> dict:
+    def _balance(raw: dict[str, Any]) -> dict[str, Any]:
         balance = raw.get("balance")
         return balance if isinstance(balance, dict) else {}
 
     @staticmethod
-    def _is_fiat(raw: dict) -> bool:
+    def _is_fiat(raw: dict[str, Any]) -> bool:
         currency = raw.get("currency")
         return isinstance(currency, dict) and currency.get("type") == "fiat"
 
     @staticmethod
-    def _asset_code(raw: dict) -> str | None:
+    def _asset_code(raw: dict[str, Any]) -> str | None:
         currency = raw.get("currency")
         if isinstance(currency, dict):
             return _ticker(currency.get("code"))
         return _ticker(currency)
 
     @staticmethod
-    def _portfolio_id(raw_accounts: list[dict]) -> str:
+    def _portfolio_id(raw_accounts: list[dict[str, Any]]) -> str:
         for raw in raw_accounts:
             portfolio = raw.get("portfolio_id")
             if isinstance(portfolio, str) and portfolio:
                 return portfolio
         return "portfolio"
 
-    async def get_accounts(self, credentials: dict) -> list[AccountData]:
+    async def get_accounts(self, credentials: dict[str, Any]) -> list[AccountData]:
         """The exchange account, plus one account per fiat wallet.
 
         Coinbase mints a "wallet" per asset the user has ever touched, but
@@ -630,8 +630,8 @@ class CoinbaseProvider(BankProvider):
 
     @classmethod
     def _crypto_positions(
-        cls, raw_accounts: list[dict], prices: dict[str, Decimal]
-    ) -> list[tuple[dict, str, Decimal, Decimal | None]]:
+        cls, raw_accounts: list[dict[str, Any]], prices: dict[str, Decimal]
+    ) -> list[tuple[dict[str, Any], str, Decimal, Decimal | None]]:
         """(wallet, asset code, quantity, USD unit price) per crypto wallet.
 
         Shared by ``get_accounts`` and ``get_holdings`` so the account balance
@@ -644,7 +644,7 @@ class CoinbaseProvider(BankProvider):
         whatever the price turns out to be, and is kept so a fully-sold
         position stays on the books instead of being archived.
         """
-        positions: list[tuple[dict, str, Decimal, Decimal | None]] = []
+        positions: list[tuple[dict[str, Any], str, Decimal, Decimal | None]] = []
         for raw in raw_accounts:
             if not str(raw.get("id") or "") or cls._is_fiat(raw):
                 continue
@@ -659,7 +659,7 @@ class CoinbaseProvider(BankProvider):
             positions.append((raw, code, quantity, price))
         return positions
 
-    async def get_holdings(self, credentials: dict) -> list[HoldingData]:
+    async def get_holdings(self, credentials: dict[str, Any]) -> list[HoldingData]:
         """One holding per crypto wallet, valued in USD at sync time.
 
         All of them are attributed to the single exchange account
@@ -731,7 +731,7 @@ class CoinbaseProvider(BankProvider):
                 )
             return None
         try:
-            payload = await self._get(
+            payload: dict[str, Any] = await self._get(
                 SPOT_PRICE_PATH.format(pair=f"{code}-USD"),
                 params={"date": day.isoformat()},
             )
@@ -747,7 +747,7 @@ class CoinbaseProvider(BankProvider):
 
     async def _unit_price(
         self,
-        raw: dict,
+        raw: dict[str, Any],
         quantity: Decimal,
         code: str | None,
         when: datetime,
@@ -800,7 +800,7 @@ class CoinbaseProvider(BankProvider):
 
     async def _trade(
         self,
-        raw: dict,
+        raw: dict[str, Any],
         holding_external_id: str,
         tx_type: str,
         tx_class: str,
@@ -874,11 +874,11 @@ class CoinbaseProvider(BankProvider):
             notes=_trade_notes(tx_type, tx_class),
         )
 
-    async def get_trades(self, credentials: dict) -> list[TradeData]:
+    async def get_trades(self, credentials: dict[str, Any]) -> list[TradeData]:
         """Compatibility view of the same complete investment history read."""
         return (await self.get_investment_activity(credentials)).trades
 
-    async def get_investment_activity(self, credentials: dict) -> InvestmentActivity:
+    async def get_investment_activity(self, credentials: dict[str, Any]) -> InvestmentActivity:
         """Everything that moved a holding's basis, one wallet's history at a time.
 
         Coinbase files a transaction under the wallet it moved, and that
@@ -936,7 +936,7 @@ class CoinbaseProvider(BankProvider):
                 observation.legs[0].execution_currency = "USD"
                 native = row.get("native_amount")
                 if not isinstance(native, dict):
-                    native = {}
+                    native = dict[str, Any]()
                 observation.legs[0].unit_price_origin = (
                     "derived_execution"
                     if _iso_currency(native.get("currency")) == "USD"
@@ -971,7 +971,15 @@ class CoinbaseProvider(BankProvider):
         return InvestmentActivity(trades=trades, observations=observations)
 
     @staticmethod
-    def _source_observation(raw, account, portfolio_id, tx_type, tx_class, observed_at, row_number):
+    def _source_observation(
+        raw: dict[str, Any],
+        account: dict[str, Any],
+        portfolio_id: str,
+        tx_type: str,
+        tx_class: str,
+        observed_at: datetime,
+        row_number: int,
+    ) -> EvidenceObservationInput:
         """Whitelist financial evidence before trade classification can discard it."""
         account_id = str(account["id"])
         external_id = str(raw.get("id") or "") or None
@@ -979,7 +987,7 @@ class CoinbaseProvider(BankProvider):
         native = raw.get("native_amount") if isinstance(raw.get("native_amount"), dict) else {}
         network = raw.get("network") if isinstance(raw.get("network"), dict) else {}
         currency = account.get("currency") if isinstance(account.get("currency"), dict) else {}
-        detail = raw.get(tx_type) if isinstance(raw.get(tx_type), dict) else {}
+        detail: dict[str, Any] = raw[tx_type] if isinstance(raw.get(tx_type), dict) else {}
         quantity = _to_decimal(amount.get("amount"))
         time_fields, reasons = evidence_time(raw.get("created_at"))
         fields = {
@@ -988,7 +996,7 @@ class CoinbaseProvider(BankProvider):
             "valuation_currency": native.get("currency"),
         }
 
-        def money(name, reported):
+        def money(name: str, reported: object) -> Decimal | None:
             cell = reported.get("amount") if isinstance(reported, dict) else reported
             if cell is not None:
                 fields[name] = str(cell)
@@ -1107,7 +1115,7 @@ class CoinbaseProvider(BankProvider):
 
     async def get_transactions(
         self,
-        credentials: dict,
+        credentials: dict[str, Any],
         account_external_id: str,
         since: date | None = None,
         payee_source: str = "auto",

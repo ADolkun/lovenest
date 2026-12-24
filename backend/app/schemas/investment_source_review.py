@@ -1,7 +1,7 @@
 """Source declarations are interpretations; financial effects need a separate review."""
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -42,7 +42,7 @@ class SourceReviewRequest(BaseModel):
     review_id: UUID | None = None
 
     @model_validator(mode="after")
-    def action_fields(self):
+    def action_fields(self) -> Self:
         if self.action == "associate":
             if (
                 not all((self.source_leg_id, self.target_leg_id, self.source_semantics, self.target_semantics))
@@ -75,7 +75,7 @@ class SourceReviewRead(BaseModel):
     supersedes_id: UUID | None
     created_by: UUID | None
     created_at: datetime
-    payload: dict
+    payload: dict[str, Any]
 
 
 class SourceReviewLeg(BaseModel):
@@ -99,5 +99,5 @@ class SourceReviewPreview(BaseModel):
     request: SourceReviewRequest
     supported: bool
     blockers: list[str]
-    effects: dict
-    sources: list[dict]
+    effects: dict[str, Any]
+    sources: list[dict[str, Any]]

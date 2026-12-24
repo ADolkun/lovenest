@@ -450,7 +450,7 @@ async def test_undo_removes_only_owned_application_and_retains_source_replay_mar
 
     result = await save(session, test_workspace, test_user, wallet, [observation()])
     applied = await apply(session, test_workspace, test_user, wallet, result.evidence)
-    log = await session.get(ImportLog, applied.import_log_id)
+    log = await session.get_one(ImportLog, applied.import_log_id)
     await service.undo_evidence_import(session, test_workspace.id, log)
     assert list(await session.scalars(select(AssetTransaction))) == []
     assert len(list(await session.scalars(select(InvestmentObservation)))) == 1

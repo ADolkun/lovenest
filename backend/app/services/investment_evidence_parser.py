@@ -4,6 +4,7 @@ import csv
 import hashlib
 import io
 import re
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any, Literal
@@ -13,7 +14,9 @@ from pydantic import TypeAdapter, ValidationError
 from app.schemas.investment_evidence import EvidenceLegInput, EvidenceObservationInput
 
 
-def evidence_time(raw: str | None, formats=(), zone: str | None = None) -> tuple[dict[str, Any], list[str]]:
+def evidence_time(
+    raw: str | None, formats: Sequence[str] = (), zone: str | None = None
+) -> tuple[dict[str, Any], list[str]]:
     """Keep the original clock; only an explicit timezone establishes an instant."""
     if raw is not None and not isinstance(raw, str):
         return {"event_time_raw": None, "time_precision": "unknown"}, ["invalid_event_time"]
@@ -54,7 +57,7 @@ def evidence_time(raw: str | None, formats=(), zone: str | None = None) -> tuple
     return result, []
 
 
-def evidence_decimal(raw) -> Decimal | None:
+def evidence_decimal(raw: object) -> Decimal | None:
     """Parse a reported number directly; a JSON float already lost its precision."""
     if raw is None or raw == "":
         return None
@@ -151,7 +154,7 @@ def parse_observations_csv(
     provider: str = "csv",
     source_account_id: str | None = None,
     source_locator: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Retain one observation per CSV row, including malformed/secondary evidence.
 
     Empty mappings explicitly unmap a field. The returned mapping and unused
@@ -220,7 +223,7 @@ def parse_observations_csv(
     if not any(mapping.values()):
         raise ValueError("No evidence columns recognized; choose a column mapping")
 
-    def cell(row, field):
+    def cell(row: dict[str | None, object], field: str) -> str:
         value = row.get(mapping.get(field))
         return value.strip() if isinstance(value, str) else ""
 
@@ -230,7 +233,8 @@ def parse_observations_csv(
     ambiguous_dates = not date_format and infer_date_order(raw_dates) is None
     digest = hashlib.sha256(content).hexdigest()
     unmapped = [header for header in headers if header not in taken]
-    observations, errors = [], []
+    observations: list[EvidenceObservationInput] = []
+    errors: list[dict[str, str | int]] = []
     observed_at = datetime.now(UTC)
     for index, row in enumerate(rows, 2):
         if not any(value for value in row.values()):

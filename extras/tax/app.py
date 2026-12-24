@@ -11,13 +11,18 @@ import os
 import re
 import urllib.error
 import urllib.request
+from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager
 from datetime import date, timedelta
+from typing import TYPE_CHECKING, Annotated, Any
 
 import tax_engine
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+
+if TYPE_CHECKING:
+    import psycopg
 
 logger = logging.getLogger(__name__)
 
@@ -77,13 +82,13 @@ _LEDGER_PARAMS = {
 }
 
 
-def _matches_any(t, prefix):
+def _matches_any(t: str, prefix: str) -> str:
     return " OR ".join(f"{t}.description ILIKE ALL (%({key})s)" for key in _LEDGER_PARAMS if key.startswith(prefix))
 
 
 # Ledger query fragments over a transaction alias, its account and its
 # category (LEFT JOINed), mirroring backend/app/services/_query_filters.py.
-def _card_payment_sql(t, a) -> str:
+def _card_payment_sql(t: str, a: str) -> str:
     return f"""(
     ({a}.type = 'credit_card' AND {t}.type = 'credit'
      AND ({_matches_any(t, "card_pmt_")} OR UPPER(TRIM({t}.description)) = 'BILL PAYMENT'))
@@ -96,7 +101,7 @@ def _card_payment_sql(t, a) -> str:
 )"""
 
 
-def _counts_as_user_pnl_sql(t, a, c) -> str:
+def _counts_as_user_pnl_sql(t: str, a: str, c: str) -> str:
     """`counts_as_user_pnl`: not a matched transfer, ignored, excluded, a card
     payment or a settlement, and not filed under an ignored or transfer-like
     category, except that a card refund still counts under the latter.
@@ -133,7 +138,7 @@ _SPENDING_OFFSET_SQL = f"""(
 # open accounts. The backend checks only the row's own account, since every
 # report there already drops a row outside user P&L; write-offs keep such
 # rows, so here both sides are checked in full.
-def _link_side_counts_sql(t, a, c) -> str:
+def _link_side_counts_sql(t: str, a: str, c: str) -> str:
     return f"({_counts_as_user_pnl_sql(t, a, c)} AND {a}.is_closed = false)"
 
 
@@ -163,13 +168,13 @@ app = FastAPI(title="Lovenest — Tax & Planning")
 app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
 
 
-def _ytd_end():
+def _ytd_end() -> str:
     """Exclusive upper bound that advances daily in the configured timezone."""
     return min(date.today() + timedelta(days=1), date(2027, 1, 1)).isoformat()
 
 
 @contextmanager
-def db_conn():
+def db_conn() -> Generator[psycopg.Connection[tuple[Any, ...]]]:
     """Yield a short-lived read-only psycopg connection.
 
     Driver is imported lazily so the app still boots (and /health works) when
@@ -187,14 +192,14 @@ def db_conn():
         conn.close()
 
 
-def _allowed_workspace_ids():
+def _allowed_workspace_ids() -> set[str]:
     """Workspaces this planner may be used from. Read at call time so a
     redeploy-free config change (and tests) see the current value.
     """
     return {w for w in (HUB_WORKSPACE_ID, INVESTMENT_WORKSPACE_ID) if w}
 
 
-def _workspace_clause(table_alias, workspace_id):
+def _workspace_clause(table_alias: str, workspace_id: str) -> tuple[str, dict[str, str]]:
     """SQL fragment + params restricting rows to the workspace the caller
     selected — never to a configured constant.
 
@@ -207,7 +212,7 @@ def _workspace_clause(table_alias, workspace_id):
 
 
 @app.get("/")
-def index():
+def index() -> HTMLResponse:
     with open(INDEX_HTML, encoding="utf-8") as fh:
         html = fh.read()
     return HTMLResponse(
@@ -223,15 +228,15 @@ def index():
     )
 
 
-@app.get("/health")
-def health():
+@app.get("/health", response_model=None)
+def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
 def require_auth(
     authorization: str = Header(default=""),
     workspace_id: str = Header(default="", alias="X-Workspace-Id"),
-):
+) -> dict[str, str]:
     if not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Sign in to Lovenest first")
     allowed = _allowed_workspace_ids()
@@ -257,41 +262,41 @@ def require_auth(
     return headers
 
 
-@app.post("/api/tax/estimate")
-def tax_estimate(body: dict, _auth=Depends(require_auth)):
+@app.post("/api/tax/estimate", response_model=None)
+def tax_estimate(body: dict[str, Any], _auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[str, Any]:
     return _calculate(tax_engine.estimate_taxes, body)
 
 
-@app.post("/api/paycheck")
-def paycheck(body: dict, _auth=Depends(require_auth)):
+@app.post("/api/paycheck", response_model=None)
+def paycheck(body: dict[str, Any], _auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[str, Any]:
     return _calculate(tax_engine.paycheck, body)
 
 
-@app.post("/api/retirement-plan")
-def retirement_plan(body: dict, _auth=Depends(require_auth)):
+@app.post("/api/retirement-plan", response_model=None)
+def retirement_plan(body: dict[str, Any], _auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[str, Any]:
     return _calculate(tax_engine.plan_contributions, body)
 
 
-@app.post("/api/projection")
-def projection(body: dict, _auth=Depends(require_auth)):
+@app.post("/api/projection", response_model=None)
+def projection(body: dict[str, Any], _auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[str, Any]:
     return _calculate(tax_engine.project_retirement, body)
 
 
-def _calculate(fn, body):
+def _calculate(fn: Callable[[dict[str, Any]], dict[str, Any]], body: dict[str, Any]) -> dict[str, Any]:
     try:
         return fn(body)
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-def _net_groups(rows, key_name):
+def _net_groups(rows: Iterable[tuple[str, float, dict[str, str]]], key_name: str) -> list[dict[str, Any]]:
     """Group signed (key, amount, item) rows, largest net first.
 
     A group netting to zero or less is dropped, as in the dashboard's category
     breakdown: a refund landing a year after its expense is no deduction now
     and must not shrink the other groups.
     """
-    groups = {}
+    groups: dict[str, dict[str, Any]] = {}
     for key, amount, item in rows:
         group = groups.setdefault(key, {"total": 0.0, "count": 0, "items": []})
         group["total"] += amount
@@ -308,8 +313,8 @@ def _net_groups(rows, key_name):
     )
 
 
-@app.get("/api/writeoffs")
-def writeoffs(auth=Depends(require_auth)):
+@app.get("/api/writeoffs", response_model=None)
+def writeoffs(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[str, Any]:
     """YTD-2026 deductible totals from the Lovenest ledger (read-only).
 
     (a) debits in any category under the "Business / Schedule C" group,
@@ -325,7 +330,7 @@ def writeoffs(auth=Depends(require_auth)):
     exclude_from_pnl, settlements) deliberately do not apply: a #ded-tagged
     fee filed under a transfer category is still a deduction.
     """
-    empty = {
+    empty: dict[str, Any] = {
         "schedule_c": [],
         "deduction_tags": [],
         "totals": {"schedule_c_total": 0.0, "ded_total": 0.0},
@@ -391,7 +396,7 @@ def writeoffs(auth=Depends(require_auth)):
             """,
                 params,
             )
-            tagged = []
+            tagged: list[tuple[str, float, dict[str, str]]] = []
             for notes, day, description, amount in cur.fetchall():
                 if not amount:
                     continue
@@ -415,7 +420,7 @@ def writeoffs(auth=Depends(require_auth)):
         return empty
 
 
-def _reportable_gain(auth):
+def _reportable_gain(auth: dict[str, str]) -> dict[str, Any]:
     """YTD capital gains for the estimator, from the backend rather than this
     app's own SQL: the Taxable-Wallet allowlist that decides what is Reportable
     lives there, and duplicating it here is how a Roth gain ends up taxed.
@@ -456,7 +461,7 @@ def _reportable_gain(auth):
         return {"gain_error": "capital gains unavailable"}
 
 
-def _reportable_income(auth):
+def _reportable_income(auth: dict[str, str]) -> dict[str, Any]:
     """YTD investment income arising in Taxable Wallets, from the backend for
     the same reason the gain comes from there: the allowlist that decides what
     is Reportable lives in one place, and a Roth dividend summed here is money
@@ -484,7 +489,7 @@ def _reportable_income(auth):
         return {"income_error": "investment income unavailable"}
 
 
-def _projection_feed(auth):
+def _projection_feed(auth: dict[str, str]) -> dict[str, Any]:
     """Live balances, Roth basis and this year's contributions for the
     projection form, straight from the backend under the key names
     tax_engine.project_retirement already reads.
@@ -507,8 +512,8 @@ def _projection_feed(auth):
         return {"projection_error": "live balances unavailable"}
 
 
-@app.get("/api/projection-prefill")
-def projection_prefill(auth=Depends(require_auth)):
+@app.get("/api/projection-prefill", response_model=None)
+def projection_prefill(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[str, Any]:
     """Live figures for the projection form. Ages, rates, spend, conversions
     and banked HSA receipts are never in here — nothing in Lovenest knows
     them, so they stay the user's assumptions.
@@ -516,8 +521,8 @@ def projection_prefill(auth=Depends(require_auth)):
     return _projection_feed(auth)
 
 
-@app.get("/api/prefill")
-def prefill(auth=Depends(require_auth)):
+@app.get("/api/prefill", response_model=None)
+def prefill(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[str, Any]:
     """Best-effort 2026 YTD figures to seed the estimator form.
 
     total_income: user P&L income — credits filed under an income category, or
@@ -597,6 +602,6 @@ def prefill(auth=Depends(require_auth)):
 
 
 @app.exception_handler(Exception)
-def unhandled(_request, exc):
+def unhandled(_request: Request, exc: Exception) -> JSONResponse:
     logger.error("Unhandled error", exc_info=exc)
     return JSONResponse(status_code=500, content={"error": "internal error"})

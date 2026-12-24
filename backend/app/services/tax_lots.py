@@ -19,10 +19,12 @@ the Realised Gain the ledger reports. See Lovenest ADR 0003.
 """
 
 import uuid
+from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal, InvalidOperation, localcontext
+from typing import Any, cast
 
-from sqlalchemy import select
+from sqlalchemy import Row, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.app_clock import app_today
@@ -70,7 +72,7 @@ def days_until_long_term(acquired: date, as_of: date) -> int:
     return max((long_term_on(acquired) - as_of).days, 0)
 
 
-def _lot_view(acquired: date, quantity: Decimal, unit_price: Decimal, as_of: date, written: bool) -> dict:
+def _lot_view(acquired: date, quantity: Decimal, unit_price: Decimal, as_of: date, written: bool) -> dict[str, Any]:
     return {
         "acquired": acquired,
         "quantity": quantity,
@@ -93,7 +95,7 @@ def _lot_view(acquired: date, quantity: Decimal, unit_price: Decimal, as_of: dat
     }
 
 
-def _split_lots(open_lots: list[dict], tx: AssetTransaction) -> list[dict]:
+def _split_lots(open_lots: list[dict[str, Any]], tx: AssetTransaction) -> list[dict[str, Any]]:
     """The open lots after a stock split: a split is not a disposal, so each
     lot keeps its date and its cost and only its units change.
 
@@ -105,7 +107,7 @@ def _split_lots(open_lots: list[dict], tx: AssetTransaction) -> list[dict]:
     """
     assert tx.old_units is not None
     assert tx.new_units is not None
-    split: list[dict] = []
+    split: list[dict[str, Any]] = []
     before = after = carried = Decimal("0")
     for lot in open_lots:
         cost = lot["quantity"] * lot["unit_price"] + carried
@@ -123,7 +125,7 @@ def _split_lots(open_lots: list[dict], tx: AssetTransaction) -> list[dict]:
     return split
 
 
-def build_lots(transactions: list[AssetTransaction], *, as_of: date, asset_type: str | None = None) -> dict:
+def build_lots(transactions: list[AssetTransaction], *, as_of: date, asset_type: str | None = None) -> dict[str, Any]:
     """Replay a Holding's ledger → its open Lots and its realised gain by
     holding period.
 
@@ -150,8 +152,8 @@ def build_lots(transactions: list[AssetTransaction], *, as_of: date, asset_type:
     # way, so the nth closing trade reached here is the nth realised event —
     # asserted below rather than assumed.
     realised = _recompute(transactions, asset_type=asset_type)["realized_events"]
-    open_lots: list[dict] = []  # {acquired, quantity, unit_price, written}
-    sales: list[dict] = []
+    open_lots: list[dict[str, Any]] = []  # {acquired, quantity, unit_price, written}
+    sales: list[dict[str, Any]] = []
     position = Decimal("0")
 
     for tx in txs:
@@ -249,9 +251,9 @@ def _split_to_cents(total: Decimal, long_part: Decimal) -> tuple[float, float]:
     return long_cents, round(whole - long_cents, 2)
 
 
-def _serialise(position: dict) -> dict:
+def _serialise(position: dict[str, Any]) -> dict[str, Any]:
     if "basis_complete" in position:
-        return _exact_serialise(position)
+        return cast("dict[str, Any]", _exact_serialise(position))
     realised_long, realised_short = _split_to_cents(
         sum((sale["gain"] for sale in position["sales"]), Decimal("0")),
         position["realised_long"],
@@ -295,7 +297,7 @@ def _serialise(position: dict) -> dict:
     }
 
 
-_EMPTY = {
+_EMPTY: dict[str, Any] = {
     "lots": [],
     "long_quantity": 0.0,
     "short_quantity": 0.0,
@@ -307,7 +309,7 @@ _EMPTY = {
 }
 
 
-def _exact_serialise(value):
+def _exact_serialise(value: object) -> object:
     if isinstance(value, Decimal):
         return str(value)
     if isinstance(value, date):
@@ -319,12 +321,12 @@ def _exact_serialise(value):
     return value
 
 
-def _movement_lots(transactions, as_of):
+def _movement_lots(transactions: list[AssetTransaction], as_of: date) -> dict[str, Any]:
     from app.services.movement_replay import replay
 
     pos = replay(transactions)
 
-    def view(lot, on):
+    def view(lot: dict[str, Any], on: date) -> dict[str, Any]:
         acquired = date.fromisoformat(lot["acquired"]) if lot.get("acquired") else None
         quantity, cost = lot["quantity"], lot["acquisition_cost"]
         return {
@@ -394,7 +396,13 @@ def _movement_lots(transactions, as_of):
     }
 
 
-def _quantity_qualification(asset, connection, txs, position, sources):
+def _quantity_qualification(
+    asset: Asset,
+    connection: BankConnection | None,
+    txs: list[AssetTransaction],
+    position: dict[str, Any],
+    sources: Sequence[Row[tuple[InvestmentObservation, uuid.UUID | None]]],
+) -> dict[str, Any]:
     """Compare the last collected report with all recorded transactions, read-only.
 
     Agreement supports this quantity equation only. Neither a collection receipt
@@ -468,19 +476,22 @@ def _quantity_qualification(asset, connection, txs, position, sources):
         reasons.add("source_coverage_incomplete")
     if (settings.get("holdings_observation") or {}).get("complete") is False:
         reasons.add("partial_refresh")
-    return _exact_serialise(
-        {
-            "scope": "latest_reported_vs_recorded",
-            "comparison": comparison,
-            "quantity_supported": quantity_supported,
-            "reported_quantity": reported,
-            "stored_quantity": asset.units,
-            "replayed_quantity": replayed,
-            "discrepancy": discrepancy,
-            "tolerance": tolerance,
-            "collected_at": collected_at,
-            "reason_codes": sorted(reasons),
-        }
+    return cast(
+        "dict[str, Any]",
+        _exact_serialise(
+            {
+                "scope": "latest_reported_vs_recorded",
+                "comparison": comparison,
+                "quantity_supported": quantity_supported,
+                "reported_quantity": reported,
+                "stored_quantity": asset.units,
+                "replayed_quantity": replayed,
+                "discrepancy": discrepancy,
+                "tolerance": tolerance,
+                "collected_at": collected_at,
+                "reason_codes": sorted(reasons),
+            }
+        ),
     )
 
 
@@ -490,7 +501,7 @@ async def asset_tax_lots(
     workspace_id: uuid.UUID,
     *,
     as_of: date | None = None,
-) -> dict | None:
+) -> dict[str, Any] | None:
     """The Lots of one Holding, with tax character only where it has one.
 
     A Holding in a wallet that is not Taxable reports `tax_character: false` and

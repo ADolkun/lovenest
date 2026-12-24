@@ -33,7 +33,7 @@ async def list_timeline(
     expected_revision: str | None = Query(None, max_length=64),
     ctx: WorkspaceContext = Depends(current_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> TimelineRead:
     response.headers["Cache-Control"] = "no-store"
     return await service.list_timeline(
         session,
@@ -63,7 +63,7 @@ async def get_timeline_source(
     event_id: str | None = None,
     ctx: WorkspaceContext = Depends(current_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> TimelineSourceDetail:
     response.headers["Cache-Control"] = "no-store"
     return await service.get_timeline_source(
         session, ctx.workspace.id, source_id, group_id=group_id, collection_id=collection_id, event_id=event_id
@@ -78,7 +78,7 @@ async def get_timeline_event(
     collection_id: UUID | None = None,
     ctx: WorkspaceContext = Depends(current_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> TimelineEvent:
     response.headers["Cache-Control"] = "no-store"
     return await service.get_timeline_event(
         session, ctx.workspace.id, event_id, group_id=group_id, collection_id=collection_id

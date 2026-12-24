@@ -23,6 +23,8 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, Literal
 
+import httpx
+
 from app.providers.base import ProviderNotConfiguredError, ProviderRateLimited
 from app.providers.onchain import (
     CHAINS,
@@ -33,6 +35,7 @@ from app.providers.onchain import (
     OnchainRateLimited,
     Transfer,
     TransferCoverage,
+    Transfers,
     address_is_valid,
     native_balance,
     normalize_address,
@@ -351,7 +354,15 @@ def _has_progress(state: TraceState) -> bool:
     )
 
 
-def _consume_page(state, work, page, chain, branches, min_amount, queue) -> None:
+def _consume_page(
+    state: TraceState,
+    work: _Pending,
+    page: Transfers,
+    chain: Chain,
+    branches: int,
+    min_amount: Decimal | None,
+    queue: list[_Pending],
+) -> None:
     result = state.result
     assert result is not None
     nodes = {node.id: node for node in result.nodes}
@@ -549,7 +560,9 @@ def _check_deadline(deadline: float) -> None:
         raise OnchainDeadlineExceeded
 
 
-async def _balance_or_none(chain: Chain, address: str, client, *, deadline: float | None = None) -> Decimal | None:
+async def _balance_or_none(
+    chain: Chain, address: str, client: httpx.AsyncClient, *, deadline: float | None = None
+) -> Decimal | None:
     """A node's balance is context, not the answer — never fail the trace for it."""
     try:
         return await native_balance(chain, address, client=client, deadline=deadline)

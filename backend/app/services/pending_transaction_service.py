@@ -7,6 +7,7 @@ ignore it only after repeated complete, fresh observations of its date window.
 
 import uuid
 from datetime import UTC, date, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import String, cast, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -107,7 +108,7 @@ async def _persist_state(
     session: AsyncSession,
     row: Transaction,
     old_metadata: str | None,
-    state: dict,
+    state: dict[str, Any],
     ignored: bool,
 ) -> None:
     """Compare-and-swap: never replace ownership written after this read.

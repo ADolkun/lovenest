@@ -2,7 +2,7 @@
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
@@ -10,7 +10,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_valida
 from app.schemas.investment_evidence import EvidenceLegInput, EvidenceObservationInput
 
 
-def exact_amount(value):
+def exact_amount(value: object) -> object:
     if isinstance(value, bool):
         raise ValueError("A boolean is not a financial amount")
     return EvidenceLegInput.exact_decimal(value)
@@ -67,7 +67,7 @@ class RecoveryEntryInput(Contract):
     missing_evidence: list[Text] = Field(default_factory=list, max_length=100)
 
     @model_validator(mode="after")
-    def source(self):
+    def source(self) -> Self:
         if (self.observation_id is None) == (self.observation is None):
             raise ValueError("Supply an existing observation ID or a new observation, exclusively")
         if self.round_asset_key and not self.round_key:
@@ -166,7 +166,7 @@ class RecoveryReviewInput(Contract):
 
     @model_validator(mode="before")
     @classmethod
-    def signed_adjustment(cls, data):
+    def signed_adjustment(cls, data: object) -> object:
         if isinstance(data, dict) and data.get("quantity_adjustment") is not None:
             raw = data["quantity_adjustment"]
             if isinstance(raw, (float, bool)):
@@ -179,7 +179,7 @@ class RecoveryReviewInput(Contract):
         return data
 
     @model_validator(mode="after")
-    def semantics(self):
+    def semantics(self) -> Self:
         if self.relation_kind in {"documentary_equity_distribution", "documentary_receipt_disposition"}:
             if self.quantity_adjustment is not None or self.adjustment_evidence or self.owned_transfer_id:
                 raise ValueError("Documentary associations cannot carry fee adjustments or owned-transfer lineage")

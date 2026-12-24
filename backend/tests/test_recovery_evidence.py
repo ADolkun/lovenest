@@ -5,6 +5,7 @@ import io
 import json
 import uuid
 from decimal import Decimal
+from typing import cast
 
 import pytest
 from fastapi import HTTPException
@@ -18,6 +19,7 @@ from app.schemas.investment_evidence import EvidenceOpeningBoundary
 from app.schemas.recovery_evidence import (
     RecoveryDetails,
     RecoveryEntryInput,
+    RecoveryPackage,
     RecoveryPreviewRequest,
     RecoveryRetainRequest,
     RecoveryReviewInput,
@@ -571,7 +573,7 @@ def test_csv_export_neutralises_formula_cells() -> None:
         def model_dump(self, mode):
             return {"entries": [{"id": "e1", "case_key": '=HYPERLINK("x")', "role": "+1"}], "reviews": []}
 
-    rows = list(csv.DictReader(io.StringIO(service.export_recovery(Package(), "csv", {}))))
+    rows = list(csv.DictReader(io.StringIO(service.export_recovery(cast("RecoveryPackage", Package()), "csv", {}))))
     entry_row = next(item for item in rows if item["record_type"] == "entry")
     assert entry_row["case_key"] == '\'=HYPERLINK("x")'
     assert entry_row["role"] == "'+1"

@@ -4,6 +4,7 @@ import uuid
 from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import AsyncMock
 
 import pytest
@@ -357,7 +358,7 @@ async def test_reviewed_old_alias_support_follows_actual_writer_and_http_undo(
         status = next(r.application_status for r in applied.evidence.records if r.observation_ref == source_ref)
         assert status == ("blocked" if support == "other_leg" else "already_applied")
     if support == "reversed":
-        await service.reverse_link(session, test_workspace.id, link_id, applied.evidence.revision)
+        await service.reverse_link(session, test_workspace.id, cast("uuid.UUID", link_id), applied.evidence.revision)
     if support == "conflicting":
         conflict = enriched.model_copy(deep=True)
         conflict.reference = "api-conflicting-fee"

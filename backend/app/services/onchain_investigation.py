@@ -7,20 +7,34 @@ import re
 import time
 import uuid
 from collections import deque
+from collections.abc import Set as AbstractSet
 from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
+from typing import Any, Literal, cast
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.investment_evidence import InvestmentHistoryCollection
 from app.models.workspace import Workspace
 from app.providers.onchain_transport import RequestBudget
-from app.schemas.investment_timeline import TimelineAccount, TimelineSourceDetail
+from app.schemas.investment_timeline import (
+    TimelineAccount,
+    TimelineEvent,
+    TimelineLeg,
+    TimelineSource,
+    TimelineSourceDetail,
+)
 from app.schemas.onchain_history import HistoryRequest
-from app.schemas.onchain_investigation import InvestigationRead, InvestigationRequest
+from app.schemas.onchain_investigation import (
+    BridgeReviewRequest,
+    InvestigationContinue,
+    InvestigationRead,
+    InvestigationRequest,
+)
 from app.services import investment_timeline_service as timeline
 from app.services import onchain_history as history
 
@@ -28,15 +42,20 @@ MAX_NODES = 24
 RESEARCH_VERSION = "asset-leg-window-1"
 
 
-def _digest(value):
+def _digest(value: object) -> str:
     return hashlib.sha256(history._json_bytes(value)).hexdigest()
 
 
-def _request(request):
+def _request(request: InvestigationRequest) -> InvestigationRequest:
     return InvestigationRequest.model_validate(request.model_dump(include=set(InvestigationRequest.model_fields)))
 
 
-def _window(event, since, until, direction):
+def _window(
+    event: TimelineEvent,
+    since: datetime | None,
+    until: datetime | None,
+    direction: Literal["in", "out"],
+) -> tuple[datetime | None, datetime | None]:
     instant = event.time.event_at
     if instant is not None:
         since = max(since, instant) if since and direction == "out" else instant if direction == "out" else since
@@ -44,7 +63,7 @@ def _window(event, since, until, direction):
     return since, until
 
 
-def _qualified(leg):
+def _qualified(leg: TimelineLeg) -> bool:
     return (
         leg.is_current
         and leg.settlement_status == "settled"
@@ -55,43 +74,58 @@ def _qualified(leg):
     )
 
 
-def _endpoint(leg, side):
+def _endpoint(leg: TimelineLeg, side: str) -> str | None:
     return getattr(leg, side + "_owner") or getattr(leg, side + "_address")
 
 
-def _instruction_order(leg):
+def _instruction_order(leg: TimelineLeg) -> tuple[int, int] | None:
     match = re.fullmatch(r"instruction:(\d+)(?:/inner:(\d+))?", leg.derivation.get("path", ""))
     return (int(match[1]), int(match[2]) if match[2] is not None else -1) if match else None
 
 
-def _bridge_targets(event, leg, events, direction):
+def _bridge_targets(
+    event: TimelineEvent,
+    leg: TimelineLeg,
+    events: dict[str, TimelineEvent],
+    direction: Literal["in", "out"],
+) -> list[tuple[TimelineEvent, TimelineLeg]]:
     """Only retained producer evidence can corroborate a reviewed bridge pair."""
-    targets = []
+    targets: list[tuple[TimelineEvent, TimelineLeg]] = []
     for relation in event.mechanics:
         if relation.get("kind") != "bridge" or relation.get("state") != "confirmed":
             continue
         side, other = ("source", "destination") if direction == "out" else ("destination", "source")
         if relation.get(side + "_event_id") != event.event_id or relation.get(side + "_leg_id") != leg.leg_id:
             continue
-        target = events.get(relation.get(other + "_event_id"))
+        target = events.get(cast("str", relation.get(other + "_event_id")))
         target_leg = (
             next((item for item in target.legs if item.leg_id == relation.get(other + "_leg_id")), None)
             if target
             else None
         )
         if target_leg and _qualified(target_leg):
-            targets.append((target, target_leg))
+            targets.append((cast("TimelineEvent", target), target_leg))
     return targets if len(targets) == 1 else []
 
 
-def walk_evidence(events, request, owned_endpoints):
+def walk_evidence(
+    events: dict[str, TimelineEvent],
+    request: InvestigationRequest,
+    owned_endpoints: AbstractSet[tuple[str | None, str | None]],
+) -> tuple[list[TimelineEvent], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """Navigation is observed adjacency; it never allocates a depositor's funds."""
     root = events.get(request.event_id)
     selected = next((leg for leg in root.legs if leg.leg_id == request.leg_id), None) if root else None
     if selected is None:
         raise HTTPException(404, "Selected event leg is unavailable in this workspace")
-    steps, frontier, boundaries, included, visited = [], {}, [], {}, set()
-    queue = deque([(root, selected, 0, "selected", request.since, request.until)])
+    steps: list[dict[str, Any]] = []
+    frontier: dict[str, dict[str, Any]] = {}
+    boundaries: list[dict[str, Any]] = []
+    included: dict[str, TimelineEvent] = {}
+    visited: set[str] = set()
+    queue: deque[tuple[TimelineEvent, TimelineLeg, int, str, datetime | None, datetime | None]] = deque(
+        [(cast("TimelineEvent", root), selected, 0, "selected", request.since, request.until)]
+    )
     while queue:
         event, leg, depth, via, since, until = queue.popleft()
         window = {"since": since.isoformat() if since else None, "until": until.isoformat() if until else None}
@@ -147,7 +181,7 @@ def walk_evidence(events, request, owned_endpoints):
                 queue.append((target, target_leg, depth + 1, "corroborated_bridge", since, until))
         # Reviewed producer relationships remain available even when their economics are unknown.
         for relation in event.relationships:
-            target = events.get(relation.event_id)
+            target = events.get(cast("str", relation.event_id))
             if (
                 relation.state == "confirmed"
                 and target
@@ -312,10 +346,15 @@ def walk_evidence(events, request, owned_endpoints):
     return list(included.values()), steps, list(frontier.values()), boundaries
 
 
-def research_events(row, state, *, events=None):
+def research_events(
+    row: InvestmentHistoryCollection,
+    state: dict[str, Any],
+    *,
+    events: dict[str, TimelineEvent] | None = None,
+) -> tuple[dict[str, TimelineEvent], dict[str, TimelineSourceDetail]]:
     """Reuse the timeline's source and leg adapter for the same durable payloads."""
     events = {} if events is None else events
-    details = {}
+    details: dict[str, TimelineSourceDetail] = {}
     for research_key, retained in row.payload.get("investigations", {}).items():
         peers = [(peer.id, peer.payload) for peer in state.get("archives", {}).values()]
         archive = history.qualify_archive(retained["archive"], peers or [(row.id, row.payload)])
@@ -382,7 +421,15 @@ def research_events(row, state, *, events=None):
     return events, details
 
 
-async def _scope(session, workspace_id, request):
+async def _scope(
+    session: AsyncSession, workspace_id: uuid.UUID, request: InvestigationRequest
+) -> tuple[
+    dict[str, Any],
+    dict[str, TimelineEvent],
+    set[tuple[str | None, str | None]],
+    InvestmentHistoryCollection | None,
+    InvestigationRequest,
+]:
     state, events, _, _, _, _, aliases, _ = await timeline._project(session, workspace_id)
     request = _request(request)
     request.event_id = aliases.get(request.event_id, request.event_id)
@@ -391,7 +438,7 @@ async def _scope(session, workspace_id, request):
         raise HTTPException(404, "Owned event unavailable in the selected workspace")
     selected = next((leg for leg in root.legs if leg.leg_id == request.leg_id), None)
     row = _event_collection(state, root, selected) if selected else None
-    owned = {
+    owned: set[tuple[str | None, str | None]] = {
         (archive.payload.get("chain"), archive.payload.get("owner"))
         for archive in state["archives"].values()
         if archive.payload.get("ownership_assertion")
@@ -412,7 +459,9 @@ async def _scope(session, workspace_id, request):
     return state, events, owned, row, request
 
 
-def _event_collection(state, event, leg):
+def _event_collection(
+    state: dict[str, Any], event: TimelineEvent, leg: TimelineLeg
+) -> InvestmentHistoryCollection | None:
     collections = {
         source.collection_id
         for source in event.sources
@@ -429,7 +478,12 @@ def _event_collection(state, event, leg):
     return rows[0] if rows else _root_collection(state, event, leg)
 
 
-def _completed_frontier(state, row, request, frontier) -> bool:
+def _completed_frontier(
+    state: dict[str, Any],
+    row: InvestmentHistoryCollection,
+    request: InvestigationRequest,
+    frontier: dict[str, Any],
+) -> bool:
     """Reuse completed compatible reads without moving another root's writer binding."""
     from app.providers import bitcoin_history, evm_history, solana_history
 
@@ -466,11 +520,13 @@ def _completed_frontier(state, row, request, frontier) -> bool:
     return False
 
 
-async def preview_investigation(session, workspace_id, request):
+async def preview_investigation(
+    session: AsyncSession, workspace_id: uuid.UUID, request: InvestigationRequest
+) -> InvestigationRead:
     state, events, owned, row, canonical = await _scope(session, workspace_id, request)
     included, steps, frontier, boundaries = walk_evidence(events, canonical, owned)
     if row is None:
-        frontier = []
+        frontier.clear()
         boundaries.append({"code": "no_retained_collection"})
     else:
         for item in frontier:
@@ -487,7 +543,9 @@ async def preview_investigation(session, workspace_id, request):
     )
 
 
-async def continue_investigation(session, workspace_id, request):
+async def continue_investigation(
+    session: AsyncSession, workspace_id: uuid.UUID, request: InvestigationContinue
+) -> InvestigationRead:
     try:
         await session.scalar(select(Workspace).where(Workspace.id == workspace_id).with_for_update(nowait=True))
         state, events, owned, row, canonical = await _scope(session, workspace_id, request)
@@ -534,10 +592,13 @@ async def continue_investigation(session, workspace_id, request):
         if not prior and len(entries) >= MAX_NODES:
             raise history._error(413, "investigation_node_limit", "Retained external endpoint limit reached")
         # Reserve room before upstream work, under the existing workspace quota lock.
-        used = await session.scalar(
-            select(func.coalesce(func.sum(InvestmentHistoryCollection.size_bytes), 0)).where(
-                InvestmentHistoryCollection.workspace_id == workspace_id
-            )
+        used = cast(
+            "int",
+            await session.scalar(
+                select(func.coalesce(func.sum(InvestmentHistoryCollection.size_bytes), 0)).where(
+                    InvestmentHistoryCollection.workspace_id == workspace_id
+                )
+            ),
         )
         prior_size = len(history._json_bytes(prior)) if prior else 0
         available = (
@@ -547,7 +608,7 @@ async def continue_investigation(session, workspace_id, request):
             raise history._error(413, "history_storage_limit", "Collection has insufficient evidence capacity")
         budget = RequestBudget(max_attempts=600)
         deadline = time.monotonic() + 45
-        kwargs = {
+        kwargs: dict[str, Any] = {
             "source_identity": history.history_source_identity(chosen["chain"]),
             "since": history._instant(chosen["since"]),
             "until": history._instant(chosen["until"]),
@@ -634,7 +695,15 @@ async def continue_investigation(session, workspace_id, request):
         raise
 
 
-async def read_research_source(session, workspace_id, source_id, *, event_id=None, group_id=None, collection_id=None):
+async def read_research_source(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    source_id: str,
+    *,
+    event_id: str | None = None,
+    group_id: uuid.UUID | None = None,
+    collection_id: uuid.UUID | None = None,
+) -> TimelineSourceDetail:
     try:
         identifier = uuid.UUID(source_id.split(":")[1])
     except ValueError, IndexError:
@@ -670,7 +739,9 @@ _BRIDGE_FIELDS = (
 )
 
 
-def _root_collection(state, event, leg):
+def _root_collection(
+    state: dict[str, Any], event: TimelineEvent, leg: TimelineLeg
+) -> InvestmentHistoryCollection | None:
     groups = {account.group_id for account in event.accounts}
     return next(
         (
@@ -688,7 +759,7 @@ def _root_collection(state, event, leg):
     )
 
 
-def _bridge_fees(event, leg):
+def _bridge_fees(event: TimelineEvent, leg: TimelineLeg) -> list[dict[str, Any]] | None:
     if leg.fee is not None and leg.fee_currency:
         return [{"quantity": str(leg.fee), "asset": leg.fee_currency}]
     fees = [
@@ -706,7 +777,7 @@ def _bridge_fees(event, leg):
     ]
 
 
-def _bridge_source(event, leg):
+def _bridge_source(event: TimelineEvent, leg: TimelineLeg) -> TimelineSource | None:
     return next(
         (
             source
@@ -720,15 +791,15 @@ def _bridge_source(event, leg):
     )
 
 
-def _bridge_candidates(state, events):
+def _bridge_candidates(state: dict[str, Any], events: dict[str, TimelineEvent]) -> list[dict[str, Any]]:
     endpoints = [
         (event, leg)
         for event in events.values()
         for leg in event.legs
         if leg.is_current and leg.derivation.get("bridge_role") in {"send", "receive"}
     ]
-    result = []
-    qualified_archives = {}
+    result: list[dict[str, Any]] = []
+    qualified_archives: dict[uuid.UUID, dict[str, Any]] = {}
     for event, leg in endpoints:
         metadata = leg.derivation
         if metadata["bridge_role"] != "send":
@@ -742,9 +813,12 @@ def _bridge_candidates(state, events):
         ]
         identities = {(part.chain, part.transaction_ref, part.leg_ref or part.key) for _, part in receivers}
         target, receiving = receivers[0] if receivers else (None, None)
-        source, destination = _bridge_source(event, leg), _bridge_source(target, receiving) if target else None
+        source, destination = (
+            _bridge_source(event, leg),
+            _bridge_source(target, cast("TimelineLeg", receiving)) if target else None,
+        )
         row = _root_collection(state, event, leg)
-        reasons = []
+        reasons: list[str] = []
         if len({_bridge_endpoint_facts(other, part) for other, part in receivers}) > 1:
             reasons.append("bridge_destination_fact_conflict")
         senders = [
@@ -790,7 +864,7 @@ def _bridge_candidates(state, events):
         if leg.quantity is None or (receiving and receiving.quantity is None):
             reasons.append("bridge_quantity_unknown")
         fees = _bridge_fees(event, leg)
-        destination_fees = _bridge_fees(target, receiving) if target else None
+        destination_fees = _bridge_fees(target, cast("TimelineLeg", receiving)) if target else None
         if fees is None or destination_fees is None:
             reasons.append("bridge_fee_unknown")
         if row is None:
@@ -801,7 +875,7 @@ def _bridge_candidates(state, events):
                     row.payload, [(peer.id, peer.payload) for peer in state["archives"].values() if peer.id != row.id]
                 )
             reasons.extend(_root_bridge_reasons(qualified_archives[row.id], leg))
-        candidate: dict = {
+        candidate: dict[str, Any] = {
             "source_event_id": event.event_id,
             "source_leg_id": leg.leg_id,
             "destination_event_id": target.event_id if target else None,
@@ -873,7 +947,7 @@ def _bridge_candidates(state, events):
     return result
 
 
-def attach_reviewed_bridges(state, events) -> None:
+def attach_reviewed_bridges(state: dict[str, Any], events: dict[str, TimelineEvent]) -> None:
     # Raw decoder relationships are evidence, not a reviewed cross-chain link.
     for event in events.values():
         event.mechanics = [
@@ -898,7 +972,7 @@ def attach_reviewed_bridges(state, events) -> None:
                 event.mechanics.append(relation)
 
 
-async def bridge_candidates(session, workspace_id, event_id):
+async def bridge_candidates(session: AsyncSession, workspace_id: uuid.UUID, event_id: str) -> list[dict[str, Any]]:
     state, events, _, _, _, _, aliases, _ = await timeline._project(session, workspace_id)
     identifier = aliases.get(event_id, event_id)
     if identifier not in events:
@@ -915,7 +989,12 @@ async def bridge_candidates(session, workspace_id, event_id):
     return shown
 
 
-async def review_bridge(session, workspace_id, user_id, request):
+async def review_bridge(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID,
+    request: BridgeReviewRequest,
+) -> dict[str, Any]:
     try:
         await session.scalar(select(Workspace).where(Workspace.id == workspace_id).with_for_update(nowait=True))
         row = await history.load_history(session, workspace_id, request.collection_id)
@@ -961,10 +1040,13 @@ async def review_bridge(session, workspace_id, user_id, request):
         )
         reviews.append(review)
         encoded = history._json_bytes(payload)
-        used = await session.scalar(
-            select(func.coalesce(func.sum(InvestmentHistoryCollection.size_bytes), 0)).where(
-                InvestmentHistoryCollection.workspace_id == workspace_id
-            )
+        used = cast(
+            "int",
+            await session.scalar(
+                select(func.coalesce(func.sum(InvestmentHistoryCollection.size_bytes), 0)).where(
+                    InvestmentHistoryCollection.workspace_id == workspace_id
+                )
+            ),
         )
         if (
             len(encoded) > history.MAX_COLLECTION_BYTES
@@ -989,10 +1071,12 @@ async def review_bridge(session, workspace_id, user_id, request):
         raise
 
 
-async def bridge_review_statuses(session, workspace_id, row):
+async def bridge_review_statuses(
+    session: AsyncSession, workspace_id: uuid.UUID, row: InvestmentHistoryCollection
+) -> list[dict[str, Any]]:
     state, events, _, _, _, _, _, _ = await timeline._project(session, workspace_id)
     candidates = _bridge_candidates(state, events)
-    result = []
+    result: list[dict[str, Any]] = []
     for review in row.payload.get("bridges", []):
         current = next(
             (candidate for candidate in candidates if candidate.get("review_id") == review["review_id"]), None
@@ -1007,9 +1091,9 @@ async def bridge_review_statuses(session, workspace_id, row):
     return result
 
 
-def _root_bridge_reasons(archive, leg):
+def _root_bridge_reasons(archive: dict[str, Any], leg: TimelineLeg) -> list[str]:
     """An imported label cannot contradict its retained source-chain execution."""
-    reasons = []
+    reasons: list[str] = []
     facts = [
         (version, part)
         for transaction, version in history.current_versions(archive)
@@ -1059,7 +1143,7 @@ def _root_bridge_reasons(archive, leg):
     return reasons
 
 
-def _bridge_endpoint_facts(event, leg):
+def _bridge_endpoint_facts(event: TimelineEvent, leg: TimelineLeg) -> tuple[object, ...]:
     fees = _bridge_fees(event, leg)
     return (
         leg.canonical_asset_key,

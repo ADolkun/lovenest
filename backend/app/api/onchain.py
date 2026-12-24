@@ -1,6 +1,7 @@
 import logging
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
@@ -51,7 +52,7 @@ async def preview_investigation(
     response: Response,
     ctx: WorkspaceContext = Depends(current_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> InvestigationRead:
     response.headers["Cache-Control"] = "no-store"
     return await onchain_investigation.preview_investigation(session, ctx.id, payload)
 
@@ -62,35 +63,35 @@ async def continue_investigation(
     response: Response,
     ctx: WorkspaceContext = Depends(current_writable_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> InvestigationRead:
     response.headers["Cache-Control"] = "no-store"
     return await onchain_investigation.continue_investigation(session, ctx.id, payload)
 
 
-@router.get("/investigation/bridge-candidates")
+@router.get("/investigation/bridge-candidates", response_model=None)
 async def bridge_candidates(
     event_id: str,
     response: Response,
     ctx: WorkspaceContext = Depends(current_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> list[dict[str, Any]]:
     response.headers["Cache-Control"] = "no-store"
     return await onchain_investigation.bridge_candidates(session, ctx.id, event_id)
 
 
-@router.post("/investigation/bridge")
+@router.post("/investigation/bridge", response_model=None)
 async def review_bridge(
     payload: BridgeReviewRequest,
     response: Response,
     ctx: WorkspaceContext = Depends(current_writable_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
     return await onchain_investigation.review_bridge(session, ctx.id, ctx.user_id, payload)
 
 
 @router.get("/chains", response_model=list[ChainRead])
-async def list_chains(_: WorkspaceContext = Depends(current_workspace)):
+async def list_chains(_: WorkspaceContext = Depends(current_workspace)) -> list[ChainRead]:
     """Chains this deployment can read, and which of them it can trace."""
     has_explorer_key = bool(get_settings().etherscan_api_key)
     return [
@@ -132,7 +133,7 @@ async def list_chains(_: WorkspaceContext = Depends(current_workspace)):
 async def list_watched_addresses(
     ctx: WorkspaceContext = Depends(current_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> list[WatchedAddressRead]:
     """Addresses already connected in this workspace, so a trace can start from one."""
     result = await session.execute(
         select(BankConnection).where(
@@ -187,7 +188,7 @@ async def trace_address(
     payload: TraceRequest,
     http_response: Response,
     ctx: WorkspaceContext = Depends(current_workspace),
-):
+) -> TraceRead:
     """Follow native-coin movement from an address, hop by hop.
 
     The address does not have to be connected — tracing stolen funds means
@@ -309,7 +310,7 @@ def _checkpoint_error(exc: checkpoints.CheckpointError) -> HTTPException:
     )
 
 
-async def _load_checkpoint(workspace_id: str, token: str | None) -> dict:
+async def _load_checkpoint(workspace_id: str, token: str | None) -> dict[str, Any]:
     try:
         snapshot = await checkpoints.load(workspace_id, token)
         canonical = TraceRead.model_validate(snapshot["result"])
@@ -329,7 +330,7 @@ async def reopen_trace(
     response: Response,
     ctx: WorkspaceContext = Depends(current_workspace),
     token: str | None = Header(default=None, alias="X-Trace-Continuation"),
-):
+) -> TraceRead:
     """Read an authorized saved snapshot. This route never accesses a chain node."""
     response.headers["Cache-Control"] = "no-store"
     snapshot = await _load_checkpoint(str(ctx.id), token)
@@ -342,7 +343,7 @@ async def collect_owned_history(
     response: Response,
     ctx: WorkspaceContext = Depends(current_writable_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> HistoryRead:
     """Retain source evidence and progress only; collection never applies money."""
     response.headers["Cache-Control"] = "no-store"
     return await onchain_history.collect_history(session, ctx.id, ctx.user_id, payload)
@@ -354,7 +355,7 @@ async def list_owned_history(
     connection_id: UUID | None = None,
     ctx: WorkspaceContext = Depends(current_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> list[HistorySummary]:
     response.headers["Cache-Control"] = "no-store"
     return await onchain_history.list_history(session, ctx.id, connection_id)
 
@@ -365,7 +366,7 @@ async def reopen_owned_history(
     response: Response,
     ctx: WorkspaceContext = Depends(current_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> HistoryRead:
     """Opening retained evidence never contacts a chain endpoint."""
     response.headers["Cache-Control"] = "no-store"
     return await onchain_history.read_history(session, ctx.id, collection_id)
@@ -376,7 +377,7 @@ async def export_owned_history(
     collection_id: UUID,
     ctx: WorkspaceContext = Depends(current_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> Response:
     """Server-serialized bytes preserve RPC u64 values beyond JavaScript precision."""
     saved = await onchain_history.read_history(session, ctx.id, collection_id)
     return Response(

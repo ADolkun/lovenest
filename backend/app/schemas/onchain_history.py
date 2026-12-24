@@ -1,7 +1,7 @@
 """Owned history admission. Exported source quantities remain decimal strings."""
 
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -18,7 +18,7 @@ class HistoricalTokenAccount(BaseModel):
     reviewed: Literal[True]
 
     @model_validator(mode="after")
-    def one_endpoint(self):
+    def one_endpoint(self) -> Self:
         if bool(self.address) == bool(self.scriptpubkey):
             raise ValueError("Supply exactly one address or script")
         return self
@@ -42,7 +42,7 @@ class HistoryRequest(BaseModel):
 
     @field_validator("since", "until")
     @classmethod
-    def utc_time(cls, value):
+    def utc_time(cls, value: datetime | None) -> datetime | None:
         if value is not None:
             if value.utcoffset() is None:
                 raise ValueError("History bounds require an explicit timezone")
@@ -50,7 +50,7 @@ class HistoryRequest(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def valid_window(self):
+    def valid_window(self) -> Self:
         if self.since and self.until and self.since > self.until:
             raise ValueError("The end must be on or after the start")
         if bool(self.collection_id) != bool(self.expected_revision):
@@ -65,8 +65,8 @@ class HistoryRequest(BaseModel):
 class HistoryRead(BaseModel):
     collection_id: UUID
     revision: str
-    request: dict
-    evidence: dict
+    request: dict[str, Any]
+    evidence: dict[str, Any]
     observations: list[EvidenceObservationInput]
     group_id: UUID | None = None
     updated_at: datetime
@@ -75,7 +75,7 @@ class HistoryRead(BaseModel):
 class HistorySummary(BaseModel):
     collection_id: UUID
     revision: str
-    request: dict
+    request: dict[str, Any]
     updated_at: datetime
-    coverage: dict
+    coverage: dict[str, Any]
     transaction_count: int

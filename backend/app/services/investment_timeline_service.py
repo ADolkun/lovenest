@@ -2,19 +2,22 @@
 
 import json
 import uuid
-from datetime import UTC
-from typing import Any
+from datetime import UTC, datetime
+from typing import Any, Protocol
 from urllib.parse import quote, urlencode
+from uuid import UUID
 
 from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.asset import Asset
 from app.models.collection import Collection
-from app.models.investment_evidence import InvestmentEvent
+from app.models.investment_evidence import InvestmentEvent, InvestmentHistoryCollection, InvestmentLeg
 from app.models.recovery_evidence import InvestmentRecoveryEntry
 from app.providers.onchain import CHAINS
-from app.schemas.investment_evidence import EvidenceLegInput
+from app.schemas.investment_evidence import EvidenceLegInput, EvidenceLinkedLeg, EvidenceRecord
 from app.schemas.investment_timeline import (
     TimelineAccount,
     TimelineAsset,
@@ -34,7 +37,18 @@ from app.services import owned_transfer_service as transfers
 from app.services import recovery_evidence_service as recovery
 
 
-def _time(data):
+class _ArchiveRow(Protocol):
+    @property
+    def id(self) -> UUID: ...
+    @property
+    def group_id(self) -> UUID | None: ...
+    @property
+    def connection_id(self) -> UUID | None: ...
+    @property
+    def updated_at(self) -> datetime: ...
+
+
+def _time(data: dict[str, Any]) -> TimelineTime:
     precision = data.get("time_precision", "unknown")
     return TimelineTime(
         **{
@@ -51,7 +65,7 @@ def _time(data):
     )
 
 
-def _asset(item, source, holding=None):
+def _asset(item: dict[str, Any], source: TimelineSource, holding: Asset | None = None) -> TimelineAsset:
     metadata = holding.external_metadata or {} if holding else {}
     explicit = metadata.get("evidence_asset_identity") or {}
     chain = item.get("chain") or explicit.get("chain") or metadata.get("chain")
@@ -93,7 +107,7 @@ def _asset(item, source, holding=None):
     )
 
 
-def _account(state, group_id):
+def _account(state: dict[str, Any], group_id: UUID | None) -> TimelineAccount:
     group = state["groups"].get(group_id)
     account_id = state.get("account_ids", {}).get(group_id) or (group.account_id if group else None)
     return TimelineAccount(
@@ -104,7 +118,7 @@ def _account(state, group_id):
     )
 
 
-def _source(data, source_id, account, *, current=True):
+def _source(data: dict[str, Any], source_id: str, account: TimelineAccount, *, current: bool = True) -> TimelineSource:
     return TimelineSource(
         source_id=source_id,
         source=data["source"],
@@ -125,13 +139,20 @@ def _source(data, source_id, account, *, current=True):
     )
 
 
-def _history_id(workspace_id, connection_id, group_id, chain, owner, reference):
+def _history_id(
+    workspace_id: uuid.UUID,
+    connection_id: UUID | None,
+    group_id: UUID | None,
+    chain: str | None,
+    owner: str | None,
+    reference: str,
+) -> str:
     return "history:" + evidence._digest(
         [str(workspace_id), str(connection_id), str(group_id), chain, owner, reference]
     )
 
 
-def _event_id(state, leg):
+def _event_id(state: dict[str, Any], leg: InvestmentLeg) -> str:
     row = state["observations"][leg.observation_id]
     data = row.payload
     if data.get("source") == "onchain_history" and data.get("order_ref") and data.get("source_account_id"):
@@ -140,16 +161,25 @@ def _event_id(state, leg):
     return "event:" + str(leg.event_id)
 
 
-def _new_event(identifier):
+def _new_event(identifier: str) -> TimelineEvent:
     return TimelineEvent(event_id=identifier, kind="unknown", status="unknown")
 
 
-def _put_source(event, source) -> None:
+def _put_source(event: TimelineEvent, source: TimelineSource) -> None:
     if source.source_id not in {item.source_id for item in event.sources}:
         event.sources.append(source)
 
 
-def _put_leg(event, item, identifier, source, state, *, current=True, non_additive=False) -> None:
+def _put_leg(
+    event: TimelineEvent,
+    item: dict[str, Any],
+    identifier: str,
+    source: TimelineSource,
+    state: dict[str, Any],
+    *,
+    current: bool = True,
+    non_additive: bool = False,
+) -> None:
     holding = state["assets"].get(uuid.UUID(str(item["asset_id"]))) if item.get("asset_id") else None
     asset = _asset(item, source, holding)
     event.assets.append(asset)
@@ -174,7 +204,7 @@ def _put_leg(event, item, identifier, source, state, *, current=True, non_additi
     _put_source(event, source)
 
 
-def _review_url(group_id, activity="evidence"):
+def _review_url(group_id: UUID | None, activity: str = "evidence") -> str:
     if activity == "evidence":
         return "/import?" + urlencode(
             {"tab": "investments", "mode": "evidence", **({"wallet": str(group_id)} if group_id else {})}
@@ -186,8 +216,8 @@ def _review_url(group_id, activity="evidence"):
     )
 
 
-def _merge_assets(items):
-    result = {}
+def _merge_assets(items: list[TimelineAsset]) -> list[TimelineAsset]:
+    result: dict[str, TimelineAsset] = {}
     for item in items:
         key = item.canonical_asset_key
         if key not in result:
@@ -198,7 +228,7 @@ def _merge_assets(items):
     return sorted(result.values(), key=lambda item: (item.asset_symbol or "", item.canonical_asset_key))
 
 
-def _finish(event) -> None:
+def _finish(event: TimelineEvent) -> None:
     event.assets = _merge_assets(event.assets)
     event.accounts = list(
         {(s.account.group_id, s.account.account_id, s.account.connection_id): s.account for s in event.sources}.values()
@@ -287,7 +317,7 @@ def _finish(event) -> None:
     event.legs.sort(key=lambda item: item.leg_id)
 
 
-def _coverage(row, archive):
+def _coverage(row: _ArchiveRow, archive: dict[str, Any]) -> TimelineCoverage:
     axes = archive.get("coverage", {})
     times = [
         version.get("block_time")
@@ -324,12 +354,18 @@ def _coverage(row, archive):
     )
 
 
-def _archive_source(row, archive, transaction, version, state):
+def _archive_source(
+    row: _ArchiveRow,
+    archive: dict[str, Any],
+    transaction: dict[str, Any],
+    version: dict[str, Any],
+    state: dict[str, Any],
+) -> tuple[TimelineSource, dict[str, Any] | None]:
     identifier = (
         f"archive:{row.id}:{evidence._digest(transaction.get('signature'))}:{version.get('version_id', 'unavailable')}"
     )
     digest = version.get("payload_digest")
-    payload = archive.get("payloads", {}).get(digest)
+    payload: dict[str, Any] | None = archive.get("payloads", {}).get(digest)
     when = history._instant(version.get("block_time"))
     current = transaction.get("canonical_version") == version.get("version_id") and bool(version.get("version_id"))
     source = _source(
@@ -364,7 +400,9 @@ def _archive_source(row, archive, transaction, version, state):
     return source, payload
 
 
-def _archive_leg(part, source, owner, state):
+def _archive_leg(
+    part: dict[str, Any], source: TimelineSource, owner: str | None, state: dict[str, Any]
+) -> tuple[TimelineLeg, TimelineAsset]:
     identity = part.get("asset", {})
     source_owned = part.get("source_owner") == owner or part.get("source") == owner
     destination_owned = part.get("destination_owner") == owner or part.get("destination") == owner
@@ -398,7 +436,7 @@ def _archive_leg(part, source, owner, state):
         "leg_ref": part["key"],
         "derivation": {key: str(value) for key, value in part.get("derivation", {}).items() if value is not None},
     }
-    reasons = []
+    reasons: list[str] = []
     if not source_owned and not destination_owned and role in {"principal", "utxo_input", "utxo_output", "issuance"}:
         reasons.append("external_endpoints")
     try:
@@ -428,18 +466,17 @@ def _archive_leg(part, source, owner, state):
         or (source.provider_status in {"failed", "error", "unknown"} and not fee),
         is_current=source.is_current,
         reason_codes=reasons,
-        **{
-            key: part.get(key)
-            for key in ("sender_debit_raw_units", "receiver_credit_raw_units", "withheld_fee_raw_units")
-        },
+        sender_debit_raw_units=part.get("sender_debit_raw_units"),
+        receiver_credit_raw_units=part.get("receiver_credit_raw_units"),
+        withheld_fee_raw_units=part.get("withheld_fee_raw_units"),
     )
     return result, asset
 
 
-def _archive_leg_identity(version, part, source):
+def _archive_leg_identity(version: dict[str, Any], part: dict[str, Any], source: TimelineSource) -> list[Any]:
     # Retrieval anchors may differ while inclusion and exact decoded facts agree.
     # Raw-payload locators and observed maturity remain on each retained source.
-    facts = {
+    facts: dict[str, Any] = {
         **part,
         "derivation": {key: value for key, value in part.get("derivation", {}).items() if key != "payload_digest"},
     }
@@ -458,7 +495,18 @@ def _archive_leg_identity(version, part, source):
     ]
 
 
-async def _project(session, workspace_id):
+async def _project(
+    session: AsyncSession, workspace_id: uuid.UUID
+) -> tuple[
+    dict[str, Any],
+    dict[str, TimelineEvent],
+    dict[str, TimelineSource],
+    dict[str, dict[str, Any]],
+    list[TimelineCoverage],
+    list[dict[str, Any]],
+    dict[str, str],
+    str,
+]:
     # ponytail: project the existing local evidence scope before paging;
     # move projection to SQL if large histories make reads slow.
     state = await transfers.prepare_replay(session, workspace_id)
@@ -469,7 +517,13 @@ async def _project(session, workspace_id):
             await session.scalars(select(InvestmentEvent).where(InvestmentEvent.workspace_id == workspace_id))
         ).all()
     }
-    result, sources, details, records, errors, coverage, aliases = {}, {}, {}, {}, [], [], {}
+    result: dict[str, TimelineEvent] = {}
+    sources: dict[str, TimelineSource] = {}
+    details: dict[str, dict[str, Any]] = {}
+    records: dict[tuple[str, str], EvidenceRecord] = {}
+    errors: list[dict[str, Any]] = []
+    coverage: list[TimelineCoverage] = []
+    aliases: dict[str, str] = {}
     for leg in state["legs"].values():
         original = "event:" + str(leg.event_id)
         canonical_id = _event_id(state, leg)
@@ -521,7 +575,8 @@ async def _project(session, workspace_id):
         if read.status == "confirmed"
         for identifier in (read.request.out_leg_id, read.request.in_leg_id, *(fee.leg_id for fee in read.request.fees))
     }
-    canonical, displayed_leg_ids = {}, {}
+    canonical: dict[tuple[str, str], list[InvestmentLeg]] = {}
+    displayed_leg_ids: dict[UUID, str | None] = {}
     for leg in state["legs"].values():
         sid = str(leg.observation_id)
         family = (families[sid], leg.source_leg_key)
@@ -539,7 +594,7 @@ async def _project(session, workspace_id):
             )
         )
         representative = members[0]
-        targets = []
+        targets: list[EvidenceLinkedLeg] = []
         for member in members:
             record = records.get((str(member.observation_id), member.source_leg_key))
             if record and not record.conflicting_fields and state["observations"][member.observation_id].is_current:
@@ -639,8 +694,9 @@ async def _project(session, workspace_id):
         _put_leg(event, data["legs"][0], identifier, source, state)
         event.reason_codes.append("original_source_precision_unavailable")
     # Archive versions are the producer's supplied mechanics, not a second decode.
-    archives = list(state["archives"].values())
-    archive_events, archive_leg_ids = set(), {}
+    archives: list[InvestmentHistoryCollection] = list(state["archives"].values())
+    archive_events: set[str] = set()
+    archive_leg_ids: dict[tuple[str, str | None, str], str] = {}
     archive: dict[str, Any]
     for row in archives:
         try:
@@ -743,7 +799,7 @@ async def _project(session, workspace_id):
                             source.unavailable_reason,
                         )
                         details[existing.source_id].update(details[source.source_id])
-    leg_events = {}
+    leg_events: dict[UUID, str] = {}
     for leg in state["legs"].values():
         identifier, seen = _event_id(state, leg), set()
         if identifier in archive_events:
@@ -943,7 +999,13 @@ async def _project(session, workspace_id):
     return state, result, sources, details, coverage, errors, aliases, revision
 
 
-async def _selected_groups(session, state, workspace_id, group_id, collection_id):
+async def _selected_groups(
+    session: AsyncSession,
+    state: dict[str, Any],
+    workspace_id: uuid.UUID,
+    group_id: UUID | None,
+    collection_id: UUID | None,
+) -> set[str | None]:
     selected = set(state["groups"]) | {None}
     if group_id is not None:
         if group_id not in state["groups"]:
@@ -960,7 +1022,7 @@ async def _selected_groups(session, state, workspace_id, group_id, collection_id
     return {str(identifier) if identifier else None for identifier in selected}
 
 
-def _within_window(event, since, until) -> bool:
+def _within_window(event: TimelineEvent, since: datetime | None, until: datetime | None) -> bool:
     if not since and not until:
         return True
     for source in event.sources:
@@ -980,7 +1042,7 @@ def _within_window(event, since, until) -> bool:
     return False
 
 
-def _sort_key(event):
+def _sort_key(event: TimelineEvent) -> tuple[str, str, str]:
     value = event.time
     day = (
         value.event_at.astimezone(UTC).date().isoformat()
@@ -993,23 +1055,23 @@ def _sort_key(event):
 
 
 async def list_timeline(
-    session,
-    workspace_id,
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
     *,
-    group_id=None,
-    collection_id=None,
-    asset_id=None,
-    canonical_asset_key=None,
-    source=None,
-    status=None,
-    kind=None,
-    direction=None,
-    since=None,
-    until=None,
-    limit=50,
-    offset=0,
-    expected_revision=None,
-):
+    group_id: UUID | None = None,
+    collection_id: UUID | None = None,
+    asset_id: UUID | None = None,
+    canonical_asset_key: str | None = None,
+    source: str | None = None,
+    status: str | None = None,
+    kind: str | None = None,
+    direction: str | None = None,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    limit: int = 50,
+    offset: int = 0,
+    expected_revision: str | None = None,
+) -> TimelineRead:
     for value in (since, until):
         if value and value.utcoffset() is None:
             raise HTTPException(422, "Timeline bounds require an explicit timezone")
@@ -1021,7 +1083,7 @@ async def list_timeline(
     groups = await _selected_groups(session, state, workspace_id, group_id, collection_id)
     scoped = [event for event in events.values() if any(account.group_id in groups for account in event.accounts)]
     options = _merge_assets([asset for event in scoped for asset in event.assets])
-    asset_keys = None
+    asset_keys: set[str] | None = None
     if asset_id:
         holding = state["assets"].get(asset_id)
         if holding is None:
@@ -1043,6 +1105,8 @@ async def list_timeline(
                     asset.asset_ids.append(str(asset_id))
         metadata = holding.external_metadata or {}
         if holding_identity.chain == "solana" and metadata.get("token_contract") and not holding_identity.token_program:
+            supported: set[str]
+            unresolved: bool
             supported, unresolved = set(), False
             for row in state["archives"].values():
                 if (
@@ -1165,7 +1229,14 @@ async def list_timeline(
     )
 
 
-async def get_timeline_event(session, workspace_id, event_id, *, group_id=None, collection_id=None):
+async def get_timeline_event(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    event_id: str,
+    *,
+    group_id: UUID | None = None,
+    collection_id: UUID | None = None,
+) -> TimelineEvent:
     state, events, _, _, _, _, aliases, _ = await _project(session, workspace_id)
     groups = await _selected_groups(session, state, workspace_id, group_id, collection_id)
     event = events.get(aliases.get(event_id, event_id))
@@ -1174,7 +1245,15 @@ async def get_timeline_event(session, workspace_id, event_id, *, group_id=None, 
     return event
 
 
-async def get_timeline_source(session, workspace_id, source_id, *, group_id=None, collection_id=None, event_id=None):
+async def get_timeline_source(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    source_id: str,
+    *,
+    group_id: UUID | None = None,
+    collection_id: UUID | None = None,
+    event_id: str | None = None,
+) -> TimelineSourceDetail:
     if source_id.startswith("research:"):
         from app.services.onchain_investigation import read_research_source
 

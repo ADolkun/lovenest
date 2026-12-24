@@ -83,6 +83,7 @@ valid:
   - "x = 1  ## ruff: disable[F401]"
   - "x = 1  # text # ruff: disable[F401]"
 invalid:
+  - "# Never write `# type: ignore` here."
   - "import os  # noqa"
   - "import os  # noqa: F401"
   - "x = f()  # type: ignore"

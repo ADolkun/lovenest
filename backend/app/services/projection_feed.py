@@ -50,7 +50,7 @@ async def projection_feed(
     user_id: uuid.UUID,
     *,
     as_of: _date,
-) -> dict:
+) -> dict[str, Any]:
     """Balances by bucket, withdrawable basis, and this year's contributions."""
     balances: dict[str, Decimal] = {bucket: Decimal("0") for bucket in _BUCKETS.values()}
     other = Decimal("0")

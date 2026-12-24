@@ -2,6 +2,7 @@
 
 import uuid
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, UniqueConstraint, func, true
 from sqlalchemy.dialects.postgresql import UUID
@@ -25,7 +26,7 @@ class InvestmentObservation(Base):
     is_current: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     # Validated EvidenceObservationInput; amounts stay decimal strings even
     # on SQLite. Original values are not rounded to the application ledger.
-    payload: Mapped[dict] = mapped_column(JSON)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -41,8 +42,8 @@ class InvestmentHistoryCollection(Base):
     )
     group_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("asset_groups.id", ondelete="SET NULL"))
     revision: Mapped[str] = mapped_column(String(64))
-    request: Mapped[dict] = mapped_column(JSON)
-    payload: Mapped[dict] = mapped_column(JSON)
+    request: Mapped[dict[str, Any]] = mapped_column(JSON)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON)
     size_bytes: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -56,7 +57,7 @@ class InvestmentEvent(Base):
     workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
     group_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("asset_groups.id", ondelete="SET NULL"), index=True)
     event_key: Mapped[str] = mapped_column(String(64))
-    opening_boundary: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    opening_boundary: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -76,7 +77,7 @@ class InvestmentLeg(Base):
     # Set once, and never cleared by unlink: replay must not resurrect an
     # application whose evidence relationship was reversed.
     applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    payload: Mapped[dict] = mapped_column(JSON)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON)
 
 
 class InvestmentObservationLink(Base):
@@ -92,8 +93,8 @@ class InvestmentObservationLink(Base):
     role: Mapped[str] = mapped_column(String(20))
     quantity: Mapped[str | None] = mapped_column(String(128), nullable=True)
     reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
-    reason_codes: Mapped[list] = mapped_column(JSON, default=list)
-    conflicting_fields: Mapped[list] = mapped_column(JSON, default=list)
+    reason_codes: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    conflicting_fields: Mapped[list[Any]] = mapped_column(JSON, default=list)
     reviewed_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     reviewed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     reversed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -113,6 +114,6 @@ class InvestmentSourceReview(Base):
     supersedes_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("investment_source_reviews.id"))
     # Source, transaction and wallet IDs plus both images remain in the payload
     # if a later ordinary deletion removes their live database rows.
-    payload: Mapped[dict] = mapped_column(JSON)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON)
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

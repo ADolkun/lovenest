@@ -6,7 +6,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import pytest
 from fastapi import HTTPException
@@ -1094,7 +1094,7 @@ async def test_bridge_candidate_limit_applies_after_selected_event_filter(monkey
         "_project",
         AsyncMock(return_value=({"archives": {}}, events, {}, {}, [], [], {}, "revision")),
     )
-    candidates = await research.bridge_candidates(None, uuid.uuid4(), "bridge-100")
+    candidates = await research.bridge_candidates(cast("AsyncSession", None), uuid.uuid4(), "bridge-100")
     assert len(candidates) == 1
     assert candidates[0]["source_event_id"] == "bridge-100"
 
@@ -1619,7 +1619,9 @@ def test_completed_frontier_requires_compatible_source_scope_and_explicit_comple
             "investigations": {"changed-key" if changed == "key" else "key": {"binding": binding, "archive": archive}}
         }
     )
-    assert research._completed_frontier({"archives": {"peer": peer}}, root, request, frontier) is (changed is None)
+    assert research._completed_frontier(
+        {"archives": {"peer": peer}}, cast("InvestmentHistoryCollection", root), request, frontier
+    ) is (changed is None)
 
 
 @pytest.mark.parametrize(("direction", "start", "end"), [("out", 0, 5), ("in", 15, 20)])

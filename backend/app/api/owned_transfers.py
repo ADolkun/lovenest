@@ -31,7 +31,7 @@ router = APIRouter(prefix="/evidence")
 @router.get("/transfers", response_model=TransferIndex)
 async def list_transfers(
     ctx: WorkspaceContext = Depends(current_workspace), session: AsyncSession = Depends(get_async_session)
-):
+) -> TransferIndex:
     return await service.list_transfers(session, ctx.workspace.id)
 
 
@@ -40,7 +40,7 @@ async def create_ownership(
     data: OwnershipCreate,
     ctx: WorkspaceContext = Depends(current_writable_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> OwnershipRead:
     return await service.create_ownership(session, ctx.workspace.id, ctx.user_id, data)
 
 
@@ -50,7 +50,7 @@ async def revoke_ownership(
     expected_revision: str,
     ctx: WorkspaceContext = Depends(current_writable_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> OwnershipRead:
     return await service.revoke_ownership(session, ctx.workspace.id, identifier, expected_revision)
 
 
@@ -60,7 +60,7 @@ async def available_lots(
     before_leg_id: UUID | None = None,
     ctx: WorkspaceContext = Depends(current_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> LotsRead:
     return await service.available_lots(session, ctx.workspace.id, asset_id, before_leg_id)
 
 
@@ -69,7 +69,7 @@ async def preview_transfer(
     data: TransferPreviewRequest,
     ctx: WorkspaceContext = Depends(current_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> TransferPreview:
     return await service.preview_transfer(session, ctx.workspace.id, data)
 
 
@@ -78,7 +78,7 @@ async def confirm_transfer(
     data: TransferConfirmRequest,
     ctx: WorkspaceContext = Depends(current_writable_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> TransferRead:
     return await service.confirm_transfer(session, ctx.workspace.id, ctx.user_id, data)
 
 
@@ -87,7 +87,7 @@ async def get_transfer(
     identifier: UUID,
     ctx: WorkspaceContext = Depends(current_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> TransferRead:
     return await service.get_transfer(session, ctx.workspace.id, identifier)
 
 
@@ -97,7 +97,7 @@ async def reverse_transfer(
     expected_revision: str,
     ctx: WorkspaceContext = Depends(current_writable_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> TransferRead:
     return await service.reverse_transfer(session, ctx.workspace.id, identifier, expected_revision)
 
 
@@ -106,7 +106,7 @@ async def preview_movement(
     data: MovementPreviewRequest,
     ctx: WorkspaceContext = Depends(current_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> MovementPreview:
     return await service.preview_movement(session, ctx.workspace.id, data)
 
 
@@ -115,7 +115,7 @@ async def apply_movement(
     data: MovementConfirmRequest,
     ctx: WorkspaceContext = Depends(current_writable_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> MovementApplicationRead:
     return await service.apply_movement(session, ctx.workspace.id, ctx.user_id, data)
 
 
@@ -125,7 +125,7 @@ async def reverse_movement(
     expected_revision: str,
     ctx: WorkspaceContext = Depends(current_writable_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> MovementApplicationRead:
     return await service.reverse_movement(session, ctx.workspace.id, identifier, expected_revision)
 
 
@@ -134,7 +134,7 @@ async def create_incident(
     data: IncidentCreate,
     ctx: WorkspaceContext = Depends(current_writable_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> IncidentRead:
     return await service.annotate_incident(session, ctx.workspace.id, ctx.user_id, data)
 
 
@@ -144,5 +144,5 @@ async def update_incident(
     data: IncidentCreate,
     ctx: WorkspaceContext = Depends(current_writable_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> IncidentRead:
     return await service.annotate_incident(session, ctx.workspace.id, ctx.user_id, data, identifier)
