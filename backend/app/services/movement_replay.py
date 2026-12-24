@@ -1,18 +1,21 @@
 """Pure extension of the asset ledger for reviewed, non-sale movements."""
 
+from collections.abc import Iterable
 from copy import deepcopy
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal, localcontext
 from graphlib import TopologicalSorter
 from heapq import heappop, heappush
 from typing import Any
 
+from app.models.asset_transaction import AssetTransaction
+
 ZERO = Decimal("0")
 KINDS = {"move_in", "move_out", "fee"}
 
 
-def ordered(transactions):
-    def key(tx):
+def ordered(transactions: Iterable[AssetTransaction]) -> list[AssetTransaction]:
+    def key(tx: AssetTransaction) -> tuple[date, datetime, str]:
         instant = tx.created_at or datetime.min.replace(tzinfo=UTC)
         if instant.tzinfo is None:
             instant = instant.replace(tzinfo=UTC)
@@ -31,7 +34,8 @@ def ordered(transactions):
     }
     order = TopologicalSorter(dependencies)
     order.prepare()
-    ready, result = [], []
+    ready: list[int] = []
+    result: list[AssetTransaction] = []
     while order.is_active():
         for index in order.get_ready():
             heappush(ready, index)
@@ -41,17 +45,21 @@ def ordered(transactions):
     return result
 
 
-def replay(transactions):
+def replay(transactions: Iterable[AssetTransaction]) -> dict[str, Any]:
     with localcontext(prec=128):
         return _replay(transactions)
 
 
-def _replay(transactions):
+def _replay(transactions: Iterable[AssetTransaction]) -> dict[str, Any]:
     quantity = cost = realized = unknown_disposed = ZERO
     performance_complete = settlement_complete = True
-    first_open = last_close = None
-    lots, sales, events, missing = [], [], [], set()
-    before = {}
+    first_open: date | None = None
+    last_close: date | None = None
+    lots: list[dict[str, Any]] = []
+    sales: list[dict[str, Any]] = []
+    events: list[tuple[date, Decimal | None]] = []
+    missing: set[str] = set()
+    before: dict[str, list[dict[str, Any]]] = {}
     for tx in ordered(transactions):
         if quantity == 0 and settlement_complete:
             cost = ZERO
@@ -59,15 +67,15 @@ def _replay(transactions):
         before[str(tx.id)] = deepcopy(lots)
         q = Decimal(str(tx.quantity))
         fee = Decimal(str(tx.fee or 0))
-        movement = getattr(tx, "_movement_read", None) or tx.movement or {}
+        movement: dict[str, Any] = getattr(tx, "_movement_read", None) or tx.movement or {}
         if tx.kind in KINDS:
-            reasons = movement.get("missing_links", [])
+            reasons: list[str] = movement.get("missing_links", [])
             missing.update(reasons)
             if movement.get("settlement_complete") is False:
                 settlement_complete = performance_complete = False
                 continue
-            basis_valid = movement.get("basis_complete", True)
-            carried = movement.get("performance_basis") if basis_valid else None
+            basis_valid: bool = movement.get("basis_complete", True)
+            carried: str | None = movement.get("performance_basis") if basis_valid else None
             if tx.kind == "move_in":
                 fragments: list[dict[str, Any]] = deepcopy(movement.get("lots", []))
                 if not fragments:
@@ -85,7 +93,7 @@ def _replay(transactions):
                     ]
                 for index, lot in enumerate(fragments):
                     lot["quantity"] = Decimal(lot["quantity"])
-                    invalid_roots = movement.get("invalid_root_transaction_ids", [])
+                    invalid_roots: list[str] = movement.get("invalid_root_transaction_ids", [])
                     lot_valid = basis_valid or (
                         bool(invalid_roots) and lot.get("root_transaction_id") not in invalid_roots
                     )
@@ -108,7 +116,7 @@ def _replay(transactions):
                     cost += Decimal(carried)
                 first_open = first_open or tx.date
                 continue
-            selections = movement.get("allocations", [])
+            selections: list[dict[str, Any]] = movement.get("allocations", [])
             remaining = q
             for selection in selections:
                 lot = next((lot for lot in lots if lot["lot_id"] == selection["lot_id"]), None)
@@ -156,7 +164,7 @@ def _replay(transactions):
         basis_unknown = sum((lot["quantity"] for lot in lots if lot["acquisition_cost"] is None), ZERO)
         gain = (Decimal(str(tx.price)) - cost / quantity) * closed - fee if quantity and performance_complete else None
         remaining = closed
-        consumed = []
+        consumed: list[dict[str, Any]] = []
         for lot in sorted(lots, key=lambda lot: (lot.get("acquired") or "", lot["lot_id"])):
             take = min(lot["quantity"], remaining)
             if not take:
@@ -197,7 +205,7 @@ def _replay(transactions):
         last_close = tx.date
     known_quantity = sum((lot["quantity"] for lot in lots if lot["acquisition_cost"] is not None), ZERO)
     unknown_quantity = sum((lot["quantity"] for lot in lots if lot["acquisition_cost"] is None), ZERO)
-    return {
+    result: dict[str, Any] = {
         "units": quantity,
         "cost_basis": cost if performance_complete and settlement_complete else None,
         "average_price": cost / quantity if quantity and performance_complete and settlement_complete else None,
@@ -219,3 +227,4 @@ def _replay(transactions):
         "settlement_complete": settlement_complete,
         "missing_links": sorted(missing),
     }
+    return result
