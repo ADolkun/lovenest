@@ -6,8 +6,8 @@ import json
 import re
 import time
 import uuid
-from collections.abc import Set
 from collections import deque
+from collections.abc import Set as AbstractSet
 from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
@@ -111,7 +111,7 @@ def _bridge_targets(
 def walk_evidence(
     events: dict[str, TimelineEvent],
     request: InvestigationRequest,
-    owned_endpoints: Set[tuple[str | None, str | None]],
+    owned_endpoints: AbstractSet[tuple[str | None, str | None]],
 ) -> tuple[list[TimelineEvent], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """Navigation is observed adjacency; it never allocates a depositor's funds."""
     root = events.get(request.event_id)

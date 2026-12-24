@@ -68,7 +68,7 @@ async def continue_investigation(
     return await onchain_investigation.continue_investigation(session, ctx.id, payload)
 
 
-@router.get("/investigation/bridge-candidates")
+@router.get("/investigation/bridge-candidates", response_model=None)
 async def bridge_candidates(
     event_id: str,
     response: Response,
@@ -79,7 +79,7 @@ async def bridge_candidates(
     return await onchain_investigation.bridge_candidates(session, ctx.id, event_id)
 
 
-@router.post("/investigation/bridge")
+@router.post("/investigation/bridge", response_model=None)
 async def review_bridge(
     payload: BridgeReviewRequest,
     response: Response,
