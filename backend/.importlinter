@@ -1,0 +1,61 @@
+# Import boundaries that already hold, checked by the `import-contracts` job in
+# lefthook.yml. lovenest's own file; upstream has none. At a sync, fix a new
+# import in upstream code, or list it here with the reason.
+
+[importlinter]
+root_packages =
+    app
+    mcp_server
+include_external_packages = True
+
+[importlinter:contract:data-below-services]
+name = Models and schemas import no services
+type = forbidden
+source_modules =
+    app.models
+    app.schemas
+    app.agents.models
+    app.agents.schemas
+forbidden_modules =
+    app.services
+    app.agents.services
+
+[importlinter:contract:routers-on-top]
+name = Only app.main imports the routers
+type = protected
+protected_modules =
+    app.api
+    app.agents.api
+allowed_importers =
+    app.main
+# The rules tool reuses a helper that still lives in the router (ADR 0011).
+ignored_imports =
+    mcp_server.tools.rules -> app.api.rules
+
+[importlinter:contract:services-without-fastapi]
+name = Services import no FastAPI or Starlette (ADR 0011: routers handle HTTP)
+type = forbidden
+source_modules =
+    app.services
+    app.agents.services
+forbidden_modules =
+    fastapi
+    starlette
+allow_indirect_imports = True
+# Services that raised HTTPException or took UploadFile before this check.
+# Remove a line when its service stops importing FastAPI.
+ignored_imports =
+    app.services.asset_group_service -> fastapi
+    app.services.asset_import_service -> fastapi
+    app.services.asset_service -> fastapi
+    app.services.asset_transaction_service -> fastapi
+    app.services.contribution_import_service -> fastapi
+    app.services.contribution_service -> fastapi
+    app.services.investment_evidence_service -> fastapi
+    app.services.investment_source_review_service -> fastapi
+    app.services.investment_timeline_service -> fastapi
+    app.services.onchain_history -> fastapi
+    app.services.onchain_investigation -> fastapi
+    app.services.owned_transfer_service -> fastapi
+    app.services.recovery_evidence_service -> fastapi
+    app.services.workspace_service -> fastapi
