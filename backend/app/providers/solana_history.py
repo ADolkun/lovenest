@@ -80,7 +80,7 @@ def _asset(mint: str | None = None, program: str | None = None) -> dict[str, Any
 
 
 def _timestamp(value: object) -> str | None:
-    parsed = onchain._history_time(value)
+    parsed = onchain.history_time(value)
     return parsed.isoformat() if parsed else None
 
 
@@ -978,8 +978,8 @@ async def collect_solana_history(
             confirmation_status=confirmation,
             anchor_slot=(archive.get("anchor") or {}).get("slot"),
         )
-        observed_time = onchain._history_time(payload.get("blockTime"))
-        page_time = onchain._history_time(signature.get("blockTime"))
+        observed_time = onchain.history_time(payload.get("blockTime"))
+        page_time = onchain.history_time(signature.get("blockTime"))
         version["in_requested_window"] = (
             None
             if observed_time is None
@@ -1180,7 +1180,7 @@ async def collect_solana_history(
                                 times.append(timestamp)
                                 stream["oldest_at"] = min(stream["oldest_at"] or timestamp, timestamp)
                                 stream["newest_at"] = max(stream["newest_at"] or timestamp, timestamp)
-                            moment = onchain._history_time(item.get("blockTime"))
+                            moment = onchain.history_time(item.get("blockTime"))
                             if moment is None or (
                                 (since is None or moment >= since) and (until is None or moment <= until)
                             ):

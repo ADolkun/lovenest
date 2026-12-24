@@ -145,7 +145,7 @@ def test_source_totals_and_aggregates_do_not_round_at_decimal_default_precision(
     leg.unit_price, leg.subtotal, leg.total, leg.fee = None, value, value, Decimal("0")
     assert service._conflicts(item, leg) == []
     assert service._sum_exact([value, Decimal("0")]) == value
-    assert service._product_exact(value, Decimal("1")) == value
+    assert service.product_exact(value, Decimal("1")) == value
     with pytest.raises(ValidationError, match="supported 128-digit"):
         EvidenceLegInput(key="amount", quantity="1e1000")
 

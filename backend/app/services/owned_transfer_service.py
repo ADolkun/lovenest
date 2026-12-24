@@ -153,11 +153,11 @@ async def _state(session: AsyncSession, workspace_id: uuid.UUID) -> dict[str, An
     result["archive_qualification"] = archive_qualification
     result["canonical_legs"] = canonical_legs
     for leg in result["legs"].values():
-        result["canonical_legs"].setdefault(_key(result, leg.id), []).append(leg)
-    from app.services.investment_evidence_service import _canonical_application_legs, _input, _source_families
+        result["canonical_legs"].setdefault(movement_key(result, leg.id), []).append(leg)
+    from app.services.investment_evidence_service import canonical_application_legs, observation_input, source_families
 
-    families, result["conflicting_observations"] = _source_families(
-        {str(row.id): _input(row) for row in result["observations"].values()},
+    families, result["conflicting_observations"] = source_families(
+        {str(row.id): observation_input(row) for row in result["observations"].values()},
         {str(row.id): row.identity_key for row in result["observations"].values()},
     )
     leg_families = {leg.id: (families[str(leg.observation_id)], leg.source_leg_key) for leg in result["legs"].values()}
@@ -170,7 +170,7 @@ async def _state(session: AsyncSession, workspace_id: uuid.UUID) -> dict[str, An
             for link in result["links"].values()
             if (families[str(link.observation_id)], link.source_leg_key) == family
         ]
-        application_legs[leg.id] = _canonical_application_legs(family, leg_families, result["legs"].values(), related)
+        application_legs[leg.id] = canonical_application_legs(family, leg_families, result["legs"].values(), related)
     return result
 
 
@@ -209,7 +209,7 @@ def _asset_identity(item: dict[str, Any]) -> tuple[str | None, str | None, str |
     return item.get("chain"), item.get("token_address"), item.get("token_program")
 
 
-def _movement_reasons(state: dict[str, Any], leg_id: UUID) -> list[str]:
+def movement_reasons(state: dict[str, Any], leg_id: UUID) -> list[str]:  # noqa: C901, PLR0912 -- only renamed
     if leg_id in state["reason_cache"]:
         return list(state["reason_cache"][leg_id])
     _leg, observation, item = _facts(state, leg_id)
@@ -222,12 +222,12 @@ def _movement_reasons(state: dict[str, Any], leg_id: UUID) -> list[str]:
     ):
         reasons.append("unsupported_movement_classification")
     owners = {part.id: part for part in state["application_legs"].get(leg_id, [])}
-    owners.update({part.id: part for part in state["canonical_legs"].get(_key(state, leg_id), [])})
+    owners.update({part.id: part for part in state["canonical_legs"].get(movement_key(state, leg_id), [])})
     for part in owners.values():
         if not part.applied_at and part.asset_transaction_id is None:
             continue
         owner = next((row for row in state["applications"].values() if row.leg_id == part.id), None)
-        if owner is None or _key(state, owner.leg_id) != _key(state, leg_id):
+        if owner is None or movement_key(state, owner.leg_id) != movement_key(state, leg_id):
             reasons.append("canonical_application_owned")
     if not observation.is_current:
         reasons.append("superseded_source")
@@ -304,7 +304,7 @@ def _movement_reasons(state: dict[str, Any], leg_id: UUID) -> list[str]:
         reasons.append("atomic_units_unresolved")
     if not source.get("event_date"):
         reasons.append("movement_date_unavailable")
-    for peer in state["canonical_legs"].get(_key(state, leg_id), []):
+    for peer in state["canonical_legs"].get(movement_key(state, leg_id), []):
         if peer.id == leg_id:
             continue
         other = state["observations"].get(peer.observation_id)
@@ -318,10 +318,10 @@ def _movement_reasons(state: dict[str, Any], leg_id: UUID) -> list[str]:
         ):
             reasons.append("source_version_conflict")
         if other.payload.get("settlement_status") in {"failed", "pending"}:
-            from app.services.investment_evidence_service import _input, _status_progression
+            from app.services.investment_evidence_service import _status_progression, observation_input
 
             if other.identity_key != observation.identity_key or not _status_progression(
-                _input(other), _input(observation)
+                observation_input(other), observation_input(observation)
             ):
                 reasons.append("source_settlement_conflict")
     # Current producer qualification includes conflicting peer collections.
@@ -414,7 +414,7 @@ def _ownership_reasons(state: dict[str, Any], ownership_id: UUID, asset_id: UUID
     return reasons
 
 
-def _key(state: dict[str, Any], leg_id: UUID) -> str:
+def movement_key(state: dict[str, Any], leg_id: UUID) -> str:
     _, _, item = _facts(state, leg_id)
     return physical_movement_key(item) or _digest(["unresolved-leg", str(leg_id)])
 
@@ -462,18 +462,22 @@ def physical_movement_key(item: dict[str, Any]) -> str | None:
     )
 
 
-def _application(state: dict[str, Any], leg_id: UUID) -> InvestmentMovementApplication | None:
-    key = _key(state, leg_id)
+def movement_application(state: dict[str, Any], leg_id: UUID) -> InvestmentMovementApplication | None:
+    key = movement_key(state, leg_id)
     return next(
-        (row for row in state["applications"].values() if row.application_key == key or _key(state, row.leg_id) == key),
+        (
+            row
+            for row in state["applications"].values()
+            if row.application_key == key or movement_key(state, row.leg_id) == key
+        ),
         None,
     )
 
 
-def _movement_read(state: dict[str, Any], leg_id: UUID) -> MovementRead:
+def movement_read(state: dict[str, Any], leg_id: UUID) -> MovementRead:
     leg, observation, item = _facts(state, leg_id)
     source = observation.payload
-    application = _application(state, leg_id)
+    application = movement_application(state, leg_id)
     fields: dict[str, Any] = {key: item.get(key) for key in MovementRead.model_fields if key in item}
     fields.update(
         {
@@ -504,7 +508,7 @@ def _movement_read(state: dict[str, Any], leg_id: UUID) -> MovementRead:
         else "applied"
         if application
         else "unapplied",
-        reason_codes=_movement_reasons(state, leg_id),
+        reason_codes=movement_reasons(state, leg_id),
     )
 
 
@@ -549,7 +553,7 @@ def _qualify(state: dict[str, Any]) -> None:
     qualification: dict[UUID, dict[str, Any]] = state["qualification"]
     active: list[InvestmentMovementApplication] = [row for row in state["applications"].values() if not row.reversed_at]
     for row in active:
-        reasons = _movement_reasons(state, row.leg_id) + _ownership_reasons(
+        reasons = movement_reasons(state, row.leg_id) + _ownership_reasons(
             state, row.ownership_id, row.asset_id, row.leg_id
         )
         qualification[row.id] = {
@@ -618,7 +622,7 @@ def _qualify(state: dict[str, Any]) -> None:
     for row in active:
         tx = state["transactions"].get(row.transaction_id)
         if tx:
-            tx._movement_read = {
+            tx.qualified_movement = {
                 **(tx.movement or {}),
                 **qualification[row.id],
                 "missing_links": sorted(
@@ -714,7 +718,7 @@ def _selection(
     pos = movement_replay.replay([] if split else rows)
     _, _, item = _facts(state, selection.leg_id)
     quantity = Decimal(item["quantity"]) if item.get("quantity") is not None else None
-    reasons = _movement_reasons(state, selection.leg_id) + _ownership_reasons(
+    reasons = movement_reasons(state, selection.leg_id) + _ownership_reasons(
         state, selection.ownership_id, selection.asset_id, selection.leg_id
     )
     if split:
@@ -786,8 +790,8 @@ def _preview_transfer(state: dict[str, Any], data: TransferPreviewRequest) -> Tr
 
 
 def _preview_transfer_exact(state: dict[str, Any], data: TransferPreviewRequest) -> TransferPreview:
-    out = _movement_read(state, data.out_leg_id)
-    incoming = _movement_read(state, data.in_leg_id)
+    out = movement_read(state, data.out_leg_id)
+    incoming = movement_read(state, data.in_leg_id)
     selection = MovementSelection(
         leg_id=data.out_leg_id,
         asset_id=data.source_asset_id,
@@ -796,7 +800,7 @@ def _preview_transfer_exact(state: dict[str, Any], data: TransferPreviewRequest)
         reason=data.reason,
     )
     reasons, pos, lots, perf, _ = _selection(state, selection, data.ordering_reviewed)
-    reasons += _movement_reasons(state, data.in_leg_id) + _ownership_reasons(
+    reasons += movement_reasons(state, data.in_leg_id) + _ownership_reasons(
         state, data.destination_ownership_id, data.destination_asset_id, data.in_leg_id
     )
     if _has_split(state, data.destination_asset_id):
@@ -835,13 +839,13 @@ def _preview_transfer_exact(state: dict[str, Any], data: TransferPreviewRequest)
         reasons.append("unsupported_transfer_asset")
     fee_reads: list[MovementRead] = []
     for fee in data.fees:
-        fee_read = _movement_read(state, fee.leg_id)
+        fee_read = movement_read(state, fee.leg_id)
         fee_reads.append(fee_read)
         if fee_read.quantity_role == "principal" or fee_read.direction != "out":
             reasons.append("fee_role_conflict")
         fee_reasons, *_ = _selection(state, fee, data.ordering_reviewed)
         reasons.extend(fee_reasons)
-    selected_fee_keys = {_key(state, fee.leg_id) for fee in data.fees}
+    selected_fee_keys = {movement_key(state, fee.leg_id) for fee in data.fees}
     if len(selected_fee_keys) != len(data.fees):
         reasons.append("duplicate_fee_selection")
     for fee in fee_reads:
@@ -860,17 +864,21 @@ def _preview_transfer_exact(state: dict[str, Any], data: TransferPreviewRequest)
             continue
         if facts.get("quantity") is not None and Decimal(facts["quantity"]) == 0:
             continue
-        if all(_key(state, leg.id) != _key(state, fee.leg_id) for fee in fee_reads):
-            fee_reads.append(_movement_read(state, leg.id))
+        if all(movement_key(state, leg.id) != movement_key(state, fee.leg_id) for fee in fee_reads):
+            fee_reads.append(movement_read(state, leg.id))
         # A retained fee is required only against a supported owned payer.
         owned_payer = any(
             not _ownership_reasons(state, assertion.id, None, leg.id) for assertion in state["ownership"].values()
         )
-        old_fee = _application(state, leg.id)
-        if owned_payer and _key(state, leg.id) not in selected_fee_keys and not (old_fee and not old_fee.reversed_at):
+        old_fee = movement_application(state, leg.id)
+        if (
+            owned_payer
+            and movement_key(state, leg.id) not in selected_fee_keys
+            and not (old_fee and not old_fee.reversed_at)
+        ):
             reasons.append("owned_fee_application_required")
     for leg_id in (data.out_leg_id, data.in_leg_id):
-        old = _application(state, leg_id)
+        old = movement_application(state, leg_id)
         if old and old.reversed_at:
             reasons.append("application_reversed")
         if old and any(old.id in (t.out_application_id, t.in_application_id) for t in state["transfers"].values()):
@@ -896,7 +904,7 @@ def _preview_transfer_exact(state: dict[str, Any], data: TransferPreviewRequest)
             ordering_reviewed=data.ordering_reviewed,
         )
         for fee in data.fees:
-            if not _application(state, fee.leg_id):
+            if not movement_application(state, fee.leg_id):
                 _preview_row(prospective, fee, ordering_reviewed=data.ordering_reviewed)
         effects = [
             _effect(prospective, identifier)
@@ -944,7 +952,7 @@ def _preview_row(
     identifier = uuid.uuid5(uuid.NAMESPACE_URL, f"preview:{selection.leg_id}")
     when = observation.payload.get("event_at")
     kind = "move_in" if item["direction"] == "in" else "move_out" if item["quantity_role"] == "principal" else "fee"
-    old = _application(state, selection.leg_id)
+    old = movement_application(state, selection.leg_id)
     if old and old.transaction_id:
         state["transactions"].pop(old.transaction_id, None)
     predecessors: list[str] = (
@@ -986,7 +994,7 @@ async def preview_movement(
 ) -> MovementPreview:
     state = await prepare_replay(session, workspace_id)
     reasons, pos, selected, *_ = _selection(state, data, data.ordering_reviewed)
-    old = _application(state, data.leg_id)
+    old = movement_application(state, data.leg_id)
     if old:
         reasons.append("application_reversed" if old.reversed_at else "already_applied")
     effects: list[HoldingEffect] = []
@@ -1001,7 +1009,7 @@ async def preview_movement(
         revision=state["revision"],
         can_confirm=not reasons,
         reason_codes=sorted(set(reasons)),
-        movement=_movement_read(state, data.leg_id),
+        movement=movement_read(state, data.leg_id),
         selected_lots=[_lot_read(data.asset_id, lot) for lot in selected],
         available_lots=[_lot_read(data.asset_id, lot) for lot in pos["lots"]],
         effects=effects,
@@ -1089,7 +1097,7 @@ async def _write_application(
     incoming_lots: list[dict[str, Any]] | None = None,
     incoming_perf: Decimal | None = None,
 ) -> tuple[InvestmentMovementApplication, bool]:
-    old = _application(state, selection.leg_id)
+    old = movement_application(state, selection.leg_id)
     if old:
         if old.reversed_at:
             raise _error(409, "application_reversed", "This movement was reversed; retain it for a new explicit review")
@@ -1170,7 +1178,7 @@ async def _write_application(
     row = InvestmentMovementApplication(
         id=identifier,
         workspace_id=state["workspace_id"],
-        application_key=_key(state, leg.id),
+        application_key=movement_key(state, leg.id),
         leg_id=leg.id,
         asset_id=selection.asset_id,
         ownership_id=selection.ownership_id,
@@ -1255,8 +1263,11 @@ async def confirm_transfer(
         await lock_workspace(session, workspace_id)
         state = await prepare_replay(session, workspace_id)
         request = TransferPreviewRequest.model_validate(data.model_dump(exclude={"expected_revision"}))
-        identity = _digest([_key(state, data.out_leg_id), _key(state, data.in_leg_id)])
-        out_existing, in_existing = _application(state, data.out_leg_id), _application(state, data.in_leg_id)
+        identity = _digest([movement_key(state, data.out_leg_id), movement_key(state, data.in_leg_id)])
+        out_existing, in_existing = (
+            movement_application(state, data.out_leg_id),
+            movement_application(state, data.in_leg_id),
+        )
         old = next(
             (
                 t
@@ -1276,7 +1287,7 @@ async def confirm_transfer(
                 raise _error(
                     409, "transfer_conflict", "This movement pair has a different or reversed recorded decision"
                 )
-            return _transfer_read(state, old)
+            return transfer_read(state, old)
         _revision(state, data.expected_revision)
         preview = _preview_transfer(state, request)
         if not preview.can_confirm:
@@ -1374,7 +1385,7 @@ async def apply_movement(
     try:
         await lock_workspace(session, workspace_id)
         state = await prepare_replay(session, workspace_id)
-        old = _application(state, data.leg_id)
+        old = movement_application(state, data.leg_id)
         request = MovementPreviewRequest.model_validate(data.model_dump(exclude={"expected_revision"}))
         if old:
             if old.reversed_at or old.payload["request"] != request.model_dump(mode="json"):
@@ -1397,7 +1408,7 @@ async def apply_movement(
         raise
 
 
-def _transfer_read(state: dict[str, Any], row: InvestmentOwnedTransfer) -> TransferRead:
+def transfer_read(state: dict[str, Any], row: InvestmentOwnedTransfer) -> TransferRead:
     payload = row.payload
     apps: list[InvestmentMovementApplication] = [
         state["applications"][row.out_application_id],
@@ -1408,7 +1419,7 @@ def _transfer_read(state: dict[str, Any], row: InvestmentOwnedTransfer) -> Trans
     )
     received: AssetTransaction | None = state["transactions"].get(apps[1].transaction_id)
     received_lots: list[dict[str, Any]] = (
-        (getattr(received, "_movement_read", None) or received.movement or {}).get("lots", []) if received else []
+        (getattr(received, "qualified_movement", None) or received.movement or {}).get("lots", []) if received else []
     )
     invalid_roots: list[str] = state["qualification"].get(apps[1].id, {}).get("invalid_root_transaction_ids", [])
     with localcontext(prec=128):
@@ -1489,7 +1500,7 @@ def _application_read(state: dict[str, Any], row: InvestmentMovementApplication)
 
 async def get_transfer(session: AsyncSession, workspace_id: uuid.UUID, identifier: UUID) -> TransferRead:
     state = await prepare_replay(session, workspace_id)
-    return _transfer_read(state, _get(state, "transfers", identifier))
+    return transfer_read(state, _get(state, "transfers", identifier))
 
 
 def _dependencies(state: dict[str, Any], applications: list[InvestmentMovementApplication]) -> list[str]:
@@ -1539,7 +1550,7 @@ async def reverse_transfer(
         state = await prepare_replay(session, workspace_id)
         row = _get(state, "transfers", identifier)
         if row.reversed_at:
-            return _transfer_read(state, row)
+            return transfer_read(state, row)
         _revision(state, expected_revision)
         apps: list[InvestmentMovementApplication] = [
             state["applications"][row.out_application_id],
@@ -1665,7 +1676,7 @@ async def guard_scope_mutation(
         )
 
 
-def _incident_read(row: InvestmentIncident) -> IncidentRead:
+def incident_read(row: InvestmentIncident) -> IncidentRead:
     return IncidentRead(
         **row.payload,
         id=row.id,
@@ -1687,7 +1698,7 @@ async def annotate_incident(
     _, _, item = _facts(state, data.leg_id)
     if item.get("direction") != "out" or item.get("classification") not in {"transfer", "unknown"}:
         raise _error(422, "incident_requires_outbound", "Annotate an outbound external principal movement")
-    app = _application(state, data.leg_id)
+    app = movement_application(state, data.leg_id)
     if app and any(t.out_application_id == app.id and not t.reversed_at for t in state["transfers"].values()):
         raise _error(409, "owned_transfer_incident", "An internal transfer is not an external incident payment")
     for ref in data.evidence_observation_ids:
@@ -1704,7 +1715,7 @@ async def annotate_incident(
     row.payload, row.updated_at = data.model_dump(mode="json"), _now()
     session.add(row)
     await session.commit()
-    return _incident_read(row)
+    return incident_read(row)
 
 
 async def list_transfers(session: AsyncSession, workspace_id: uuid.UUID) -> TransferIndex:
@@ -1712,14 +1723,14 @@ async def list_transfers(session: AsyncSession, workspace_id: uuid.UUID) -> Tran
     return TransferIndex(
         workspace_id=workspace_id,
         revision=state["revision"],
-        transfers=[_transfer_read(state, row) for row in state["transfers"].values()],
+        transfers=[transfer_read(state, row) for row in state["transfers"].values()],
         movements=[
-            _movement_read(state, row.id)
+            movement_read(state, row.id)
             for row in state["legs"].values()
             if row.payload.get("classification") in {"transfer", "fee", "unknown"}
         ],
         applications=[_application_read(state, row) for row in state["applications"].values()],
         ownership=[_ownership_read(row) for row in state["ownership"].values()],
         holdings=[TransferHolding.model_validate(row) for row in state["assets"].values()],
-        incidents=[_incident_read(row) for row in state["incidents"].values()],
+        incidents=[incident_read(row) for row in state["incidents"].values()],
     )

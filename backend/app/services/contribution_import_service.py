@@ -341,7 +341,7 @@ async def preview(
     date_format: str | None = None,
 ) -> ContributionImportPreview:
     """What importing this file would do, without doing any of it."""
-    await contribution_service._require_group(session, group_id, workspace_id)
+    await contribution_service.require_group(session, group_id, workspace_id)
     columns, matched, skipped = parse_history_csv(content, date_format)
     accounts = _accounts_in(matched)
 
@@ -381,7 +381,7 @@ async def import_contributions(
     date_format: str | None = None,
 ) -> ContributionImportResult:
     """Write the file's contributions to one wallet, once."""
-    await contribution_service._require_group(session, group_id, workspace_id)
+    await contribution_service.require_group(session, group_id, workspace_id)
     _columns, matched, skipped = parse_history_csv(content, date_format)
     matched = _narrow_to_account(matched, skipped, account)
     duplicates = _mark_duplicates(matched, await _already_imported(session, workspace_id, group_id))

@@ -26,7 +26,7 @@ from app.models.workspace import Workspace
 from app.providers.base import HoldingData, PartialHoldings
 from app.schemas.investment_evidence import EvidenceLegInput
 from app.services.connection_service import _sync_holdings, _upsert_asset_from_holding
-from app.services.investment_evidence_service import _holding_conflicts
+from app.services.investment_evidence_service import holding_conflicts
 from app.services.tax_lots import asset_tax_lots
 
 IDENTITY = {"chain": "solana", "token_address": "native", "provider_asset_id": "synthetic-currency"}
@@ -277,7 +277,7 @@ async def test_active_and_withdrawn_refresh_preserve_reviewed_identity_only(
         assert asset.external_metadata is not None
         assert asset.external_metadata["evidence_asset_identity"] == IDENTITY
         assert "obsolete" not in asset.external_metadata
-        assert _holding_conflicts(leg, asset) == []
+        assert holding_conflicts(leg, asset) == []
         assert asset.external_metadata["provider_quantity_observation"]["quantity"] == "0"
     assert (
         len((await session.scalars(select(AssetTransaction).where(AssetTransaction.asset_id == asset.id))).all()) == 1
