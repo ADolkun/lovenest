@@ -1,5 +1,7 @@
 """Synthetic recovery overlays preserve sources, unknowns and shared eligibility."""
 
+from app.schemas.recovery_evidence import RecoveryPackage
+from typing import cast
 import csv
 import io
 import json
@@ -571,7 +573,7 @@ def test_csv_export_neutralises_formula_cells() -> None:
         def model_dump(self, mode):
             return {"entries": [{"id": "e1", "case_key": '=HYPERLINK("x")', "role": "+1"}], "reviews": []}
 
-    rows = list(csv.DictReader(io.StringIO(service.export_recovery(Package(), "csv", {}))))
+    rows = list(csv.DictReader(io.StringIO(service.export_recovery(cast("RecoveryPackage", Package()), "csv", {}))))
     entry_row = next(item for item in rows if item["record_type"] == "entry")
     assert entry_row["case_key"] == '\'=HYPERLINK("x")'
     assert entry_row["role"] == "'+1"

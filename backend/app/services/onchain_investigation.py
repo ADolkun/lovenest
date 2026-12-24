@@ -6,6 +6,7 @@ import json
 import re
 import time
 import uuid
+from collections.abc import Set
 from collections import deque
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -110,7 +111,7 @@ def _bridge_targets(
 def walk_evidence(
     events: dict[str, TimelineEvent],
     request: InvestigationRequest,
-    owned_endpoints: set[tuple[str | None, str | None]],
+    owned_endpoints: Set[tuple[str | None, str | None]],
 ) -> tuple[list[TimelineEvent], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     """Navigation is observed adjacency; it never allocates a depositor's funds."""
     root = events.get(request.event_id)
@@ -359,7 +360,7 @@ def research_events(
         archive = history.qualify_archive(retained["archive"], peers or [(row.id, row.payload)])
         for transaction_key, transaction in archive.get("transactions", {}).items():
             event_id = "research:" + _digest([str(row.workspace_id), archive.get("chain"), transaction_key])
-            event = events.setdefault(event_id, timeline._new_event(cast("uuid.UUID", event_id)))
+            event = events.setdefault(event_id, timeline._new_event(event_id))
             event.reason_codes = sorted(
                 {*event.reason_codes, "external_ownership_and_allocation_unknown", *archive.get("gaps", [])}
             )

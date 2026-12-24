@@ -379,7 +379,7 @@ def _replacement(
         or evidence.asset_import_service._to_ledger_scale(price) != price
         or fee != fee.quantize(Decimal("0.01"))
         or fee >= Decimal("1e13")
-        or (field != "unit_price" and evidence._product_exact(price, item.quantity) != amount)
+        or (field != "unit_price" and evidence._product_exact(price, cast("Decimal", item.quantity)) != amount)
     ):
         return None, ["ledger_scale_loss"]
     # Only compare amounts that are explicitly selected as execution amounts.

@@ -38,10 +38,14 @@ from app.services import recovery_evidence_service as recovery
 
 
 class _ArchiveRow(Protocol):
-    id: UUID
-    group_id: UUID | None
-    connection_id: UUID | None
-    updated_at: datetime
+    @property
+    def id(self) -> UUID: ...
+    @property
+    def group_id(self) -> UUID | None: ...
+    @property
+    def connection_id(self) -> UUID | None: ...
+    @property
+    def updated_at(self) -> datetime: ...
 
 
 def _time(data: dict[str, Any]) -> TimelineTime:
