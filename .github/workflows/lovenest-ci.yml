@@ -450,7 +450,7 @@ jobs:
       - name: Check
         env:
           GH_TOKEN: ${{ github.token }}
-        run: uv run --locked --project tools lefthook run check
+        run: sh .lefthook/pre-push/check.sh
 
   # The one required check. A job skipped because its area did not change counts
   # as passing; a failed, cancelled or never-run job does not.
