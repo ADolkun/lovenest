@@ -3,6 +3,8 @@
 #
 #   uv run --locked --project tools lefthook install
 #
+# A clone whose hooks came from a lefthook on PATH runs it once more.
+#
 # Jobs print only when they fail, except doc-impact, which also shows the doc
 # references a commit changes. LEFTHOOK_EXCLUDE=sync-deps skips the installs.
 output: [failure, execution_out]
@@ -25,7 +27,7 @@ check:
     - name: alembic-chain
       run: tools/checks/in.sh backend python scripts/check_migration_chain.py
     - name: eslint
-      run: tools/checks/in.sh frontend eslint . --max-warnings=0 --cache --cache-strategy content --cache-location node_modules/.cache/eslint/
+      run: tools/checks/in.sh frontend npm run lint -- --max-warnings=0 --cache --cache-strategy content --cache-location node_modules/.cache/eslint/
     - name: tsc
       run: tools/checks/in.sh frontend npm run typecheck
     - name: lock-backend
@@ -45,7 +47,7 @@ check:
     - name: actionlint
       run: SHELLCHECK_OPTS=--severity=warning uv run --locked --project tools actionlint -pyflakes= .github/workflows/lovenest-ci.yml .github/workflows/clean-pr-caches.yml .github/workflows/stack-intel.yml
     - name: shellcheck
-      run: git ls-files -z --cached --others --exclude-standard -- 'tools/*.sh' | xargs -0 uv run --locked --project tools shellcheck -x -S warning
+      run: git ls-files -z --cached --others --exclude-standard -- 'tools/*.sh' scripts/upgrade-postgres.sh | xargs -0 uv run --locked --project tools shellcheck -x -S warning
 
 pre-push:
   jobs:
