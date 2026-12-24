@@ -16,7 +16,7 @@ import httpx
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
-from jose import jwt
+from jose import jwt  # pyrefly: ignore[untyped-import] -- python-jose ships no type stubs
 
 from app.agents.services.crypto import encrypt
 from app.providers.base import (

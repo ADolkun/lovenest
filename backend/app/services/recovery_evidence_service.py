@@ -213,7 +213,7 @@ def _review_blockers(state, review, active_ids, seen=None):
         try:
             _validate_review(state, review.group_id, data.model_copy(update={'supersedes_id': None}), seen)
         except HTTPException as exc:
-            blockers.extend(['current_review_unqualified', str(exc.detail)])
+            blockers.extend(["current_review_unqualified", exc.detail])
     if data.kind != 'allocation':
         if data.kind == 'relation' and data.relation_state != 'confirmed':
             blockers.append(f'relation_{data.relation_state}')

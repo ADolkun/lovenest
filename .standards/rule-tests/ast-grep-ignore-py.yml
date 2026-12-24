@@ -1,0 +1,6 @@
+id: ast-grep-ignore-py
+valid:
+  - "# `ast-grep-ignore` is refused.\nx = 1"
+invalid:
+  - "x = 1  # ast-grep~ignore"
+  - "# ast-grep~ignore: section-banner-py\nx = 1"

@@ -1,0 +1,51 @@
+id: suppression-reason-js
+language: tsx
+severity: error
+message: 'A suppression names its rule and says why in the same comment: `// eslint-disable-next-line rule -- why`, `// @ts-expect-error: why`. Never @ts-ignore. Better, fix the finding.'
+rule:
+  kind: comment
+  any:
+    - all:
+        - regex: '^(///?|/\*+)\s*(eslint-disable|oxlint-disable|@ts-expect-error|biome-ignore|prettier-ignore|oxfmt-ignore)'
+        - not:
+            regex: '((eslint|oxlint)-disable(-next-line|-line)?\s+[@\w][^\n]*\s--\s+|@ts-expect-error\s*(:|--|—|-)?\s*|biome-ignore\s+[^:]+:\s*|(prettier|oxfmt)-ignore\s*(--|—|:|-)\s*)[^\s*]+\s+[^\s*]+'
+    - regex: '^(///?|/\*+)\s*@ts-ignore'
+    # Another directive is no reason.
+    - regex: '^(///?|/\*+)\s*(eslint-|oxlint-|@ts-|biome-|prettier-|oxfmt-).*(\s--|@ts-expect-error\s*:?)\s*[-—]*\s*(//|/\*)?\s*(eslint-(disable|enable)|oxlint-disable|@ts-(expect-error|ignore|nocheck)|biome-ignore|prettier-ignore|oxfmt-ignore)'
+---
+id: file-suppression-js
+language: tsx
+severity: error
+message: 'This switches a check off for the whole file or the rest of it, so new lines go unjudged. Keep it with an [[off]] for `file-suppression` on this path, with a reason, in .standards.toml; or remove it and suppress single lines.'
+rule:
+  kind: comment
+  any:
+    - regex: '^(///?|/\*+)\s*((?i:@ts-nocheck)|(eslint|oxlint)-disable(\s|\*/|$))'
+    # An inline config comment that turns a rule off or down, after any other entries.
+    - regex: '^/\*\s*(eslint|oxlint)\s+(["'']?[@\w/-]+["'']?\s*:\s*(\[([^\[\]]|\[[^\]]*\])*\]|["'']?\w+["'']?)\s*,\s*)*["'']?[@\w/-]+["'']?\s*:\s*\[?\s*["'']?(off|warn|0|1)\b'
+---
+id: ast-grep-ignore-js
+language: tsx
+severity: error
+message: '`ast-grep-ignore` silences every rule on the line. Delete it and fix the finding.'
+rule:
+  kind: comment
+  regex: '^(//|/\*+)\s*ast-grep.ignore'
+---
+id: section-banner-js
+language: tsx
+severity: error
+message: 'Section banner. Delete it; if the file needs sections, split the module.'
+rule:
+  kind: comment
+  regex: '^(//|/\*+)\s*([-=─━═*~_]{3,}|/{4,}|.*[-=─━═*~_]{4,}\s*(\*+/)?$)'
+  not:
+    regex: '^//\s*[-=]+(\s+[-=]+)+\s*$'
+---
+id: change-marker-js
+language: tsx
+severity: error
+message: 'Change marker. Delete it; git history records what changed.'
+rule:
+  kind: comment
+  regex: '^(//|/\*+)\s*(NEW|FIX|FIXED|CHANGED|ADDED|REMOVED|UPDATED|MODIFIED)(\s*[:!]|\s+-\s)'

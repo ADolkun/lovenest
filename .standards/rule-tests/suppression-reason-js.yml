@@ -1,0 +1,18 @@
+id: suppression-reason-js
+valid:
+  - "// eslint-disable-next-line no-console -- the CLI prints its result\nconsole.log(1)"
+  - "x() // oxlint-disable-line no-alert -- the only dialog here"
+  - "// @ts-expect-error: the lib types omit this overload\nf()"
+  - "// oxfmt-ignore -- the table stays aligned\nconst a = 1"
+  - "// the eslint-disable comments are counted elsewhere\nf()"
+invalid:
+  - "// eslint-disable-next-line no-console\nconsole.log(1)"
+  - "// eslint-disable-next-line -- the CLI prints its result\nconsole.log(1)"
+  - "/* eslint-disable-next-line no-console */\nconsole.log(1)"
+  - "// @ts-expect-error\nf()"
+  - "// @ts-ignore -- upstream types are wrong here\nf()"
+  - "// prettier-ignore\nconst a = 1"
+  - "// eslint-disable-next-line no-alert --\nx()"
+  - "// eslint-disable-next-line no-alert -- eslint-disable-next-line no-eval\nx()"
+  - "// @ts-expect-error -- eslint-disable-next-line no-eval\nx()"
+  - "/// @ts-ignore\nx()"

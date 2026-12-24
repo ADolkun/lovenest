@@ -208,8 +208,8 @@ async def trace(
     chain = resolve_chain(chain_key)
     if direction not in ("out", "in"):
         raise ValueError("direction must be 'out' or 'in'")
-    hops = max(1, min(int(max_hops), MAX_HOPS_ALLOWED))
-    branches = max(1, min(int(max_branches), MAX_BRANCHES_ALLOWED))
+    hops = max(1, min(max_hops, MAX_HOPS_ALLOWED))
+    branches = max(1, min(max_branches, MAX_BRANCHES_ALLOWED))
     start = normalize_address(chain, address)
     if not address_is_valid(chain, start):
         raise ValueError(f"{address!r} is not a valid {chain.display_name} address.")

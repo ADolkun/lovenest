@@ -132,6 +132,10 @@ CI's `Checks` job run. A clone whose hooks came from a `lefthook` on your PATH
 runs the install command once more. A `lovenest` work branch cut before
 `tools/uv.lock` existed needs `lovenest` merged in before it can commit.
 
+A line you add must also pass ruff's `ALL`, pyrefly's `strict` preset and the rules
+in `.standards/`; `uv run --locked --project tools python .standards/new_lines.py`
+checks that alone.
+
 In Claude Code, trust the folder once: that enables the `stack-intel` MCP server and
 the hooks in `.claude/settings.json`.
 

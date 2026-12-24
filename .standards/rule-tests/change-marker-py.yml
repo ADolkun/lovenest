@@ -1,0 +1,8 @@
+id: change-marker-py
+valid:
+  - "# NEW-style classes only.\nx = 1"
+  - "# Fixed width, so the columns line up.\nx = 1"
+invalid:
+  - "# NEW: handle an empty list\nx = 1"
+  - "x = 1  # FIX - off by one"
+  - "# UPDATED! now sorted\nx = 1"

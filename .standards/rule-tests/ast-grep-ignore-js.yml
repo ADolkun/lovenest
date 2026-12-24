@@ -1,0 +1,5 @@
+id: ast-grep-ignore-js
+valid:
+  - "// `ast-grep-ignore` is refused.\nf()"
+invalid:
+  - "f() // ast-grep~ignore"

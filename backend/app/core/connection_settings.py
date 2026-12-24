@@ -52,7 +52,7 @@ def known_account_ids(
     reviewed = (settings or {}).get("reviewed_account_ids")
     if isinstance(reviewed, list):
         return {str(item) for item in reviewed}
-    return seen_account_ids(settings) | {str(item) for item in imported_ids}
+    return seen_account_ids(settings) | set(imported_ids)
 
 
 def account_status(

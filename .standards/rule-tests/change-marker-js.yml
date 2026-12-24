@@ -1,0 +1,6 @@
+id: change-marker-js
+valid:
+  - "// Added by the server, so never sent back.\nf()"
+invalid:
+  - "// NEW: handle an empty list\nf()"
+  - "f() // FIX - off by one"

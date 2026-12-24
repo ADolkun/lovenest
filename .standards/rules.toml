@@ -1,0 +1,40 @@
+# The strict run is ruff's `ALL`, pyrefly's `strict` preset and the rules in rules/, less what is off here. A repository
+# adds its own [[off]] entries, each with a reason, in .standards.toml at its root.
+
+[[off]]
+rules = ["COM812"]
+reason = "The formatter owns trailing commas."
+
+[[off]]
+rules = ["CPY001"]
+reason = "The licence lives in LICENSE, not in per-file headers."
+
+[[off]]
+rules = ["D100", "D101", "D102", "D103", "D104", "D105", "D106", "D107"]
+reason = "Docstrings only where they add what the signature cannot."
+
+[[off]]
+rules = ["EM101", "EM102", "TRY003"]
+reason = "An error carries its message at the raise site."
+
+[[off]]
+rules = ["RUF001", "RUF002", "RUF003"]
+reason = "Text in other scripts is data; the confusable-character checks are noise for it."
+
+[[off]]
+rules = ["S603"]
+reason = "Subprocess calls pass an argv list; S602 and S604 still refuse shell=True."
+
+[[off]]
+rules = ["TC001", "TC002", "TC003"]
+reason = "Annotations are read at run time, so imports stay real."
+
+[[off]]
+paths = ["**/tests/**"]
+rules = ["ARG", "D", "FBT", "INP001", "PLR2004", "S101", "S105", "S108", "S311", "S607", "SLF001"]
+reason = "pytest asserts, fixture secrets and paths, stand-ins that keep names, calls to private helpers."
+
+[[off]]
+paths = ["**/scripts/**"]
+rules = ["INP001", "T201"]
+reason = "Command-line tools print and run outside the package."
