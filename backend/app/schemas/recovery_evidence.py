@@ -12,7 +12,7 @@ from app.schemas.investment_evidence import EvidenceLegInput, EvidenceObservatio
 
 def exact_amount(value: object) -> object:
     if isinstance(value, bool):
-        raise ValueError("A boolean is not a financial amount")
+        raise ValueError("A boolean is not a financial amount")  # noqa: TRY004 -- pydantic turns only ValueError into a validation error
     return EvidenceLegInput.exact_decimal(value)
 
 

@@ -35,7 +35,7 @@ class InvestigationRequest(BaseModel):
     @classmethod
     def compatible_minimums(cls, value: object) -> dict[str, Decimal]:
         if not isinstance(value, dict):
-            raise ValueError("Minimum amounts require an asset-keyed object")
+            raise ValueError("Minimum amounts require an asset-keyed object")  # noqa: TRY004 -- pydantic turns only ValueError into a validation error
         if any(isinstance(quantity, float) for quantity in value.values()):
             raise ValueError("Minimum amounts must be exact decimal strings")
         try:

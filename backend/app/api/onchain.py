@@ -318,11 +318,12 @@ async def _load_checkpoint(workspace_id: str, token: str | None) -> dict[str, An
         # trust imported download fields as a financial result or workspace.
         if str(canonical.workspace_id) != workspace_id:
             raise checkpoints.CheckpointError("missing_or_expired")
-        return snapshot
     except checkpoints.CheckpointError as exc:
         raise _checkpoint_error(exc) from exc
     except (ValidationError, ValueError, TypeError) as exc:
         raise _checkpoint_error(checkpoints.CheckpointError("incompatible")) from exc
+    else:
+        return snapshot
 
 
 @router.get("/trace/checkpoint", response_model=TraceRead)

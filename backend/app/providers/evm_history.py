@@ -1011,12 +1011,13 @@ async def collect_evm_history(
         try:
             value, ref = await rpc(client, method, params)
             refs.append(ref)
-            return value
         except OnchainDeadlineExceeded, OnchainRequestLimitExceeded, _CollectionStopped:
             raise
         except Exception:
             gaps.append(method + "_unavailable")
             return None
+        else:
+            return value
 
     async def tokens(
         client: httpx.AsyncClient,

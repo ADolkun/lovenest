@@ -62,7 +62,7 @@ def evidence_decimal(raw: object) -> Decimal | None:
     if raw is None or raw == "":
         return None
     if isinstance(raw, (float, bool)):
-        raise ValueError("Financial amounts must not pass through floats")
+        raise ValueError("Financial amounts must not pass through floats")  # noqa: TRY004 -- callers catch ValueError for a bad amount
     # Reuse the established decimal/thousands separator convention.
     from app.services.import_service import normalize_amount
 

@@ -135,6 +135,7 @@ async def load(workspace_id: str, token: str | None) -> dict[str, Any]:
             raise CheckpointError("incompatible")
         if not all(isinstance(snapshot[key], dict) for key in ("request", "result", "state")):
             raise CheckpointError("incompatible")
-        return snapshot
     except (ValueError, TypeError, KeyError, OverflowError) as exc:
         raise CheckpointError("incompatible") from exc
+    else:
+        return snapshot

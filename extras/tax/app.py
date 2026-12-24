@@ -453,12 +453,13 @@ def _reportable_gain(auth: dict[str, str]) -> dict[str, Any]:
         if result["non_reportable_gain"] is None or data.get("non_reportable_basis_complete") is False:
             result["non_reportable_gain"] = None
             result["non_reportable_gain_error"] = "excluded gains have incomplete acquisition evidence"
-        return result
     except (OSError, ValueError) as exc:
         # OSError covers URLError and the bare TimeoutError a read timeout
         # raises: a slow backend must degrade to a hint, not 500 the whole form.
         logger.warning("Capital gains feed failed", exc_info=exc)
         return {"gain_error": "capital gains unavailable"}
+    else:
+        return result
 
 
 def _reportable_income(auth: dict[str, str]) -> dict[str, Any]:
@@ -503,13 +504,14 @@ def _projection_feed(auth: dict[str, str]) -> dict[str, Any]:
         with urllib.request.urlopen(urllib.request.Request(url, headers=auth), timeout=5) as response:
             data = json.load(response)
         if not isinstance(data, dict):
-            raise ValueError("unexpected payload")
-        return data
+            raise ValueError("unexpected payload")  # noqa: TRY004 -- the except below catches ValueError
     except (OSError, ValueError) as exc:
         # A zero balance is a real answer the engine would act on, so degrade to
         # a hint and let every value key stay absent.
         logger.warning("Projection feed failed", exc_info=exc)
         return {"projection_error": "live balances unavailable"}
+    else:
+        return data
 
 
 @app.get("/api/projection-prefill", response_model=None)
@@ -594,11 +596,10 @@ def prefill(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[str,
             cur.execute(interest_sql, {"start": YTD_START, "end": _ytd_end(), **ws_params})
             result["interest_income"] = round(cur.fetchone()[0], 2)
 
-        return result
     except Exception:
         logger.exception("Projection feed query failed")
         result["error"] = "database unavailable"
-        return result
+    return result
 
 
 @app.exception_handler(Exception)

@@ -264,7 +264,7 @@ def _parse_api_key(raw: str) -> tuple[str, str]:
     except json.JSONDecodeError as exc:
         raise ValueError("Coinbase API key must be the JSON file downloaded from the CDP portal") from exc
     if not isinstance(parsed, dict):
-        raise ValueError("Coinbase API key JSON must be an object")
+        raise ValueError("Coinbase API key JSON must be an object")  # noqa: TRY004 -- callers catch ValueError for a bad key
     key_name = parsed.get("name") or parsed.get("apiKeyName")
     private_key = parsed.get("privateKey") or parsed.get("private_key")
     if not isinstance(key_name, str) or not key_name.strip():
@@ -281,7 +281,7 @@ def _parse_api_key(raw: str) -> tuple[str, str]:
     except (ValueError, TypeError) as exc:
         raise ValueError("Coinbase private key is not a readable PEM private key") from exc
     if not isinstance(loaded, ec.EllipticCurvePrivateKey):
-        raise ValueError("Coinbase private key must be an ECDSA key, not RSA or Ed25519")
+        raise ValueError("Coinbase private key must be an ECDSA key, not RSA or Ed25519")  # noqa: TRY004 -- callers catch ValueError for a bad key
     return key_name.strip(), private_key
 
 

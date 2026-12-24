@@ -682,7 +682,6 @@ async def continue_investigation(
             "coverage": archive.get("coverage", {}),
             "gaps": archive.get("gaps", []),
         }
-        return result
     except DBAPIError as exc:
         await session.rollback()
         if getattr(exc.orig, "sqlstate", None) == "55P03":
@@ -693,6 +692,8 @@ async def continue_investigation(
     except BaseException:
         await session.rollback()
         raise
+    else:
+        return result
 
 
 async def read_research_source(
