@@ -746,7 +746,6 @@ async def test_postgres_two_external_resumes_converge_once(
 ) -> None:
     from fastapi import HTTPException
 
-    from app.models.user import User
     from app.schemas.onchain_investigation import InvestigationContinue
 
     async with postgres_sessions() as session:

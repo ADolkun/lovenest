@@ -375,7 +375,6 @@ async def test_workspace_collection_source_detail_and_validation_boundaries(
     assert (await client.get(f"{PREFIX}/sources/{uuid.uuid4()}", headers=auth_headers)).status_code == 404
     assert (await client.get(PREFIX, headers=auth_headers, params={"since": "2025-02-03T12:00:00"})).status_code == 422
     assert (await client.get(PREFIX, headers=auth_headers, params={"limit": 201})).status_code == 422
-    from app.models.workspace import Workspace
 
     other = Workspace(name="Foreign synthetic workspace", created_by_user_id=test_user.id)
     session.add(other)

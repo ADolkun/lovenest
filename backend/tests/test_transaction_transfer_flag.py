@@ -47,7 +47,9 @@ def _tx(user, account, description, txn_type, *, pair_id=None, category=None, am
 
 
 @pytest_asyncio.fixture
-async def rows(session: AsyncSession, test_user: User, test_workspace: Workspace, test_account: Account) -> dict:
+async def rows(
+    session: AsyncSession, test_user: User, test_workspace: Workspace, test_account: Account
+) -> dict[str, str]:
     savings = Account(
         id=uuid.uuid4(),
         user_id=test_user.id,

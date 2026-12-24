@@ -1364,7 +1364,6 @@ async def test_fit_links_leaves_links_that_still_fit(
 
 
 async def _pg_user(session: AsyncSession):
-    from app.models.user import User
     from app.services.workspace_service import create_personal_workspace_for_user
 
     user = User(

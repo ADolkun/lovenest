@@ -479,7 +479,7 @@ async def test_provider_completion_cannot_override_missing_network_finality(
     ],
 )
 async def test_each_foreign_workspace_reference_is_rejected(transfers, field) -> None:
-    from app.models.workspace import Workspace, WorkspaceMember
+    from app.models.workspace import WorkspaceMember
 
     v = transfers
     request = await pair(v, v.a, v.b)
