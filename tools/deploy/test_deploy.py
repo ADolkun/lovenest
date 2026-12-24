@@ -33,7 +33,7 @@ import urllib.request
 import urllib.response
 from pathlib import Path
 from subprocess import CompletedProcess
-from typing import Any, cast
+from typing import IO, Any, cast, override
 from unittest import mock
 from urllib.response import addinfourl
 
@@ -213,7 +213,7 @@ class ReadinessProbeTests(unittest.TestCase):
                 elif host != "tax-planner" and not public_healthy:
                     raise urllib.error.URLError("public endpoint unavailable")
                 response = urllib.response.addinfourl(io.BytesIO(b"fixture"), headers, request.full_url, status)
-                response.msg = "OK" if status == 200 else "Permanent Redirect"
+                response.msg = "OK" if status == 200 else "Permanent Redirect"  # pyrefly: ignore[missing-attribute] -- urllib reads msg; typeshed omits it
                 return response
 
             https_open = http_open
@@ -231,7 +231,7 @@ class ReadinessProbeTests(unittest.TestCase):
             contextlib.redirect_stdout(io.StringIO()),
         ):
             try:
-                exec(compile(probe, "deploy-readiness-heredoc", "exec"), {})
+                exec(compile(probe, "deploy-readiness-heredoc", "exec"), {})  # noqa: S102 -- deploy.sh's own heredoc is under test
             except SystemExit as error:
                 return calls, str(error)
         return calls, None
@@ -260,7 +260,7 @@ class ReadinessProbeTests(unittest.TestCase):
 
 class OutputTests(unittest.TestCase):
     def output(
-        self, extra_env: dict[str, str] | None = None, tty: bool = False, lose_size_before_phase: bool = False
+        self, extra_env: dict[str, str] | None = None, *, tty: bool = False, lose_size_before_phase: bool = False
     ) -> str:
         with tempfile.TemporaryDirectory(prefix="lovenest-output-test-") as directory:
             env = dict(os.environ)
@@ -324,7 +324,7 @@ class OutputTests(unittest.TestCase):
                 self.assertIn("OK 2s", text)
 
     def animation(
-        self, ending: str = "success", resize: bool = False, width: int = 20
+        self, ending: str = "success", *, resize: bool = False, width: int = 20
     ) -> tuple[str, list[tuple[float, bytes]]]:
         with tempfile.TemporaryDirectory(prefix="lovenest-animation-test-") as directory:
             env = dict(os.environ, TERM="xterm")
@@ -479,7 +479,7 @@ printf 'complete\n'
                 phase = "Build images" if mode == "build" else "Start + health"
                 text = "#0 [backend] RUN uv sync --compile-bytecode\n[fixture] START " + phase + "\n" + lines
                 result = subprocess.run(
-                    ["awk", "-v", "mode=" + mode, "-f", str(ROOT / "tools/deploy/progress.awk")],
+                    ["awk", "-v", "mode=" + mode, "-f", str(ROOT / "tools/deploy/progress.awk")],  # noqa: S607 -- as deploy does
                     input=text,
                     capture_output=True,
                     text=True,
@@ -516,6 +516,7 @@ printf 'complete\n'
                     capture_output=True,
                     text=True,
                     timeout=4,
+                    check=False,
                 )
                 self.assertLess(time.monotonic() - start, 4)
                 self.assertEqual(result.returncode, 0 if ending == "phase_end" else 7 if ending == "exit 7" else 143)
@@ -525,6 +526,7 @@ printf 'complete\n'
 
 
 class DeployTests(unittest.TestCase):
+    @override
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory(prefix="lovenest-setup-test-")
         self.addCleanup(self.temporary.cleanup)
@@ -599,6 +601,7 @@ class DeployTests(unittest.TestCase):
             env={**self.env, **(extra_env or {})},
             text=True,
             capture_output=True,
+            check=False,
         )
         if expected is not None:
             self.assertEqual(result.returncode, expected, (args, result.stdout, result.stderr))
@@ -1008,15 +1011,16 @@ class DeployTests(unittest.TestCase):
             stderr=subprocess.PIPE,
             text=True,
         )
+        stdout, stderr = cast("IO[str]", process.stdout), cast("IO[str]", process.stderr)
         lines: list[str] = []
         live: list[tuple[str, float]] = []
         try:
             pending = ""
             deadline = started + 20
             while True:
-                readable, _, _ = select.select([process.stdout], (), (), max(0, deadline - time.monotonic()))
+                readable, _, _ = select.select([stdout], (), (), max(0, deadline - time.monotonic()))
                 self.assertTrue(readable, "Deployment progress/cleanup timed out")
-                chunk = os.read(process.stdout.fileno(), 4096)
+                chunk = os.read(stdout.fileno(), 4096)
                 if not chunk:
                     break
                 pending += chunk.decode()
@@ -1026,13 +1030,13 @@ class DeployTests(unittest.TestCase):
                     if "RUNNING" in line or "elapsed |" in line:
                         live.append((line, time.monotonic() - started))
                         self.assertIsNone(process.poll(), "Progress must arrive before the deployment exits")
-            self.assertEqual(process.wait(timeout=2), 0, process.stderr.read())
+            self.assertEqual(process.wait(timeout=2), 0, stderr.read())
         finally:
             if process.poll() is None:
                 process.kill()
                 process.wait()
-            process.stdout.close()
-            process.stderr.close()
+            stdout.close()
+            stderr.close()
         text = "".join(lines)
         self.assertEqual(sum("RUNNING" in line for line, _ in live), 2)
         self.assertEqual(sum("elapsed |" in line for line, _ in live), 2)
