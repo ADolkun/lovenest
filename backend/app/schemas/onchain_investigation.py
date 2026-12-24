@@ -24,7 +24,7 @@ class InvestigationRequest(BaseModel):
 
     @field_validator("since", "until")
     @classmethod
-    def utc_bounds(cls, value):
+    def utc_bounds(cls, value: datetime | None) -> datetime | None:
         if value is not None:
             if value.utcoffset() is None:
                 raise ValueError("Research bounds require an explicit timezone")
@@ -33,7 +33,7 @@ class InvestigationRequest(BaseModel):
 
     @field_validator("minimums", mode="before")
     @classmethod
-    def compatible_minimums(cls, value):
+    def compatible_minimums(cls, value: object) -> dict[str, Decimal]:
         if not isinstance(value, dict):
             raise ValueError("Minimum amounts require an asset-keyed object")
         if any(isinstance(quantity, float) for quantity in value.values()):
