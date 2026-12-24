@@ -73,7 +73,7 @@ class EvidenceLegInput(BaseModel):
     @classmethod
     def exact_decimal(cls, value: object) -> object:
         if isinstance(value, float):
-            raise ValueError("Financial amounts must be decimal strings, not JSON floats")
+            raise ValueError("Financial amounts must be decimal strings, not JSON floats")  # noqa: TRY004 -- pydantic turns only ValueError into a validation error
         if value is not None:
             try:
                 number = Decimal(cast("Decimal | str | int", value))

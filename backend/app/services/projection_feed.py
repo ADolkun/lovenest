@@ -70,7 +70,7 @@ async def projection_feed(
 
     # The engine adds the four buckets together, so everything it reads has to
     # be in one currency — the same one the balances are already converted to.
-    primary_currency = await asset_group_service._primary_currency_for(session, user_id)
+    primary_currency = await asset_group_service._primary_currency_for(session, user_id)  # noqa: SLF001 -- upstream's helper, renaming it would edit its file
     basis = await contribution_service.basis_by_tax_treatment(
         session, workspace_id, user_id, as_of=as_of, primary_currency=primary_currency
     )

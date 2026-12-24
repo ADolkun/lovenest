@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-from httpx._models import Response
+from httpx import Response
 
 from app.providers import onchain, onchain_reads
 from app.providers.onchain_transport import JsonValue
@@ -482,9 +482,11 @@ async def test_invalid_version_source_and_bounded_storage_cannot_silently_reuse(
         changed = {**state, "version": "different-decoder"}
         with pytest.raises(ValueError, match="incompatible"):
             await onchain.transfers(SOL, A, limit=25, read_state=changed)
-        with _settings(onchain_rpc_urls={"solana": "https://synthetic.invalid/other-network"}):
-            with pytest.raises(ValueError, match="source changed"):
-                await onchain.transfers(SOL, A, limit=25, read_state=state)
+        with (
+            _settings(onchain_rpc_urls={"solana": "https://synthetic.invalid/other-network"}),
+            pytest.raises(ValueError, match="source changed"),
+        ):
+            await onchain.transfers(SOL, A, limit=25, read_state=state)
         with patch.object(onchain_reads, "MAX_READ_BYTES", 1):
             limited = await onchain.transfers(SOL, A, limit=25, read_state={})
     assert not limited.resumable

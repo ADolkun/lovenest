@@ -263,6 +263,31 @@ async def test_history_authorization_and_explicit_ownership(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("unreadable", ["dogecoin:abc", "solana:not an address", "nonsense", ""])
+async def test_history_skips_a_stored_address_it_cannot_read(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    session: AsyncSession,
+    history_context: tuple[BankConnection, Account, AssetGroup],
+    monkeypatch: pytest.MonkeyPatch,
+    unreadable: str,
+) -> None:
+    connection, _, _ = history_context
+    rpc_fixture(monkeypatch)
+    request = {"connection_id": str(connection.id), "chain": "solana", "address": A, "ownership_confirmed": True}
+
+    connection.credentials = {"addresses": [unreadable]}
+    await session.commit()
+    nothing_readable = await client.post("/api/onchain/history", headers=auth_headers, json=request)
+    assert nothing_readable.status_code == 404
+
+    connection.credentials = {"addresses": [unreadable, f"solana:{A}"]}
+    await session.commit()
+    beside_a_readable_one = await client.post("/api/onchain/history", headers=auth_headers, json=request)
+    assert beside_a_readable_one.status_code == 200
+
+
+@pytest.mark.asyncio
 async def test_reobserved_versions_remain_retained_but_superseded_interpretations_cannot_settle(
     session: AsyncSession,
     test_workspace: Workspace,
@@ -291,7 +316,7 @@ async def test_reobserved_versions_remain_retained_but_superseded_interpretation
     old_send = next(row for row in rows if row.payload["order_ref"] == "solana:synthetic-send")
     assert old_send.is_current is False
     assert old_send.payload["settlement_status"] == "settled"  # Source fact remains immutable.
-    qualified = crosswalk._input(old_send)
+    qualified = crosswalk.observation_input(old_send)
     assert qualified.settlement_status == "unknown"
     assert "superseded_history_observation" in crosswalk._conflicts(qualified, qualified.legs[0])
     preview = await crosswalk.preview_evidence(session, test_workspace.id, group.id)
@@ -541,7 +566,7 @@ async def test_high_decimal_token_keeps_raw_archive_and_qualifies_crosswalk_proj
                 "programId": collector.onchain.SOLANA_TOKEN_PROGRAMS[0],
                 "uiTokenAmount": {"amount": amount, "decimals": 200},
             }
-            for index, owner, amount in zip((2, 3), (A, "external"), amounts)
+            for index, owner, amount in zip((2, 3), (A, "external"), amounts, strict=True)
         ]
     response = await client.post(
         "/api/onchain/history",
@@ -639,7 +664,7 @@ async def test_summary_listing_hashes_payloads_once_without_reconciling_raw_arch
         )
     session = SimpleNamespace(scalars=AsyncMock(return_value=SimpleNamespace(all=lambda: rows)))
     serialized = 0
-    original = service._json_bytes
+    original = service.json_bytes
 
     def count(value: object) -> bytes:
         nonlocal serialized
@@ -649,7 +674,7 @@ async def test_summary_listing_hashes_payloads_once_without_reconciling_raw_arch
     def no_reconciliation(*args: object) -> Never:
         raise AssertionError("summary listing must not reconstruct transaction reconciliation")
 
-    monkeypatch.setattr(service, "_json_bytes", count)
+    monkeypatch.setattr(service, "json_bytes", count)
     monkeypatch.setattr(service, "reconcile_history", no_reconciliation)
     result = await service.list_history(cast("AsyncSession", session), uuid.uuid4())
     assert len(result) == 100

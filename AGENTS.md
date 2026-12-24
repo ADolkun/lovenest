@@ -125,7 +125,7 @@ export POSTGRES_TEST_URL=postgresql+asyncpg://securo_test:securo_test@127.0.0.1:
 
 A line you add must also pass ruff's `ALL`, pyrefly's `strict` preset and the rules in `.standards/`, less what `.standards/rules.toml` and `.standards.toml` leave off; `uv run --locked --project tools python .standards/new_lines.py` checks that alone.
 
-Python files only this fork has are also formatted at 120 columns (`uv run --locked --project tools ruff format <file>`; `tools/checks/format.sh` checks them). Upstream's files keep their layout, and so do migrations up to 140, which have run. Old lines of files only this fork has, those migrations apart, are checked too; they may still miss the size rules in `.standards/rules.toml` and what `may_miss` in `.standards.toml` lists. A line you change meets every rule but those an `[[off]]` there names.
+Python files only this fork has are also formatted at 120 columns (`uv run --locked --project tools ruff format <file>`; `tools/checks/format.sh` checks them). Upstream's files keep their layout, and so do migrations up to 140, which have run. Old lines of files only this fork has, those migrations apart, meet the same rules, except the size rules in `.standards/rules.toml`. An `[[off]]` in `.standards.toml` names each other exception, with its reason.
 
 Before a PR, run the smallest relevant check and report it clearly:
 

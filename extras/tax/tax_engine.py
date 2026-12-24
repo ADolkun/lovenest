@@ -278,7 +278,7 @@ def _ltcg_tax(ordinary_taxable: float, pref_income: float, a: dict[str, Any]) ->
 
 
 def _quarterly(required_annual: float, dates: list[Any], fractions: list[Any]) -> list[Any]:
-    return [{"due": d, "amount": _r2(required_annual * f)} for d, f in zip(dates, fractions)]
+    return [{"due": d, "amount": _r2(required_annual * f)} for d, f in zip(dates, fractions, strict=True)]
 
 
 def _safe_harbor_annual(
@@ -430,7 +430,7 @@ def estimate_taxes(inp: dict[str, Any]) -> dict[str, Any]:
 
     ca_standard = a["ca_standard_deduction_mfj"]
     ca_itemized = itemized_deductions  # simplified: same itemized figure as federal.
-    ca_deduction_used = ca_itemized if ca_itemized > ca_standard else ca_standard
+    ca_deduction_used = max(ca_standard, ca_itemized)
     notes.append(
         "CA itemized deductions modeled as equal to the federal itemized figure "
         "(real CA Schedule CA adjustments not applied)."
@@ -1114,7 +1114,7 @@ def project_retirement(inp: dict[str, Any]) -> dict[str, Any]:
     annual_conversion = _g(inp, "annual_conversion")
 
     def _gross_withdraw(
-        source: float, net_needed: float, taxed: bool, penalized: bool
+        source: float, net_needed: float, *, taxed: bool, penalized: bool
     ) -> tuple[float, float, float, float]:
         """Gross up a withdrawal so the after-tax/after-penalty net covers the
         need. Returns (net_delivered, tax, penalty, remaining_source).
@@ -1193,7 +1193,7 @@ def project_retirement(inp: dict[str, Any]) -> dict[str, Any]:
             need -= take
 
             if need > 1e-9 and trad > 0:
-                net, tax_amt, pen_amt, trad = _gross_withdraw(trad, need, True, age < penalty_free_age)
+                net, tax_amt, pen_amt, trad = _gross_withdraw(trad, need, taxed=True, penalized=age < penalty_free_age)
                 need -= net
                 year_tax += tax_amt
                 year_penalty += pen_amt
@@ -1206,7 +1206,7 @@ def project_retirement(inp: dict[str, Any]) -> dict[str, Any]:
                     roth -= take
                     need -= take  # qualified Roth: tax- and penalty-free
                 else:
-                    net, tax_amt, pen_amt, roth = _gross_withdraw(roth, need, True, True)
+                    net, tax_amt, pen_amt, roth = _gross_withdraw(roth, need, taxed=True, penalized=True)
                     need -= net
                     year_tax += tax_amt
                     year_penalty += pen_amt

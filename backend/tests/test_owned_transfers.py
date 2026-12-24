@@ -163,7 +163,7 @@ def test_one_invalid_acquisition_preserves_the_other_root_in_a_mixed_receipt() -
 
 @pytest.mark.parametrize("quantity", [1.2, "NaN", "Infinity", "0", "-1"])
 def test_lot_selection_refuses_inexact_nonfinite_or_nonpositive_units(quantity: float | str) -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"Financial amounts|must be positive|unsigned"):
         LotSelection(lot_id="synthetic-lot", quantity=quantity)
 
 
@@ -265,13 +265,13 @@ async def test_reviewed_same_day_acquisition_order_is_recorded_and_replayed(tran
     assert rejected.status_code == 409
 
 
-@pytest.mark.parametrize(("reversed", "legacy_key"), [(False, False), (True, False), (False, True), (True, True)])
+@pytest.mark.parametrize(("undone", "legacy_key"), [(False, False), (True, False), (False, True), (True, True)])
 async def test_physical_receipt_and_tombstone_cannot_credit_another_group(
-    transfers: SimpleNamespace, reversed: bool, legacy_key: bool
+    transfers: SimpleNamespace, undone: bool, legacy_key: bool
 ) -> None:
     v = transfers
     first = await confirm_transfer(v, await select_lots(v, await pair(v, v.a, v.b)))
-    if reversed:
+    if undone:
         checked(
             await v.client.delete(
                 f"{PREFIX}/transfers/{first['id']}", headers=v.headers, params={"expected_revision": first["revision"]}
@@ -571,9 +571,9 @@ async def test_economic_application_or_undo_cannot_be_reapplied_as_movement(
     assert list(await v.session.scalars(select(InvestmentMovementApplication))) == []
 
 
-@pytest.mark.parametrize("reversed", [False, True])
+@pytest.mark.parametrize("undone", [False, True])
 async def test_movement_or_tombstone_blocks_economic_alias_in_another_group(
-    transfers: SimpleNamespace, reversed: bool
+    transfers: SimpleNamespace, undone: bool
 ) -> None:
     v = transfers
     v.c.external_metadata = {"evidence_asset_identity": {"chain": "solana", "token_address": "native"}}
@@ -599,7 +599,7 @@ async def test_movement_or_tombstone_blocks_economic_alias_in_another_group(
             f"{PREFIX}/movements", headers=v.headers, json={**request, "expected_revision": preview["revision"]}
         )
     )
-    if reversed:
+    if undone:
         checked(
             await v.client.delete(
                 f"{PREFIX}/movements/{applied['id']}",

@@ -23,7 +23,6 @@ from app.providers.coinbase import CoinbaseProvider
 from app.providers.onchain import OnChainProvider
 from app.providers.simplefin import SimpleFinProvider
 from app.schemas.account import AccountCreate
-from app.schemas.investment_evidence import EvidenceObservationInput
 from app.services import account_service, asset_group_service
 from app.services.connection_service import (
     _record_balance_observation,
@@ -520,7 +519,7 @@ async def test_coinbase_all_unpriced_reports_omitted_values_not_known_zero(monke
             ]
         ),
     )
-    monkeypatch.setattr(provider, "_usd_prices", AsyncMock(return_value={}))
+    monkeypatch.setattr(provider, "usd_prices", AsyncMock(return_value={}))
     [account] = await provider.get_accounts({})
     assert account.balance_metadata is not None
     assert account.balance_metadata["value_available"] is False
@@ -587,7 +586,7 @@ async def test_unproved_non_ticker_source_clock_stays_unknown(
     session: AsyncSession,
     test_user: User,
     test_workspace: Workspace,
-    observation: EvidenceObservationInput,
+    observation: dict[str, str] | None,
 ) -> None:
     _, group, _, holdings = await _portfolio(session, test_user, test_workspace)
     holdings[1].external_metadata = {"valuation_observation": observation}
@@ -656,6 +655,7 @@ async def test_real_sync_invalid_balance_without_successful_holdings(
     sync_assets: bool,
     source_balance: str | None,
     expected_amount: int | None,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from app.services.connection_service import sync_connection
 
@@ -676,12 +676,12 @@ async def test_real_sync_invalid_balance_without_successful_holdings(
         }
     )
     provider = SimpleFinProvider()
-    provider.refresh_credentials = AsyncMock(return_value={"synthetic": "credential"})
-    provider.get_institution_logo = AsyncMock(return_value=None)
-    provider.get_accounts = AsyncMock(return_value=[data])
-    provider.get_transactions = AsyncMock(return_value=[])
-    provider.get_holdings = AsyncMock(side_effect=RuntimeError("Synthetic holdings failure"))
-    provider.get_trades = AsyncMock(return_value=[])
+    monkeypatch.setattr(provider, "refresh_credentials", AsyncMock(return_value={"synthetic": "credential"}))
+    monkeypatch.setattr(provider, "get_institution_logo", AsyncMock(return_value=None))
+    monkeypatch.setattr(provider, "get_accounts", AsyncMock(return_value=[data]))
+    monkeypatch.setattr(provider, "get_transactions", AsyncMock(return_value=[]))
+    monkeypatch.setattr(provider, "get_holdings", AsyncMock(side_effect=RuntimeError("Synthetic holdings failure")))
+    monkeypatch.setattr(provider, "get_trades", AsyncMock(return_value=[]))
     saved_account_id, saved_workspace_id = account.id, test_workspace.id
     with patch("app.services.connection_service.get_provider", return_value=provider):
         await sync_connection(session, connection.id, test_workspace.id, test_user.id)
@@ -693,7 +693,11 @@ async def test_real_sync_invalid_balance_without_successful_holdings(
 
 @pytest.mark.parametrize("source_balance", ["-120", "120", "0"])
 async def test_real_simplefin_card_observation_binding(
-    session: AsyncSession, test_user: User, test_workspace: Workspace, source_balance: str
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    source_balance: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from app.services.connection_service import sync_connection
 
@@ -716,12 +720,12 @@ async def test_real_simplefin_card_observation_binding(
         }
     )
     provider = SimpleFinProvider()
-    provider.refresh_credentials = AsyncMock(return_value={"synthetic": "credential"})
-    provider.get_institution_logo = AsyncMock(return_value=None)
-    provider.get_accounts = AsyncMock(return_value=[data])
-    provider.get_transactions = AsyncMock(return_value=[])
-    provider.get_holdings = AsyncMock(return_value=[])
-    provider.get_trades = AsyncMock(return_value=[])
+    monkeypatch.setattr(provider, "refresh_credentials", AsyncMock(return_value={"synthetic": "credential"}))
+    monkeypatch.setattr(provider, "get_institution_logo", AsyncMock(return_value=None))
+    monkeypatch.setattr(provider, "get_accounts", AsyncMock(return_value=[data]))
+    monkeypatch.setattr(provider, "get_transactions", AsyncMock(return_value=[]))
+    monkeypatch.setattr(provider, "get_holdings", AsyncMock(return_value=[]))
+    monkeypatch.setattr(provider, "get_trades", AsyncMock(return_value=[]))
     with patch("app.services.connection_service.get_provider", return_value=provider):
         await sync_connection(session, connection.id, test_workspace.id, test_user.id)
     [read] = await account_service.get_accounts(session, test_workspace.id, account_id=account.id)
@@ -739,6 +743,7 @@ async def test_account_validity_recovers_without_confirming_holdings(
     test_workspace: Workspace,
     sync_assets: bool,
     recovered_balance: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from app.services.connection_service import sync_connection
 
@@ -749,11 +754,11 @@ async def test_account_validity_recovers_without_confirming_holdings(
     account_id, external_id = account.id, account.external_id
     connection_id, workspace_id, user_id = connection.id, test_workspace.id, test_user.id
     provider = SimpleFinProvider()
-    provider.refresh_credentials = AsyncMock(return_value={"synthetic": "credential"})
-    provider.get_institution_logo = AsyncMock(return_value=None)
-    provider.get_transactions = AsyncMock(return_value=[])
-    provider.get_holdings = AsyncMock(side_effect=RuntimeError("Synthetic holdings failure"))
-    provider.get_trades = AsyncMock(return_value=[])
+    monkeypatch.setattr(provider, "refresh_credentials", AsyncMock(return_value={"synthetic": "credential"}))
+    monkeypatch.setattr(provider, "get_institution_logo", AsyncMock(return_value=None))
+    monkeypatch.setattr(provider, "get_transactions", AsyncMock(return_value=[]))
+    monkeypatch.setattr(provider, "get_holdings", AsyncMock(side_effect=RuntimeError("Synthetic holdings failure")))
+    monkeypatch.setattr(provider, "get_trades", AsyncMock(return_value=[]))
     with patch("app.services.connection_service.get_provider", return_value=provider):
         for balance, moment, expected in [
             (None, T0, None),
@@ -772,7 +777,7 @@ async def test_account_validity_recovers_without_confirming_holdings(
                     ]
                 }
             )
-            provider.get_accounts = AsyncMock(return_value=[data])
+            monkeypatch.setattr(provider, "get_accounts", AsyncMock(return_value=[data]))
             await sync_connection(session, connection_id, workspace_id, user_id)
             [read] = await account_service.get_accounts(session, workspace_id, account_id=account_id)
             detail = read["balance_explanation"]
@@ -790,6 +795,7 @@ async def test_rejected_current_currency_survives_retained_snapshot_binding(
     test_user: User,
     test_workspace: Workspace,
     balance: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from app.services.connection_service import sync_connection
 
@@ -811,9 +817,9 @@ async def test_rejected_current_currency_survives_retained_snapshot_binding(
     account_id, external_id = account.id, account.external_id
     connection_id, workspace_id, user_id = connection.id, test_workspace.id, test_user.id
     provider = SimpleFinProvider()
-    provider.refresh_credentials = AsyncMock(return_value={"synthetic": "credential"})
-    provider.get_institution_logo = AsyncMock(return_value=None)
-    provider.get_transactions = AsyncMock(return_value=[])
+    monkeypatch.setattr(provider, "refresh_credentials", AsyncMock(return_value={"synthetic": "credential"}))
+    monkeypatch.setattr(provider, "get_institution_logo", AsyncMock(return_value=None))
+    monkeypatch.setattr(provider, "get_transactions", AsyncMock(return_value=[]))
     with patch("app.services.connection_service.get_provider", return_value=provider):
         for currency in ("invalid", "USD"):
             _, [data] = SimpleFinProvider._parse_accounts(
@@ -829,7 +835,7 @@ async def test_rejected_current_currency_survives_retained_snapshot_binding(
                     ]
                 }
             )
-            provider.get_accounts = AsyncMock(return_value=[data])
+            monkeypatch.setattr(provider, "get_accounts", AsyncMock(return_value=[data]))
             await sync_connection(session, connection_id, workspace_id, user_id)
             [read] = await account_service.get_accounts(session, workspace_id, account_id=account_id)
             detail = read["balance_explanation"]

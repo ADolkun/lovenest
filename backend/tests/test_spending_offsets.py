@@ -386,7 +386,5 @@ async def test_migration_flags_income_group_members_and_salary_defaults(
     session.expire_all()
 
     assert flagged == 3
-    rows = (await session.execute(select(Category.name, Category.is_income))).all()
-    assert {name: is_income for name, is_income in rows} == {
-        name: is_income for name, (_, is_income) in expected.items()
-    }
+    rows = (await session.execute(select(Category.name, Category.is_income))).tuples().all()
+    assert dict(rows) == {name: is_income for name, (_, is_income) in expected.items()}

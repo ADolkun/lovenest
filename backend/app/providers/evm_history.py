@@ -67,6 +67,10 @@ def _hex(value: object, size: int) -> str | None:
     )
 
 
+def _party(value: object) -> str | None:
+    return _hex(value.get("hash") if isinstance(value, dict) else value, 20)
+
+
 def _hex32(value: object) -> str | None:
     return _hex(value, 32)
 
@@ -110,7 +114,7 @@ def _index_time(row: dict[str, Any]) -> datetime | None:
     if instant is not None or not isinstance(row.get("timestamp"), str):
         return instant
     try:
-        instant = datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00"))
+        instant = datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00"))  # noqa: FURB162 -- a date-only stamp ending in Z parses differently without it
         return instant.replace(tzinfo=UTC) if instant.tzinfo is None else instant.astimezone(UTC)
     except ValueError:
         return None
@@ -242,9 +246,11 @@ def decode_evm_transaction(
         for field, normalize, actual in comparisons:
             if field in row and normalize(row[field]) != normalize(actual):
                 gaps.append("index_receipt_transaction_disagreement")
-        for field in ("from", "to"):
-            if field in row and _hex(_mapping(row[field]).get("hash", row[field]), 20) != _hex(tx.get(field), 20):
-                gaps.append("index_receipt_transaction_disagreement")
+        gaps.extend(
+            "index_receipt_transaction_disagreement"
+            for field in ("from", "to")
+            if field in row and _hex(_mapping(row[field]).get("hash", row[field]), 20) != _hex(tx.get(field), 20)
+        )
         if _index_time(row) is not None and when is not None and _index_time(row) != when:
             gaps.append("source_timestamp_disagreement")
     finalized = finality.get("finalized") or {}
@@ -298,6 +304,7 @@ def decode_evm_transaction(
         units: int | None,
         contract: str | None = None,
         decimals: int | None = 18,
+        *,
         unresolved: bool = False,
     ) -> dict[str, Any]:
         identity = key if len(key) <= 128 else "trace-path-sha256:" + _digest(key)
@@ -353,8 +360,9 @@ def decode_evm_transaction(
                 if field in row and _uint(row[field]) != components[component]:
                     gaps.append(component + "_fee_conflict")
                     components[component] = None
-    for component, amount in components.items():
-        if amount is None or payer is None or not supported or not identity or execution == "unknown":
+    for component, computed in components.items():
+        amount = computed
+        if computed is None or payer is None or not supported or not identity or execution == "unknown":
             amount = None
             gaps.append(component + "_fee_unavailable")
         result["fee_components"].append(
@@ -460,11 +468,7 @@ def decode_evm_transaction(
                 result["attempted"].append({"path": label, "reverted": reverted})
                 continue
 
-            def party(side: str) -> str | None:
-                value = row.get(side)
-                return _hex(value.get("hash") if isinstance(value, dict) else value, 20)
-
-            source, destination, value = party("from"), party("to"), _uint(row.get("value"))
+            source, destination, value = _party(row.get("from")), _party(row.get("to")), _uint(row.get("value"))
             success = row.get("isError") == "0" or row.get("success") is True
             unresolved = not explicit or not success
             if (
@@ -558,7 +562,7 @@ def decode_evm_transaction(
         if not qualified:
             gaps.extend(evidence.get("gaps", []) or ["token_semantics_uncorroborated"])
         role = "mint" if source == ZERO else "burn" if destination == ZERO else "principal"
-        leg = add("log:" + str(ordinal), role, source, destination, value, contract, decimals, not qualified)
+        leg = add("log:" + str(ordinal), role, source, destination, value, contract, decimals, unresolved=not qualified)
         leg["source_log_index"] = ordinal
         leg["receipt_local_ordinal"] = next(i for i, item in enumerate(logs) if item is log)
     for observed in payload.get("discovered_logs", []):
@@ -1010,12 +1014,13 @@ async def collect_evm_history(
         try:
             value, ref = await rpc(client, method, params)
             refs.append(ref)
-            return value
         except OnchainDeadlineExceeded, OnchainRequestLimitExceeded, _CollectionStopped:
             raise
         except Exception:
             gaps.append(method + "_unavailable")
             return None
+        else:
+            return value
 
     async def tokens(
         client: httpx.AsyncClient,
@@ -1229,14 +1234,9 @@ async def collect_evm_history(
             if archive["anchor"] is None or reobserve:
                 latest = await optional(client, "eth_getBlockByNumber", ["latest", False], head_gaps, head_refs)
                 finalized = await optional(client, "eth_getBlockByNumber", ["finalized", False], head_gaps, head_refs)
-                if (
-                    not isinstance(latest, dict)
-                    or _uint(latest.get("number")) is None
-                    or not _hex(latest.get("hash"), 32)
-                ):
+                latest_number = _uint(latest.get("number")) if isinstance(latest, dict) else None
+                if not isinstance(latest, dict) or latest_number is None or not _hex(latest.get("hash"), 32):
                     raise _CollectionStopped("anchor_unavailable")
-                latest_number = _uint(latest["number"])
-                assert latest_number is not None
                 finalized_number = _uint(_mapping(finalized).get("number"))
                 if finalized_number is None or not _hex(_mapping(finalized).get("hash"), 32):
                     head_gaps.append("finalized_anchor_unavailable")
@@ -1390,7 +1390,7 @@ async def collect_evm_history(
                                     response.get("result")
                                     if isinstance(response, dict) and str(response.get("status")) == "1"
                                     else []
-                                    if onchain._etherscan_empty(response)
+                                    if onchain.etherscan_empty(response)
                                     else None
                                 )
                                 following = (

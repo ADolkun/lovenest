@@ -33,7 +33,8 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Any, TypeIs, cast
+from functools import partial
+from typing import Any, TypeIs, cast, override
 
 import httpx
 
@@ -64,8 +65,8 @@ from app.providers.onchain_erc20 import (
 from app.providers.onchain_reads import MAX_HISTORY_PAGES, ReadPending, TraceReads, interruption_code
 from app.providers.onchain_tickers import listed_ticker
 from app.providers.onchain_transport import JsonValue, request_json
-from app.providers.onchain_transport import OnchainDeadlineExceeded as OnchainDeadlineExceeded
-from app.providers.onchain_transport import OnchainRateLimited as OnchainRateLimited
+from app.providers.onchain_transport import OnchainDeadlineExceeded as OnchainDeadlineExceeded  # noqa: PLC0414 -- explicit re-export: other modules import it from here
+from app.providers.onchain_transport import OnchainRateLimited as OnchainRateLimited  # noqa: PLC0414 -- explicit re-export: other modules import it from here
 
 logger = logging.getLogger(__name__)
 
@@ -126,7 +127,7 @@ SOLANA_TOKEN_PROGRAMS = (
 # index. Jupiter's is keyless, answers in one batched call, and — decisively —
 # prices by mint rather than by symbol, so a token *claiming* to be USDC is
 # quoted as the worthless thing it is instead of at a dollar.
-JUPITER_TOKEN_URL = "https://lite-api.jup.ag/tokens/v2/search"
+JUPITER_TOKEN_URL = "https://lite-api.jup.ag/tokens/v2/search"  # noqa: S105 -- a token list's public address, not a password
 JUPITER_QUERY_BATCH = 50
 # A normal 25-address connection can price one batch per address. Spammed
 # addresses get at most two; the whole observation gets 25 logical batches
@@ -313,7 +314,7 @@ CHAINS: dict[str, Chain] = {
             "https://eth.llamarpc.com",
         ),
         explorer_chain_id=1,
-        token_index_url="https://eth.blockscout.com",
+        token_index_url="https://eth.blockscout.com",  # noqa: S106 -- a public token list address, not a password
         erc20_list_url="https://tokens.coingecko.com/ethereum/all.json",
     ),
     "base": Chain(
@@ -324,7 +325,7 @@ CHAINS: dict[str, Chain] = {
         decimals=18,
         default_rpc_urls=("https://mainnet.base.org", "https://base-rpc.publicnode.com", "https://base.drpc.org"),
         explorer_chain_id=8453,
-        token_index_url="https://base.blockscout.com",
+        token_index_url="https://base.blockscout.com",  # noqa: S106 -- a public token list address, not a password
         erc20_list_url="https://tokens.coingecko.com/base/all.json",
     ),
     "polygon": Chain(
@@ -339,7 +340,7 @@ CHAINS: dict[str, Chain] = {
             "https://polygon-bor-rpc.publicnode.com",
         ),
         explorer_chain_id=137,
-        token_index_url="https://polygon.blockscout.com",
+        token_index_url="https://polygon.blockscout.com",  # noqa: S106 -- a public token list address, not a password
         erc20_list_url="https://tokens.coingecko.com/polygon-pos/all.json",
     ),
 }
@@ -464,7 +465,7 @@ class TransferCoverage:
             self.observed_oldest = min(self.observed_oldest or moment, moment)
             self.observed_newest = max(self.observed_newest or moment, moment)
 
-    def finish(self, exhausted: bool | None) -> None:
+    def finish(self, *, exhausted: bool | None) -> None:
         self.provider_exhausted = exhausted
         # Malformed or reordered history cannot prove a continuous boundary
         # from its timestamp extrema; explicit source exhaustion is separate.
@@ -845,7 +846,7 @@ def _within(timestamp: float, since: datetime | None, until: datetime | None) ->
     return until is None or timestamp <= until.timestamp()
 
 
-def _history_time(raw: object) -> datetime | None:
+def history_time(raw: object) -> datetime | None:
     """Unknown/invalid upstream timestamps never become the current instant."""
     if isinstance(raw, bool) or not isinstance(raw, (int, str)):
         return None
@@ -1086,17 +1087,10 @@ async def _solana_transfers(
         params: dict[str, Any] = {"limit": SOLANA_SIGNATURE_PAGE, "commitment": "finalized"}
         if coverage.next_cursor is not None:
             params["before"] = coverage.next_cursor
+        read_page = partial(
+            _json_rpc, chain, "getSignaturesForAddress", [address, params], client=client, deadline=deadline
+        )
         try:
-
-            async def read_page() -> JsonValue:
-                return await _json_rpc(
-                    chain,
-                    "getSignaturesForAddress",
-                    [address, params],
-                    client=client,
-                    deadline=deadline,
-                )
-
             signatures = (
                 await reads.read(
                     f"solana:{coverage.next_cursor or ''}",
@@ -1141,7 +1135,7 @@ async def _solana_transfers(
                 invalid_row = True
                 continue
             cursor = row["signature"]
-            moment = _history_time(row.get("blockTime"))
+            moment = history_time(row.get("blockTime"))
             if moment is not None:
                 stamp = int(moment.timestamp())
                 if previous_time is not None and stamp > previous_time:
@@ -1184,7 +1178,7 @@ async def _solana_transfers(
         coverage.gap("provider_page_limit")
         if page_limit >= MAX_HISTORY_PAGES:
             coverage.gap("retention_limit")
-    coverage.finish(exhausted)
+    coverage.finish(exhausted=exhausted)
     if saturated:
         return Transfers(items=[], saturated=saturated, coverage=coverage)
     in_window = sorted(
@@ -1257,7 +1251,7 @@ async def _solana_transfers(
 
     found: list[Transfer] = []
     unreadable = 0
-    for row, tx in zip(wanted, fetched):
+    for row, tx in zip(wanted, fetched, strict=True):
         if tx is None:
             reason = reads.history["payloads"].get(row["signature"], "pending_payload") if reads else "missing_payload"
             if reason == "pending_payload":
@@ -1270,7 +1264,7 @@ async def _solana_transfers(
             unreadable += 1
             continue
         coverage.payloads_read = (coverage.payloads_read or 0) + 1
-        moment = _history_time(tx.get("blockTime")) if isinstance(tx, dict) else None
+        moment = history_time(tx.get("blockTime")) if isinstance(tx, dict) else None
         if moment is not None:
             coverage.observe(moment, examined=True)
         elif isinstance(tx, dict):
@@ -1302,7 +1296,7 @@ async def _solana_transfers(
 
 def _solana_payload_valid(tx: object) -> bool:
     """A reusable transaction observation, independent of address attribution."""
-    if not isinstance(tx, dict) or _history_time(tx.get("blockTime")) is None:
+    if not isinstance(tx, dict) or history_time(tx.get("blockTime")) is None:
         return False
     meta, transaction = tx.get("meta"), tx.get("transaction")
     if not isinstance(meta, dict) or not _solana_error_is_valid(meta) or not isinstance(transaction, dict):
@@ -1340,7 +1334,7 @@ def _solana_deltas(chain: Chain, address: str, signature: str, tx: object) -> li
     """
     if not isinstance(tx, dict):
         return None
-    occurred_at = _history_time(tx.get("blockTime"))
+    occurred_at = history_time(tx.get("blockTime"))
     meta, transaction = tx.get("meta"), tx.get("transaction")
     if occurred_at is None or not isinstance(meta, dict) or not isinstance(transaction, dict):
         return None
@@ -1365,7 +1359,7 @@ def _solana_deltas(chain: Chain, address: str, signature: str, tx: object) -> li
     ):
         return None
     scale = Decimal(10) ** chain.decimals
-    deltas = {key: (Decimal(b) - Decimal(a)) / scale for key, a, b in zip(keys, pre, post)}
+    deltas = {key: (Decimal(b) - Decimal(a)) / scale for key, a, b in zip(keys, pre, post, strict=True)}
     mine = deltas.get(address)
     if mine is None:
         return None
@@ -1423,7 +1417,7 @@ async def _evm_transfers(
     found: list[Transfer] = []
     for row in rows:
         amount = _scale(row.get("value"), chain.decimals)
-        occurred = _history_time(row.get("timeStamp"))
+        occurred = history_time(row.get("timeStamp"))
         recipient = str(row.get("to") or "").lower()
         sender = str(row.get("from") or "").lower()
         # A contract creation has no `to`. It is a real transaction but not a
@@ -1525,10 +1519,10 @@ async def _evm_history(
                     ):
                         raise
                     stream.gap(reads.interruption if reads and reads.interruption else "provider_unavailable")
-                    stream.finish(False)
+                    stream.finish(exhausted=False)
                     break
                 rows.extend(page)
-                times = [int(t.timestamp()) for r in page if (t := _history_time(r.get("timeStamp"))) is not None]
+                times = [int(t.timestamp()) for r in page if (t := history_time(r.get("timeStamp"))) is not None]
                 if len(times) == EVM_HISTORY_PAGE and _saturation(times, EVM_HISTORY_PAGE, None) == SATURATED_POOLED:
                     stream.gap("high_activity")
                     saturated = SATURATED_POOLED
@@ -1625,11 +1619,8 @@ async def _blockscout_history(
     previous_time: int | None = None
     page_limit = reads.page_limit(path, BLOCKSCOUT_HISTORY_MAX_PAGES) if reads else BLOCKSCOUT_HISTORY_MAX_PAGES
     for page_number in range(page_limit):
+        read_page = partial(_get_json, url, "Blockscout", client, params=params, endpoint=index, deadline=deadline)
         try:
-
-            async def read_page() -> JsonValue:
-                return await _get_json(url, "Blockscout", client, params=params, endpoint=index, deadline=deadline)
-
             payload = (
                 await reads.read(
                     f"{path}:{json.dumps(params, sort_keys=True)}",
@@ -1646,7 +1637,7 @@ async def _blockscout_history(
             )
         except ReadPending:
             coverage.gap(reads.interruption if reads and reads.interruption else "provider_unavailable")
-            coverage.finish(False)
+            coverage.finish(exhausted=False)
             return rows, verdict, True
         except ProviderRateLimited, OnchainDeadlineExceeded:
             raise
@@ -1655,12 +1646,12 @@ async def _blockscout_history(
                 raise
             logger.warning("Blockscout stopped paging %s on %s", path, chain.key, exc_info=True)
             coverage.gap("provider_unavailable")
-            coverage.finish(False)
+            coverage.finish(exhausted=False)
             return rows, verdict, True
         items = payload.get("items") if isinstance(payload, dict) else None
         if not isinstance(items, list):
             coverage.gap("invalid_page")
-            coverage.finish(None)
+            coverage.finish(exhausted=None)
             return rows, verdict, True
         body = cast("dict[str, Any]", payload)
         coverage.pages_read += 1
@@ -1676,7 +1667,7 @@ async def _blockscout_history(
                     coverage.gap("invalid_row")
                 continue
             page.append(row)
-            moment = _history_time(row["timeStamp"])
+            moment = history_time(row["timeStamp"])
             if moment is not None:
                 if previous_time is not None and row["timeStamp"] > previous_time:
                     coverage.gap("invalid_row")
@@ -1692,19 +1683,19 @@ async def _blockscout_history(
         )
         if verdict == SATURATED_POOLED:
             coverage.gap("high_activity")
-            coverage.finish(False)
+            coverage.finish(exhausted=False)
             return rows, verdict, False
         if "next_page_params" not in body:
             coverage.gap("invalid_page")
-            coverage.finish(None)
+            coverage.finish(exhausted=None)
             return rows, verdict, True
         following = body["next_page_params"]
         if following is None:
-            coverage.finish(True)
+            coverage.finish(exhausted=True)
             return rows, verdict, False
         if not isinstance(following, dict):
             coverage.gap("invalid_page")
-            coverage.finish(None)
+            coverage.finish(exhausted=None)
             return rows, verdict, True
         if (
             since is not None
@@ -1712,21 +1703,21 @@ async def _blockscout_history(
             and not coverage.stop_reasons
             and min(r["timeStamp"] for r in page) < since.timestamp()
         ):
-            coverage.finish(False)
+            coverage.finish(exhausted=False)
             return rows, verdict, False
         # A null in the cursor is Blockscout saying there is no value for that
         # key, not a value to send back — httpx would serialise it as "None".
         next_params = {key: value for key, value in following.items() if value is not None}
         if not next_params or next_params == params:
             coverage.gap("nonadvancing_cursor")
-            coverage.finish(False)
+            coverage.finish(exhausted=False)
             return rows, verdict, True
         params = next_params
         coverage.next_cursor = json.dumps(params, sort_keys=True)
     coverage.gap("provider_page_limit")
     if page_limit >= MAX_HISTORY_PAGES:
         coverage.gap("retention_limit")
-    coverage.finish(False)
+    coverage.finish(exhausted=False)
     return rows, verdict, True
 
 
@@ -1742,7 +1733,7 @@ def _blockscout_row(item: object) -> dict[str, Any] | None:
     if not isinstance(stamp, str):
         return None
     try:
-        occurred = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        occurred = datetime.fromisoformat(stamp.replace("Z", "+00:00"))  # noqa: FURB162 -- a date-only stamp ending in Z parses differently without it
     except ValueError, OverflowError:
         return None
     occurred = occurred.replace(tzinfo=UTC) if occurred.tzinfo is None else occurred
@@ -1761,7 +1752,7 @@ def _blockscout_row(item: object) -> dict[str, Any] | None:
     }
 
 
-def _etherscan_empty(payload: object) -> bool:
+def etherscan_empty(payload: object) -> bool:
     """Recognize an explicit empty-history response for decoding and reuse."""
     result = payload.get("result") if isinstance(payload, dict) else None
     return (
@@ -1819,7 +1810,7 @@ async def _etherscan_page(
                 isinstance(value, dict)
                 and (
                     (str(value.get("status")) == "1" and isinstance(value.get("result"), list))
-                    or _etherscan_empty(value)
+                    or etherscan_empty(value)
                 )
             ),
         )
@@ -1837,19 +1828,19 @@ async def _etherscan_page(
                 coverage.gap("invalid_row")
                 continue
             rows.append(row)
-            moment = _history_time(row.get("timeStamp"))
+            moment = history_time(row.get("timeStamp"))
             if moment is None:
                 coverage.missing_timestamps += 1
                 coverage.gap("missing_timestamp")
             else:
                 coverage.observe(moment)
-        coverage.finish(len(result) < EVM_HISTORY_PAGE)
+        coverage.finish(exhausted=len(result) < EVM_HISTORY_PAGE)
         if not coverage.provider_exhausted and not coverage.since_reached:
             coverage.gap("provider_page_limit")
         return rows
-    if _etherscan_empty(payload):
+    if etherscan_empty(payload):
         coverage.pages_read += 1
-        coverage.finish(True)
+        coverage.finish(exhausted=True)
         return []
     raise RuntimeError(f"Etherscan returned an unexpected payload for {chain.key}")
 
@@ -1950,9 +1941,7 @@ async def _bitcoin_history(
         if cursor:
             path = f"{path}/chain/{cursor}"
 
-        async def read_page() -> JsonValue:
-            return await _esplora(chain, path, client, deadline=deadline)
-
+        read_page = partial(_esplora, chain, path, client, deadline=deadline)
         try:
             page = (
                 await reads.read(
@@ -1965,11 +1954,11 @@ async def _bitcoin_history(
             )
         except ReadPending:
             coverage.gap(reads.interruption if reads and reads.interruption else "provider_unavailable")
-            coverage.finish(False)
+            coverage.finish(exhausted=False)
             return rows, False
         if not isinstance(page, list):
             coverage.gap("invalid_page")
-            coverage.finish(None)
+            coverage.finish(exhausted=None)
             return rows, False
         coverage.pages_read += 1
         coverage.rows_read += len(page)
@@ -1993,7 +1982,7 @@ async def _bitcoin_history(
                 seen_transactions.add(tx["txid"])
             valid.append(tx)
         if not page:
-            coverage.finish(True)
+            coverage.finish(exhausted=True)
             return rows, True
         rows.extend(valid)
         # The first page also carries unconfirmed transactions, so it can be
@@ -2004,23 +1993,23 @@ async def _bitcoin_history(
             if isinstance(tx, dict) and isinstance(tx.get("status"), dict) and tx["status"].get("confirmed") is True
         ]
         if len(confirmed) < BITCOIN_HISTORY_PAGE:
-            coverage.finish(True)
+            coverage.finish(exhausted=True)
             return rows, True
         cursor = str(confirmed[-1].get("txid") or "")
         coverage.next_cursor = cursor
         if not cursor or cursor in seen_cursors:
             coverage.gap("nonadvancing_cursor")
-            coverage.finish(False)
+            coverage.finish(exhausted=False)
             return rows, False
         seen_cursors.add(cursor)
         oldest = _bitcoin_time(confirmed[-1])
         if since is not None and oldest is not None and oldest.timestamp() < since.timestamp():
-            coverage.finish(False)
+            coverage.finish(exhausted=False)
             return rows, True
     coverage.gap("provider_page_limit")
     if page_limit >= MAX_HISTORY_PAGES:
         coverage.gap("retention_limit")
-    coverage.finish(False)
+    coverage.finish(exhausted=False)
     return rows, False
 
 
@@ -2030,7 +2019,7 @@ def _bitcoin_time(tx: dict[str, Any]) -> datetime | None:
     if not isinstance(status, dict) or status.get("confirmed") is not True:
         return None
     block_time = status.get("block_time") if isinstance(status, dict) else None
-    return _history_time(block_time)
+    return history_time(block_time)
 
 
 def _bitcoin_deltas(chain: Chain, tx: dict[str, Any], address: str) -> list[Transfer]:
@@ -2178,9 +2167,11 @@ async def _bitcoin_transfers(
             coverage.unsupported_payloads += 1
             coverage.gap("unsupported_payload")
             continue
-        for transfer in _bitcoin_deltas(chain, row, address):
-            if _within(transfer.occurred_at.timestamp(), since, until):
-                found.append(transfer)
+        found.extend(
+            transfer
+            for transfer in _bitcoin_deltas(chain, row, address)
+            if _within(transfer.occurred_at.timestamp(), since, until)
+        )
     found.sort(key=lambda transfer: transfer.occurred_at, reverse=True)
     trimmed = _closest_to_horizon(found, limit, since)
     coverage.omitted_transfers = len(found) - len(trimmed)
@@ -2542,6 +2533,7 @@ class OnChainProvider(BankProvider):
         return "onchain"
 
     @property
+    @override
     def flow_type(self) -> str:
         return "token"
 
@@ -2562,6 +2554,7 @@ class OnChainProvider(BankProvider):
         self._watched(credentials)
         return credentials
 
+    @override
     async def get_transactions(
         self,
         credentials: dict[str, Any],
@@ -2599,6 +2592,7 @@ class OnChainProvider(BankProvider):
             )
         ]
 
+    @override
     async def get_holdings(self, credentials: dict[str, Any]) -> list[HoldingData]:
         """Reuse one compatible account observation, preserving its gaps."""
         memo, self._holdings_memo = self._holdings_memo, None

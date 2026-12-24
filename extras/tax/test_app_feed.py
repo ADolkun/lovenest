@@ -1,5 +1,6 @@
 """The estimator's gain feed carries Reportable Gain only (issue #78)."""
 
+import email.message
 import io
 import json
 import unittest
@@ -128,7 +129,7 @@ FEED = {
 
 
 def _urlopen_status(status: int) -> Mock:
-    """urlopen used as a context manager, as require_auth does."""
+    """Stand-in for urlopen used as a context manager, as require_auth does."""
     response = mock.MagicMock()
     response.__enter__.return_value = mock.Mock(status=status)
     return mock.Mock(return_value=response)
@@ -220,7 +221,7 @@ class WorkspaceGateTest(unittest.TestCase):
         self.assertEqual(request.get_header("X-workspace-id"), "ws-any")
 
     def test_a_workspace_the_caller_does_not_belong_to_is_refused(self) -> None:
-        not_found = urllib.error.HTTPError("u", 404, "Not Found", {}, None)
+        not_found = urllib.error.HTTPError("u", 404, "Not Found", email.message.Message(), None)
         for configured in ("", "ws-hub"):
             with (
                 mock.patch.object(app, "HUB_WORKSPACE_ID", configured),
@@ -232,7 +233,7 @@ class WorkspaceGateTest(unittest.TestCase):
             self.assertEqual(caught.exception.status_code, 403)
 
     def test_an_expired_session_is_unauthorized(self) -> None:
-        expired = urllib.error.HTTPError("u", 401, "Unauthorized", {}, None)
+        expired = urllib.error.HTTPError("u", 401, "Unauthorized", email.message.Message(), None)
         with (
             mock.patch.object(app, "HUB_WORKSPACE_ID", ""),
             mock.patch.object(app, "INVESTMENT_WORKSPACE_ID", ""),

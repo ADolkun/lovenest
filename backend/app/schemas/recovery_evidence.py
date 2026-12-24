@@ -12,7 +12,7 @@ from app.schemas.investment_evidence import EvidenceLegInput, EvidenceObservatio
 
 def exact_amount(value: object) -> object:
     if isinstance(value, bool):
-        raise ValueError("A boolean is not a financial amount")
+        raise ValueError("A boolean is not a financial amount")  # noqa: TRY004 -- pydantic turns only ValueError into a validation error
     return EvidenceLegInput.exact_decimal(value)
 
 
@@ -180,9 +180,10 @@ class RecoveryReviewInput(Contract):
 
     @model_validator(mode="after")
     def semantics(self) -> Self:
-        if self.relation_kind in {"documentary_equity_distribution", "documentary_receipt_disposition"}:
-            if self.quantity_adjustment is not None or self.adjustment_evidence or self.owned_transfer_id:
-                raise ValueError("Documentary associations cannot carry fee adjustments or owned-transfer lineage")
+        if self.relation_kind in {"documentary_equity_distribution", "documentary_receipt_disposition"} and (
+            self.quantity_adjustment is not None or self.adjustment_evidence or self.owned_transfer_id
+        ):
+            raise ValueError("Documentary associations cannot carry fee adjustments or owned-transfer lineage")
         if self.documentary_quantity is not None and self.relation_kind != "documentary_receipt_disposition":
             raise ValueError("A documentary quantity belongs only to a documentary receipt/disposition association")
         if self.kind == "relation":

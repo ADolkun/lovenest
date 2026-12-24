@@ -6,7 +6,7 @@ from typing import Any, Literal
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from httpx._models import Request, Response
+from httpx import Request, Response
 
 from app.providers.base import ProviderRateLimited
 from app.providers.onchain import Chain, OnchainDeadlineExceeded, Transfers

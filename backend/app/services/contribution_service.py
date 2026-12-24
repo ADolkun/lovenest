@@ -226,14 +226,10 @@ def withdrawable_basis(rows: Iterable[AssetContribution], *, as_of: _date) -> De
 
 
 async def _treatments_by_group(session: AsyncSession, workspace_id: uuid.UUID) -> dict[uuid.UUID, str | None]:
-    return {
-        group_id: treatment
-        for group_id, treatment in (
-            await session.execute(
-                select(AssetGroup.id, AssetGroup.tax_treatment).where(AssetGroup.workspace_id == workspace_id)
-            )
-        ).all()
-    }
+    rows = await session.execute(
+        select(AssetGroup.id, AssetGroup.tax_treatment).where(AssetGroup.workspace_id == workspace_id)
+    )
+    return dict(rows.tuples().all())
 
 
 def _to_read(row: AssetContribution, as_of: _date) -> AssetContributionRead:
@@ -280,7 +276,7 @@ async def list_contributions(
     return [_to_read(row, as_of) for row in rows]
 
 
-async def _require_group(session: AsyncSession, group_id: uuid.UUID, workspace_id: uuid.UUID) -> AssetGroup:
+async def require_group(session: AsyncSession, group_id: uuid.UUID, workspace_id: uuid.UUID) -> AssetGroup:
     """The wallet, or the same 404 a wallet outside the workspace gets.
 
     `group_id` arrives from a request and is a bare foreign key, so checking
@@ -300,7 +296,7 @@ async def create_contribution(
     *,
     as_of: _date,
 ) -> AssetContributionRead:
-    await _require_group(session, data.group_id, workspace_id)
+    await require_group(session, data.group_id, workspace_id)
     row = AssetContribution(
         workspace_id=workspace_id,
         group_id=data.group_id,
@@ -332,7 +328,7 @@ async def update_contribution(
 
     fields = data.model_dump(exclude_unset=True)
     if fields.get("group_id") is not None:
-        await _require_group(session, fields["group_id"], workspace_id)
+        await require_group(session, fields["group_id"], workspace_id)
     for field, value in fields.items():
         setattr(row, field, value)
     # A date moved without a tax year moves the year with it; a tax year the

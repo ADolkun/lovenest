@@ -190,7 +190,7 @@ async def request_json(
     deadline: float | None,
     attempts: int,
     backoff: float,
-    timeout: float,
+    timeout: float,  # noqa: ASYNC109 -- a limit per attempt, which a caller's timeout cannot express
     concurrency: int,
     json_body: dict[str, Any] | None = None,
     params: dict[str, Any] | None = None,
@@ -233,7 +233,7 @@ async def request_json(
                     if wait >= remaining:
                         raise OnchainRateLimited(f"{label} rate-limited the request", math.ceil(wait))
                     # A wake is not a permit: atomically recheck both limits.
-                    await asyncio.sleep(min(wait or random.uniform(0.1, 0.2), remaining))
+                    await asyncio.sleep(min(wait or random.uniform(0.1, 0.2), remaining))  # noqa: S311 -- jitter for a retry wait, not a secret
 
                 try:
                     async with asyncio.timeout(_remaining(attempt_deadline)):
@@ -273,7 +273,7 @@ async def request_json(
                     return payload
 
                 guidance, overflow = _retry_after(response.headers.get("Retry-After"))
-                fallback = min(RPC_BACKOFF_MAX_SECONDS, backoff * 2**attempt + random.uniform(0, backoff / 4))
+                fallback = min(RPC_BACKOFF_MAX_SECONDS, backoff * 2**attempt + random.uniform(0, backoff / 4))  # noqa: S311 -- jitter for a retry wait, not a secret
                 cooldown = guidance if guidance is not None else fallback
                 # Publish before release, including the last failed attempt.
                 wait = await _finish(coordinator, key, token, cooldown)

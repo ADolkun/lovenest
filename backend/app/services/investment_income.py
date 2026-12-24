@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from datetime import date as _date
 from datetime import timedelta
 from decimal import ROUND_HALF_UP, Decimal
+from itertools import pairwise
 from typing import Any
 
 from sqlalchemy import select
@@ -119,7 +120,7 @@ def cadence_of(payouts: list[Payout]) -> tuple[str | None, int | None]:
     if len(payouts) < _MIN_PAYOUTS_FOR_CADENCE:
         return None, None
     ordered = sorted(payouts, key=lambda p: p.date)
-    gaps = [(b.date - a.date).days for a, b in zip(ordered, ordered[1:]) if (b.date - a.date).days > 0]
+    gaps = [(b.date - a.date).days for a, b in pairwise(ordered) if (b.date - a.date).days > 0]
     if len(gaps) < _MIN_PAYOUTS_FOR_CADENCE - 1:
         return None, None
     median = _median(gaps)

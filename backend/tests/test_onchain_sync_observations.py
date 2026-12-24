@@ -11,8 +11,7 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
-from httpx import AsyncClient
-from httpx._models import Request, Response
+from httpx import AsyncClient, Request, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -280,9 +279,8 @@ async def test_unknown_token_data_is_partial_and_never_a_complete_zero(kind: str
     good = _counting_wallet(Counter())
 
     def handler(request: httpx.Request) -> Response:
-        if "jup.ag" in request.url.host:
-            if kind == "null_index":
-                return httpx.Response(200, json=None)
+        if "jup.ag" in request.url.host and kind == "null_index":
+            return httpx.Response(200, json=None)
         if request.method == "POST":
             method = json.loads(request.content)["method"]
             if method == "getTokenAccountsByOwner":

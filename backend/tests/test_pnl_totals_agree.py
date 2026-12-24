@@ -358,7 +358,7 @@ async def _shared_workspace_split(session: AsyncSession, creator: str = "payer")
                 share_amount=Decimal(share),
             )
             for row, shares in rows
-            for split_member, share in zip(members, shares)
+            for split_member, share in zip(members, shares, strict=True)
         ]
     )
     await session.commit()

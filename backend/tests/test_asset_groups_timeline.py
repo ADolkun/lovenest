@@ -64,7 +64,7 @@ async def test_retained_watched_address_mapping_does_not_spread_across_connectio
     ]
     session.add_all(groups)
     await session.flush()
-    for group, address in zip(groups, ("owned-A", "owned-B")):
+    for group, address in zip(groups, ("owned-A", "owned-B"), strict=True):
         session.add(
             InvestmentHistoryCollection(
                 workspace_id=test_workspace.id,

@@ -5,7 +5,7 @@ import copy
 import hashlib
 import json
 import time
-from asyncio.timeouts import Timeout
+from asyncio import Timeout
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from decimal import Decimal

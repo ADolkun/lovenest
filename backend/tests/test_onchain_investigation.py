@@ -233,7 +233,9 @@ async def test_collector_preview_continue_source_export_and_permissions(
     assert len(row.payload["investigations"]) == 1
     for stored in row.payload["investigations"].values():
         assert stored["archive"]["inventory"][B]["kind"] == "research_endpoint"
-    all_events, _ = research.research_events(row, (await research.timeline._project(session, test_workspace.id))[0])
+    all_events, _ = research.research_events(
+        row, (await research.timeline.project_timeline(session, test_workspace.id))[0]
+    )
     external = next(iter(all_events.values()))
     source = external.sources[0]
     source_read = await client.get(
@@ -373,8 +375,8 @@ async def test_imported_bridge_review_is_reachable_bidirectional_version_qualifi
         test_user.id,
         HistoryRequest(connection_id=connection.id, address=A, ownership_confirmed=True),
     )
-    sol = evidence._digest(["chain", "solana", "native", None])
-    eth = evidence._digest(["chain", "ethereum", "native", None])
+    sol = evidence.content_digest(["chain", "solana", "native", None])
+    eth = evidence.content_digest(["chain", "ethereum", "native", None])
     send = bridge_observation("source-executed-record", "send", "solana", "synthetic-send", A, B, sol, eth)
     source_version = next(
         version
@@ -682,7 +684,7 @@ async def test_research_workspace_quota_and_changed_binding_fail_before_rpc(
         test_user.id,
         HistoryRequest(connection_id=connection.id, address=A, ownership_confirmed=True),
     )
-    events = (await research.timeline._project(session, test_workspace.id))[1]
+    events = (await research.timeline.project_timeline(session, test_workspace.id))[1]
     current = next(
         item
         for item in events.values()
@@ -791,7 +793,7 @@ async def test_postgres_two_external_resumes_converge_once(
             user_id,
             HistoryRequest(connection_id=connection.id, address=A, ownership_confirmed=True),
         )
-        events = (await research.timeline._project(session, workspace_id))[1]
+        events = (await research.timeline.project_timeline(session, workspace_id))[1]
         current = next(
             item
             for item in events.values()
@@ -1124,7 +1126,7 @@ async def test_bridge_candidate_limit_applies_after_selected_event_filter(monkey
         events[item.event_id] = item
     monkeypatch.setattr(
         research.timeline,
-        "_project",
+        "project_timeline",
         AsyncMock(return_value=({"archives": {}}, events, {}, {}, [], [], {}, "revision")),
     )
     candidates = await research.bridge_candidates(cast("AsyncSession", None), uuid.uuid4(), "bridge-100")
@@ -1349,10 +1351,10 @@ async def test_nested_external_conflict_qualifies_event_source_and_export(
     assert evm.current(conflicting)["settlement"] == "settled"
     original = copy.deepcopy(row.payload)
     original["investigations"] = {"selected-external": {"archive": conflicting, "frontier": {"chain": "ethereum"}}}
-    row.payload, row.size_bytes = original, len(history._json_bytes(original))
+    row.payload, row.size_bytes = original, len(history.json_bytes(original))
     await session.commit()
     before = await _financial_state(session)
-    state = (await research.timeline._project(session, test_workspace.id))[0]
+    state = (await research.timeline.project_timeline(session, test_workspace.id))[0]
     external, _ = research.research_events(row, state)
     selected = next(iter(external.values()))
     assert selected.status == "conflicting"
@@ -1470,15 +1472,13 @@ async def test_bitcoin_api_navigates_retained_grandchild_without_financial_chang
     archive = duplicate["archive"]
     if later_anchor:
         archive["anchor"].update(height=archive["anchor"]["height"] + 1, blockhash="synthetic-later-anchor")
-        for transaction in archive["transactions"].values():
+        for archived in archive["transactions"].values():
             prior = next(
-                version
-                for version in transaction["versions"]
-                if version["version_id"] == transaction["canonical_version"]
+                version for version in archived["versions"] if version["version_id"] == archived["canonical_version"]
             )
             raw = archive["payloads"][prior["payload_digest"]]["response"]
             version = decode_bitcoin_transaction(
-                transaction["signature"],
+                archived["signature"],
                 raw,
                 payload_digest=prior["payload_digest"],
                 owner=archive["owner"],
@@ -1488,7 +1488,7 @@ async def test_bitcoin_api_navigates_retained_grandchild_without_financial_chang
             )
             version["in_requested_window"] = True
             assert prior["version_id"] != version["version_id"]
-            transaction["versions"], transaction["canonical_version"] = [version], version["version_id"]
+            archived["versions"], archived["canonical_version"] = [version], version["version_id"]
     payload["investigations"]["independent-observation"] = duplicate
     row.payload = payload
     await session.commit()
@@ -1735,7 +1735,7 @@ def test_bitcoin_trail_uses_exact_outpoints_through_pooled_transaction(
             settlement_status="settled",
             detail_url="/synthetic",
         )
-        parts = [research.timeline._archive_leg(part, source, OWNER, {}) for part in decode(payload)["legs"]]
+        parts = [research.timeline.archive_leg(part, source, OWNER) for part in decode(payload)["legs"]]
         events[payload["txid"]] = TimelineEvent(
             event_id=payload["txid"],
             kind="transfer",

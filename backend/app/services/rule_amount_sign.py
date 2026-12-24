@@ -194,7 +194,7 @@ def _flip_debit_leaves(debit_leaves: list[dict[str, Any]], source: Form, result:
         return
     if form != source:
         return
-    for leaf, number in zip(debit_leaves, known):
+    for leaf, number in zip(debit_leaves, known, strict=True):
         leaf["op"] = _FLIPPED_OP[leaf["op"]]
         leaf["value"] = _negated(leaf["value"], number)
     result.changed = True
@@ -261,7 +261,7 @@ def _pairs(conditions_op: str, conditions: list[Any], unscoped: list[dict[str, A
                     continue
                 if all(
                     mine == theirs
-                    for j, (mine, theirs) in enumerate(zip(group["conditions"], other["conditions"]))
+                    for j, (mine, theirs) in enumerate(zip(group["conditions"], other["conditions"], strict=True))
                     if j != i
                 ):
                     used |= {id(leaf), id(partner)}

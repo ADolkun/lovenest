@@ -443,7 +443,8 @@ async def test_confirmed_owned_transfer_groups_both_accounts_and_fees_then_unqua
     before = await _financial_state(v.session)
     data = checked(await v.client.get(PREFIX, headers=v.headers))
     grouped = next(event for event in data["events"] if event["event_id"] == "owned-transfer:" + transfer["id"])
-    assert grouped["linkage"] == "confirmed" and len(grouped["legs"]) == 3, grouped
+    assert grouped["linkage"] == "confirmed", grouped
+    assert len(grouped["legs"]) == 3, grouped
     assert len(grouped["accounts"]) == 2
     assert grouped["basis"]["state"] == "known"
     assert sum(leg["classification"] == "fee" for leg in grouped["legs"]) == 1

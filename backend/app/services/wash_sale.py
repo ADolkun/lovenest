@@ -80,8 +80,8 @@ def _in_todays_units(buy: AssetTransaction, splits: list[AssetTransaction]) -> D
     quantity = _d(buy.quantity)
     for split in splits:
         if split.asset_id == buy.asset_id and split.date > buy.date:
-            assert split.old_units is not None
-            assert split.new_units is not None
+            assert split.old_units is not None  # noqa: S101 -- a split row carries both counts, by a table constraint
+            assert split.new_units is not None  # noqa: S101 -- a split row carries both counts, by a table constraint
             quantity = split_units(quantity, split.old_units, split.new_units)
     return quantity
 

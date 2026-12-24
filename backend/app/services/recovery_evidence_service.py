@@ -46,7 +46,7 @@ async def _load(
     *,
     lock: bool = False,
 ) -> dict[str, Any]:
-    await evidence._scope(session, workspace_id, group_id, lock=lock)
+    await evidence.group_scope(session, workspace_id, group_id, lock=lock)
     state = await movements.prepare_replay(session, workspace_id)
     for key, model in (("recovery_entries", InvestmentRecoveryEntry), ("recovery_reviews", InvestmentRecoveryReview)):
         state[key] = {
@@ -61,7 +61,7 @@ async def _load(
                 )
             ).all()
         }
-    state["recovery_revision"] = evidence._digest(
+    state["recovery_revision"] = evidence.content_digest(
         {
             "source": state["revision"],
             "group_id": str(group_id),
@@ -99,7 +99,7 @@ def _source(state: dict[str, Any], group_id: uuid.UUID, item: RecoveryEntryInput
     row: InvestmentObservation | None = None
     if item.observation_id is not None:
         row = _get(state, "observations", item.observation_id)
-        observation = evidence._input(row)
+        observation = evidence.observation_input(row)
     else:
         observation = cast("EvidenceObservationInput", item.observation)
     part = next((leg for leg in observation.legs if leg.key == item.leg_key), None)
@@ -111,7 +111,7 @@ def _source(state: dict[str, Any], group_id: uuid.UUID, item: RecoveryEntryInput
             source_group = row.group_id if row is not None else group_id
             if asset.group_id != source_group:
                 raise HTTPException(404, "Holding is unavailable in the selected wallet")
-            if set(evidence._holding_conflicts(leg, asset)) - {"unverified_holding_identity"}:
+            if set(evidence.holding_conflicts(leg, asset)) - {"unverified_holding_identity"}:
                 raise HTTPException(422, "Holding identity conflicts with source evidence")
     # A role annotation cannot turn a notice into primary economic activity.
     if item.observation_id is None:
@@ -142,16 +142,16 @@ def _identity(
     source_key = (
         state["observations"][item.observation_id].identity_key
         if item.observation_id
-        else evidence._identity(group_id, group.connection_id, observation)
+        else evidence.identity_key(group_id, group.connection_id, observation)
     )
-    return evidence._digest([source_key, item.leg_key, item.role])
+    return evidence.content_digest([source_key, item.leg_key, item.role])
 
 
 def _application(state: dict[str, Any], row: InvestmentRecoveryEntry, role: Role) -> RecoveryApplication:
     if role != "receiving_receipt":
         return RecoveryApplication(leg_id=row.leg_id, reason_codes=["recovery_evidence_only"])
-    app = movements._application(state, row.leg_id)
-    reasons = movements._movement_reasons(state, row.leg_id)
+    app = movements.movement_application(state, row.leg_id)
+    reasons = movements.movement_reasons(state, row.leg_id)
     if app:
         qualification = state["qualification"].get(app.id, {})
         reasons = sorted(set(reasons + qualification.get("missing_links", [])))
@@ -203,7 +203,7 @@ def _annotation_facts(
 def _receipt_keys(state: dict[str, Any], row: InvestmentRecoveryEntry) -> set[str]:
     # Reuse the shared writer's exact physical identity and reviewed canonical aliases.
     legs = [state["legs"][row.leg_id], *state["application_legs"].get(row.leg_id, [])]
-    return {movements._key(state, leg.id) for leg in legs}
+    return {movements.movement_key(state, leg.id) for leg in legs}
 
 
 def _annotation_reasons(
@@ -248,7 +248,7 @@ def _holding_read(
     if asset is None or asset.group_id != source_group_id:
         return RecoveryHoldingRead(asset_id=leg.asset_id, reason_codes=["associated_holding_unavailable"])
     reasons = ["stored_quantity_not_inventory_proof", "quantity_observation_date_unknown"]
-    conflicts = evidence._holding_conflicts(leg, asset)
+    conflicts = evidence.holding_conflicts(leg, asset)
     reasons.extend(
         f"holding_identity_conflict:{field}" for field in conflicts if field != "unverified_holding_identity"
     )
@@ -294,7 +294,7 @@ def _read_entry(
     row: InvestmentRecoveryEntry,
     seen: set[uuid.UUID] | None = None,
 ) -> RecoveryEntryRead:
-    observation = evidence._input(_get(state, "observations", row.observation_id))
+    observation = evidence.observation_input(_get(state, "observations", row.observation_id))
     reasons = _annotation_reasons(state, row, seen)
     facts = _annotation_facts(state, row, seen)
     if not state["observations"][row.observation_id].is_current:
@@ -612,7 +612,7 @@ def _drafts(
         observation = _source(state, group_id, item)
         identity = _identity(group_id, state, observation, item)
         facts = {key: value for key, value in _entry_payload(item).items() if key != "key"}
-        fingerprint = evidence._digest([evidence._fingerprint(observation), facts])
+        fingerprint = evidence.content_digest([evidence.observation_fingerprint(observation), facts])
         if any(
             row.group_id == group_id
             and row.payload["key"] == item.key
@@ -686,7 +686,7 @@ async def retain_recovery(
             if item.observation_id:
                 source = state["observations"][item.observation_id]
             else:
-                retained, _ = await evidence._retain(
+                retained, _ = await evidence.retain_observations(
                     session, workspace_id, data.group_id, group.connection_id, [observation]
                 )
                 source = retained[observation.reference]
@@ -725,7 +725,7 @@ def _documentary_identity(state: dict[str, Any], row: InvestmentRecoveryEntry) -
         asset = _get(state, "assets", leg.asset_id)
         if asset.group_id != observation.group_id or asset.is_archived or asset.sell_date is not None:
             raise HTTPException(422, "Associated holding is no longer available in the source wallet")
-        if set(evidence._holding_conflicts(leg, asset)) - {"unverified_holding_identity"}:
+        if set(evidence.holding_conflicts(leg, asset)) - {"unverified_holding_identity"}:
             raise HTTPException(422, "Holding identity conflicts with source evidence")
         # Only reviewed holding identity may fill missing source identity; a selected ID/ticker is not proof.
         identity = (asset.external_metadata or {}).get("evidence_asset_identity") or {}
@@ -799,7 +799,7 @@ def _validate_review(
     source_application: InvestmentMovementApplication | None = None
     if data.owned_transfer_id:
         transfer = _get(state, "transfers", data.owned_transfer_id)
-        qualified = movements._transfer_read(state, transfer)
+        qualified = movements.transfer_read(state, transfer)
         if qualified.status != "confirmed":
             raise HTTPException(422, "Referenced owned transfer is not currently qualified")
         if target:
@@ -819,7 +819,7 @@ def _validate_review(
                 (target, destination_application.asset_id),
             ):
                 part = EvidenceLegInput.model_validate(state["legs"][candidate.leg_id].payload)
-                if (part.asset_id and part.asset_id != asset_id) or evidence._holding_conflicts(
+                if (part.asset_id and part.asset_id != asset_id) or evidence.holding_conflicts(
                     part, state["assets"][asset_id]
                 ):
                     raise HTTPException(422, "Owned transfer asset does not support this relationship")
@@ -905,13 +905,14 @@ def _validate_review(
         raise HTTPException(422, "An acquisition correspondence remains a candidate pending provenance review")
     if data.relation_kind == "owned_transfer_reference" and not data.owned_transfer_id:
         raise HTTPException(422, "Use an existing confirmed owned transfer")
-    if state["observations"][entry.observation_id].group_id != state["observations"][
-        target.observation_id
-    ].group_id and data.relation_kind in {"receipt_disposition", "owned_transfer_reference"}:
-        if not data.owned_transfer_id:
-            raise HTTPException(422, "A cross-account disposition requires a supported owned-transfer link")
+    if (
+        state["observations"][entry.observation_id].group_id != state["observations"][target.observation_id].group_id
+        and data.relation_kind in {"receipt_disposition", "owned_transfer_reference"}
+        and not data.owned_transfer_id
+    ):
+        raise HTTPException(422, "A cross-account disposition requires a supported owned-transfer link")
     if data.relation_kind in {"receipt_disposition", "owned_transfer_reference"}:
-        receipt = movements._application(state, entry.leg_id)
+        receipt = movements.movement_application(state, entry.leg_id)
         if (
             receipt is None
             or receipt.reversed_at
@@ -949,7 +950,7 @@ def _validate_review(
     if data.relation_kind in {"notice_receipt", "receipt_disposition"}:
         a = EvidenceLegInput.model_validate(state["legs"][entry.leg_id].payload)
         b = EvidenceLegInput.model_validate(state["legs"][target.leg_id].payload)
-        if not evidence._same_asset(a, b):
+        if not evidence.same_asset(a, b):
             raise HTTPException(422, "Related asset identities conflict")
         if a.quantity is None or b.quantity is None:
             raise HTTPException(422, "Related quantities remain unknown")
@@ -982,7 +983,7 @@ async def review_recovery(
         pending: list[tuple[RecoveryReviewInput, dict[str, Any], str]] = []
         for item in data.reviews:
             payload = item.model_dump(mode="json")
-            fingerprint = evidence._digest(payload)
+            fingerprint = evidence.content_digest(payload)
             prior = next(
                 (
                     row
@@ -1024,9 +1025,9 @@ async def review_recovery(
         raise
 
 
-def export_recovery(package: RecoveryPackage, format: Literal["json", "csv"], filters: dict[str, Any]) -> str:
+def export_recovery(package: RecoveryPackage, file_format: Literal["json", "csv"], filters: dict[str, Any]) -> str:
     payload: dict[str, Any] = {"schema_version": 1, "filters": filters, "package": package.model_dump(mode="json")}
-    if format == "json":
+    if file_format == "json":
         return json.dumps(payload, ensure_ascii=False, indent=2)
     output = io.StringIO(newline="")
     writer = csv.writer(output)

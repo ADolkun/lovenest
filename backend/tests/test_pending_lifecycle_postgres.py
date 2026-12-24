@@ -86,10 +86,10 @@ async def test_manual_commit_wins_retirement_cas(
     ready, proceed = asyncio.Event(), asyncio.Event()
     persist = lifecycle._persist_state
 
-    async def paused(*args: Any) -> None:
+    async def paused(*args: Any, **kwargs: Any) -> None:
         ready.set()
         await asyncio.wait_for(proceed.wait(), timeout=10)
-        await persist(*args)
+        await persist(*args, **kwargs)
 
     async with postgres_sessions() as syncing:
         with patch.object(lifecycle, "_persist_state", side_effect=paused):

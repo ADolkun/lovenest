@@ -345,7 +345,7 @@ async def test_upstream_retry_guidance_is_structured_and_never_quotes_the_provid
 async def test_deployment_admission_is_distinct_and_does_not_start_a_trace(
     client: AsyncClient,
     auth_headers: dict[str, str],
-    _mock_redis: AsyncMock,
+    _mock_redis: AsyncMock,  # noqa: PT019 -- the test sets a return value on it
 ) -> None:
     from unittest.mock import AsyncMock
 

@@ -80,7 +80,7 @@ def _asset(mint: str | None = None, program: str | None = None) -> dict[str, Any
 
 
 def _timestamp(value: object) -> str | None:
-    parsed = onchain._history_time(value)
+    parsed = onchain.history_time(value)
     return parsed.isoformat() if parsed else None
 
 
@@ -236,7 +236,7 @@ def decode_solana_transaction(
                     "period": "observation_only",
                 }
             )
-    for account, token in tokens.items():
+    for token in tokens.values():
         token["owner"] = next(iter(token["owners"])) if len(token["owners"]) == 1 else None
         if token["owner"] is None:
             gaps.append("unresolved_historical_owner")
@@ -978,8 +978,8 @@ async def collect_solana_history(
             confirmation_status=confirmation,
             anchor_slot=(archive.get("anchor") or {}).get("slot"),
         )
-        observed_time = onchain._history_time(payload.get("blockTime"))
-        page_time = onchain._history_time(signature.get("blockTime"))
+        observed_time = onchain.history_time(payload.get("blockTime"))
+        page_time = onchain.history_time(signature.get("blockTime"))
         version["in_requested_window"] = (
             None
             if observed_time is None
@@ -1133,7 +1133,7 @@ async def collect_solana_history(
                 try:
                     # A page cursor advances only after its pending payloads
                     # have been retained, so cancellation cannot skip its tail.
-                    for page_number in range(MAX_HISTORY_PAGES):
+                    for _ in range(MAX_HISTORY_PAGES):
                         if stream["pending"]:
                             pending = list(stream["pending"])
                             stream["payload_gaps"] = []
@@ -1180,7 +1180,7 @@ async def collect_solana_history(
                                 times.append(timestamp)
                                 stream["oldest_at"] = min(stream["oldest_at"] or timestamp, timestamp)
                                 stream["newest_at"] = max(stream["newest_at"] or timestamp, timestamp)
-                            moment = onchain._history_time(item.get("blockTime"))
+                            moment = onchain.history_time(item.get("blockTime"))
                             if moment is None or (
                                 (since is None or moment >= since) and (until is None or moment <= until)
                             ):

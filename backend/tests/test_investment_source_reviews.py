@@ -552,18 +552,20 @@ async def test_program_conflict_rejects_association_and_retained_legacy_review(
     wid, uid, gid = c["workspace"].id, c["user"].id, c["wallet"].id
     before = await service._load(session, wid, gid)
     for confirm_request in (False, True):
+        attempt = (
+            service.confirm_review(
+                session,
+                wid,
+                uid,
+                SourceReviewConfirm(
+                    request=c["request"], expected_revision=before["revision"], preview_digest="legacy"
+                ),
+            )
+            if confirm_request
+            else service.preview_review(session, wid, c["request"])
+        )
         with pytest.raises(HTTPException, match="token program") as error:
-            if confirm_request:
-                await service.confirm_review(
-                    session,
-                    wid,
-                    uid,
-                    SourceReviewConfirm(
-                        request=c["request"], expected_revision=before["revision"], preview_digest="legacy"
-                    ),
-                )
-            else:
-                await service.preview_review(session, wid, c["request"])
+            await attempt
         assert error.value.status_code == 422
     after = await service._load(session, wid, gid)
     assert after["revision"] == before["revision"]
@@ -590,7 +592,7 @@ async def test_program_conflict_rejects_association_and_retained_legacy_review(
         workspace_id=wid,
         group_id=gid,
         request_key="legacy-association",
-        fingerprint=evidence._digest(c["request"].model_dump(mode="json")),
+        fingerprint=evidence.content_digest(c["request"].model_dump(mode="json")),
         created_by=uid,
         payload={
             "request": c["request"].model_dump(mode="json"),
@@ -608,16 +610,18 @@ async def test_program_conflict_rejects_association_and_retained_legacy_review(
     request = correction(c, retained.id)
     retained_revision = (await service._load(session, wid, gid))["revision"]
     for confirm_request in (False, True):
+        attempt = (
+            service.confirm_review(
+                session,
+                wid,
+                uid,
+                SourceReviewConfirm(request=request, expected_revision="legacy", preview_digest="legacy"),
+            )
+            if confirm_request
+            else service.preview_review(session, wid, request)
+        )
         with pytest.raises(HTTPException, match="token program"):
-            if confirm_request:
-                await service.confirm_review(
-                    session,
-                    wid,
-                    uid,
-                    SourceReviewConfirm(request=request, expected_revision="legacy", preview_digest="legacy"),
-                )
-            else:
-                await service.preview_review(session, wid, request)
+            await attempt
     state = await service._load(session, wid, gid)
     assert state["revision"] == retained_revision
     assert len(state["reviews"]) == 1

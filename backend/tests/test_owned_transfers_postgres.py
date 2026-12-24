@@ -58,7 +58,9 @@ async def transfer_pg_context(postgres_sessions: async_sessionmaker[AsyncSession
             ownership={},
             addresses={},
         )
-        for asset, address in zip([source, destination, second_destination], ["A" * 44, "B" * 44, "C" * 44]):
+        for asset, address in zip(
+            [source, destination, second_destination], ["A" * 44, "B" * 44, "C" * 44], strict=True
+        ):
             assert asset.group_id is not None
             ownership = await service.create_ownership(
                 session,
@@ -138,7 +140,8 @@ async def test_same_confirmation_race_has_one_pair_of_committed_movements(transf
     results = await race_confirmations(v, [request, request])
     assert any(not isinstance(result, HTTPException) for result in results), results
     transfers = []
-    for result in results:
+    for outcome in results:
+        result = outcome
         if isinstance(result, HTTPException):
             assert result.status_code == 409
             assert error_code(result) == "investment_busy"
@@ -224,7 +227,8 @@ async def test_parallel_reversal_is_idempotent_and_returns_all_units(transfer_pg
                 task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
     completed = []
-    for result in results:
+    for outcome in results:
+        result = outcome
         if isinstance(result, HTTPException):
             assert isinstance(result.detail, dict)
             assert result.status_code == 409
@@ -394,7 +398,8 @@ async def test_confirmation_and_manual_sale_share_inventory_lock(transfer_pg_con
     assert any(not isinstance(result, BaseException) for result in results), results
     for result in results:
         if isinstance(result, BaseException):
-            assert isinstance(result, HTTPException) and result.status_code in {409, 422}, result
+            assert isinstance(result, HTTPException), result
+            assert result.status_code in {409, 422}, result
     async with v.sessions() as session:
         transfers = list(await session.scalars(select(InvestmentOwnedTransfer)))
         sales = list(await session.scalars(select(AssetTransaction).where(AssetTransaction.kind == "sell")))

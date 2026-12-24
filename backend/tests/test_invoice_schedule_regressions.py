@@ -2,7 +2,7 @@
 
 import uuid
 from datetime import UTC, date, datetime, tzinfo
-from typing import ClassVar, Self
+from typing import ClassVar, Self, override
 
 import pytest
 from httpx import AsyncClient
@@ -28,6 +28,7 @@ def frozen_clock(monkeypatch: pytest.MonkeyPatch) -> type[FrozenDatetime]:
         instant = datetime(2026, 10, 5, 1, tzinfo=UTC)
 
         @classmethod
+        @override
         def now(cls, tz: tzinfo | None = None) -> Self:
             return instant_in(cls, cls.instant, tz)
 

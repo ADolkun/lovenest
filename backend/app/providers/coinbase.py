@@ -38,7 +38,7 @@ import time
 from collections import Counter
 from datetime import UTC, date, datetime
 from decimal import Decimal, DivisionByZero, InvalidOperation
-from typing import Any, Never
+from typing import Any, Never, override
 from urllib.parse import urlsplit
 
 import httpx
@@ -264,7 +264,7 @@ def _parse_api_key(raw: str) -> tuple[str, str]:
     except json.JSONDecodeError as exc:
         raise ValueError("Coinbase API key must be the JSON file downloaded from the CDP portal") from exc
     if not isinstance(parsed, dict):
-        raise ValueError("Coinbase API key JSON must be an object")
+        raise ValueError("Coinbase API key JSON must be an object")  # noqa: TRY004 -- callers catch ValueError for a bad key
     key_name = parsed.get("name") or parsed.get("apiKeyName")
     private_key = parsed.get("privateKey") or parsed.get("private_key")
     if not isinstance(key_name, str) or not key_name.strip():
@@ -281,7 +281,7 @@ def _parse_api_key(raw: str) -> tuple[str, str]:
     except (ValueError, TypeError) as exc:
         raise ValueError("Coinbase private key is not a readable PEM private key") from exc
     if not isinstance(loaded, ec.EllipticCurvePrivateKey):
-        raise ValueError("Coinbase private key must be an ECDSA key, not RSA or Ed25519")
+        raise ValueError("Coinbase private key must be an ECDSA key, not RSA or Ed25519")  # noqa: TRY004 -- callers catch ValueError for a bad key
     return key_name.strip(), private_key
 
 
@@ -340,7 +340,7 @@ def _utc_timestamp(value: object) -> datetime | None:
     if not isinstance(value, str) or not value:
         return None
     try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))  # noqa: FURB162 -- a date-only stamp ending in Z parses differently without it
     except ValueError:
         return None
     if parsed.tzinfo is None:
@@ -356,6 +356,7 @@ class CoinbaseProvider(BankProvider):
         return "coinbase"
 
     @property
+    @override
     def flow_type(self) -> str:
         return "token"
 
@@ -562,7 +563,7 @@ class CoinbaseProvider(BankProvider):
         accounts: list[AccountData] = []
         crypto = [raw for raw in identified if not self._is_fiat(raw)]
         if crypto:
-            prices = await self._usd_prices()
+            prices = await self.usd_prices()
             positions = self._crypto_positions(crypto, prices)
             omitted = len(crypto) - len(positions)
             accounts.append(
@@ -602,7 +603,7 @@ class CoinbaseProvider(BankProvider):
             )
         return accounts
 
-    async def _usd_prices(self) -> dict[str, Decimal]:
+    async def usd_prices(self) -> dict[str, Decimal]:
         """USD spot price per asset code, from Coinbase's own rate table.
 
         One unauthenticated request covers every asset Coinbase lists, which
@@ -659,6 +660,7 @@ class CoinbaseProvider(BankProvider):
             positions.append((raw, code, quantity, price))
         return positions
 
+    @override
     async def get_holdings(self, credentials: dict[str, Any]) -> list[HoldingData]:
         """One holding per crypto wallet, valued in USD at sync time.
 
@@ -672,7 +674,7 @@ class CoinbaseProvider(BankProvider):
         ``_crypto_positions``.
         """
         raw_accounts = await self._walk_accounts(credentials)
-        prices = await self._usd_prices()
+        prices = await self.usd_prices()
         portfolio_id = self._portfolio_id([raw for raw in raw_accounts if str(raw.get("id") or "")])
         holdings: list[HoldingData] = []
         for raw, code, quantity, price in self._crypto_positions(raw_accounts, prices):
@@ -874,10 +876,12 @@ class CoinbaseProvider(BankProvider):
             notes=_trade_notes(tx_type, tx_class),
         )
 
+    @override
     async def get_trades(self, credentials: dict[str, Any]) -> list[TradeData]:
         """Compatibility view of the same complete investment history read."""
         return (await self.get_investment_activity(credentials)).trades
 
+    @override
     async def get_investment_activity(self, credentials: dict[str, Any]) -> InvestmentActivity:
         """Everything that moved a holding's basis, one wallet's history at a time.
 
@@ -1113,6 +1117,7 @@ class CoinbaseProvider(BankProvider):
             legs=[leg],
         )
 
+    @override
     async def get_transactions(
         self,
         credentials: dict[str, Any],
@@ -1137,4 +1142,4 @@ async def usd_spot_prices() -> dict[str, Decimal]:
     own — the endpoint is unauthenticated, so calling it needs no Coinbase
     connection and works on a deployment where Coinbase is switched off.
     """
-    return await CoinbaseProvider()._usd_prices()
+    return await CoinbaseProvider().usd_prices()

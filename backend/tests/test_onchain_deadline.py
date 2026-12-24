@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-from httpx._models import Response
+from httpx import Response
 
 from app.providers import onchain
 from app.services import onchain_trace

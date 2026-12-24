@@ -47,7 +47,7 @@ def _same_amount(left: object, right: object) -> bool:
         return False
 
 
-def _reconcile(detail: BalanceExplanation, scope_matches: bool) -> None:
+def _reconcile(detail: BalanceExplanation, *, scope_matches: bool) -> None:
     reasons = detail.reason_codes
     if detail.basis == "cash_ledger":
         detail.reconciliation = "separate_cash_ledger"
@@ -371,6 +371,6 @@ async def explain_balance(
         and {a.id for a in selected} == {a.id for a in account_assets}
         and len({a.group_id for a in account_assets}) <= 1
     )
-    _reconcile(detail, scope_matches)
+    _reconcile(detail, scope_matches=scope_matches)
     detail.reason_codes = list(dict.fromkeys(detail.reason_codes))
     return detail

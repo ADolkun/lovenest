@@ -565,9 +565,12 @@ async def test_a_first_page_that_will_not_load_is_a_failure_not_an_empty_history
 @pytest.mark.asyncio
 async def test_a_chain_with_neither_a_key_nor_an_index_says_so_rather_than_returning_nothing() -> None:
     bare = replace(BASE, token_index_url=None)
-    with _settings(), _patched_client(lambda request: httpx.Response(200, json={})):
-        with pytest.raises(ProviderNotConfiguredError) as exc:
-            await onchain.transfers(bare, EVM, limit=25)
+    with (
+        _settings(),
+        _patched_client(lambda request: httpx.Response(200, json={})),
+        pytest.raises(ProviderNotConfiguredError) as exc,
+    ):
+        await onchain.transfers(bare, EVM, limit=25)
     assert "ETHERSCAN_API_KEY" in str(exc.value)
 
 
@@ -1441,7 +1444,7 @@ async def test_tracing_backwards_finds_where_the_money_came_from() -> None:
 
 @pytest.mark.asyncio
 async def test_an_unknown_chain_is_rejected_by_name() -> None:
-    with pytest.raises(ValueError) as exc:
+    with pytest.raises(ValueError, match="Unknown chain") as exc:
         await onchain_trace.trace("dogecoin", A)
     assert "solana" in str(exc.value)
 
@@ -1635,7 +1638,7 @@ async def test_a_malformed_address_is_rejected_before_any_request() -> None:
         calls.append(1)
         return httpx.Response(200, json={"result": None, "id": 1})
 
-    with _settings(), _patched_client(handler), pytest.raises(ValueError):
+    with _settings(), _patched_client(handler), pytest.raises(ValueError, match="is not a valid"):
         await onchain_trace.trace("solana", "not-an-address")
     assert calls == []
 

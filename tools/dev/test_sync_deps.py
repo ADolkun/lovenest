@@ -110,7 +110,7 @@ class Tools:
         ).stdout.strip()
         self.gitconfig = base / "gitconfig"
         self.gitconfig.write_text(GITCONFIG)
-        self.fakes = {
+        self.fakes: dict[tuple[str, ...], Path] = {
             missing: self._fakes(base / ("fakes-without-" + "-".join(missing or ("nothing",))), missing)
             for missing in ((), ("npm",), ("uv",), ("npm", "uv"))
         }
@@ -167,12 +167,13 @@ class Sandbox:
 
     def git(self, *args: str, cwd: Path | None = None) -> str:
         done = subprocess.run(
-            ["git", *args],
+            ["git", *args],  # noqa: S607 -- git from the sandbox PATH that env() builds
             cwd=cwd or self.root,
             env=self.env(),
             capture_output=True,
             text=True,
             timeout=60,
+            check=False,
         )
         if done.returncode != 0:
             raise RuntimeError(f"git {' '.join(args)} failed: {done.stderr.strip()}")
@@ -202,6 +203,7 @@ class Sandbox:
             capture_output=True,
             text=True,
             timeout=120,
+            check=False,
         )
         return Result(done.returncode, done.stdout, done.stderr, self.log.read_text().splitlines())
 
@@ -211,7 +213,7 @@ def test_file_checkout_skips(sb: Sandbox, expect: Expect) -> None:
     expect("exit", result.code, 0)
     expect("calls", result.calls, [])
     expect("output", (result.out, result.err), ("", ""))
-    expect("stamps", (sb.root / ".git/sync-deps").exists(), False)
+    expect("stamps", (sb.root / ".git/sync-deps").exists(), False)  # noqa: FBT003 -- the value expected, not a flag
 
 
 def test_amend_skips(sb: Sandbox, expect: Expect) -> None:
@@ -231,7 +233,7 @@ def test_first_run_installs_everything(sb: Sandbox, expect: Expect) -> None:
     expect("exit", result.code, 0)
     expect("calls", result.calls, EVERYTHING)
     expect("stderr", result.err, "")
-    expect("node_modules", (sb.root / "frontend/node_modules").is_dir(), True)
+    expect("node_modules", (sb.root / "frontend/node_modules").is_dir(), True)  # noqa: FBT003 -- the value expected, not a flag
     expect("stamp lives in the git dir", sorted(p.name for p in (sb.root / ".git/sync-deps").iterdir()), ["frontend"])
 
 
@@ -289,7 +291,7 @@ def test_npm_failure_is_reported_and_retried(sb: Sandbox, expect: Expect) -> Non
     expect("exit", result.code, 1)
     expect("uv still runs", result.calls, EVERYTHING)
     expect("reported", result.failures, ["sync-deps: failed, run by hand: cd frontend && npm ci"])
-    expect("no stamp", (sb.root / ".git/sync-deps/frontend").exists(), False)
+    expect("no stamp", (sb.root / ".git/sync-deps/frontend").exists(), False)  # noqa: FBT003 -- the value expected, not a flag
     expect("retry", sb.run().calls, EVERYTHING)
 
 
@@ -317,8 +319,10 @@ def test_missing_lockfile_fails(sb: Sandbox, expect: Expect) -> None:
         "reported",
         result.failures,
         [
-            "sync-deps: failed, run by hand: restore frontend/package.json and "
-            "frontend/package-lock.json, then rerun tools/dev/sync-deps.sh"
+            (
+                "sync-deps: failed, run by hand: restore frontend/package.json and "
+                "frontend/package-lock.json, then rerun tools/dev/sync-deps.sh"
+            )
         ],
     )
 
@@ -363,7 +367,7 @@ def test_stamps_are_per_worktree(sb: Sandbox, expect: Expect) -> None:
     expect("worktree is stamped", sb.run(cwd=worktree, script=script).calls, UV_ONLY)
     main_dir = sb.git("rev-parse", "--path-format=absolute", "--git-path", "sync-deps")
     wt_dir = sb.git("rev-parse", "--path-format=absolute", "--git-path", "sync-deps", cwd=worktree)
-    expect("separate stamp dirs", main_dir != wt_dir, True)
+    expect("separate stamp dirs", main_dir != wt_dir, True)  # noqa: FBT003 -- the value expected, not a flag
     expect("both exist", (Path(main_dir).is_dir(), Path(wt_dir).is_dir()), (True, True))
 
 

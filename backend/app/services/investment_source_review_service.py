@@ -86,8 +86,8 @@ async def guard_corrected_transactions(
 async def _load(
     session: AsyncSession, workspace_id: uuid.UUID, group_id: UUID, *, lock: bool = False
 ) -> dict[str, Any]:
-    group, cid = await evidence._scope(session, workspace_id, group_id, lock=lock)
-    observations, events, legs, links, assets, transactions = await evidence._state(session, workspace_id, group_id)
+    group, cid = await evidence.group_scope(session, workspace_id, group_id, lock=lock)
+    observations, events, legs, links, assets, transactions = await evidence.load_state(session, workspace_id, group_id)
     rows = await review_rows(session, workspace_id)
     dependencies: dict[str, list[Any]] = {}
     for name, model in (
@@ -112,7 +112,7 @@ async def _load(
         "reviews": rows,
         **dependencies,
     }
-    revision = evidence._digest(
+    revision = evidence.content_digest(
         {
             "workspace": str(workspace_id),
             "group": [str(group.id), str(cid), str(group.account_id)],
@@ -212,7 +212,7 @@ def _facts(state: dict[str, Any], identifier: UUID) -> _SourceFacts:
     row = next(row for row in state["observations"] if row.id == leg.observation_id)
     if row.group_id != state["group"].id or row.connection_id != state["connection_id"]:
         raise HTTPException(409, "Source wallet or connection mapping changed")
-    return row, evidence._input(row), leg, EvidenceLegInput.model_validate(leg.payload)
+    return row, evidence.observation_input(row), leg, EvidenceLegInput.model_validate(leg.payload)
 
 
 def _review(state: dict[str, Any], identifier: UUID, action: str) -> InvestmentSourceReview:
@@ -227,8 +227,8 @@ def _review(state: dict[str, Any], identifier: UUID, action: str) -> InvestmentS
 
 
 def _owners(state: dict[str, Any], leg: InvestmentLeg) -> list[InvestmentLeg]:
-    inputs = {str(row.id): evidence._input(row) for row in state["observations"]}
-    families, conflicting = evidence._source_families(
+    inputs = {str(row.id): evidence.observation_input(row) for row in state["observations"]}
+    families, conflicting = evidence.source_families(
         inputs, {str(row.id): row.identity_key for row in state["observations"]}
     )
     if str(leg.observation_id) in conflicting:
@@ -237,7 +237,7 @@ def _owners(state: dict[str, Any], leg: InvestmentLeg) -> list[InvestmentLeg]:
     key = leg_families[leg.id]
     related = [link for link in state["links"] if (families[str(link.observation_id)], link.source_leg_key) == key]
     return [
-        row for row in evidence._canonical_application_legs(key, leg_families, state["legs"], related) if row.applied_at
+        row for row in evidence.canonical_application_legs(key, leg_families, state["legs"], related) if row.applied_at
     ]
 
 
@@ -272,7 +272,7 @@ def _association(
     if left[0].id == right[0].id:
         raise HTTPException(422, "Choose two distinct source observations")
     if (
-        not evidence._same_asset(a, b)
+        not evidence.same_asset(a, b)
         or a.direction != b.direction
         or (a.asset_id and b.asset_id and a.asset_id != b.asset_id)
     ):
@@ -340,7 +340,7 @@ def _replacement(
         reasons.append("option_correction_unsupported")
     if item.execution_currency != asset.currency:
         reasons.append("execution_currency_conflict")
-    if evidence._holding_conflicts(item, asset):
+    if evidence.holding_conflicts(item, asset):
         reasons.append("holding_identity_unverified")
     if item.quantity is None or item.quantity <= 0:
         reasons.append("positive_source_quantity_required")
@@ -365,9 +365,12 @@ def _replacement(
     source_currency = observation.source_fields.get(f"{field}_currency")
     if source_currency and source_currency != asset.currency:
         reasons.append("selected_amount_currency_conflict")
-    if amount is not None and semantics.decimal_places is not None:
-        if amount != amount.quantize(Decimal(1).scaleb(-semantics.decimal_places)):
-            reasons.append("declared_precision_conflicts_with_source")
+    if (
+        amount is not None
+        and semantics.decimal_places is not None
+        and amount != amount.quantize(Decimal(1).scaleb(-semantics.decimal_places))
+    ):
+        reasons.append("declared_precision_conflicts_with_source")
     # The association records distinct meanings. Never apply _price's generic
     # derived-execution fallback or infer a residual fee from a rounded price.
     if reasons:
@@ -375,11 +378,11 @@ def _replacement(
     price = amount if field == "unit_price" else amount / item.quantity
     fee = Decimal(0) if inclusive else cast("Decimal", item.fee)
     if (
-        evidence.asset_import_service._to_ledger_scale(item.quantity) != item.quantity
-        or evidence.asset_import_service._to_ledger_scale(price) != price
+        evidence.asset_import_service._to_ledger_scale(item.quantity) != item.quantity  # noqa: SLF001 -- upstream's helper, renaming it would edit its file
+        or evidence.asset_import_service._to_ledger_scale(price) != price  # noqa: SLF001 -- upstream's helper, renaming it would edit its file
         or fee != fee.quantize(Decimal("0.01"))
         or fee >= Decimal("1e13")
-        or (field != "unit_price" and evidence._product_exact(price, cast("Decimal", item.quantity)) != amount)
+        or (field != "unit_price" and evidence.product_exact(price, cast("Decimal", item.quantity)) != amount)
     ):
         return None, ["ledger_scale_loss"]
     # Only compare amounts that are explicitly selected as execution amounts.
@@ -412,7 +415,7 @@ def _financial_effects(
             **{key: Decimal(after[key]) for key in ("quantity", "price", "fee")},
         }
     )
-    position = ledger._recompute([*others, edited], asset_type=asset.type)
+    position = ledger._recompute([*others, edited], asset_type=asset.type)  # noqa: SLF001 -- upstream's helper, renaming it would edit its file
     provider = asset.connection_id is not None
     comparable = not provider or (asset.units is not None and position["units"] == asset.units)
     cache = {
@@ -464,7 +467,7 @@ def _preview(state: dict[str, Any], request: SourceReviewRequest) -> SourceRevie
         if request.action == "correct":
             association = _review(state, cast("UUID", request.review_id), "associate")
             declaration = SourceReviewRequest.model_validate(association.payload["request"])
-            assert declaration.source_semantics is not None
+            assert declaration.source_semantics is not None  # noqa: S101 -- SourceReviewRequest requires it for an association
             left, right, sources = _association(state, declaration)
             source_row, source, source_leg, item = left
             _target_row, target, target_leg, _ = right
@@ -574,7 +577,7 @@ def _preview(state: dict[str, Any], request: SourceReviewRequest) -> SourceRevie
                     blockers.append("holding_cache_range_exceeded")
                 if effects["before"] == effects["after"]:
                     blockers.append("no_financial_change")
-    digest = evidence._digest(
+    digest = evidence.content_digest(
         {
             "revision": state["revision"],
             "request": request.model_dump(mode="json"),
@@ -609,7 +612,7 @@ async def confirm_review(
     try:
         request = data.request
         state = await _load(session, workspace_id, request.group_id, lock=True)
-        fingerprint = evidence._digest(request.model_dump(mode="json"))
+        fingerprint = evidence.content_digest(request.model_dump(mode="json"))
         prior = next((row for row in state["reviews"] if row.request_key == request.request_key), None)
         if prior:
             if prior.fingerprint != fingerprint or prior.group_id != request.group_id:

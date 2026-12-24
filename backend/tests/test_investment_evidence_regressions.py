@@ -37,7 +37,7 @@ async def attempt_apply(
     try:
         return await apply(session, workspace, user, wallet, preview, reference)
     except HTTPException as exc:
-        assert exc.status_code in (409, 422), exc.detail
+        assert exc.status_code in (409, 422), exc.detail  # noqa: PT017 -- a refusal is allowed, not required
         # A refused import rolls back and expires ORM fixture instances.
         for instance in (workspace, user, wallet):
             await session.refresh(instance)
