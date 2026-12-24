@@ -32,5 +32,6 @@ new RuleTester({ languageOptions: { parserOptions: { ecmaFeatures: { jsx: true }
     { code: '<button><span className="dot" /></button>', ...unnamed },
     { code: '<Button><Plus /><span className="hidden sm:inline">{t("add")}</span></Button>', ...unnamed },
     { code: '<button aria-hidden={false}><X /></button>', ...unnamed },
+    { code: '<button className="hidden sm:flex"><X /></button>', ...unnamed },
   ],
 })

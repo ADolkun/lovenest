@@ -15,14 +15,24 @@ function hasNamingProp(element) {
   )
 }
 
+function attributeValue(attribute) {
+  return attribute.value?.expression ? attribute.value.expression.value : attribute.value?.value
+}
+
+function isAriaHidden(element) {
+  return element.openingElement.attributes.some((attribute) => {
+    if (attributeName(attribute) !== 'aria-hidden') return false
+    const value = attributeValue(attribute)
+    return value !== false && value !== 'false'
+  })
+}
+
 // `hidden` without a variant removes the element at the narrowest width, so its
 // text names nothing on a phone, whatever a later `sm:inline` does.
-function isHidden(element) {
+function hasHiddenClass(element) {
   return element.openingElement.attributes.some((attribute) => {
-    const name = attributeName(attribute)
-    const value = attribute.value?.expression ? attribute.value.expression.value : attribute.value?.value
-    if (name === 'aria-hidden') return value !== false && value !== 'false'
-    return name === 'className' && typeof value === 'string' && value.split(/\s+/).includes('hidden')
+    const value = attributeName(attribute) === 'className' && attributeValue(attribute)
+    return typeof value === 'string' && value.split(/\s+/).includes('hidden')
   })
 }
 
@@ -35,7 +45,7 @@ function mayName(node) {
     case 'JSXEmptyExpression':
       return false
     case 'JSXElement':
-      return !isHidden(node) && (hasNamingProp(node) || node.children.some(mayName))
+      return !isAriaHidden(node) && !hasHiddenClass(node) && (hasNamingProp(node) || node.children.some(mayName))
     case 'JSXFragment':
       return node.children.some(mayName)
     case 'ConditionalExpression':
@@ -73,7 +83,7 @@ export default {
         const { name } = node.openingElement
         if (name.type !== 'JSXIdentifier' || (name.name !== 'Button' && name.name !== 'button')) return
         // A hidden button is not in the accessibility tree at all.
-        if (isHidden(node) || hasNamingProp(node) || !node.children.some(holdsElement) || node.children.some(mayName)) return
+        if (isAriaHidden(node) || hasNamingProp(node) || !node.children.some(holdsElement) || node.children.some(mayName)) return
         context.report({ node: node.openingElement, messageId: 'unnamed' })
       },
     }
