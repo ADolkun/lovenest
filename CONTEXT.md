@@ -223,7 +223,8 @@ as a claim rather than a fact: the position is still listed with its quantity an
 the quote that was refused, and counts as zero. Listing it, ranking it and
 valuing it are three different decisions: an unvouched token may not push a
 vouched holding out of the list, and an unvouched symbol never becomes a ticker,
-which is what positions consolidate on. A token with no trusted price is not a
+which is what positions consolidate on. Nor does a vouched symbol that belongs to
+another asset: a token calling itself ETH. A token with no trusted price is not a
 gap: a gap is only what could not be read.
 
 **Change Address** — on Bitcoin, the output a spend pays back to its own

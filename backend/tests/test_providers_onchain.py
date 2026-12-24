@@ -978,7 +978,7 @@ async def test_a_bitcoin_holding_is_priced_in_usd_like_every_other_chain() -> No
     assert holding.currency == "USD"
 
 
-MINT_A = "MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM"
+MINT_A = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 MINT_B = "NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN"
 MINT_C = "PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP"
 ERC20 = "0x" + "cd" * 20

@@ -568,12 +568,8 @@ async def _fetch_holdings(
             return _HoldingsFetch(None)
         return _HoldingsFetch(await provider.get_holdings(credentials))
     except PartialHoldings as partial:
-        logger.warning(
-            "Partial holdings for connection %s: %d scope(s) unreadable (%s)",
-            connection.id,
-            len(partial.unreadable),
-            ", ".join(partial.unreadable),
-        )
+        if partial.gaps:
+            logger.warning("Partial holdings for connection %s: %d scope(s) unreadable", connection.id, partial.gaps)
         return _HoldingsFetch(partial.holdings, tuple(partial.unreadable))
     except Exception:  # noqa: BLE001
         logger.exception(

@@ -403,13 +403,15 @@ class PartialHoldings(Exception):
     ``external_id``, or the prefix before a ``:`` of every id nested under it.
     The sync layer keeps the assets under those scopes exactly as they are: an
     unread position is not a closed one, and the archive sweep cannot tell the
-    difference from a short list alone.
+    difference from a short list alone. ``gaps`` counts the scopes where
+    something is missing; a scope kept only as a precaution is not one.
     """
 
-    def __init__(self, holdings: list["HoldingData"], unreadable: list[str]) -> None:
+    def __init__(self, holdings: list[HoldingData], unreadable: list[str], gaps: int | None = None) -> None:
         super().__init__(f"{len(unreadable)} scope(s) could not be read")
         self.holdings = holdings
         self.unreadable = unreadable
+        self.gaps = len(unreadable) if gaps is None else gaps
 
 
 class ProviderUserActionRequired(Exception):
