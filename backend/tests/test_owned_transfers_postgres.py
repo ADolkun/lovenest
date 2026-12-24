@@ -396,7 +396,8 @@ async def test_confirmation_and_manual_sale_share_inventory_lock(transfer_pg_con
     assert any(not isinstance(result, BaseException) for result in results), results
     for result in results:
         if isinstance(result, BaseException):
-            assert isinstance(result, HTTPException) and result.status_code in {409, 422}, result
+            assert isinstance(result, HTTPException), result
+            assert result.status_code in {409, 422}, result
     async with v.sessions() as session:
         transfers = list(await session.scalars(select(InvestmentOwnedTransfer)))
         sales = list(await session.scalars(select(AssetTransaction).where(AssetTransaction.kind == "sell")))

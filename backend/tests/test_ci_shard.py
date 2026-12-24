@@ -18,7 +18,8 @@ def _select(spec: str | None, nodeids: list[str], monkeypatch: pytest.MonkeyPatc
         monkeypatch.setenv("PYTEST_SHARD", spec)
     items = [SimpleNamespace(nodeid=nodeid) for nodeid in nodeids]
     deselected: list[object] = []
-    config = SimpleNamespace(hook=SimpleNamespace(pytest_deselected=lambda items: deselected.extend(items)))
+    hook = SimpleNamespace(pytest_deselected=lambda items: deselected.extend(items))  # noqa: PLW0108 -- called with items=
+    config = SimpleNamespace(hook=hook)
     shard.pytest_collection_modifyitems(config, items)
     assert len(items) + len(deselected) == len(nodeids)
     return [item.nodeid for item in items]
@@ -40,5 +41,5 @@ def test_unset_keeps_everything(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.parametrize("spec", ["0/3", "4/3", "x", "1/0"])
 def test_a_bad_spec_fails_loudly(spec: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="PYTEST_SHARD must be|invalid literal"):
         _select(spec, NODEIDS, monkeypatch)

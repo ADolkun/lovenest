@@ -545,7 +545,7 @@ def test_server_policy_setting_validation() -> None:
         {"base": {"rollup_rpc_url": "file:///secret"}},
         {"ethereum": {"standard_tokens": {TOKEN: {"non_proxy": False}}}},
     ):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="EVM"):
             Settings(_env_file=None, evm_history_policies=invalid)
 
 
