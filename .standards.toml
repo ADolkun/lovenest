@@ -31,7 +31,8 @@ paths = [
 reason = "Migrations up to 140 have run, so they are history and are not edited."
 
 # The cleanup of our own old files to the strict rules. A changed line in one of them may still miss these
-# rules; a new file may not. Each cleanup pull request deletes what it has fixed, the last one both entries.
+# rules; a new file may not. Each cleanup pull request deletes what it has fixed, the last one both entries, and
+# from may_miss below.
 [[off]]
 rules = [
   "A002",
