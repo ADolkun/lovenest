@@ -1,0 +1,604 @@
+"""Hold the lines a branch adds to the strict rule sets.
+
+New lines are those the working tree adds since the merge base with the default branch, so uncommitted and untracked
+ones count. With an upstream (a fork), lines the upstream already has are left out. On the default branch itself the
+new lines are those origin's copy of it does not have: unpushed commits and uncommitted lines. Run it with the
+repository's own Python, which holds ruff, pyrefly and ast-grep-cli:
+
+    uv run --locked python .standards/new_lines.py [--base REF] [--json]
+
+Every changed Python, TypeScript and JavaScript file that git lists is judged by each tool for its kind, left out by a
+named setting, or makes the run fail. JavaScript and TypeScript get the ast-grep rules only.
+
+Exit 0: nothing found. 1: findings. 2: something could not be checked.
+"""
+
+from __future__ import annotations
+
+import argparse
+import codecs
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import tomllib
+import traceback
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+HERE = Path(__file__).resolve().parent
+REPO_CONFIG = ".standards.toml"
+PYTHON = (".py", ".pyi")
+SCRIPT = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+KNOWN_KEYS = {"base": str, "upstream": str, "off": list}
+HUNK = re.compile(rb"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
+# ast-grep honours its ignore comments, even for the rule that refuses them; it scans copies with them disarmed.
+IGNORE_COMMENT, DISARMED = b"ast-grep-ignore", b"ast-grep~ignore"
+# Both tools run without the repository's configuration; of it they get these keys and no other.
+RUFF_KEYS = (
+    "line-length",
+    "target-version",
+    "per-file-target-version",
+    "src",
+    "lint.isort.known-first-party",
+    # Without these two a `noqa` for them reads as unused. A module on the second list is also exempt from PLC0415.
+    "lint.flake8-tidy-imports.banned-api",
+    "lint.flake8-tidy-imports.banned-module-level-imports",
+)
+PYREFLY_KEYS = (
+    "python-version",
+    "python-interpreter",
+    "python-interpreter-path",
+    "site-package-path",
+    "search-path",
+)
+# Fixed limits, so that ruff's lower defaults do not tighten the strict run.
+RUFF_SETTINGS = (
+    'lint.pydocstyle.convention="pep257"',
+    "lint.mccabe.max-complexity=16",
+    "lint.pylint.max-args=10",
+    "lint.pylint.max-returns=10",
+    "lint.pylint.max-branches=18",
+    "lint.pylint.max-statements=80",
+)
+PYREFLY_ERRORS = ("not-required-key-access", "redundant-cast", "unreachable")
+JSON_FILES = ("--output-format", "json", "--")
+# A repository's copy of this folder, which its hash file checks.
+COPY = ".standards/"
+
+
+class UncheckedError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Finding:
+    tool: str
+    rule: str
+    path: str
+    line: int
+    end: int
+    message: str
+
+
+def glob_matches(path: str, pattern: str) -> bool:
+    """`*` and `?` stay inside a folder, `**` crosses folders. pathlib has this only from Python 3.13."""
+    parts = re.split(r"(\*\*/|\*\*|\*|\?)", pattern)
+    wild = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
+    return re.fullmatch("".join(wild.get(part, re.escape(part)) for part in parts), path) is not None
+
+
+@dataclass(frozen=True)
+class Off:
+    rules: tuple[str, ...]
+    paths: tuple[str, ...]
+
+    def covers(self, path: str) -> bool:
+        return not self.paths or any(glob_matches(path, pattern) for pattern in self.paths)
+
+    def silences(self, finding: Finding) -> bool:
+        return (
+            self.covers(finding.path)
+            and any(
+                rule in ("*", finding.rule)
+                # A ruff prefix: "D" is D103 and not DOC201.
+                or (finding.tool == "ruff" and finding.rule.startswith(rule) and finding.rule[len(rule) :].isdigit())
+                for rule in self.rules
+            )
+        )
+
+
+@dataclass(frozen=True)
+class Config:
+    base: str | None
+    upstream: str | None
+    off: list[Off]
+
+
+def load_toml(path: Path) -> dict[str, Any]:
+    try:
+        return tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+        msg = f"cannot read {path.resolve()}: {error}"
+        raise UncheckedError(msg) from error
+
+
+def read_off(entries: object, source: str) -> list[Off]:
+    found: list[Off] = []
+    if not isinstance(entries, list):
+        msg = f"{source}: `off` is a list of [[off]] tables"
+        raise UncheckedError(msg)
+    for entry in cast("list[dict[str, object]]", entries):
+        rules, paths, reason = entry.get("rules"), entry.get("paths", []), entry.get("reason")
+        if set(entry) - {"rules", "paths", "reason"} or not rules or not isinstance(rules, list):
+            msg = f"{source}: each [[off]] has `rules`, `reason` and maybe `paths`, not {sorted(entry)}"
+            raise UncheckedError(msg)
+        if "*" in rules and not paths:
+            msg = f'{source}: rules ["*"] without `paths` would switch the whole check off'
+            raise UncheckedError(msg)
+        if not isinstance(reason, str) or not reason.strip() or not isinstance(paths, list):
+            msg = f"{source}: the [[off]] for {rules} needs a `reason`, and `paths` is a list"
+            raise UncheckedError(msg)
+        found.append(Off(tuple(map(str, cast("list[object]", rules))), tuple(map(str, cast("list[object]", paths)))))
+    return found
+
+
+def load_config(root: Path) -> Config:
+    shared = read_off(load_toml(HERE / "rules.toml").get("off", []), "rules.toml")
+    repo = load_toml(root / REPO_CONFIG) if (root / REPO_CONFIG).exists() else {}
+    for key, value in repo.items():
+        if key not in KNOWN_KEYS or not isinstance(value, KNOWN_KEYS[key]):
+            msg = f"{REPO_CONFIG}: unknown key or wrong type `{key}`; the keys are {', '.join(KNOWN_KEYS)}"
+            raise UncheckedError(msg)
+    for key in ("base", "upstream"):
+        # A local ref such as HEAD would leave nothing new.
+        if key in repo and not commit_exists(f"refs/remotes/{repo[key]}"):
+            msg = (
+                f"{REPO_CONFIG}: `{key}` = {repo[key]!r} is not a remote branch here, such as origin/main. "
+                "Fetch it first (actions/checkout: `fetch-depth: 0`)"
+            )
+            raise UncheckedError(msg)
+    off = shared + read_off(repo.get("off", []), REPO_CONFIG)
+    return Config(base=repo.get("base"), upstream=repo.get("upstream"), off=off)
+
+
+def git_bytes(*args: str) -> bytes:
+    command = ["git", "-c", "core.quotePath=false", *args]
+    done = subprocess.run(command, capture_output=True, check=False)
+    if done.returncode:
+        msg = f"git {' '.join(args)} failed: {done.stderr.decode(errors='replace').strip()}"
+        raise UncheckedError(msg)
+    return done.stdout
+
+
+def git_names(*args: str) -> list[str]:
+    return [os.fsdecode(part) for part in git_bytes(*args).split(b"\0") if part]
+
+
+def commit_exists(ref: str) -> bool:
+    command = ["git", "rev-parse", "--verify", "-q", f"{ref}^{{commit}}"]
+    return subprocess.run(command, capture_output=True, check=False).returncode == 0
+
+
+def merge_base(ref: str) -> str:
+    # With a merge under way, what it brings in is not this branch's work either.
+    heads = ["HEAD", "MERGE_HEAD"] if commit_exists("MERGE_HEAD") else ["HEAD"]
+    try:
+        return git_bytes("merge-base", ref, *heads).decode().strip()
+    except UncheckedError as error:
+        shallow = git_bytes("rev-parse", "--is-shallow-repository").strip() == b"true"
+        why = "this clone is shallow: fetch the history (actions/checkout: `fetch-depth: 0`)" if shallow else str(error)
+        msg = f"no merge base with {ref}: {why}"
+        raise UncheckedError(msg) from error
+
+
+def base_ref(asked: str | None) -> str:
+    for ref in [asked] if asked else ["origin/HEAD", "origin/main"]:
+        if commit_exists(ref):
+            return ref
+    msg = (
+        f"no default branch: {asked or 'neither origin/HEAD nor origin/main'} is not a commit here. "
+        f"Fetch it (actions/checkout: `fetch-depth: 0`) or set `base` in {REPO_CONFIG}"
+    )
+    raise UncheckedError(msg)
+
+
+def family(path: str) -> str | None:
+    name = path.lower()
+    return "python" if name.endswith(PYTHON) else "script" if name.endswith(SCRIPT) else None
+
+
+def renames_since(rev: str) -> dict[str, str | None]:
+    """Each file the working tree changes since `rev`, with its old name when it was renamed or copied."""
+    fields = iter(git_names("diff", "--name-status", "-z", "-M", "--no-ext-diff", rev, "--"))
+    changed: dict[str, str | None] = {}
+    for status in fields:
+        old = next(fields) if status[0] in "RC" else None
+        path = next(fields)
+        if status[0] != "D":
+            changed[path] = old
+    return changed
+
+
+def hunk_lines(rev: str, path: str, old: str | None) -> set[int]:
+    paths = [f":(literal){name}" for name in (old, path) if name]
+    # --text: an attribute or a NUL byte must not turn a source file into one without lines.
+    options = ("-U0", "-M", "--text", "--inter-hunk-context=0", "--no-color", "--no-ext-diff", "--no-textconv")
+    lines: set[int] = set()
+    for match in HUNK.finditer(git_bytes("diff", *options, rev, "--", *paths)):
+        start, count = int(match[1]), int(match[2] or 1)
+        lines.update(range(start, start + count))
+    return lines
+
+
+def every_line(path: str) -> set[int]:
+    if not Path(path).is_file():
+        return set()
+    data = Path(path).read_bytes()
+    return set(range(1, data.count(b"\n") + bool(data and not data.endswith(b"\n")) + 1))
+
+
+def added_since(rev: str, wanted: Callable[[str], bool]) -> dict[str, set[int]]:
+    """Every wanted file git lists as changed, with its new lines, which may be none."""
+    added: dict[str, set[int]] = {}
+    for path, old in renames_since(rev).items():
+        if wanted(path):
+            # A file moved in from a name nothing here checks is all new.
+            moved_in = old and family(old) != family(path)
+            added[path] = every_line(path) if moved_in else hunk_lines(rev, path, old)
+    for path in git_names("ls-files", "--others", "--exclude-standard", "-z"):
+        if wanted(path):
+            added[path] = every_line(path)
+    return added
+
+
+def shared_copy() -> set[str]:
+    """The files of .standards/ that are as their hash file records them."""
+    hashes = Path(COPY, "SHA256")
+    if not hashes.is_file():
+        return set()
+    lines = hashes.read_text(encoding="utf-8", errors="replace").splitlines()
+    return {
+        COPY + name
+        for value, _, name in (line.partition("  ") for line in lines)
+        if Path(COPY, name).is_file() and hashlib.sha256(Path(COPY, name).read_bytes()).hexdigest() == value
+    }
+
+
+def new_lines(base: str, upstream: str | None) -> dict[str, set[int]]:
+    copied = shared_copy()
+
+    def checked(path: str) -> bool:
+        return family(path) is not None and path not in copied
+
+    added = added_since(merge_base(base), checked)
+    if upstream and added:
+        ours = added_since(merge_base(upstream), added.__contains__)
+        added = {path: lines & ours.get(path, set()) for path, lines in added.items()}
+    return added
+
+
+def tool(name: str, package: str) -> str:
+    path = Path(sys.executable).parent / name
+    if not path.is_file():
+        msg = f"{name} is not installed beside {sys.executable}: add {package} to the dev dependencies, run `uv sync`"
+        raise UncheckedError(msg)
+    return str(path)
+
+
+def run(command: list[str], name: str, cwd: str | Path = ".") -> subprocess.CompletedProcess[str]:
+    try:
+        done = subprocess.run(command, cwd=cwd, capture_output=True, encoding="utf-8", errors="replace", check=False)
+    except OSError as error:
+        msg = f"{name} did not start: {error}"
+        raise UncheckedError(msg) from error
+    if done.returncode not in (0, 1):
+        msg = f"{name} failed with exit {done.returncode}: {(done.stderr or done.stdout).strip()[-2000:]}"
+        raise UncheckedError(msg)
+    return done
+
+
+def read_json(done: subprocess.CompletedProcess[str], name: str) -> object:
+    try:
+        return json.loads(done.stdout)
+    except json.JSONDecodeError as error:
+        msg = f"{name} gave no readable output (exit {done.returncode}): {(done.stderr or done.stdout).strip()[-2000:]}"
+        raise UncheckedError(msg) from error
+
+
+def all_or_none(count: int, files: list[str]) -> set[str]:
+    """For a tool that says how many files it looked at and not which."""
+    return set(files) if count >= len(files) else set()
+
+
+def relative(path: str, cwd: str | Path = ".") -> str:
+    return Path(os.path.relpath(os.path.realpath(Path(cwd) / path), os.path.realpath("."))).as_posix()
+
+
+def toml(value: object) -> str:
+    if isinstance(value, dict):
+        table = cast("dict[str, object]", value)
+        return "{" + ", ".join(f"{json.dumps(key)} = {toml(item)}" for key, item in table.items()) + "}"
+    return json.dumps(value)
+
+
+def tool_config(folder: Path, name: str) -> dict[str, Any] | None:
+    for file in (folder / f".{name}.toml", folder / f"{name}.toml", folder / "pyproject.toml"):
+        if file.is_file():
+            data = load_toml(file)
+            if file.name != "pyproject.toml":
+                return data
+            # To pyrefly any pyproject.toml marks a project; to ruff only one with its table.
+            return data.get("tool", {}).get(name, {} if name == "pyrefly" else None)
+    return None
+
+
+def projects(files: list[str], name: str) -> dict[Path, tuple[dict[str, Any], list[str]]]:
+    """The files by the nearest folder that configures the tool for them, with that configuration."""
+    found: dict[Path, tuple[dict[str, Any], list[str]]] = {}
+    for file in files:
+        near = ((folder, config) for folder in Path(file).parents if (config := tool_config(folder, name)) is not None)
+        unset: tuple[Path, dict[str, Any]] = (Path(), {})
+        folder, config = next(near, unset)
+        found.setdefault(folder, (config, []))[1].append(file)
+    return found
+
+
+def taken(config: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
+    found: dict[str, Any] = {}
+    for key in keys:
+        value: Any = config
+        for part in key.split("."):
+            value = cast("dict[str, Any]", value).get(part) if isinstance(value, dict) else None
+        if value is not None:
+            found[key] = value
+    return found
+
+
+def python_floor(folder: Path) -> str | None:
+    for file in (parent / "pyproject.toml" for parent in (folder, *folder.parents)):
+        spec = load_toml(file).get("project", {}).get("requires-python") if file.is_file() else None
+        if spec and (version := re.search(r"(?:>=|~=|==)\s*(\d)\.(\d+)", spec)):
+            return f"py{version[1]}{version[2]}"
+    return None
+
+
+def ruff(files: list[str]) -> tuple[list[Finding], set[str]]:
+    binary = tool("ruff", "ruff")
+    found: list[Finding] = []
+    seen: set[str] = set()
+    for folder, (config, group) in projects(files, "ruff").items():
+        chosen = taken(config, RUFF_KEYS)
+        if "target-version" not in chosen and (floor := python_floor(folder)):
+            chosen["target-version"] = floor
+        settings = [*RUFF_SETTINGS, *(f"{key}={toml(value)}" for key, value in chosen.items())]
+        options = ["--isolated", *(part for setting in settings for part in ("--config", setting))]
+        paths = [os.path.relpath(file, folder) for file in group]
+        listed = run([binary, "check", "--show-files", *options, "--", *paths], "ruff", folder)
+        seen |= {relative(line, folder) for line in listed.stdout.splitlines()}
+        command = [binary, "check", "--no-cache", "--no-fix", "--select", "ALL", *options, *JSON_FILES, *paths]
+        done = run(command, "ruff", folder)
+        for row in cast("list[dict[str, Any]]", read_json(done, "ruff")):
+            rule, path = row["code"], relative(row["filename"], folder)
+            if rule in (None, "invalid-syntax", "E902"):
+                msg = f"ruff could not read {path}: {row['message']}"
+                raise UncheckedError(msg)
+            line, end = row["location"]["row"], row["end_location"]["row"]
+            found.append(Finding("ruff", rule, path, line, end, row["message"]))
+    return found, seen
+
+
+def pyrefly_config(folder: Path, config: dict[str, Any]) -> str:
+    """A whole configuration of our own, so that nothing else in the repository's can reach pyrefly."""
+    root = folder.resolve()
+    chosen = taken(config, PYREFLY_KEYS)
+    search = [str(root / path) for path in chosen.get("search-path", [])]
+    chosen["search-path"] = [*search, str(root), str(root / "src")]
+    if "site-package-path" in chosen:
+        chosen["site-package-path"] = [str(root / path) for path in chosen["site-package-path"]]
+    interpreter = next((key for key in ("python-interpreter-path", "python-interpreter") if key in chosen), None)
+    if interpreter:
+        chosen[interpreter] = str(root / chosen[interpreter])
+    else:
+        venvs = (parent.resolve() / ".venv/bin/python" for parent in (folder, *folder.parents))
+        chosen["python-interpreter-path"] = str(next((path for path in venvs if path.is_file()), sys.executable))
+    # An empty list is stricter than ours: no suppression is honoured at all.
+    nothing: list[str] = []
+    chosen["enabled-ignores"] = nothing if config.get("enabled-ignores") == [] else ["pyrefly"]
+    errors = cast("dict[str, object]", config.get("errors", {}))
+    stricter = {name: level for name, level in errors.items() if level is True or level in ("error", "warn")}
+    errors = stricter | dict.fromkeys(PYREFLY_ERRORS, "error")
+    lines = ['preset = "strict"', *(f"{key} = {toml(value)}" for key, value in chosen.items()), "[errors]"]
+    return "\n".join([*lines, *(f"{name} = {toml(level)}" for name, level in errors.items()), ""])
+
+
+def pyrefly(files: list[str]) -> tuple[list[Finding], set[str]]:
+    binary = tool("pyrefly", "pyrefly")
+    found: list[Finding] = []
+    seen: set[str] = set()
+    for folder, (config, group) in projects(files, "pyrefly").items():
+        with tempfile.TemporaryDirectory() as temporary:
+            generated = Path(temporary, "pyrefly.toml")
+            generated.write_text(pyrefly_config(folder, config), encoding="utf-8")
+            options = ("-c", str(generated), "--min-severity=warn", "--summary=full", *JSON_FILES)
+            done = run([binary, "check", *options, *group], "pyrefly")
+        report = cast("dict[str, Any]", read_json(done, "pyrefly"))
+        modules = re.search(r"(\d+) modules? \(", done.stderr)
+        seen |= all_or_none(int(modules[1]) if modules else 0, group)
+        for row in report["errors"]:
+            if row["name"] == "parse-error":
+                msg = f"pyrefly could not read {row['path']}: {row['description']}"
+                raise UncheckedError(msg)
+            path, message = relative(row["path"]), row["concise_description"]
+            if row["name"] == "missing-import":
+                message += ". Add its folder to pyrefly's `search-path`, install the environment, or add an [[off]]."
+            found.append(Finding("pyrefly", row["name"], path, row["line"], row["stop_line"], message))
+    return found, seen
+
+
+def ast_grep(files: list[str]) -> tuple[list[Finding], set[str]]:
+    binary = tool("ast-grep", "ast-grep-cli")
+    with tempfile.TemporaryDirectory() as mirror:
+        for file in files:
+            copy = Path(mirror, file)
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            copy.write_bytes(Path(file).read_bytes().replace(IGNORE_COMMENT, DISARMED))
+        done = run(
+            [binary, "scan", "-c", str(HERE / "sgconfig.yml"), "--json=compact", "--inspect", "entity", "--", *files],
+            "ast-grep",
+            mirror,
+        )
+    seen = {
+        Path(path).as_posix() for path in re.findall(r"^sg: entity\|file\|(.+?): language=", done.stderr, re.MULTILINE)
+    }
+    # ast-grep does not list a file with nothing in it.
+    seen |= {file for file in files if not Path(file).stat().st_size}
+    found = [
+        Finding(
+            "ast-grep",
+            re.sub(r"-(py|js)$", "", row["ruleId"]),
+            Path(row["file"]).as_posix(),
+            row["range"]["start"]["line"] + 1,
+            row["range"]["end"]["line"] + 1,
+            row["message"],
+        )
+        for row in cast("list[dict[str, Any]]", read_json(done, "ast-grep"))
+    ]
+    return found, seen
+
+
+def unreadable(path: str) -> str | None:
+    """Why the tools would read other lines, or other code, than git does."""
+    data = Path(path).read_bytes()
+    if re.search(rb"\r(?!\n)", data):
+        return "a carriage return without a line feed, which some tools count as a line and git does not"
+    if family(path) == "python":
+        for line in data.split(b"\n")[:2]:
+            cookie = re.match(rb"[ \t\f]*#.*?coding[:=][ \t]*([-_.a-zA-Z0-9]+)", line)
+            if cookie:
+                try:
+                    encoding = codecs.lookup(cookie[1].decode()).name
+                except LookupError:
+                    encoding = cookie[1].decode()
+                if encoding not in ("utf-8", "ascii"):
+                    return f"a `coding: {encoding}` line, and the tools read UTF-8"
+    return None
+
+
+def left_out_by(path: str, config: Config) -> str | None:
+    """The named setting that keeps a changed file from being judged."""
+    if any("*" in off.rules and off.covers(path) for off in config.off):
+        return "by [[off]]"
+    if Path(path).is_symlink():
+        target = Path(path).resolve()
+        root = Path.cwd().resolve()
+        if target.is_file() and target.is_relative_to(root) and family(target.name):
+            return "as links to a checked file"
+        msg = f"{path}: a link to what this check does not read"
+        raise UncheckedError(msg)
+    return None
+
+
+def is_new(finding: Finding, lines: set[int]) -> bool:
+    # From wherever it stands, a file-wide switch hides new lines, and a module pyrefly cannot find makes what comes
+    # from it `Any`.
+    if finding.rule in ("file-suppression", "missing-import"):
+        return bool(lines)
+    # isort reports the first line of the import block, which is often an old one.
+    if finding.rule == "I001":
+        return any(line in lines for line in range(finding.line, finding.end + 1))
+    # A finding counts where it starts, so that editing inside an old block does not adopt the block's findings.
+    return finding.line in lines
+
+
+def check(added: dict[str, set[int]], config: Config) -> tuple[list[Finding], list[str], str]:
+    problems: list[str] = []
+    judged: list[str] = []
+    left: dict[str, int] = {}
+    for path in sorted(added):
+        try:
+            why = left_out_by(path, config)
+        except UncheckedError as error:
+            problems.append(str(error))
+            continue
+        if why:
+            left[why] = left.get(why, 0) + 1
+        elif not Path(path).is_file():
+            problems.append(f"{path}: git lists it as changed and it is not a file here")
+        elif reason := unreadable(path):
+            problems.append(f"{path}: {reason}")
+        else:
+            judged.append(path)
+    python = [path for path in judged if family(path) == "python"]
+    jobs: dict[str, tuple[list[str], Callable[[list[str]], tuple[list[Finding], set[str]]]]] = {}
+    if python:
+        jobs |= {"ruff": (python, ruff), "pyrefly": (python, pyrefly)}
+    if judged:
+        jobs["ast-grep"] = (judged, ast_grep)
+    found: list[Finding] = []
+    with ThreadPoolExecutor() as pool:
+        futures = {name: (files, pool.submit(job, files)) for name, (files, job) in jobs.items()}
+        for name, (files, future) in futures.items():
+            try:
+                results, seen = future.result()
+            except UncheckedError as error:
+                problems.append(str(error))
+                continue
+            found += results
+            if missed := [path for path in files if path not in seen]:
+                problems.append(f"{name} did not look at {len(missed)} of {len(files)} files: {', '.join(missed)}")
+    kept = [f for f in found if is_new(f, added.get(f.path, set())) and not any(off.silences(f) for off in config.off)]
+    counted = [path for path in judged if added[path]]
+    summary = f"{sum(len(added[path]) for path in counted)} new lines in {len(counted)} files"
+    summary += "".join(f"; {count} left out {why}" for why, count in sorted(left.items()))
+    return sorted(kept, key=lambda f: (f.path, f.line, f.rule)), problems, summary
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--base", help="the default branch's ref; wins over `base` in .standards.toml")
+    parser.add_argument("--json", action="store_true", help="print the findings as JSON")
+    args = parser.parse_args(argv)
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        os.environ.pop(name, None)
+    found: list[Finding] = []
+    summary = "nothing checked"
+    try:
+        os.chdir(os.fsdecode(git_bytes("rev-parse", "--show-toplevel").rstrip(b"\r\n")))
+        config = load_config(Path.cwd())
+        added = new_lines(base_ref(args.base or config.base), config.upstream)
+        found, problems, summary = check(added, config)
+    except UncheckedError as error:
+        problems = [str(error)]
+    if args.json:
+        sys.stdout.write(json.dumps([asdict(f) for f in found]) + "\n")
+    else:
+        sys.stdout.writelines(f"{f.path}:{f.line}: {f.rule}: {f.message}\n" for f in found)
+    notes = [f"new-lines: cannot check: {problem}" for problem in problems]
+    notes.append(f"new-lines: {len(found)} findings on {summary}")
+    if found:
+        notes.append(
+            "Fix each one. To keep one, put its code and the reason on that line (`# noqa: CODE -- why`, "
+            "`# pyrefly: ignore[name] -- why`), or, for a whole kind, "
+            f"add an [[off]] with its reason to {REPO_CONFIG}."
+        )
+    sys.stderr.writelines(f"{note}\n" for note in notes)
+    return 2 if problems else 1 if found else 0
+
+
+if __name__ == "__main__":
+    try:
+        status = main()
+    except Exception as error:
+        # A crash would exit 1, which reads as findings.
+        traceback.print_exc()
+        raise SystemExit(2) from error
+    sys.exit(status)

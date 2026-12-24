@@ -5,9 +5,13 @@ from datetime import date
 from zoneinfo import ZoneInfo
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 
-import mcp_server.tools  # noqa: F401
+import mcp_server.tools  # noqa: F401 -- importing it registers the tools
 from app.core.app_clock import today_in
+from app.models.account import Account
+from app.models.user import User
+from app.models.workspace import Workspace
 from mcp_server.auth import CallContext
 from mcp_server.registry import call_tool
 
@@ -20,8 +24,14 @@ from mcp_server.registry import call_tool
     ],
 )
 async def test_undated_proposal_uses_the_workspace_day(
-    session, test_user, test_workspace, test_account, tool, arguments, field
-):
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    test_account: Account,
+    tool: str,
+    arguments: dict[str, str],
+    field: str,
+) -> None:
     # 26 hours apart, so the two never share a date and one always differs from the server's.
     zone = next(
         name

@@ -1,0 +1,11 @@
+id: section-banner-js
+valid:
+  - "// A range like 1---3 is inclusive\nf()"
+  - "/** Adds two numbers. */\nf()"
+  - "/// <reference types='bun' />\nf()"
+  - "// ----  ----\nf()"
+invalid:
+  - "// === Imports ===\nf()"
+  - "/* ---------- Helpers ---------- */\nf()"
+  - "////////////////////\nf()"
+  - "/* ====\n   Title\n   ==== */\nf()"

@@ -1,0 +1,19 @@
+id: file-suppression-js
+valid:
+  - '/* eslint complexity: ["error", { max: 0 }] */'
+  - '/** eslint is run by CI: off the critical path */'
+  - '/* eslint complexity: [2, 1] */'
+  - "// eslint-disable-next-line no-console -- the CLI prints its result\nconsole.log(1)"
+  - "f() // eslint-disable-line no-alert -- the only dialog here"
+  - "/* eslint no-console: \"error\" */"
+invalid:
+  - '/* eslint complexity: ["error", 10], no-console: "off" */'
+  - '/* eslint complexity: warn */'
+  - '/* eslint quotes: [2, "double"], semi: 1 */'
+  - "/* eslint-disable */\nf()"
+  - "/* eslint-disable no-console -- a whole CLI module */\nf()"
+  - "/* oxlint-disable */"
+  - "// @ts-nocheck\nf()"
+  - "/* eslint no-console: \"off\" */\nf()"
+  - "/* eslint no-console: 0, eqeqeq: 2 */"
+  - "// @TS-NOCHECK\nf()"

@@ -1,0 +1,5 @@
+ruleDirs: [rules]
+testConfigs:
+  - testDir: rule-tests
+languageGlobs:
+  tsx: ["*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs"]

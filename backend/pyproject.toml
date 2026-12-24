@@ -130,6 +130,8 @@ select = [
     "DTZ002", "DTZ005", "DTZ011", "DTZ012",
     # DTZ's own messages suggest datetime.now(tz=...), still not the workspace's day.
     "TID251",
+    # Reported on the call's first line, which the new-lines check misses for an added argument.
+    "S602",
 ]
 ignore = ["E711", "E712"]
 

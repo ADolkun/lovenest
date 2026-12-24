@@ -417,7 +417,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # new-lines compares with HEAD's merge base with lovenest, and with main.
+          fetch-depth: 0
           persist-credentials: false
+
+      # new-lines leaves out what origin/main has, so a fork commit there would go unchecked.
+      - name: Check that main holds only upstream's commits
+        run: |
+          git fetch -q --no-tags https://github.com/securo-finance/securo.git main
+          git merge-base --is-ancestor origin/main FETCH_HEAD ||
+            { echo "origin/main has commits upstream lacks: move them off main."; exit 1; }
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -432,6 +441,7 @@ jobs:
           save-cache: ${{ github.ref == 'refs/heads/lovenest' }}
           cache-dependency-glob: |
             backend/uv.lock
+            extras/tax/uv.lock
             tools/uv.lock
 
       - name: Set up Node.js
@@ -448,13 +458,14 @@ jobs:
       - name: Install dependencies
         run: |
           (cd backend && uv sync --locked --group dev)
+          (cd extras/tax && uv sync --locked)
           (cd frontend && npm ci --no-audit --no-fund)
 
       # The token enables zizmor's online audits (impostor commits, known-vulnerable actions).
       - name: Check
         env:
           GH_TOKEN: ${{ github.token }}
-        run: sh .lefthook/pre-push/check.sh
+        run: sh .standards/pre-push.sh </dev/null
 
   # The one required check. A job skipped because its area did not change counts
   # as passing; a failed, cancelled or never-run job does not.
