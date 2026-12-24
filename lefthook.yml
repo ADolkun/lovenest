@@ -50,7 +50,10 @@ check:
 pre-push:
   jobs:
     # Cleared because a linked worktree's hook hands them on, and jobs run git.
+    # Without `files`, lefthook skips the job when HEAD has no diff against
+    # @{push}, such as a push of another branch.
     - name: check
+      files: echo lefthook.yml
       run: env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE uv run --locked --project tools lefthook run check
 
 post-checkout:
