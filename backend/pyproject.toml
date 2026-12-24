@@ -1,6 +1,6 @@
 [project]
 name = "securo-backend"
-version = "0.20.0"
+version = "0.28.0"
 description = "Securo API - Personal Finance Manager"
 requires-python = ">=3.14"
 # These ranges express intent; CI and Docker install uv.lock with uv sync --locked.
@@ -15,9 +15,8 @@ dependencies = [
     "asyncpg>=0.32.0",
     "pydantic>=2.14.3",
     "pydantic-settings>=2.16.2",
-    "python-jose[cryptography]>=3.5.0",
+    "pyjwt[crypto]>=2.15.1",
     "cryptography>=50.0.2",
-    "passlib[bcrypt]>=1.7.4",
     "fastapi-users[sqlalchemy]>=15.0.5",
     "httpx>=0.28.1",
     "python-multipart>=0.0.33",
@@ -30,6 +29,12 @@ dependencies = [
     "yfinance>=1.8.0",
     "pgvector>=0.5.1",
     "pypdf>=6.21.4",
+    # Document reading (DOCUMENT_AI_ENABLED): renders the pages of a scanned
+    # PDF to images for a model that reads them. Pure wheels with PDFium
+    # bundled, so the image gains no system library. Imported only when a
+    # scanned document is read; Pillow scales those pages and photos down.
+    "pypdfium2>=5.16.0",
+    "pillow>=13.0.0",
     # Invoice PDF rendering. ReportLab rather than an HTML-to-PDF engine on
     # purpose: WeasyPrint and its peers need pango, cairo and gdk-pixbuf in
     # the image, and this is a self-hosted product where every megabyte and
@@ -48,9 +53,17 @@ dependencies = [
     "fastembed>=0.9.1",
     # Resolve the host's IANA timezone when no app setting or TZ override exists.
     "tzlocal>=5.4.5",
+    # Holiday calendars for business-day schedules (a salary on the fifth
+    # business day). Computed offline for ~250 countries and their
+    # subdivisions, so no holiday API is called and nothing needs a key.
+    "holidays>=0.111",
     # S3-compatible attachment storage. Only imported when STORAGE_PROVIDER=s3,
     # so installs on local storage pay nothing at runtime (ADR 0019).
     "aiobotocore>=3.10.0",
+    # The plugin runner installs each plugin's lockfile with
+    # `sys.executable -m pip` (plugin_runner/store.py). The image's venv is
+    # built by uv and has no pip of its own, so it is locked here.
+    "pip>=26.3.1",
 ]
 
 [dependency-groups]

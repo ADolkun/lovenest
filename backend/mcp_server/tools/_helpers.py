@@ -11,12 +11,28 @@ from decimal import Decimal
 from collections.abc import Sequence
 from typing import Any, Optional
 
-from sqlalchemy import or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from mcp_server.registry import ToolInputError
 
-from app.models.account import Account
-from app.models.bank_connection import BankConnection
-from app.models.transaction import Transaction
+
+def parse_bool(
+    v: Any, *, field: str = "value", default: Optional[bool] = None
+) -> bool:
+    """Coerce a boolean argument strictly so `"false"` / `"0"` cannot evaluate truthy.
+
+    When ``default`` is provided, an explicit ``None`` (JSON ``null``) resolves to
+    that default instead of raising ``ToolInputError``.
+    """
+    if v is None and default is not None:
+        return default
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, str):
+        key = v.strip().lower()
+        if key in ("true", "1"):
+            return True
+        if key in ("false", "0"):
+            return False
+    raise ToolInputError(f"{field} must be a boolean")
 
 
 def parse_date(v: Any) -> Optional[date]:

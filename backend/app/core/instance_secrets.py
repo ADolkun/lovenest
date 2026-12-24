@@ -54,6 +54,8 @@ PUBLIC_SECRET_KEYS = (
 SECRET_KEY_NAME = "secret_key"
 
 _TABLE = "instance_secrets"
+# What an operator runs, as the owner of the tables, to read the stored key.
+STORED_KEY_QUERY = f"SELECT value FROM {_TABLE} WHERE name = '{SECRET_KEY_NAME}'"
 # Any constant works: it only has to be the same in every process.
 _LOCK_ID = 0x5EC5_0001
 
@@ -61,6 +63,19 @@ _LOCK_ID = 0x5EC5_0001
 # start. Compose and Helm start the API next to a database that may still be
 # coming up.
 _CONNECT_DEADLINE_SECONDS = 90.0
+
+# SQLSTATE classes no wait will fix: the database answered and refused the
+# role, at sign-in (28) or for lacking a privilege (42, e.g. 42501).
+_REFUSED_SQLSTATE_CLASSES = ("28", "42")
+
+
+def _refused(exc: BaseException) -> bool:
+    """True when the database answered with a refusal rather than being
+    unreachable, so retrying only delays the same error."""
+    if not isinstance(exc, DBAPIError):
+        return False
+    code = getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", None)
+    return isinstance(code, str) and code[:2] in _REFUSED_SQLSTATE_CLASSES
 
 
 def _engine(database_url: str, timeout: float):
@@ -175,7 +190,8 @@ def fetch_or_create(database_url: str, name: str, on_created: OnCreated | None =
     """The instance value called `name`, generated and stored on first use.
 
     Retries while the database is unreachable, since the caller can't start
-    without it, and gives up with a clear error after a while.
+    without it, and gives up with a clear error after a while. A refusal
+    (wrong password, missing privilege) fails at once.
     """
     deadline = time.monotonic() + _CONNECT_DEADLINE_SECONDS
     delay = 1.0
@@ -183,6 +199,12 @@ def fetch_or_create(database_url: str, name: str, on_created: OnCreated | None =
         try:
             value, created = _run(lambda: _fetch_or_create(database_url, name, on_created))
         except (OSError, TimeoutError, DBAPIError) as exc:
+            if _refused(exc):
+                raise RuntimeError(
+                    f"The database refused to store the instance {name}: {exc}. "
+                    f"Set {name.upper()} in the environment, or let the database role "
+                    f"create and read the {_TABLE} table."
+                ) from exc
             if time.monotonic() >= deadline:
                 raise RuntimeError(
                     f"Could not reach the database to load the instance {name}: {exc}. "
@@ -286,6 +308,9 @@ def reencrypt_with(old_keys: Iterable[str]) -> OnCreated:
             # Only the provider credentials there are encrypted; any other value
             # fails to open with every key and is left as it was.
             "provider_settings": await _rewrite_settings(conn, agents_value),
+            "workspace_provider_credentials": await _rewrite_workspace_credentials(
+                conn, agents_value
+            ),
         }
         logger.warning("Re-encrypted saved credentials under the new instance key: %s", counts)
 
@@ -308,6 +333,30 @@ async def _rewrite_bank_credentials(
             await conn.execute(
                 text(f"UPDATE bank_connections SET credentials = {cast} WHERE id = :id"),
                 {"v": new_value, "id": row_id},
+            )
+            changed += 1
+    return changed
+
+
+async def _rewrite_workspace_credentials(
+    conn: AsyncConnection, rewrite: Callable[[str], str | None]
+) -> int:
+    if not await _table_exists(conn, "workspace_provider_credentials"):
+        return 0
+    rows = (await conn.execute(text(
+        "SELECT workspace_id, key, value FROM workspace_provider_credentials"
+        f"{_locking(conn)}"
+    ))).all()
+    changed = 0
+    for workspace_id, key, value in rows:
+        new_value = rewrite(value)
+        if new_value is not None:
+            await conn.execute(
+                text(
+                    "UPDATE workspace_provider_credentials SET value = :v "
+                    "WHERE workspace_id = :w AND key = :k"
+                ),
+                {"v": new_value, "w": workspace_id, "k": key},
             )
             changed += 1
     return changed

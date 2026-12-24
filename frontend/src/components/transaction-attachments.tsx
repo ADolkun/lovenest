@@ -80,7 +80,7 @@ export function TransactionAttachments({
     staleTime: 5 * 60 * 1000,
   })
 
-  const allowedExtensions = useMemo(() => attachmentSettings?.allowed_extensions ?? ['jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'pdf'], [attachmentSettings?.allowed_extensions])
+  const allowedExtensions = useMemo(() => attachmentSettings?.allowed_extensions ?? ['jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'pdf', 'xml', 'csv'], [attachmentSettings?.allowed_extensions])
   const maxFileSize = (attachmentSettings?.max_file_size_mb ?? 10) * 1024 * 1024
   const maxAttachments = attachmentSettings?.max_attachments_per_transaction ?? 10
 
@@ -96,17 +96,20 @@ export function TransactionAttachments({
     const urls: string[] = []
 
     const renderPdfThumbnail = async (blobUrl: string): Promise<string> => {
-      const pdf = await getDocument({ url: blobUrl }).promise
-      const page = await pdf.getPage(1)
-      const scale = 200 / page.getViewport({ scale: 1 }).width
-      const viewport = page.getViewport({ scale })
-      const canvas = document.createElement('canvas')
-      canvas.width = viewport.width
-      canvas.height = viewport.height
-      await page.render({ canvas, canvasContext: canvas.getContext('2d')!, viewport }).promise
-      const dataUrl = canvas.toDataURL('image/png')
-      pdf.loadingTask.destroy()
-      return dataUrl
+      const loadingTask = getDocument({ url: blobUrl })
+      try {
+        const pdf = await loadingTask.promise
+        const page = await pdf.getPage(1)
+        const scale = 200 / page.getViewport({ scale: 1 }).width
+        const viewport = page.getViewport({ scale })
+        const canvas = document.createElement('canvas')
+        canvas.width = viewport.width
+        canvas.height = viewport.height
+        await page.render({ canvas, viewport }).promise
+        return canvas.toDataURL('image/png')
+      } finally {
+        await loadingTask.destroy()
+      }
     }
 
     const loadThumbnails = async () => {
@@ -274,7 +277,7 @@ export function TransactionAttachments({
       }
       const ext = getFileExtension(file.name)
       if (!allowedExtensions.includes(ext)) {
-        toast.error(t('transactions.attachmentTypeNotAllowed'))
+        toast.error(t('transactions.attachmentTypeNotAllowed', { types: allowedExtensions.join(', ') }))
         continue
       }
       if (file.size > maxFileSize) {

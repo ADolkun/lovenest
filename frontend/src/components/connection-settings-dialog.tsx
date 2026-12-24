@@ -2,13 +2,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { connections } from '@/lib/api'
-import {
-  allowlistAdmitsMore,
-  buildAllowlist,
-  initialSelection,
-  shouldSaveAllowlist,
-} from '@/lib/account-allowlist'
-import { invalidateFinancialQueries } from '@/lib/invalidate-queries'
+import { invalidateSyncedRecords } from '@/lib/invalidate-queries'
 import { toast } from 'sonner'
 import {
   Dialog,
@@ -31,6 +25,8 @@ interface ConnectionSettingsDialogProps {
   onReconnect: () => void
   connection: BankConnection | null
   supportsAssetSync?: boolean
+  // Whether any of the connection's accounts reports reserved balances.
+  hasReservedBalances?: boolean
 }
 
 export function ConnectionSettingsDialog({
@@ -39,6 +35,7 @@ export function ConnectionSettingsDialog({
   onReconnect,
   connection,
   supportsAssetSync = false,
+  hasReservedBalances = false,
 }: ConnectionSettingsDialogProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -47,88 +44,46 @@ export function ConnectionSettingsDialog({
   const [payeeSource, setPayeeSource] = useState<PayeeSource>('auto')
   const [importPending, setImportPending] = useState(true)
   const [syncAssets, setSyncAssets] = useState(true)
-  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [reservesAsAssets, setReservesAsAssets] = useState(false)
+
+  // Whether this edit has shown the reserves switch: a sync that drops the
+  // last reserve while the dialog is open must not hide a choice made in it.
+  const [reservesShown, setReservesShown] = useState(false)
 
   const [formSource, setFormSource] = useState<{ connection: typeof connection } | null>(null)
   if (!formSource || formSource.connection !== connection) {
     setFormSource({ connection })
+    setReservesShown(false)
     if (connection) {
       setDisplayName(connection.display_name ?? '')
       setPayeeSource(connection.settings?.payee_source ?? 'auto')
       setImportPending(connection.settings?.import_pending ?? true)
       setSyncAssets(connection.settings?.sync_assets ?? true)
+      setReservesAsAssets(connection.settings?.reserves_as_assets ?? false)
     }
   }
 
-  // Only while the dialog is open, and exactly once per opening: this one costs
-  // a provider request against a daily budget, and a refetch behind the user's
-  // back would also reset the ticks they have not saved yet. gcTime 0 is what
-  // makes reopening fetch fresh rather than replay a cached list. 'static', not
-  // Infinity: invalidateQueries() still refetches an Infinity query, and the
-  // cross-tab refresh invalidates everything on any save in another tab.
-  const providerAccounts = useQuery({
-    // Deliberately not under the 'connections' key: invalidating that list
-    // after a save or a sync would spend another provider request.
-    queryKey: ['provider-accounts', connection?.id],
-    queryFn: () => connections.listProviderAccounts(connection!.id),
-    enabled: open && !!connection,
-    staleTime: 'static',
-    gcTime: 0,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-    retry: false,
-  })
-  const accountList = providerAccounts.data
+  // Kept visible once on, so it can be turned off after the reserves are gone,
+  // and for the rest of an edit that has shown it.
+  const showReserves =
+    reservesShown || hasReservedBalances || connection?.settings?.reserves_as_assets === true
+  if (open && showReserves && !reservesShown) setReservesShown(true)
 
-  const [selectionSource, setSelectionSource] = useState<{ accountList: typeof accountList } | null>(null)
-  if (!selectionSource || selectionSource.accountList !== accountList) {
-    setSelectionSource({ accountList })
-    if (accountList) setSelected(initialSelection(accountList))
+  // Taken when the save starts: the dialog can close, and drop its
+  // connection, before the server answers.
+  type SaveVariables = {
+    id: string
+    settings: Parameters<typeof connections.updateSettings>[1]
+    savedBefore: boolean
   }
-
-  const allSelected = !!accountList?.length && accountList.every((a) => selected.has(a.external_id))
-
-  const toggle = (externalId: string) =>
-    setSelected((prev) => {
-      const next = new Set(prev)
-      if (!next.delete(externalId)) next.add(externalId)
-      return next
-    })
-
   const mutation = useMutation({
-    mutationFn: async () => {
-      const stored = connection!.settings?.account_allowlist
-      // Omitted when the listing failed: an allowlist rebuilt from accounts
-      // we could not read would exclude everything the provider didn't return.
-      const allowlist =
-        accountList && shouldSaveAllowlist(selected, accountList, stored)
-          ? buildAllowlist(selected, accountList, stored)
-          : null
-      await connections.updateSettings(connection!.id, {
-        display_name: displayName.trim() || null,
-        payee_source: payeeSource,
-        import_pending: importPending,
-        // Only persist asset-sync for connectors that actually import holdings.
-        ...(supportsAssetSync ? { sync_assets: syncAssets } : {}),
-        ...(allowlist
-          ? {
-              account_allowlist: allowlist,
-              // What the user was shown, so an account they unchecked here is
-              // not offered again as pending after the next sync.
-              reviewed_account_ids: accountList!.map((a) => a.external_id),
-            }
-          : {}),
-      })
-      // Approving an account is asking for its data. Without this the
-      // connection shows "No accounts found" until a scheduled sync happens to
-      // run, which is indistinguishable from a broken connector.
-      if (allowlist && allowlistAdmitsMore(allowlist, stored)) {
-        return (await connections.sync(connection!.id)).sync_outcome
+    mutationFn: ({ id, settings }: SaveVariables) => connections.updateSettings(id, settings),
+    onSuccess: (updated, { savedBefore }) => {
+      // The reserves switch adds or archives assets as it saves. Compared on
+      // what the server saved, not the form, which can change mid-request.
+      if ((updated.settings?.reserves_as_assets ?? false) !== savedBefore) {
+        invalidateSyncedRecords(queryClient)
       }
-      return null
-    },
-    onSuccess: (syncOutcome) => {
-      invalidateFinancialQueries(queryClient)
       queryClient.invalidateQueries({ queryKey: ['connections'] })
       if (syncOutcome === 'rate_limited') toast.warning(t('accounts.syncRateLimited'))
       else toast.success(t('accounts.updated'))
@@ -194,20 +149,21 @@ export function ConnectionSettingsDialog({
               />
             </div>
           )}
-          <ProviderAccountPicker
-            accounts={accountList}
-            selected={selected}
-            allSelected={allSelected}
-            isLoading={providerAccounts.isLoading}
-            isError={providerAccounts.isError}
-            onToggle={toggle}
-            onToggleAll={() =>
-              setSelected(
-                allSelected ? new Set() : new Set(accountList?.map((a) => a.external_id)),
-              )
-            }
-            onRetry={() => void providerAccounts.refetch()}
-          />
+          {showReserves && (
+            <div className="flex items-start justify-between gap-4">
+              <div className="space-y-1">
+                <Label htmlFor="reserves-as-assets">{t('connections.reservesAsAssets')}</Label>
+                <p className="text-[11px] text-muted-foreground">{t('connections.reservesAsAssetsHint')}</p>
+              </div>
+              <input
+                id="reserves-as-assets"
+                type="checkbox"
+                checked={reservesAsAssets}
+                onChange={(e) => setReservesAsAssets(e.target.checked)}
+                className="mt-1 h-4 w-4 rounded border-border text-primary focus:ring-primary"
+              />
+            </div>
+          )}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onReconnect}>
@@ -216,7 +172,24 @@ export function ConnectionSettingsDialog({
           <Button variant="outline" onClick={onClose}>
             {t('common.cancel')}
           </Button>
-          <Button onClick={() => mutation.mutate()} disabled={mutation.isPending}>
+          <Button
+            onClick={() =>
+              connection &&
+              mutation.mutate({
+                id: connection.id,
+                settings: {
+                  display_name: displayName.trim() || null,
+                  payee_source: payeeSource,
+                  import_pending: importPending,
+                  // Only persist asset-sync for connectors that actually import holdings.
+                  ...(supportsAssetSync ? { sync_assets: syncAssets } : {}),
+                  ...(showReserves ? { reserves_as_assets: reservesAsAssets } : {}),
+                },
+                savedBefore: connection.settings?.reserves_as_assets === true,
+              })
+            }
+            disabled={mutation.isPending}
+          >
             {mutation.isPending ? t('common.loading') : t('common.save')}
           </Button>
         </DialogFooter>

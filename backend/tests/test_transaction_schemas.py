@@ -27,9 +27,10 @@ class TestTransactionUpdateDateField:
         data = TransactionUpdate.model_validate({"date": "2026-02-25"})
         assert data.date == date(2026, 2, 25)
 
-    def test_accepts_none(self):
-        data = TransactionUpdate.model_validate({"date": None})
-        assert data.date is None
+    def test_refuses_none(self):
+        # The column is NOT NULL: null is a 422, not a 500 at commit.
+        with pytest.raises(ValidationError, match="date cannot be null"):
+            TransactionUpdate.model_validate({"date": None})
 
     def test_unset_date_excluded(self):
         data = TransactionUpdate.model_validate({"description": "test"})
@@ -108,6 +109,12 @@ class TestTransactionReadInstallmentFields:
         assert data.installment_total_amount == 1446.00
         assert data.installment_purchase_date == date(2026, 2, 10)
         assert data.installment_series_id == series_id
+
+    def test_card_masked_number_round_trips_without_provider_payload(self):
+        data = TransactionRead.model_validate(self._base(card_masked_number="8172"))
+
+        assert data.card_masked_number == "8172"
+        assert data.model_dump(mode="json")["card_masked_number"] == "8172"
 
     def test_installment_fields_default_none(self):
         data = TransactionRead.model_validate(self._base())
@@ -261,6 +268,7 @@ class TestInstallmentSeriesCreate:
         )
         assert data.installments == 3
         assert data.first_installment_status == "posted"
+        assert data.installments_status == "pending"
         assert data.frequency == "monthly"
 
     def test_accepts_all_options(self):
@@ -297,7 +305,8 @@ class TestInstallmentSeriesCreate:
             )
 
     def test_rejects_negative_base_amount(self):
-        with pytest.raises(ValidationError, match="amount must be positive"):
+        # The base is a TransactionCreate, whose own bound answers first (#321).
+        with pytest.raises(ValidationError, match="amount must be greater than zero"):
             InstallmentSeriesCreate.model_validate({
                 "base": {**self.BASE, "amount": "-5.00"},
                 "installments": 2,

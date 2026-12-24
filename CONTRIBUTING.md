@@ -116,6 +116,9 @@ development tools, use the [self-hosting setup](docs/self-hosting.md):
 tools/deploy/setup.sh
 ```
 
+The backend image uses `RUN --mount` (a dependency cache), which needs BuildKit. Docker Engine 23+ and Docker Desktop use it
+by default, and Podman supports it too. The legacy builder (`DOCKER_BUILDKIT=0`) fails on it; unset that variable to build.
+
 For development, install the Python/Node tools and dependencies described below.
 The git hooks in `lefthook.yml` keep dependencies in sync after a checkout, merge or
 rebase, lint staged files and check their formatting before a commit and run the whole `check` group before a

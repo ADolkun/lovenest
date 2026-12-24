@@ -53,6 +53,42 @@ paths = ["docs/automatic-bank-sync.md", "docs/rfc-235-investment-ledger.md"]
 checks = ["links"]
 reason = "Upstream-owned docs: fixing their code references would edit upstream files on every sync."
 
+[[docs.ignore]]
+file = "docs/adr/0042-admin-actions-on-accounts-leave-a-record.md"
+kind = "route"
+text = "DELETE /api/users/{id}"
+reason = "Upstream's record names the route it took away."
+
+[[docs.ignore]]
+file = "docs/adr/0044-email-password-recovery.md"
+kind = "link"
+text = "0004-optional-features.md"
+reason = "Upstream's broken link: its ADR 0004 is 0004-optional-capabilities.md."
+
+[[docs.ignore]]
+file = "docs/adr/0044-email-password-recovery.md"
+kind = "symbol"
+text = "get_reset_password_router()"
+reason = "Upstream's record names the library router it replaced."
+
+[[docs.ignore]]
+file = "docs/adr/0050-instance-settings-leave-a-record.md"
+kind = "route"
+text = "PUT /api/admin/settings/{key}"
+reason = "Upstream's doc names a method the route does not serve."
+
+[[docs.ignore]]
+file = "docs/adr/0062-workspace-invitations.md"
+kind = "route"
+text = "POST /api/workspaces/{id}/members"
+reason = "Upstream's record names the route it took away."
+
+[[docs.ignore]]
+file = "docs/provider-settings.md"
+kind = "path"
+text = "frontend/src/lib/workspace-providers.ts"
+reason = "Upstream's doc names a file its v0.28.0 does not have."
+
 [agents]
 strict = true
 launcher = "uvx -p 3.14 'stack-intel[locked]@latest'"

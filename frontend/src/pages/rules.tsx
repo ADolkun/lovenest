@@ -3,7 +3,7 @@ import { useRef, useState, useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { categories as categoriesApi, categoryGroups as categoryGroupsApi, rules as rulesApi, accounts as accountsApi, payees as payeesApi } from '@/lib/api'
+import { categories as categoriesApi, categoryGroups as categoryGroupsApi, rules as rulesApi, accounts as accountsApi, payees as payeesApi, connections as connectionsApi } from '@/lib/api'
 import { extractApiError } from '@/lib/api-errors'
 import { invalidateFinancialQueries } from '@/lib/invalidate-queries'
 import { toast } from 'sonner'
@@ -21,13 +21,20 @@ import {
 import type { Category, Payee, Rule, RuleAction, RuleExportPayload, RulePack } from '@/types'
 import { conditionSummary } from '@/lib/rule-summary'
 import { normalizeRuleMatchValue, ruleSearchText } from '@/lib/rule-match-utils'
-import { Trash2, Plus, RefreshCw, Package, Check, ArrowUpDown, ArrowUp, ArrowDown, Download, Upload, Search, Power } from 'lucide-react'
+import { Hint } from '@/components/ui/tooltip'
+import { iconDanger } from '@/lib/icon-action'
+import { Switch } from '@/components/ui/switch'
+import { Trash2, Plus, RefreshCw, Package, Check, ArrowUpDown, ArrowUp, ArrowDown, Download, Upload, Search, ArrowLeftRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { localized } from '@/lib/localized-text'
 import { PageHeader } from '@/components/page-header'
 import { PageRefreshButton } from '@/components/page-refresh-button'
 import { useWorkspace } from '@/contexts/workspace-context'
 import { RuleDialog } from '@/components/rule-dialog'
+import { CategoryFallbackRow } from '@/components/category-fallback-row'
+import { CategorySuggestionsQueue } from '@/components/category-suggestions-queue'
+import { useCategorySuggestions } from '@/hooks/use-category-suggestions'
+import { useFeatureFlags } from '@/hooks/use-feature-flags'
 import { ReconciliationRules } from '@/components/reconciliation-rules'
 import { ReconciliationQueue } from '@/components/reconciliation-queue'
 import { ReconciliationHistory } from '@/components/reconciliation-history'
@@ -71,7 +78,7 @@ function actionSummary(actions: RuleAction[], categories: Category[], payeesList
   const arrow = forwardArrow()
   return actions.map(a => {
     if (a.op === 'set_category') {
-      const cat = findCategoryReference(categories, a.value)
+      const cat = findCategoryReference(categories, String(a.value))
       return cat ? `${arrow} ${cat.name}` : `${arrow} ${t('transactions.category')}`
     }
     if (a.op === 'set_payee') {
@@ -83,6 +90,7 @@ function actionSummary(actions: RuleAction[], categories: Category[], payeesList
     }
     if (a.op === 'append_notes') return `${arrow} ${t('rules.fieldNotes')}: ${a.value}`
     if (a.op === 'ignore') return `${arrow} ${t('rules.ignoreAction')}`
+    if (a.op === 'add_to_group') return `${arrow} ${t('transactions.addToGroup')}`
     return a.op
   }).join('  ') || t('rules.noActions')
 }
@@ -93,6 +101,7 @@ const ACTION_FILTERS = [
   { value: 'set_payee', label: 'rules.setPayee' },
   { value: 'append_notes', label: 'rules.appendNotes' },
   { value: 'ignore', label: 'rules.ignoreAction' },
+  { value: 'add_to_group', label: 'transactions.addToGroup' },
 ] as const
 
 const FILTER_CONTROL_CLASS = 'h-7 rounded-md border border-border bg-background px-2 text-xs text-foreground focus:outline-none focus-visible:ring-ring/30 focus-visible:ring-[2px]'
@@ -101,6 +110,7 @@ export default function RulesPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const { canWrite } = useWorkspace()
+  const { categoryFallbackConfigurable } = useFeatureFlags()
   const [dialogOpen, setDialogOpen] = useState(false)
   const [packsDialogOpen, setPacksDialogOpen] = useState(false)
   const [importDialogOpen, setImportDialogOpen] = useState(false)
@@ -143,6 +153,11 @@ export default function RulesPage() {
   const { data: categoryGroupsList } = useQuery({
     queryKey: ['categoryGroups'],
     queryFn: categoryGroupsApi.list,
+  })
+
+  const { data: allCategoryGroupsList } = useQuery({
+    queryKey: ['categoryGroups', 'management'],
+    queryFn: categoryGroupsApi.listIncludingHidden,
   })
 
   const { data: accountsList } = useQuery({
@@ -217,16 +232,28 @@ export default function RulesPage() {
   // about to be rewritten. So the row does the smaller act, and catching
   // up stays explicit: the editor's own checkbox, or "Reset and
   // reapply" in the header.
+  //
+  // The switch moves at once and holds the new state while the save runs,
+  // going back if it fails. Only the rule being saved ignores clicks: the
+  // others stay usable instead of every switch on the page locking up.
+  const [toggling, setToggling] = useState<Record<string, boolean>>({})
   const toggleMutation = useMutation({
     mutationFn: (rule: Rule) =>
       rulesApi.update(rule.id, { is_active: !rule.is_active, apply_to_existing: false }),
-    onSuccess: (_result, rule) => {
-      queryClient.invalidateQueries({ queryKey: ['rules'] })
+    onMutate: (rule) => setToggling((prev) => ({ ...prev, [rule.id]: !rule.is_active })),
+    onSuccess: async (updated, rule) => {
       toast.success(t(rule.is_active ? 'rules.turnedOff' : 'rules.turnedOn'))
+      // Keep the saved state even if the refetch below fails.
+      queryClient.setQueryData<Rule[]>(['rules'], (old) =>
+        old?.map((r) => (r.id === rule.id ? { ...r, is_active: updated.is_active } : r)),
+      )
+      await queryClient.invalidateQueries({ queryKey: ['rules'] })
     },
     onError: (err: unknown) => {
       toast.error(extractApiError(err, t('common.error')))
     },
+    onSettled: (_result, _error, rule) =>
+      setToggling((prev) => { const next = { ...prev }; delete next[rule.id]; return next }),
   })
 
   const deleteMutation = useMutation({
@@ -251,6 +278,34 @@ export default function RulesPage() {
     },
     onError: () => toast.error(t('common.error')),
   })
+
+  // The one-time backfill: pairs the transfer rows that entered the books
+  // before the detector ran on arrival. It walks the whole history, so on a
+  // large workspace it is one long request, and the action confirms first.
+  const detectTransfersMutation = useMutation({
+    mutationFn: () => connectionsApi.detectTransfers(),
+    onSuccess: (data) => {
+      invalidateFinancialQueries(queryClient)
+      // The scan files a question for every pair it was not sure about, and
+      // each question writes a "suggested" event to the history. So the
+      // queue, its count on the tab and the history are stale even when no
+      // pair was linked and the toast says nothing was found. Linking a pair
+      // writes only the pair id on the two rows, which is what the money
+      // views above are invalidated for.
+      queryClient.invalidateQueries({ queryKey: ['reconciliation-suggestions'] })
+      queryClient.invalidateQueries({ queryKey: ['reconciliation-history'] })
+      if (data.pairs_created > 0) {
+        toast.success(t('rules.transferScanCreated', { count: data.pairs_created }))
+      } else {
+        toast.success(t('rules.transferScanNone'))
+      }
+    },
+    onError: () => toast.error(t('common.error')),
+  })
+  const scanningTransfers = detectTransfersMutation.isPending
+  const scanTransfersLabel = scanningTransfers
+    ? t('rules.scanningForTransfers')
+    : t('rules.scanForTransfers')
 
   const exportMutation = useMutation({
     mutationFn: () => rulesApi.exportFile(),
@@ -293,6 +348,10 @@ export default function RulesPage() {
     () => allCategoriesList ?? categoriesList ?? [],
     [allCategoriesList, categoriesList],
   )
+  const displayCategoryGroups = useMemo(
+    () => allCategoryGroupsList ?? categoryGroupsList ?? [],
+    [allCategoryGroupsList, categoryGroupsList],
+  )
   const payees = useMemo(() => payeesList ?? [], [payeesList])
 
   const [sortBy, setSortBy] = useState<'priority' | 'name' | 'category'>('priority')
@@ -318,14 +377,14 @@ export default function RulesPage() {
       // from it, so a rule assigning a hidden category shows that name.
       // Searching over the visible-only list made that rule unfindable by the
       // very name on screen.
-      if (query && !ruleSearchText(rule, displayCategories).includes(query)) return false
+      if (query && !ruleSearchText(rule, displayCategories, displayCategoryGroups).includes(query)) return false
       if (filterCategory && !rule.actions.some(a => a.op === 'set_category' && a.value === filterCategory)) return false
       if (filterStatus === 'active' && !rule.is_active) return false
       if (filterStatus === 'inactive' && rule.is_active) return false
       if (filterAction && !rule.actions.some(a => a.op === filterAction)) return false
       return true
     })
-  }, [rulesList, displayCategories, search, filterCategory, filterStatus, filterAction])
+  }, [rulesList, displayCategories, displayCategoryGroups, search, filterCategory, filterStatus, filterAction])
 
   const sortedRules = useMemo(() => {
     const list = [...filteredRules]
@@ -374,6 +433,10 @@ export default function RulesPage() {
     queryKey: ['reconciliation-suggestions'],
     queryFn: reconciliationApi.suggestions,
   })
+  // Everything waiting for a person counts, whatever proposed it: a rule's
+  // match or an agent's category (ADR 0076).
+  const { suggestions: categorySuggestions } = useCategorySuggestions()
+  const waitingCount = (pending?.length ?? 0) + categorySuggestions.length
 
   return (
     <div>
@@ -406,9 +469,9 @@ export default function RulesPage() {
               label: (
                 <span className="inline-flex items-center gap-1.5">
                   {t('rules.tab.queue')}
-                  {!!pending?.length && (
+                  {waitingCount > 0 && (
                     <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-amber-500 text-white text-[10px] font-semibold tabular-nums">
-                      {pending.length}
+                      {waitingCount}
                     </span>
                   )}
                 </span>
@@ -419,7 +482,12 @@ export default function RulesPage() {
         />
       </div>
 
-      {tab === 'queue' && <ReconciliationQueue canWrite={canWrite} />}
+      {tab === 'queue' && (
+        <>
+          <CategorySuggestionsQueue canWrite={canWrite} />
+          <ReconciliationQueue canWrite={canWrite} />
+        </>
+      )}
       {tab === 'history' && <ReconciliationHistory />}
 
       <div className={tab === 'rules' ? '' : 'hidden'}>
@@ -440,56 +508,90 @@ export default function RulesPage() {
                     if (file) void handleImportFile(file)
                   }}
                 />
-                <Button
-                  aria-label={t('rules.export')}
-                  variant="outline"
-                  size="sm"
-                  className="gap-1.5 h-8"
-                  onClick={() => exportMutation.mutate()}
-                  disabled={exportMutation.isPending}
-                >
-                  <Download size={12} />
-                  <span className="hidden sm:inline">{t('rules.export')}</span>
-                </Button>
-                <Button
-                  aria-label={t('rules.import')}
-                  variant="outline"
-                  size="sm"
-                  className="gap-1.5 h-8"
-                  onClick={() => importInputRef.current?.click()}
-                  disabled={importMutation.isPending}
-                >
-                  <Upload size={12} />
-                  <span className="hidden sm:inline">{t('rules.import')}</span>
-                </Button>
-                <Button
-                  aria-label={t('rules.packs')}
-                  variant="outline"
-                  size="sm"
-                  className="gap-1.5 h-8"
-                  onClick={() => setPacksDialogOpen(true)}
-                >
-                  <Package size={12} />
-                  <span className="hidden sm:inline">{t('rules.packs')}</span>
-                </Button>
-                <Button
-                  aria-label={t('rules.resetAndReapplyAll', 'Reset and reapply')}
-                  variant="outline"
-                  size="sm"
-                  className="gap-1.5 h-8"
-                  onClick={() => {
-                    if (window.confirm(t('rules.confirmResetAndReapplyAll', 'Reset matching transaction categories, notes, and rule-managed descriptions, then reapply all active rules?'))) {
-                      applyAllMutation.mutate()
-                    }
-                  }}
-                  disabled={applyAllMutation.isPending}
-                >
-                  <RefreshCw size={12} />
-                  <span className="hidden sm:inline">{t('rules.resetAndReapplyAll', 'Reset and reapply')}</span>
-                </Button>
-                <Button aria-label={t('rules.add')} size="sm" className="gap-1.5 h-8" onClick={openCreate}>
-                  <Plus size={13} /> <span className="hidden sm:inline">{t('rules.add')}</span>
-                </Button>
+                <Hint label={t('rules.export')}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="gap-1.5 h-8"
+                    onClick={() => exportMutation.mutate()}
+                    disabled={exportMutation.isPending}
+                    aria-label={t('rules.export')}
+                  >
+                    <Download size={12} />
+                    <span className="hidden sm:inline">{t('rules.export')}</span>
+                  </Button>
+                </Hint>
+                <Hint label={t('rules.import')}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="gap-1.5 h-8"
+                    onClick={() => importInputRef.current?.click()}
+                    disabled={importMutation.isPending}
+                    aria-label={t('rules.import')}
+                  >
+                    <Upload size={12} />
+                    <span className="hidden sm:inline">{t('rules.import')}</span>
+                  </Button>
+                </Hint>
+                <Hint label={t('rules.packs')}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="gap-1.5 h-8"
+                    onClick={() => setPacksDialogOpen(true)}
+                    aria-label={t('rules.packs')}
+                  >
+                    <Package size={12} />
+                    <span className="hidden sm:inline">{t('rules.packs')}</span>
+                  </Button>
+                </Hint>
+                <Hint label={scanTransfersLabel}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="gap-1.5 h-8"
+                    onClick={() => {
+                      if (window.confirm(t('rules.confirmScanForTransfers'))) {
+                        detectTransfersMutation.mutate()
+                      }
+                    }}
+                    disabled={scanningTransfers}
+                    aria-label={scanTransfersLabel}
+                  >
+                    {scanningTransfers
+                      ? <RefreshCw size={12} className="animate-spin" />
+                      : <ArrowLeftRight size={12} />}
+                    <span className="hidden sm:inline">{scanTransfersLabel}</span>
+                  </Button>
+                </Hint>
+                <Hint label={t('rules.resetAndReapplyAll', 'Reset and reapply')}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="gap-1.5 h-8"
+                    onClick={() => {
+                      if (window.confirm(t('rules.confirmResetAndReapplyAll', 'Reset matching transaction categories, notes, and rule-managed descriptions, then reapply all active rules?'))) {
+                        applyAllMutation.mutate()
+                      }
+                    }}
+                    disabled={applyAllMutation.isPending}
+                    aria-label={t('rules.resetAndReapplyAll', 'Reset and reapply')}
+                  >
+                    <RefreshCw size={12} />
+                    <span className="hidden sm:inline">{t('rules.resetAndReapplyAll', 'Reset and reapply')}</span>
+                  </Button>
+                </Hint>
+                <Hint label={t('rules.add')}>
+                  <Button
+                    size="sm"
+                    className="gap-1.5 h-8"
+                    onClick={openCreate}
+                    aria-label={t('rules.add')}
+                  >
+                    <Plus size={13} /> <span className="hidden sm:inline">{t('rules.add')}</span>
+                  </Button>
+                </Hint>
               </div>
             ) : undefined
           }
@@ -507,6 +609,7 @@ export default function RulesPage() {
           </div>
           <select
             className={FILTER_CONTROL_CLASS}
+            aria-label={t('rules.filterByCategory')}
             value={filterCategory}
             onChange={(e) => setFilterCategory(e.target.value)}
           >
@@ -519,6 +622,7 @@ export default function RulesPage() {
           </select>
           <select
             className={FILTER_CONTROL_CLASS}
+            aria-label={t('rules.filterByStatus')}
             value={filterStatus}
             onChange={(e) => setFilterStatus(e.target.value as '' | 'active' | 'inactive')}
           >
@@ -528,6 +632,7 @@ export default function RulesPage() {
           </select>
           <select
             className={FILTER_CONTROL_CLASS}
+            aria-label={t('rules.filterByAction')}
             value={filterAction}
             onChange={(e) => setFilterAction(e.target.value)}
           >
@@ -582,7 +687,7 @@ export default function RulesPage() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 mb-1">
                       <p className="text-sm font-semibold text-foreground">{rule.name}</p>
-                      {!rule.is_active && (
+                      {!(toggling[rule.id] ?? rule.is_active) && (
                         <span className="text-[10px] font-semibold bg-muted text-muted-foreground px-1.5 py-0 rounded-full">
                           {t('rules.inactive')}
                         </span>
@@ -592,7 +697,18 @@ export default function RulesPage() {
                       </span>
                     </div>
                     <p className="text-xs text-muted-foreground font-mono truncate">
-                      {conditionSummary(rule.conditions, rule.conditions_op, t, (c) => c.field === 'payee_id' ? (payees.find(p => p.id === c.value)?.name ?? String(c.value)) : undefined)}
+                      {conditionSummary(rule.conditions, rule.conditions_op, t, (c) => {
+                        if (c.field === 'payee_id') {
+                          return payees.find(p => p.id === c.value)?.name ?? String(c.value)
+                        }
+                        if (c.field === 'category_id') {
+                          return displayCategories.find(cat => cat.id === c.value)?.name ?? String(c.value)
+                        }
+                        if (c.field === 'category_group_id') {
+                          return displayCategoryGroups.find(g => g.id === c.value)?.name ?? String(c.value)
+                        }
+                        return undefined
+                      })}
                     </p>
                     <p className="text-xs text-emerald-600 font-medium mt-0.5">
                       {actionSummary(rule.actions, displayCategories, payees, t)}
@@ -608,27 +724,30 @@ export default function RulesPage() {
                           not want to change. It lives on the row now, in
                           the same place and the same shape as on a
                           matching rule below. */}
-                      <button
-                        className={cn(
-                          'p-1.5 rounded-md transition-colors hover:bg-background',
-                          rule.is_active
-                            ? 'text-emerald-600 hover:text-emerald-700'
-                            : 'text-muted-foreground hover:text-foreground',
-                        )}
-                        onClick={(e) => { e.stopPropagation(); toggleMutation.mutate(rule) }}
-                        disabled={toggleMutation.isPending}
-                        title={t(rule.is_active ? 'rules.turnOff' : 'rules.turnOn')}
-                      >
-                        <Power size={13} />
-                      </button>
-                      <button
-                        className="p-1.5 rounded-md text-muted-foreground hover:text-rose-500 hover:bg-rose-50 transition-colors"
-                        onClick={(e) => { e.stopPropagation(); setDeletingRule(rule) }}
-                        disabled={deleteMutation.isPending}
-                        title={t('common.delete')}
-                      >
-                        <Trash2 size={13} />
-                      </button>
+                      {/* A switch reads as on or off at a glance; the
+                          power icon only did through its colour. The span
+                          keeps the click off the row, which opens the editor. */}
+                      <Hint label={t((toggling[rule.id] ?? rule.is_active) ? 'rules.activeHint' : 'rules.inactiveHint')}>
+                        <span className="inline-flex px-1" onClick={(e) => e.stopPropagation()}>
+                          <Switch
+                            size="sm"
+                            tone="success"
+                            checked={toggling[rule.id] ?? rule.is_active}
+                            onCheckedChange={() => { if (!(rule.id in toggling)) toggleMutation.mutate(rule) }}
+                            aria-label={t((toggling[rule.id] ?? rule.is_active) ? 'rules.turnOff' : 'rules.turnOn')}
+                          />
+                        </span>
+                      </Hint>
+                      <Hint label={t('common.delete')}>
+                        <button
+                          aria-label={t('common.delete')}
+                          className={cn('p-1.5', iconDanger)}
+                          onClick={(e) => { e.stopPropagation(); setDeletingRule(rule) }}
+                          disabled={deleteMutation.isPending}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </Hint>
                     </div>
                   )}
                 </div>
@@ -640,6 +759,9 @@ export default function RulesPage() {
             {hasFilters ? t('rules.noFilterResults') : t('rules.empty')}
           </p>
         )}
+        {/* The rules' "else": what happens when none of them matched. */}
+        {/* Hidden on a managed instance, where the operator sets it. */}
+        {categoryFallbackConfigurable && <CategoryFallbackRow canWrite={canWrite} />}
       </SectionCard>
 
       {/* Matching rules below categorization rules, because they are the
@@ -701,9 +823,11 @@ export default function RulesPage() {
         open={dialogOpen}
         onClose={() => { setDialogOpen(false); setEditing(null) }}
         rule={editing}
+        existingRules={rulesList}
         categories={categories}
         categoryGroups={categoryGroupsList ?? []}
         currentCategories={allCategoriesList ?? []}
+        currentCategoryGroups={allCategoryGroupsList ?? []}
         accounts={accountsList ?? []}
         payees={payees}
         onSave={(data) => {
@@ -811,16 +935,17 @@ function RulePacksDialog({ open, onClose }: { open: boolean; onClose: () => void
                 </Button>
               )}
               {pack.rules_from_pack > 0 && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive"
-                  onClick={() => setRemoving(pack)}
-                  aria-label={t('rules.removePackAria', { name: localized(pack.names, i18n.language) })}
-                  title={t('rules.removePack')}
-                >
-                  <Trash2 size={13} />
-                </Button>
+                <Hint label={t('rules.removePack')}>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className={cn('h-7 w-7 p-0', iconDanger)}
+                    onClick={() => setRemoving(pack)}
+                    aria-label={t('rules.removePackAria', { name: localized(pack.names, i18n.language) })}
+                  >
+                    <Trash2 size={13} />
+                  </Button>
+                </Hint>
               )}
             </div>
           ))}

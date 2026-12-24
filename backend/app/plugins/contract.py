@@ -30,6 +30,7 @@ from app.plugins.manifest import KEY_PATTERN
 from app.providers.base import (
     AccountData,
     BillData,
+    BillPaymentData,
     HoldingData,
     HoldingTradeData,
     ReservedBalanceData,
@@ -125,6 +126,36 @@ class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+#: The key of a plugin row's `raw_data` that keeps what the plugin last sent (see `Transaction.to_data`). Its
+#: `notes` are the exception: on a row whose notes someone took over, they stay the plugin's text from before (see
+#: `_refresh_synced_notes` in the connection service).
+SYNCED_TEXT = "securo_synced"
+#: Prefix of `raw_data` keys Securo reserves for its own sync bookkeeping
+#: (`securo_synced`, `securo_sync_payee`, `securo_user_edited`, ...); a plugin's
+#: `raw_data` may not set them.
+_SECURO_RAW_DATA_PREFIX = "securo_"
+
+
+def _blank_is_none(value: Any) -> Any:
+    if isinstance(value, str):
+        return value.strip() or None
+    return value
+
+
+def column_amount(value: Decimal) -> Decimal:
+    """`value` as the row's `Numeric(15, 2)` column keeps it.
+
+    The contract takes up to eight decimals and the column rounds the rest, so the snapshot rounds the same way: an
+    unrounded amount there never matches the stored one, and the refresh reading it back would take the amount for
+    the user's.
+    """
+    return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def synced_text(txn: Transaction) -> dict[str, Any]:
+    return {"amount": str(column_amount(txn.amount)), "type": txn.type, "payee": txn.payee, "notes": txn.notes}
+
+
 class Transaction(_Model):
     external_id: ExternalId
     description: str = Field(min_length=1, max_length=500)
@@ -136,16 +167,35 @@ class Transaction(_Model):
     amount_in_account_currency: PositiveMoney | None = None
     provider_category: str | None = Field(default=None, max_length=100)
     status: Literal["posted", "pending"] = "posted"
-    payee: str | None = Field(default=None, max_length=200)
+    payee: Annotated[str | None, BeforeValidator(_blank_is_none)] = Field(default=None, max_length=200)
+    """A payee of only spaces is none: Securo can't name a payee entity after it."""
+    notes: str | None = Field(default=None, max_length=1000)
+    """Text the list doesn't show but search and rules read: the bank's full purpose, a reference, an order number."""
     raw_data: dict[str, Any] | None = None
     installment_number: int | None = Field(default=None, ge=1)
     total_installments: int | None = Field(default=None, ge=1)
     installment_total_amount: PositiveMoney | None = None
     installment_purchase_date: _date | None = None
     bill_external_id: ExternalId | None = None
+    card_masked_number: str | None = Field(default=None, pattern=r"^[0-9A-Za-z]{4}$")
+    """The last four characters of the card used for this charge, never the full number. One credit-card account
+    can have several cards (additional, virtual), so the ending belongs to the transaction; on a credit-card account
+    Securo also links the card to it."""
+    card_credit_kind: Literal["refund", "payment"] | None = None
+    """What the bank says a credit on a credit-card account is: a refund reduces the bill, a payment settles it. Leave
+    it out when the bank doesn't say; never guess it from the description."""
 
     def to_data(self) -> TransactionData:
         fields = self.model_dump(exclude={"provider_category"})
+        # What the plugin sent, kept with the row: the next sync tells from it whether the row's payee and notes are
+        # still the plugin's (a correction then replaces them) or someone's edit (which stays). Drop any `securo_*`
+        # keys the plugin sent so it cannot set keys Securo keeps for its own sync bookkeeping.
+        raw = {
+            k: v
+            for k, v in (self.raw_data or {}).items()
+            if not k.startswith(_SECURO_RAW_DATA_PREFIX)
+        }
+        fields["raw_data"] = {**raw, SYNCED_TEXT: synced_text(self)}
         return TransactionData(**fields, pluggy_category=self.provider_category)
 
 
@@ -155,16 +205,29 @@ class Transaction(_Model):
 _NATIVE_BILL_KEYS = frozenset({"financeCharges"})
 
 
+class BillPayment(_Model):
+    """A confirmed payment the bank lists on a bill."""
+
+    external_id: ExternalId | None = None
+    date: _date
+    amount: PositiveMoney
+    currency: Currency
+
+
 class Bill(_Model):
     external_id: ExternalId
     due_date: _date
     total_amount: Money
     currency: Currency
     minimum_payment: PositiveMoney | None = None
+    payments: list[BillPayment] | None = None
+    """`None` when the bank doesn't list payments, which keeps what Securo stored; `[]` says there are none."""
     raw_data: dict[str, Any] | None = None
 
     def to_data(self) -> BillData:
-        data = BillData(**self.model_dump())
+        data = BillData(**self.model_dump(exclude={"payments"}))
+        if self.payments is not None:
+            data.payments = [BillPaymentData(**payment.model_dump()) for payment in self.payments]
         if data.raw_data and _NATIVE_BILL_KEYS & data.raw_data.keys():
             data.raw_data = {k: v for k, v in data.raw_data.items() if k not in _NATIVE_BILL_KEYS}
         return data
@@ -204,6 +267,7 @@ class Account(_Model):
     """The last four characters only, never the full number."""
     shared_balance_group: str | None = Field(default=None, max_length=100)
     stable_external_id: ExternalId | None = None
+    account_fingerprint: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     institution_external_id: ExternalId | None = None
     institution_name: str | None = Field(default=None, max_length=255)
     institution_logo: str | None = Field(default=None, pattern=KEY_PATTERN)

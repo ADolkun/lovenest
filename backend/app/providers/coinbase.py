@@ -24,7 +24,7 @@ PRO and VET are all real NYSE symbols as well as tokens — so asking a stock
 API for "AMP" returns a confidently wrong number. Holdings are therefore
 valued here, at sync time, and carry a price the equity source never sees.
 
-No new dependency: ``jose`` signs the token, ``cryptography`` backs it, and
+No new dependency: ``PyJWT`` signs the token, ``cryptography`` backs it, and
 ``httpx`` makes the calls — all three already ship with the app.
 """
 
@@ -42,9 +42,9 @@ from typing import Any, Never, override
 from urllib.parse import urlsplit
 
 import httpx
+import jwt
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
-from jose import jwt  # pyrefly: ignore[untyped-import] -- python-jose ships no type stubs
 
 from app.agents.services.crypto import decrypt, encrypt
 from app.core.config import get_settings
@@ -311,7 +311,7 @@ def _sign_request(key_name: str, private_key: str, method: str, path: str) -> st
             algorithm="ES256",
             headers={"kid": key_name, "nonce": secrets.token_hex(16)},
         )
-    except Exception as exc:  # jose raises a wide family here
+    except Exception as exc:  # signing raises a wide family: bad PEM, wrong curve, unsupported key
         raise SessionExpiredError(f"Coinbase API key could not sign a request: {exc}") from exc
 
 

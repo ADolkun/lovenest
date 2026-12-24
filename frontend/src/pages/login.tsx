@@ -37,6 +37,8 @@ type OIDCConfig = {
   enabled: boolean
   provider_name: string
   local_auth_enabled: boolean
+  /** EMAIL_ENABLED on the backend: the recovery link would work. */
+  password_reset_enabled?: boolean
 }
 
 export default function LoginPage() {
@@ -446,9 +448,50 @@ export default function LoginPage() {
                   {error}
                 </div>
               )}
-              {oidcEnabled && (
-                <Button type="button" className="w-full" onClick={handleOIDCLogin}>
-                  {t('auth.loginWithProvider', { provider: oidcConfig?.provider_name ?? 'OIDC' })}
+              <div className="space-y-1.5">
+                <Label htmlFor="email" className="text-sm">{t('auth.email')}</Label>
+                <Input
+                  id="email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value)
+                    setError('')
+                  }}
+                  placeholder="you@example.com"
+                  autoComplete="username webauthn"
+                  aria-describedby={error ? 'login-error' : undefined}
+                  required
+                />
+              </div>
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <Label htmlFor="password" className="text-sm">{t('auth.password')}</Label>
+                  {oidcConfig?.password_reset_enabled && (
+                    <Link
+                      to="/forgot-password"
+                      className="text-xs text-primary font-medium hover:underline"
+                    >
+                      {t('auth.forgotPassword')}
+                    </Link>
+                  )}
+                </div>
+                <Input
+                  id="password"
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="current-password"
+                  required
+                />
+              </div>
+            </CardContent>
+          )}
+          {!authConfigLoading && !noAuthMethodConfigured && (
+            <CardFooter className={`flex flex-col gap-4 px-8 pb-8 ${localAuthEnabled ? 'pt-2' : 'pt-6'}`}>
+              {localAuthEnabled && (
+                <Button type="submit" className="w-full" disabled={isLoading || isPasskeyLoading}>
+                  {isLoading ? t('common.loading') : t('auth.login')}
                 </Button>
               )}
               {oidcEnabled && showPasskeyLogin && (

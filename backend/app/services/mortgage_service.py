@@ -12,6 +12,7 @@ from app.models.mortgage_payment_allocation import (
 )
 from app.models.transaction import Transaction
 from app.services.credit_card_service import apply_effective_date
+from app.services.fx_rate_service import stamp_primary_amount
 
 
 async def opening_balance_date(session: AsyncSession, loan: Account) -> Optional[date]:
@@ -62,6 +63,22 @@ def principal_entry(
     return entry
 
 
+async def create_principal_entry(
+    session: AsyncSession,
+    loan: Account,
+    user_id: uuid.UUID,
+    payment: Transaction,
+    principal,
+    *,
+    allow_fetch: bool = True,
+) -> Transaction:
+    entry = principal_entry(loan, user_id, payment, principal)
+    await stamp_primary_amount(session, user_id, entry, allow_fetch=allow_fetch)
+    session.add(entry)
+    await session.flush()
+    return entry
+
+
 async def has_breakdown(
     session: AsyncSession, workspace_id: uuid.UUID, payment_id: uuid.UUID
 ) -> bool:
@@ -74,50 +91,6 @@ async def has_breakdown(
         .limit(1)
     )
     return linked is not None
-
-
-async def is_mortgage_linked(
-    session: AsyncSession, workspace_id: uuid.UUID, tx: Transaction
-) -> bool:
-    """A payment with a breakdown already moves its principal to the loan,
-    and the principal entry is that movement; neither can be a transfer too."""
-    return tx.source == MORTGAGE_PRINCIPAL_SOURCE or await has_breakdown(
-        session, workspace_id, tx.id
-    )
-
-
-async def delete_breakdown(
-    session: AsyncSession, payment_id: uuid.UUID, workspace_id: uuid.UUID
-) -> bool:
-    """Remove a payment's breakdown and the principal entries it posted.
-
-    Returns whether there was one. Does not commit.
-    """
-    existing = await session.execute(
-        select(MortgagePaymentAllocation.id, MortgagePaymentAllocation.loan_transaction_id).where(
-            MortgagePaymentAllocation.payment_transaction_id == payment_id,
-            MortgagePaymentAllocation.workspace_id == workspace_id,
-        )
-    )
-    rows = existing.all()
-    if not rows:
-        return False
-    loan_transaction_ids = [entry_id for _, entry_id in rows if entry_id is not None]
-    await session.execute(
-        delete(MortgagePaymentAllocation).where(
-            MortgagePaymentAllocation.payment_transaction_id == payment_id,
-            MortgagePaymentAllocation.workspace_id == workspace_id,
-        )
-    )
-    if loan_transaction_ids:
-        await session.execute(
-            delete(Transaction).where(
-                Transaction.id.in_(loan_transaction_ids),
-                Transaction.source == MORTGAGE_PRINCIPAL_SOURCE,
-            )
-        )
-    await session.flush()
-    return True
 
 
 async def resync_principal_entries(session: AsyncSession, loan: Account) -> None:
@@ -136,9 +109,14 @@ async def resync_principal_entries(session: AsyncSession, loan: Account) -> None
     for allocation, payment in rows.all():
         wanted = posts_principal(loan, allocation.principal_amount, payment.date, opening_date)
         if wanted and allocation.loan_transaction_id is None:
-            entry = principal_entry(loan, payment.user_id, payment, allocation.principal_amount)
-            session.add(entry)
-            await session.flush()
+            entry = await create_principal_entry(
+                session,
+                loan,
+                payment.user_id,
+                payment,
+                allocation.principal_amount,
+                allow_fetch=False,
+            )
             allocation.loan_transaction_id = entry.id
         elif not wanted and allocation.loan_transaction_id is not None:
             entry_id = allocation.loan_transaction_id

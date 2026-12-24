@@ -34,40 +34,36 @@ export type DrillDownTotals = {
  * projections from falling through the gaps: they have no transaction behind
  * them, so a status test can never place them.
  *
- * With `netOf`, rows of the other type count against the total instead of
- * toward it. An expenses panel lists refunds and reimbursements beside the
- * debits they offset, and its total has to come out net, as the dashboard
- * figure it opened from does. Without it every row adds its magnitude.
- *
- * A row with reimbursement links counts only its unlinked share: an expense
- * net of what repaid it, a credit net of what it repaid. The share scales
- * `amountPrimary` too, so the figure stays the one the dashboard computed.
- *
- * Foreign-currency rows are converted through `amountPrimary`; when that is
- * missing the row is skipped rather than added as if its raw amount were
- * already in the user's currency. This matches how `get_summary` computes
- * `monthly_*_primary` on the backend.
+ * A row counts its primary stamp whenever it has one: that is the value the
+ * dashboard, the reports and the list summary total a row with, so the
+ * footer agrees with the counter that opened the panel (#467), a typed
+ * conversion included (ADR 0031). A row in the user's own currency without a
+ * stamp counts its amount; a foreign row without one is skipped rather than
+ * added as if its raw amount were already in the user's currency.
  */
 export function sumDrillDownTotals(
   items: DrillDownTotalsItem[],
   userCurrency: string,
-  netOf?: 'debit' | 'credit',
+  /**
+   * Rows of this type take off every total but the net one, as money back
+   * takes off the expenses card (#1177).
+   */
+  subtract?: 'debit' | 'credit',
 ): DrillDownTotals {
   return items.reduce<DrillDownTotals>(
     (totals, item) => {
-      const unlinkedShare = 1 - linkedFraction(item.amount, item.linkedAmount)
-      const magnitude = unlinkedShare * (item.currency === userCurrency
-        ? Math.abs(item.amount)
-        : item.amountPrimary != null
-          ? Math.abs(item.amountPrimary)
-          : 0)
-      const amount = netOf && item.type !== netOf ? -magnitude : magnitude
+      const amount = item.amountPrimary != null
+        ? Math.abs(item.amountPrimary)
+        : item.currency === userCurrency
+          ? Math.abs(item.amount)
+          : 0
+      const counted = subtract && item.type === subtract ? -amount : amount
 
-      totals.total += amount
-      totals.netTotal += item.type === 'credit' ? magnitude : -magnitude
-      if (item.isProjected) totals.projectedTotal += amount
-      else if (item.isPending) totals.pendingTotal += amount
-      else totals.postedTotal += amount
+      totals.absTotal += counted
+      totals.netTotal += item.type === 'credit' ? amount : -amount
+      if (item.isProjected) totals.projectedTotal += counted
+      else if (item.isPending) totals.pendingTotal += counted
+      else totals.postedTotal += counted
       return totals
     },
     { total: 0, netTotal: 0, postedTotal: 0, pendingTotal: 0, projectedTotal: 0 },

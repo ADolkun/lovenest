@@ -4,6 +4,8 @@ Decisions this fork made about how Lovenest differs from upstream Securo: invest
 
 `docs/adr/` is upstream's and upstream-owned: the fork never edits it, so a sync merges cleanly. Lovenest decisions go here.
 
+Upstream's ADRs and docs cite upstream's migration numbers: ours are upstream's + 21 for 099 to 118, and + 22 from 119 on.
+
 ## Adding one
 
 - Take the next number in this directory and name the file `NNNN-the-decision-as-a-sentence.md`.

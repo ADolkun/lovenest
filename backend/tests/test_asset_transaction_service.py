@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 import pytest
 import pytest_asyncio
 from fastapi import HTTPException
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.app_clock import app_timezone, app_today, use_resolved_timezone
@@ -21,7 +21,7 @@ from app.models.asset import Asset
 from app.models.asset_transaction import AssetTransaction
 from app.models.asset_value import AssetValue
 from app.models.user import User
-from app.providers.market_price import MarketPriceProvider
+from app.providers.market_price import LatestClose, MarketPriceProvider, MarketPriceRateLimitedError
 from app.schemas.asset import (
     AssetBuyCreate,
     AssetCreate,
@@ -32,6 +32,7 @@ from app.schemas.asset import (
 )
 from app.services import asset_import_service, asset_service, asset_transaction_service
 from app.services.asset_transaction_service import _detect_oversell, _recompute
+from tests.conftest import TestSessionLocal
 
 
 async def test_explicit_null_trade_price_is_rejected_before_mutating_row(session, test_workspace, market_asset):
@@ -121,6 +122,74 @@ def test_recompute_orders_by_date_not_insertion():
     assert pos["average_price"].quantize(Decimal("0.01")) == Decimal("100.00")
 
 
+def test_closed_position_of_a_single_round_trip():
+    pos = asset_transaction_service.closed_position([
+        _tx("buy", "10", "100", date(2026, 1, 1), fee="5"),
+        _tx("sell", "10", "120", date(2026, 2, 1), fee="3"),
+    ])
+    assert pos == {
+        "average_buy_price": Decimal("100.5"),
+        "average_sell_price": Decimal("120"),
+        "sold_cost": Decimal("1005.00"),
+        "sale_proceeds": Decimal("1197.00"),
+    }
+    # Invested + result (192) is exactly what came back.
+    assert pos["sold_cost"] + Decimal("192") == pos["sale_proceeds"]
+
+
+def test_closed_position_weights_the_average_sell_price():
+    pos = asset_transaction_service.closed_position([
+        _tx("buy", "10", "100", date(2026, 1, 1)),
+        _tx("buy", "10", "120", date(2026, 1, 2)),
+        _tx("sell", "5", "130", date(2026, 2, 1)),
+        _tx("sell", "15", "150", date(2026, 3, 1)),
+    ])
+    assert pos is not None
+    # (5 * 130 + 15 * 150) / 20 = 145
+    assert pos["average_sell_price"] == Decimal("145")
+    assert pos["average_buy_price"] == Decimal("110")
+    assert pos["sale_proceeds"] == Decimal("2900.00")
+    assert pos["sold_cost"] == Decimal("2200.00")
+
+
+def test_closed_position_rescales_sells_from_before_a_split():
+    pos = asset_transaction_service.closed_position([
+        _tx("buy", "10", "100", date(2026, 1, 1)),
+        _tx("sell", "4", "120", date(2026, 2, 1)),
+        _split(1, 2, date(2026, 3, 1)),
+        _tx("sell", "12", "70", date(2026, 4, 1)),
+    ])
+    assert pos is not None
+    # 4 units before the split count as 8, so 20 units in all.
+    assert pos["average_buy_price"] == Decimal("50")
+    assert pos["average_sell_price"] == Decimal("66")
+    assert pos["sale_proceeds"] == Decimal("1320.00")
+    assert pos["sold_cost"] == Decimal("1000.00")
+    realized = _recompute([
+        _tx("buy", "10", "100", date(2026, 1, 1)),
+        _tx("sell", "4", "120", date(2026, 2, 1)),
+        _split(1, 2, date(2026, 3, 1)),
+        _tx("sell", "12", "70", date(2026, 4, 1)),
+    ])["realized_gain"]
+    assert pos["sold_cost"] + realized == pos["sale_proceeds"]
+
+
+def test_closed_position_average_buy_price_survives_a_fraction_of_a_unit():
+    # 0.001 units: the cost is 0.104, which rounded to the cent would read 100.
+    pos = asset_transaction_service.closed_position([
+        _tx("buy", "0.001", "104", date(2026, 1, 1)),
+        _tx("sell", "0.001", "204", date(2026, 2, 1)),
+    ])
+    assert pos is not None
+    assert pos["average_buy_price"] == Decimal("104")
+
+
+def test_closed_position_is_none_without_sells():
+    assert asset_transaction_service.closed_position([
+        _tx("buy", "10", "100", date(2026, 1, 1)),
+    ]) is None
+
+
 # ---------------------------------------------------------------------------
 # Stock splits (issue #944): pure replay
 # ---------------------------------------------------------------------------
@@ -189,14 +258,19 @@ def test_recompute_applies_a_split_before_the_trades_of_its_day():
 
 
 @pytest.mark.parametrize(
-    "held,after",
-    [("10", "3.333333333333333333"), ("20", "6.666666666666666666")],  # the second would round to ...667
+    "held,after,legacy_precision",
+    [
+        ("10", "3.33333333", False),
+        ("20", "6.66666666", False),  # half-up would round this up
+        ("10", "3.333333", True),  # a pre-upgrade sale must still close the position
+    ],
 )
-def test_recompute_rounds_split_units_down_to_the_ledger_scale(held, after):
+def test_recompute_rounds_split_units_down_to_the_ledger_precision(held, after, legacy_precision):
     # A 3 → 1 reverse split leaves repeating decimals; rounded down, the position
     # can still be sold out whole.
     buy = _tx("buy", held, "10", date(2026, 1, 1))
     split = _split(3, 1, date(2026, 2, 1))
+    split.legacy_quantity_precision = legacy_precision
     assert _recompute([buy, split])["units"] == Decimal(after)
 
     sell = _tx("sell", after, "12", date(2026, 3, 1))
@@ -304,6 +378,26 @@ async def test_add_buys_sets_units_average_and_cost_basis(session, test_workspac
 
 
 @pytest.mark.asyncio
+async def test_a_quantity_with_more_decimals_than_the_column_is_stored_rounded(
+    session, test_workspace, market_asset
+):
+    """The column keeps eight decimals. Rounding before the checks and the insert
+    means the ledger that was validated is the ledger that is stored, on any
+    database."""
+    await asset_transaction_service.add_transaction(
+        session, market_asset.id, test_workspace.id,
+        AssetTransactionCreate(
+            kind="buy", quantity=Decimal("0.123456785"), price=Decimal("20"),
+            date=date(2026, 1, 1),
+        ),
+    )
+    row = (await session.execute(select(AssetTransaction))).scalar_one()
+    assert row.quantity == Decimal("0.12345679")
+    await session.refresh(market_asset)
+    assert market_asset.units == Decimal("0.12345679")
+
+
+@pytest.mark.asyncio
 async def test_sell_records_realized_gain(session, test_workspace, market_asset):
     await asset_transaction_service.add_transaction(
         session, market_asset.id, test_workspace.id,
@@ -350,6 +444,90 @@ async def test_update_transaction_recomputes(session, test_workspace, market_ass
     assert read.units == 20
     assert read.average_price is not None
     assert round(read.average_price, 2) == 20.00
+
+
+@pytest.mark.asyncio
+async def test_an_edit_validates_against_the_row_as_it_is_once_the_holding_is_locked(
+    session, test_workspace, market_asset
+):
+    """A notes-only edit must not pass its checks on the values it loaded.
+
+    Another request took the buy down from 10 to 3 while this one waited for
+    the holding lock, and a sale of 4 is now short against it. The row this
+    session already holds comes back at 10 unless the read after the lock
+    refreshes it, and the edit is validated — and allowed — on units that are
+    no longer stored.
+    """
+    await asset_transaction_service.add_transaction(
+        session, market_asset.id, test_workspace.id,
+        AssetTransactionCreate(kind="buy", quantity=Decimal("10"), price=Decimal("20"), date=date(2026, 1, 1)),
+    )
+    txs = await asset_transaction_service.list_asset_transactions(session, market_asset.id, test_workspace.id)
+    assert txs is not None
+    stale = await session.get(AssetTransaction, txs[0].id)
+    assert stale.quantity == Decimal("10")
+    # The other request, committed after this one loaded the row.
+    async with TestSessionLocal() as writer:
+        await writer.execute(
+            update(AssetTransaction)
+            .where(AssetTransaction.id == txs[0].id)
+            .values(quantity=Decimal("3"))
+        )
+        writer.add(AssetTransaction(
+            asset_id=market_asset.id, workspace_id=test_workspace.id, kind="sell",
+            quantity=Decimal("4"), price=Decimal("30"), fee=Decimal("0"),
+            date=date(2026, 3, 1), source="manual",
+        ))
+        await writer.commit()
+
+    with pytest.raises(HTTPException) as exc:
+        await asset_transaction_service.update_transaction(
+            session, txs[0].id, test_workspace.id, AssetTransactionUpdate(notes="edited"),
+        )
+
+    assert exc.value.status_code == 422
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["update", "delete"])
+async def test_an_entry_removed_while_the_lock_is_taken_answers_not_found(
+    session, test_workspace, market_asset, monkeypatch, operation
+):
+    """The row was there on the first read and gone by the time the holding
+    lock came through, as another request's delete leaves it.
+
+    That is a not-found (`None`), not the 500 a `session.refresh` of a row that
+    no longer exists would raise.
+    """
+    await asset_transaction_service.add_transaction(
+        session, market_asset.id, test_workspace.id,
+        AssetTransactionCreate(kind="buy", quantity=Decimal("10"), price=Decimal("20"), date=date(2026, 1, 1)),
+    )
+    txs = await asset_transaction_service.list_asset_transactions(session, market_asset.id, test_workspace.id)
+    assert txs is not None
+    tx_id = txs[0].id
+
+    real_lock = asset_transaction_service._lock_asset
+
+    async def lock_after_the_delete(session_, asset_id, workspace_id):
+        await session_.execute(
+            delete(AssetTransaction)
+            .where(AssetTransaction.id == tx_id)
+            .execution_options(synchronize_session=False)
+        )
+        return await real_lock(session_, asset_id, workspace_id)
+
+    monkeypatch.setattr(asset_transaction_service, "_lock_asset", lock_after_the_delete)
+
+    if operation == "delete":
+        read = await asset_transaction_service.delete_transaction(
+            session, tx_id, test_workspace.id,
+        )
+    else:
+        read = await asset_transaction_service.update_transaction(
+            session, tx_id, test_workspace.id, AssetTransactionUpdate(notes="edited"),
+        )
+    assert read is None
 
 
 @pytest.mark.asyncio
@@ -618,7 +796,11 @@ async def test_split_is_refused_on_holdings_the_ledger_does_not_drive(
     session.add(asset)
     await session.commit()
     # Units are on record, so the refusal is about the holding, not the ledger.
-    await _buy(session, test_workspace, asset, "10", "20", date(2026, 1, 1))
+    session.add(AssetTransaction(
+        asset_id=asset.id, workspace_id=test_workspace.id, kind="buy",
+        quantity=Decimal("10"), price=Decimal("20"), fee=Decimal("0"), date=date(2026, 1, 1),
+    ))
+    await session.commit()
 
     with pytest.raises(HTTPException) as exc:
         await _add_split(session, test_workspace, asset, 1, 100, date(2026, 2, 1))
@@ -1098,6 +1280,59 @@ async def test_a_second_split_is_judged_on_the_holding_it_leaves(session, test_w
     assert len(await _ledger(session, test_workspace, market_asset)) == 2
 
 
+@pytest.mark.asyncio
+async def test_a_split_with_a_fraction_of_a_unit_is_still_refused(
+    session, test_workspace, market_asset
+):
+    """The column rounds to eight decimals, but the check on a split's quantity
+    reads what was entered: 0.000000004 is not the zero "no quantity" looks like."""
+    await _buy(session, test_workspace, market_asset, "10", "100", date(2026, 1, 1))
+
+    with pytest.raises(HTTPException) as exc:
+        await _add_split(
+            session, test_workspace, market_asset, 1, 2, date(2026, 2, 1),
+            quantity=Decimal("0.000000004"),
+        )
+
+    assert exc.value.status_code == 422
+    assert exc.value.detail == _NO_MONEY
+    assert len(await _ledger(session, test_workspace, market_asset)) == 1
+
+
+@pytest.mark.asyncio
+async def test_editing_a_split_to_a_fraction_of_a_unit_is_refused(
+    session, test_workspace, market_asset
+):
+    await _buy(session, test_workspace, market_asset, "10", "100", date(2026, 1, 1))
+    await _add_split(session, test_workspace, market_asset, 1, 2, date(2026, 2, 1))
+    split = next(tx for tx in await _ledger(session, test_workspace, market_asset) if tx.kind == "split")
+
+    with pytest.raises(HTTPException) as exc:
+        await asset_transaction_service.update_transaction(
+            session, split.id, test_workspace.id,
+            AssetTransactionUpdate(quantity=Decimal("0.000000004")),
+        )
+
+    assert exc.value.status_code == 422
+    assert exc.value.detail == _NO_MONEY
+    assert not session.dirty
+    assert await _split_ratio(session, split.id) == (1, 2)
+
+
+@pytest.mark.asyncio
+async def test_a_quantity_too_large_to_round_is_a_validation_error(
+    session, test_workspace, market_asset
+):
+    """1e23 has more digits than the column: rounding it raises, so the request
+    has to answer 422 instead of failing with a 500."""
+    with pytest.raises(HTTPException) as exc:
+        await _buy(session, test_workspace, market_asset, "1e23", "100", date(2026, 1, 1))
+
+    assert exc.value.status_code == 422
+    assert exc.value.detail == _TOO_LARGE
+    assert not session.new
+
+
 async def _too_large(call) -> None:
     with pytest.raises(HTTPException) as exc:
         await call
@@ -1321,6 +1556,328 @@ async def test_deleting_the_split_values_today_at_the_quote_again(session, test_
     assert stored.amount == pytest.approx(Decimal("1500"))
 
 
+class _DatedCloses(_FakeProvider):
+    """A batch feed that says which trading day each close is from."""
+
+    def __init__(self, closes: dict[str, LatestClose]):
+        super().__init__({s: _quote(s, float(c.price)) for s, c in closes.items()})
+        self._closes = closes
+
+    async def get_latest_closes(self, symbols: list[str]) -> dict[str, Optional[LatestClose]]:
+        return {s.upper(): self._closes.get(s.upper()) for s in symbols}
+
+
+class _SplitDuringTheFallback(_FakeProvider):
+    """A feed that records a split while the sweep waits on another symbol."""
+
+    def __init__(
+        self,
+        *,
+        closes: dict[str, LatestClose],
+        quotes: dict[str, MarketSymbolQuote],
+        session: AsyncSession,
+        workspace,
+        asset: Asset,
+        split_on: date,
+    ) -> None:
+        super().__init__(quotes)
+        self._closes = closes
+        self._session = session
+        self._workspace = workspace
+        self._asset = asset
+        self._split_on = split_on
+
+    async def get_latest_closes(self, symbols: list[str]) -> dict[str, Optional[LatestClose]]:
+        return {s.upper(): self._closes.get(s.upper()) for s in symbols}
+
+    async def get_quote(self, symbol: str) -> Optional[MarketSymbolQuote]:
+        # The editor records the split while this fallback quote is in flight,
+        # after the batch answered and before the sweep takes its locks.
+        await _add_split(self._session, self._workspace, self._asset, 1, 2, self._split_on)
+        return await super().get_quote(symbol)
+
+
+@pytest.mark.asyncio
+async def test_the_refresh_skips_a_close_from_before_the_split(session, test_workspace, market_asset):
+    # Issue #1357: before the market opens on the split day, the feed's latest
+    # close is yesterday's, per pre-split unit.
+    quoted_at = await _holding_quoted_yesterday(session, test_workspace, market_asset)
+    today = app_today()
+    await _add_split(session, test_workspace, market_asset, 1, 100, today)
+    feed = _DatedCloses({"PETR4.SA": LatestClose(Decimal("500"), today - timedelta(days=1))})
+
+    result = await asset_service.refresh_all_market_prices(session, market_provider=feed)
+
+    assert result == {"refreshed": 0, "skipped": 1, "rate_limited": 0}
+    assert await _today_value(session, market_asset) is None
+    await session.refresh(market_asset)
+    assert market_asset.last_price == Decimal("500")
+    assert market_asset.last_price_at.replace(tzinfo=None) == quoted_at.replace(tzinfo=None)
+    assert (await _trend(session, test_workspace, market_asset))[today.isoformat()] == pytest.approx(1500)
+
+
+@pytest.mark.asyncio
+async def test_the_refresh_stores_a_close_from_the_split_day(session, test_workspace, market_asset):
+    await _holding_quoted_yesterday(session, test_workspace, market_asset)
+    today = app_today()
+    await _add_split(session, test_workspace, market_asset, 1, 100, today)
+    feed = _DatedCloses({"PETR4.SA": LatestClose(Decimal("5.05"), today)})
+
+    result = await asset_service.refresh_all_market_prices(session, market_provider=feed)
+
+    assert result == {"refreshed": 1, "skipped": 0, "rate_limited": 0}
+    stored = await _today_value(session, market_asset)
+    assert stored is not None
+    assert stored.price == Decimal("5.05")
+    assert stored.amount == pytest.approx(Decimal("1515"))
+
+
+@pytest.mark.asyncio
+async def test_the_refresh_stores_an_older_close_when_no_split_followed(session, test_workspace, market_asset):
+    # A weekend or holiday close is still the latest price when no split came after it.
+    await _holding_quoted_yesterday(session, test_workspace, market_asset)
+    today = app_today()
+    await _add_split(session, test_workspace, market_asset, 1, 100, today - timedelta(days=10))
+    feed = _DatedCloses({"PETR4.SA": LatestClose(Decimal("5.10"), today - timedelta(days=3))})
+
+    result = await asset_service.refresh_all_market_prices(session, market_provider=feed)
+
+    assert result["refreshed"] == 1
+    stored = await _today_value(session, market_asset)
+    assert stored is not None
+    assert stored.amount == pytest.approx(Decimal("1530"))
+
+
+@pytest.mark.asyncio
+async def test_the_refresh_reads_split_dates_after_locking_the_holdings(
+    session, test_workspace, test_user, market_asset
+):
+    # The split lands during the sweep, not before it: the batch answered with
+    # yesterday's close and the editor recorded the split while another
+    # symbol's fallback quote was pending. Read before the locks, the split
+    # dates would miss it and the pre-split close would be stored for the
+    # units after the split.
+    quoted_at = await _holding_quoted_yesterday(session, test_workspace, market_asset)
+    other = Asset(
+        id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
+        name="Vale", type="stock", currency="BRL",
+        valuation_method="market_price", ticker="VALE3.SA",
+        last_price=Decimal("60"),
+    )
+    session.add(other)
+    await session.commit()
+
+    today = app_today()
+    feed = _SplitDuringTheFallback(
+        closes={"PETR4.SA": LatestClose(Decimal("500"), today - timedelta(days=1))},
+        quotes={"VALE3.SA": _quote("VALE3.SA", 61.0)},
+        session=session, workspace=test_workspace, asset=market_asset, split_on=today,
+    )
+
+    result = await asset_service.refresh_all_market_prices(
+        session, market_provider=feed, workspace_id=test_workspace.id
+    )
+
+    # The split holding keeps yesterday's quote instead of today's pre-split
+    # close valued over the units after the split...
+    assert result == {"refreshed": 1, "skipped": 1, "rate_limited": 0}
+    assert await _today_value(session, market_asset) is None
+    await session.refresh(market_asset)
+    assert market_asset.last_price == Decimal("500")
+    assert market_asset.last_price_at.replace(tzinfo=None) == quoted_at.replace(tzinfo=None)
+    assert (await _trend(session, test_workspace, market_asset))[today.isoformat()] == pytest.approx(1500)
+    # ...and the holding that needed the fallback still gets its quote.
+    await session.refresh(other)
+    assert other.last_price == Decimal("61")
+
+
+class _QuoteWithoutBatch(_FakeProvider):
+    """A feed whose batch misses every symbol, so the sweep falls back to quotes."""
+
+    async def get_latest_prices(self, symbols: list[str]) -> dict[str, Optional[Decimal]]:
+        return {}
+
+
+class _DatedClosesAndLiveQuote(_FakeProvider):
+    """A live quote with no day, and a batch close that says its day."""
+
+    def __init__(self, quote: MarketSymbolQuote, close: Optional[LatestClose]):
+        super().__init__({quote.symbol.upper(): quote})
+        self._close = close
+        self.close_calls = 0
+
+    async def get_latest_closes(self, symbols: list[str]) -> dict[str, Optional[LatestClose]]:
+        self.close_calls += 1
+        return {s.upper(): self._close for s in symbols}
+
+
+class _ClosesThatFail(_DatedClosesAndLiveQuote):
+    """A feed whose latest-close lookup raises, as a provider outage does."""
+
+    def __init__(self, quote: MarketSymbolQuote, error: Exception):
+        super().__init__(quote, None)
+        self._error = error
+
+    async def get_latest_closes(self, symbols: list[str]) -> dict[str, Optional[LatestClose]]:
+        self.close_calls += 1
+        raise self._error
+
+
+# The split-day guard from issue #1357 covered only the batch close. The per-row
+# refresh, the sweep's per-asset fallback and recording the split itself
+# still stored the previous session's close for the units after the split.
+
+
+@pytest.mark.asyncio
+async def test_the_single_refresh_skips_a_close_from_before_the_split(session, test_workspace, market_asset):
+    quoted_at = await _holding_quoted_yesterday(session, test_workspace, market_asset)
+    today = app_today()
+    await _add_split(session, test_workspace, market_asset, 1, 100, today)
+    feed = _DatedClosesAndLiveQuote(
+        _quote("PETR4.SA", 500.0), LatestClose(Decimal("500"), today - timedelta(days=1))
+    )
+
+    ok = await asset_service.refresh_market_price_asset(session, market_asset, market_provider=feed)
+    await session.commit()
+
+    assert ok is False
+    assert await _today_value(session, market_asset) is None
+    await session.refresh(market_asset)
+    assert market_asset.last_price == Decimal("500")
+    assert market_asset.last_price_at.replace(tzinfo=None) == quoted_at.replace(tzinfo=None)
+    assert (await _trend(session, test_workspace, market_asset))[today.isoformat()] == pytest.approx(1500)
+
+
+@pytest.mark.asyncio
+async def test_the_single_refresh_skips_when_the_close_has_no_day(session, test_workspace, market_asset):
+    await _holding_quoted_yesterday(session, test_workspace, market_asset)
+    await _add_split(session, test_workspace, market_asset, 1, 100, app_today())
+    feed = _DatedClosesAndLiveQuote(_quote("PETR4.SA", 500.0), LatestClose(Decimal("500"), None))
+
+    ok = await asset_service.refresh_market_price_asset(session, market_asset, market_provider=feed)
+
+    assert ok is False
+    assert await _today_value(session, market_asset) is None
+
+
+@pytest.mark.asyncio
+async def test_the_single_refresh_survives_a_failed_close_lookup(session, test_workspace, market_asset):
+    quoted_at = await _holding_quoted_yesterday(session, test_workspace, market_asset)
+    await _add_split(session, test_workspace, market_asset, 1, 100, app_today())
+    feed = _ClosesThatFail(_quote("PETR4.SA", 5.05), RuntimeError("upstream down"))
+
+    ok = await asset_service.refresh_market_price_asset(session, market_asset, market_provider=feed)
+
+    assert ok is False
+    assert await _today_value(session, market_asset) is None
+    await session.refresh(market_asset)
+    assert market_asset.last_price == Decimal("500")
+    assert market_asset.last_price_at.replace(tzinfo=None) == quoted_at.replace(tzinfo=None)
+
+
+@pytest.mark.asyncio
+async def test_the_single_refresh_still_reports_a_rate_limited_close_lookup(
+    session, test_workspace, market_asset
+):
+    await _holding_quoted_yesterday(session, test_workspace, market_asset)
+    await _add_split(session, test_workspace, market_asset, 1, 100, app_today())
+    feed = _ClosesThatFail(_quote("PETR4.SA", 5.05), MarketPriceRateLimitedError("slow down"))
+
+    with pytest.raises(MarketPriceRateLimitedError):
+        await asset_service.refresh_market_price_asset(session, market_asset, market_provider=feed)
+
+    assert await _today_value(session, market_asset) is None
+
+
+@pytest.mark.asyncio
+async def test_the_single_refresh_stores_the_validated_close_price_on_the_split_day(
+    session, test_workspace, market_asset
+):
+    await _holding_quoted_yesterday(session, test_workspace, market_asset)
+    today = app_today()
+    await _add_split(session, test_workspace, market_asset, 1, 100, today)
+    feed = _DatedClosesAndLiveQuote(_quote("PETR4.SA", 5.05), LatestClose(Decimal("5.02"), today))
+
+    ok = await asset_service.refresh_market_price_asset(session, market_asset, market_provider=feed)
+    await session.commit()
+
+    assert ok is True
+    # The dated close is the observation whose day passed the split guard, so
+    # its price is the one stored: the live quote has no trading day and may
+    # still be the previous session's pre-split close.
+    stored = await _today_value(session, market_asset)
+    assert stored is not None
+    assert stored.price == Decimal("5.02")
+    assert stored.amount == pytest.approx(Decimal("1506"))
+
+
+@pytest.mark.asyncio
+async def test_the_single_refresh_asks_no_close_after_an_old_split(session, test_workspace, market_asset):
+    await _holding_quoted_yesterday(session, test_workspace, market_asset)
+    await _add_split(session, test_workspace, market_asset, 1, 100, app_today() - timedelta(days=10))
+    feed = _DatedClosesAndLiveQuote(_quote("PETR4.SA", 5.10), None)
+
+    ok = await asset_service.refresh_market_price_asset(session, market_asset, market_provider=feed)
+    await session.commit()
+
+    assert ok is True
+    assert feed.close_calls == 0
+    stored = await _today_value(session, market_asset)
+    assert stored is not None
+    assert stored.amount == pytest.approx(Decimal("1530"))
+
+
+@pytest.mark.asyncio
+async def test_the_refresh_fallback_skips_a_quote_on_the_split_day(session, test_workspace, market_asset):
+    quoted_at = await _holding_quoted_yesterday(session, test_workspace, market_asset)
+    await _add_split(session, test_workspace, market_asset, 1, 100, app_today())
+    feed = _QuoteWithoutBatch({"PETR4.SA": _quote("PETR4.SA", 500.0)})
+
+    result = await asset_service.refresh_all_market_prices(session, market_provider=feed)
+
+    assert result == {"refreshed": 0, "skipped": 1, "rate_limited": 0}
+    assert await _today_value(session, market_asset) is None
+    await session.refresh(market_asset)
+    assert market_asset.last_price_at.replace(tzinfo=None) == quoted_at.replace(tzinfo=None)
+
+
+@pytest.mark.asyncio
+async def test_the_refresh_fallback_still_quotes_after_an_old_split(session, test_workspace, market_asset):
+    await _holding_quoted_yesterday(session, test_workspace, market_asset)
+    await _add_split(session, test_workspace, market_asset, 1, 100, app_today() - timedelta(days=10))
+    feed = _QuoteWithoutBatch({"PETR4.SA": _quote("PETR4.SA", 5.10)})
+
+    result = await asset_service.refresh_all_market_prices(session, market_provider=feed)
+
+    assert result == {"refreshed": 1, "skipped": 0, "rate_limited": 0}
+    stored = await _today_value(session, market_asset)
+    assert stored is not None
+    assert stored.amount == pytest.approx(Decimal("1530"))
+
+
+@pytest.mark.asyncio
+async def test_a_split_recorded_the_day_it_was_quoted_keeps_today_at_the_old_value(
+    session, test_workspace, market_asset
+):
+    # The morning sweep stored the previous session's close under today; the
+    # split recorded later that day must not multiply it by the new units.
+    await _holding_quoted_yesterday(session, test_workspace, market_asset)
+    today = app_today()
+    market_asset.last_price_at = datetime.combine(today, time.min, tzinfo=app_timezone())
+    session.add(AssetValue(
+        asset_id=market_asset.id, workspace_id=test_workspace.id, amount=Decimal("1500"),
+        price=Decimal("500"), date=today, source="sync",
+    ))
+    await session.commit()
+
+    read = await _add_split(session, test_workspace, market_asset, 1, 100, today)
+
+    assert read.units == 300
+    stored = await _today_value(session, market_asset)
+    assert stored is not None
+    assert stored.amount == pytest.approx(Decimal("1500"))
+
+
 @pytest.mark.asyncio
 async def test_a_trade_without_splits_updates_today_but_not_the_quote_time(session, test_workspace, market_asset):
     quoted_at = await _holding_quoted_yesterday(session, test_workspace, market_asset)
@@ -1347,19 +1904,34 @@ async def test_a_quote_from_before_a_split_doesnt_count_towards_the_size_limit(s
 
 
 @pytest.mark.parametrize(
-    ("quoted_at", "split_on", "predates"),
+    ("quoted_at", "split_on", "recorded_at", "predates"),
     [
-        (_QUOTED_AT, date(2020, 1, 2), True),
-        (_QUOTED_AT, date(2020, 1, 1), False),
-        (_QUOTED_AT, date(2019, 12, 31), False),
-        # 23:30 UTC on Jan 1 is already Jan 2 in Madrid, so a Jan 2 split isn't newer.
-        (datetime(2020, 1, 1, 23, 30, tzinfo=timezone.utc), date(2020, 1, 2), False),
-        (None, date(2020, 1, 2), False),
+        (_QUOTED_AT, date(2020, 1, 2), None, True),
+        (_QUOTED_AT, date(2019, 12, 31), None, False),
+        # Quoted on the split day before the split was recorded: possibly the
+        # previous session's close.
+        (_QUOTED_AT, date(2020, 1, 1), None, True),
+        (_QUOTED_AT, date(2020, 1, 1), _QUOTED_AT + timedelta(hours=1), True),
+        # Quoted after the split was recorded: the refresh checked its session.
+        (_QUOTED_AT, date(2020, 1, 1), _QUOTED_AT - timedelta(hours=1), False),
+        # 23:30 UTC on Jan 1 is already Jan 2 in Madrid, so it is a split-day
+        # quote, newer than a split recorded at 23:00 UTC.
+        (
+            datetime(2020, 1, 1, 23, 30, tzinfo=timezone.utc), date(2020, 1, 2),
+            datetime(2020, 1, 1, 23, 0, tzinfo=timezone.utc), False,
+        ),
+        (
+            datetime(2020, 1, 1, 22, 30, tzinfo=timezone.utc), date(2020, 1, 2),
+            datetime(2020, 1, 1, 22, 0, tzinfo=timezone.utc), True,
+        ),
+        (None, date(2020, 1, 2), None, False),
     ],
 )
-def test_quote_predates_a_split_reads_the_workspace_calendar(quoted_at, split_on, predates):
+def test_quote_predates_a_split_reads_the_workspace_calendar(quoted_at, split_on, recorded_at, predates):
     asset = Asset(last_price_at=quoted_at)
-    ledger = [_tx("buy", "1", "10", date(2019, 1, 1)), _split(1, 2, split_on)]
+    split = _split(1, 2, split_on)
+    split.created_at = recorded_at
+    ledger = [_tx("buy", "1", "10", date(2019, 1, 1)), split]
     with use_resolved_timezone(ZoneInfo("Europe/Madrid")):
         assert asset_transaction_service._quote_predates_a_split(asset, ledger) is predates
 

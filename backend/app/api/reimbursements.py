@@ -1,91 +1,89 @@
 import uuid
-from typing import Any
+from datetime import date
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.transactions import _attach_reimbursement_links, _tag_fx_fallback
 from app.core.database import get_async_session
 from app.core.workspace_context import (
     WorkspaceContext,
     current_workspace,
     current_writable_workspace,
 )
-from app.schemas.reimbursement import ReimbursementAllocationsUpdate, ReimbursementCandidate
-from app.schemas.transaction import ReimbursementLinkRead, TransactionRead
-from app.services import reimbursement_service
+from app.schemas.reimbursement import (
+    ReimbursementAllocationsInput,
+    ReimbursementLinkedTransaction,
+    TransactionReimbursementsRead,
+)
+from app.services import reimbursement_service, transaction_service
 
-router = APIRouter(prefix="/api/transactions/{transaction_id}", tags=["reimbursements"])
+# Nested under transactions: a link belongs to the rows it joins, and access
+# tokens reach it through the `transactions` scope.
+router = APIRouter(prefix="/api/transactions", tags=["reimbursements"])
 
 
-@router.get("/reimbursements", response_model=list[ReimbursementLinkRead])
-async def list_reimbursements(
+async def _transaction(
+    session: AsyncSession, transaction_id: uuid.UUID, ctx: WorkspaceContext, *, for_update: bool = False
+):
+    tx = await transaction_service.get_transaction(
+        session, transaction_id, ctx.workspace.id, for_update=for_update
+    )
+    if not tx:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found")
+    return tx
+
+
+@router.get("/{transaction_id}/reimbursements", response_model=TransactionReimbursementsRead)
+async def get_reimbursements(
     transaction_id: uuid.UUID,
     ctx: WorkspaceContext = Depends(current_workspace),
     session: AsyncSession = Depends(get_async_session),
-) -> list[dict[str, Any]]:
-    try:
-        return await reimbursement_service.get_reimbursements(session, ctx.workspace.id, transaction_id)
-    except LookupError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+):
+    tx = await _transaction(session, transaction_id, ctx)
+    return await reimbursement_service.get_reimbursements(session, tx)
 
 
-@router.put("/reimbursements", response_model=list[ReimbursementLinkRead])
+@router.put("/{transaction_id}/reimbursements", response_model=TransactionReimbursementsRead)
 async def replace_reimbursements(
     transaction_id: uuid.UUID,
-    data: ReimbursementAllocationsUpdate,
+    data: ReimbursementAllocationsInput,
     ctx: WorkspaceContext = Depends(current_writable_workspace),
     session: AsyncSession = Depends(get_async_session),
-) -> list[dict[str, Any]]:
+):
+    """Replace every counterpart of the anchor `transaction_id`."""
+    # Held until the commit below: two saves of one anchor then queue, and the
+    # second validates against what the first committed instead of both
+    # clearing and inserting on the same empty set.
+    tx = await _transaction(session, transaction_id, ctx, for_update=True)
     try:
-        return await reimbursement_service.replace_reimbursements(
-            session,
-            ctx.workspace.id,
-            transaction_id,
-            [(a.expense_id, a.amount) for a in data.allocations],
-        )
-    except LookupError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+        await reimbursement_service.replace_allocations(session, tx, data.allocations)
+    except reimbursement_service.LinkTypeError as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    await session.commit()
+    return await reimbursement_service.get_reimbursements(session, tx)
 
 
-@router.delete("/reimbursements/{link_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_reimbursement(
+@router.get(
+    "/{transaction_id}/reimbursement-candidates",
+    response_model=list[ReimbursementLinkedTransaction],
+)
+async def get_reimbursement_candidates(
     transaction_id: uuid.UUID,
-    link_id: uuid.UUID,
-    ctx: WorkspaceContext = Depends(current_writable_workspace),
-    session: AsyncSession = Depends(get_async_session),
-) -> None:
-    try:
-        await reimbursement_service.delete_reimbursement(session, ctx.workspace.id, transaction_id, link_id)
-    except LookupError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
-
-
-@router.get("/reimbursement-candidates", response_model=list[ReimbursementCandidate])
-async def list_reimbursement_candidates(
-    transaction_id: uuid.UUID,
-    q: str | None = Query(None, description="Search description or payee, ignoring the date window"),
+    looking_for: Literal["counterparts", "anchors"] = Query("counterparts"),
+    q: Optional[str] = Query(None, max_length=200),
+    from_date: Optional[date] = Query(None, alias="from"),
+    to_date: Optional[date] = Query(None, alias="to"),
     limit: int = Query(20, ge=1, le=100),
     ctx: WorkspaceContext = Depends(current_workspace),
     session: AsyncSession = Depends(get_async_session),
-) -> list[ReimbursementCandidate]:
-    try:
-        rows = await reimbursement_service.reimbursement_candidates(
-            session, ctx.workspace.id, transaction_id, q=q, limit=limit
-        )
-    except LookupError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
-    primary_currency = ctx.user.primary_currency
-    items = [
-        _tag_fx_fallback(TransactionRead.model_validate(tx, from_attributes=True), primary_currency)
-        for tx, _, _ in rows
-    ]
-    await _attach_reimbursement_links(session, ctx, items)
-    return [
-        ReimbursementCandidate(transaction=item, remaining=float(remaining), allocated_here=float(here))
-        for item, (_, remaining, here) in zip(items, rows)
-    ]
+):
+    """Rows that could be linked to `transaction_id`: ones that could pay it
+    back (`counterparts`) or ones it could pay back (`anchors`)."""
+    tx = await _transaction(session, transaction_id, ctx)
+    return await reimbursement_service.find_candidates(
+        session, tx, looking_for=looking_for, search=q or None,
+        from_date=from_date, to_date=to_date, limit=limit,
+    )

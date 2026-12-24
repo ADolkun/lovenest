@@ -104,6 +104,23 @@ rules = ["B904", "B905", "C416"]
 paths = ["backend/app/api/reimbursements.py", "backend/app/services/reimbursement_service.py"]
 reason = "Upstream has reimbursements from v0.28, so the update to it replaces these files."
 
+[[off]]
+rules = ["INP001"]
+paths = ["backend/alembic/versions/**"]
+reason = "Alembic loads revisions by path."
+
+[[off]]
+rules = ["UP007"]
+paths = [
+  "backend/alembic/versions/14?_*.py",
+  "backend/alembic/versions/15?_*.py",
+  "backend/alembic/versions/16?_*.py",
+  "backend/alembic/versions/17?_*.py",
+  "backend/alembic/versions/18?_*.py",
+  "backend/alembic/versions/190_*.py",
+]
+reason = "Upstream's migrations under the fork's numbers: only the number on the line is ours."
+
 # Old lines are judged too, in files upstream does not have. These rules they may still miss; [] is the goal.
 [old_lines]
 may_miss = []

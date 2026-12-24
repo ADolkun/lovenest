@@ -187,6 +187,49 @@ async def test_sync_links_and_advances_bill(session, test_user, test_workspace, 
 
 
 @pytest.mark.asyncio
+async def test_sync_marks_a_filled_placeholder_unread(
+    session, test_user, test_workspace, conn_account
+):
+    """The person knows the generated placeholder, not the bank charge that
+    replaced it, so the row rejoins the review queue (issue #636)."""
+    conn, account = conn_account
+    conn_id, account_id = conn.id, account.id
+    bill = await _make_bill(
+        session, test_workspace, test_user, account, start_date=date(2025, 1, 10)
+    )
+    placeholder = Transaction(
+        user_id=test_user.id,
+        workspace_id=test_workspace.id,
+        account_id=account_id,
+        description="Netflix Subscription",
+        amount=Decimal("39.90"),
+        currency="BRL",
+        date=date(2025, 1, 10),
+        type="debit",
+        source="recurring",
+        status="posted",
+        recurring_transaction_id=bill.id,
+        is_read=True,
+    )
+    session.add(placeholder)
+    await session.commit()
+    placeholder_id = placeholder.id
+    provider = _provider([_tx(
+        external_id="read-state-1",
+        description="NETFLIX SUBSCRIPTION",
+        amount=Decimal("39.90"),
+        date=date(2025, 1, 12),
+    )])
+
+    await _run_sync(session, conn_id, test_workspace, test_user, provider)
+
+    txs = await _all_txs(session, account_id)
+    assert len(txs) == 1  # merged into the placeholder, no duplicate
+    assert txs[0].id == placeholder_id
+    assert txs[0].is_read is False
+
+
+@pytest.mark.asyncio
 async def test_sync_normalizes_before_active_recurring_match(
     session,
     test_user,
@@ -813,6 +856,42 @@ async def test_sync_placeholder_keeps_the_banks_conversion(
 
 
 @pytest.mark.asyncio
+async def test_sync_placeholder_takes_the_bank_charge_outside_the_primary_currency(
+    session, test_user, test_workspace, conn_account
+):
+    """Same USD bill on a BRL account, with a USD display currency: the bank's
+    BRL figure is not the primary amount, but it is what the account was
+    charged, so the placeholder keeps it as its account amount (ADR 0027)."""
+    from app.services.fx_rate_service import stamp_primary_amount
+
+    test_user.preferences = {**(test_user.preferences or {}), "currency_display": "USD"}
+    conn, account = conn_account
+    conn_id, account_id = conn.id, account.id
+    bill = await _make_bill(session, test_workspace, test_user, account,
+                            amount=Decimal("18.43"), currency="USD",
+                            start_date=date(2025, 1, 10))
+    bill_id = bill.id
+    bill.next_occurrence = date(2025, 2, 10)
+    placeholder_id = await _usd_placeholder(
+        session, test_workspace, test_user, account, bill_id
+    )
+    provider = _provider([_tx(external_id="s1", description="NETFLIX SUBSCRIPTION",
+                              amount=Decimal("18.43"), currency="USD",
+                              amount_in_account_currency=Decimal("97.30"),
+                              date=date(2025, 1, 11))])
+
+    await _run_sync(
+        session, conn_id, test_workspace, test_user, provider, stamp=stamp_primary_amount
+    )
+
+    txs = await _all_txs(session, account_id)
+    assert len(txs) == 1
+    assert txs[0].id == placeholder_id
+    assert txs[0].amount_primary == Decimal("18.43")
+    assert txs[0].amount_account == Decimal("97.30")
+
+
+@pytest.mark.asyncio
 async def test_sync_tolerated_placeholder_keeps_the_banks_conversion(
     session, test_user, test_workspace, conn_account
 ):
@@ -889,199 +968,65 @@ async def test_sync_placeholder_without_a_conversion_is_not_restamped(
 
 
 @pytest.mark.asyncio
-async def test_sync_tolerated_placeholder_rescales_splits_and_unlinks_its_pair(
+async def test_sync_a_local_charge_takes_over_a_foreign_placeholder(
     session, test_user, test_workspace, conn_account
 ):
-    """A placeholder that takes a smaller charge under the tolerance keeps its
-    group split adding up to the new amount, and leaves a transfer pair whose
-    other leg still carries the old one."""
+    """A USD bill on a BRL account charged in BRL (#1073): the BRL charge
+    replaces the USD placeholder instead of being written next to it."""
     conn, account = conn_account
     conn_id, account_id = conn.id, account.id
-    await reconciliation_rule_service.upsert_override(
-        session, test_workspace.id, test_user.id,
-        reconciliation_policy.MATCH_RECURRING["node"], "same_account_exact",
-        {"when": {"amount": {"match": "tolerance", "percent": "5"},
-                  "unique_candidate": True}},
-    )
     bill = await _make_bill(session, test_workspace, test_user, account,
-                            amount=Decimal("100.00"), start_date=date(2025, 1, 10))
+                            amount=Decimal("18.43"), currency="USD",
+                            start_date=date(2025, 1, 10))
+    bill_id = bill.id
     bill.next_occurrence = date(2025, 2, 10)
-    savings = Account(
-        id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
-        name="Savings", type="savings", balance=Decimal("0"), currency="BRL",
+    placeholder_id = await _usd_placeholder(
+        session, test_workspace, test_user, account, bill_id
     )
-    session.add(savings)
-    pair_id = uuid.uuid4()
-    placeholder = Transaction(
-        id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
-        account_id=account_id, description="Netflix Subscription",
-        amount=Decimal("100.00"), currency="BRL", date=date(2025, 1, 10),
-        type="debit", source="recurring", status="posted",
-        recurring_transaction_id=bill.id, transfer_pair_id=pair_id,
-    )
-    other_leg = Transaction(
-        id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
-        account_id=savings.id, description="Netflix Subscription",
-        amount=Decimal("100.00"), currency="BRL", date=date(2025, 1, 10),
-        type="credit", source="manual", status="posted", transfer_pair_id=pair_id,
-    )
-    group = Group(
-        id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
-        name="Streaming", default_currency="BRL",
-    )
-    session.add_all([placeholder, other_leg, group])
-    await session.flush()
-    members = [
-        GroupMember(id=uuid.uuid4(), group_id=group.id,
-                    workspace_id=test_workspace.id, name=name)
-        for name in ("Me", "Ana")
-    ]
-    session.add_all(members)
-    await session.flush()
-    session.add_all([
-        TransactionSplit(
-            transaction_id=placeholder.id, workspace_id=test_workspace.id,
-            group_member_id=member.id, share_amount=Decimal(share),
-            share_type="exact", created_at=datetime(2025, 1, 10, n, tzinfo=timezone.utc),
-        )
-        for n, (member, share) in enumerate(zip(members, ("60.00", "40.00")))
-    ])
-    await session.commit()
-    placeholder_id, other_leg_id = placeholder.id, other_leg.id
     provider = _provider([_tx(external_id="s1", description="NETFLIX SUBSCRIPTION",
-                              amount=Decimal("96.00"), date=date(2025, 1, 11))])
+                              amount=Decimal("97.30"), date=date(2025, 1, 11))])
 
-    await _run_sync(session, conn_id, test_workspace, test_user, provider)
+    stamp = AsyncMock()
+
+    await _run_sync(
+        session, conn_id, test_workspace, test_user, provider, stamp=stamp
+    )
 
     txs = await _all_txs(session, account_id)
-    assert [tx.id for tx in txs] == [placeholder_id]
-    assert txs[0].amount == Decimal("96.00")
-    assert txs[0].transfer_pair_id is None
-    refreshed_leg = await session.get(Transaction, other_leg_id)
-    assert refreshed_leg is not None
-    assert refreshed_leg.transfer_pair_id is None
-    assert refreshed_leg.amount == Decimal("100.00")
-    shares = (await session.execute(
-        select(TransactionSplit.share_amount)
-        .where(TransactionSplit.transaction_id == placeholder_id)
-        .order_by(TransactionSplit.created_at)
-    )).scalars().all()
-    assert shares == [Decimal("57.60"), Decimal("38.40")]
+    assert len(txs) == 1
+    assert txs[0].id == placeholder_id
+    assert txs[0].recurring_transaction_id == bill_id
+    assert (txs[0].amount, txs[0].currency) == (Decimal("97.30"), "BRL")
+    stamp.assert_awaited()
 
 
 @pytest.mark.asyncio
-async def test_sync_tolerated_placeholder_resizes_its_category_lines(
-    session, test_user, test_workspace, conn_account, test_categories
-):
-    """A placeholder split across categories that takes a larger charge under
-    the tolerance stays split, with parts adding up to what was charged."""
-    from app.models.transaction_category_line import TransactionCategoryLine
-    from app.schemas.transaction_category_line import (
-        TransactionCategoryLineInput,
-        TransactionCategoryLinesInput,
-    )
-    from app.services import category_line_service
-
-    food, transport = test_categories[0], test_categories[1]
-    conn, account = conn_account
-    conn_id, account_id = conn.id, account.id
-    await reconciliation_rule_service.upsert_override(
-        session, test_workspace.id, test_user.id,
-        reconciliation_policy.MATCH_RECURRING["node"], "same_account_exact",
-        {"when": {"amount": {"match": "tolerance", "percent": "5"},
-                  "unique_candidate": True}},
-    )
-    bill = await _make_bill(session, test_workspace, test_user, account,
-                            amount=Decimal("100.00"), start_date=date(2025, 1, 10))
-    bill.next_occurrence = date(2025, 2, 10)
-    placeholder = Transaction(
-        id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
-        account_id=account_id, description="Netflix Subscription",
-        amount=Decimal("100.00"), currency="BRL", date=date(2025, 1, 10),
-        type="debit", source="recurring", status="posted",
-        recurring_transaction_id=bill.id,
-    )
-    session.add(placeholder)
-    await session.flush()
-    await category_line_service.replace_lines(
-        session, placeholder,
-        TransactionCategoryLinesInput(
-            share_type="exact",
-            lines=[
-                TransactionCategoryLineInput(category_id=food.id, amount=Decimal("60.00")),
-                TransactionCategoryLineInput(category_id=transport.id, amount=Decimal("40.00")),
-            ],
-        ),
-    )
-    await session.commit()
-    placeholder_id = placeholder.id
-    provider = _provider([_tx(external_id="s1", description="NETFLIX SUBSCRIPTION",
-                              amount=Decimal("104.00"), date=date(2025, 1, 11))])
-
-    await _run_sync(session, conn_id, test_workspace, test_user, provider)
-
-    txs = await _all_txs(session, account_id)
-    assert [tx.id for tx in txs] == [placeholder_id]
-    assert txs[0].amount == Decimal("104.00")
-    assert txs[0].has_category_lines is True
-    lines = (await session.execute(
-        select(TransactionCategoryLine.amount)
-        .where(TransactionCategoryLine.transaction_id == placeholder_id)
-        .order_by(TransactionCategoryLine.position)
-    )).scalars().all()
-    assert lines == [Decimal("62.40"), Decimal("41.60")]
-
-
-@pytest.mark.asyncio
-async def test_sync_tolerated_placeholder_keeps_a_pair_with_typed_amounts(
+async def test_sync_drops_a_stamp_made_in_the_bills_currency(
     session, test_user, test_workspace, conn_account
 ):
-    """Both legs of a pair whose amounts the user typed are observed facts:
-    the bank re-reporting one leg does not make the other leg wrong."""
+    """The row takes the charge's currency, so a stamp made from the bill's
+    cannot survive it — even when no rate replaces it (#1073)."""
     conn, account = conn_account
     conn_id, account_id = conn.id, account.id
-    await reconciliation_rule_service.upsert_override(
-        session, test_workspace.id, test_user.id,
-        reconciliation_policy.MATCH_RECURRING["node"], "same_account_exact",
-        {"when": {"amount": {"match": "tolerance", "percent": "5"},
-                  "unique_candidate": True}},
-    )
     bill = await _make_bill(session, test_workspace, test_user, account,
-                            amount=Decimal("100.00"), start_date=date(2025, 1, 10))
+                            amount=Decimal("18.43"), currency="USD",
+                            start_date=date(2025, 1, 10))
+    bill_id = bill.id
     bill.next_occurrence = date(2025, 2, 10)
-    savings = Account(
-        id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
-        name="Savings EUR", type="savings", balance=Decimal("0"), currency="EUR",
+    await _usd_placeholder(
+        session, test_workspace, test_user, account, bill_id
     )
-    session.add(savings)
-    pair_id = uuid.uuid4()
-    placeholder = Transaction(
-        id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
-        account_id=account_id, description="Netflix Subscription",
-        amount=Decimal("100.00"), currency="BRL", date=date(2025, 1, 10),
-        type="debit", source="recurring", status="posted",
-        recurring_transaction_id=bill.id, transfer_pair_id=pair_id,
-        transfer_amount_explicit=True,
-    )
-    other_leg = Transaction(
-        id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
-        account_id=savings.id, description="Netflix Subscription",
-        amount=Decimal("17.00"), currency="EUR", date=date(2025, 1, 10),
-        type="credit", source="manual", status="posted", transfer_pair_id=pair_id,
-        transfer_amount_explicit=True,
-    )
-    session.add_all([placeholder, other_leg])
-    await session.commit()
-    placeholder_id, other_leg_id = placeholder.id, other_leg.id
     provider = _provider([_tx(external_id="s1", description="NETFLIX SUBSCRIPTION",
-                              amount=Decimal("96.00"), date=date(2025, 1, 11))])
+                              amount=Decimal("97.30"), date=date(2025, 1, 11))])
 
-    await _run_sync(session, conn_id, test_workspace, test_user, provider)
+    stamp = AsyncMock()
 
-    refreshed = await session.get(Transaction, placeholder_id)
-    refreshed_leg = await session.get(Transaction, other_leg_id)
-    assert refreshed is not None and refreshed_leg is not None
-    assert refreshed.amount == Decimal("96.00")
-    assert refreshed.transfer_pair_id == pair_id
-    assert refreshed_leg.transfer_pair_id == pair_id
-    assert refreshed_leg.amount == Decimal("17.00")
+    await _run_sync(
+        session, conn_id, test_workspace, test_user, provider, stamp=stamp
+    )
+
+    txs = await _all_txs(session, account_id)
+    assert len(txs) == 1
+    assert txs[0].amount_primary is None
+    assert txs[0].fx_rate_used is None
+    stamp.assert_awaited()

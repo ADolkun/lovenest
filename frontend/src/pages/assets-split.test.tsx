@@ -17,6 +17,7 @@ import type { Asset, AssetTransaction } from '@/types'
 const api = vi.hoisted(() => ({
   assets: {
     list: vi.fn(),
+    archivedCount: vi.fn(),
     portfolioTrend: vi.fn(),
     allTransactions: vi.fn(),
     transactions: vi.fn(),
@@ -36,12 +37,14 @@ vi.mock('@/lib/api', async (importOriginal) => ({ ...(await importOriginal<typeo
 
 vi.mock('@/hooks/use-display-locale', () => ({
   useDisplayLocale: () => 'en-US',
+  useDisplayLocaleSettled: () => true,
   useDateLocale: () => 'en-US',
 }))
 
 vi.mock('@/hooks/use-privacy-mode', () => ({
   usePrivacyMode: () => ({ mask: (value: string) => value }),
 }))
+vi.mock('@/hooks/use-timezone', () => ({ useEffectiveTimezone: () => 'UTC' }))
 
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({ user: { preferences: { currency_display: 'USD' } } }),
@@ -67,6 +70,7 @@ function makeHolding(overrides: Partial<Asset> = {}): Asset {
     purchase_date: '2025-01-15',
     purchase_price: 300,
     sell_date: null,
+    is_sold: false,
     sell_price: null,
     growth_type: null,
     growth_rate: null,
@@ -89,6 +93,7 @@ function makeHolding(overrides: Partial<Asset> = {}): Asset {
     last_price: 300,
     last_price_at: null,
     logo_url: null,
+    provider_value_date: null,
     average_price: 300,
     total_invested: 489,
     realized_gain: 0,
@@ -138,6 +143,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   // Only Date is faked, so the dialog opens on a known day.
   vi.setSystemTime(new Date('2026-10-27T12:00:00'))
+  api.assets.archivedCount.mockResolvedValue({ count: 0, by_wallet: {}, ungrouped: 0 })
   api.assets.addTransaction.mockResolvedValue(makeHolding())
   api.fxRates.status.mockResolvedValue({ configured: true })
 })
@@ -171,7 +177,8 @@ describe('AddHoldingTransactionDialog', () => {
   it('keeps recording a buy as before', async () => {
     const { user } = renderDialog(makeHolding())
 
-    const [quantity, price] = screen.getAllByRole('spinbutton')
+    const quantity = screen.getByLabelText(t('assets.quantity'))
+    const price = screen.getByLabelText(t('assets.unitPrice'))
     await user.type(quantity, '2')
     await user.type(price, '10')
     await user.click(screen.getByRole('button', { name: t('common.save') }))
@@ -229,6 +236,27 @@ describe('AddHoldingTransactionDialog', () => {
 })
 
 describe('HoldingLedger', () => {
+  it.each([
+    ['still synced', 'conn-1', false],
+    ['left by its connection', null, true],
+  ])('offers to delete a provider trade of a holding %s', async (_name, connectionId, editable) => {
+    api.assets.transactions.mockResolvedValue([makeTransaction({ source: 'pluggy' })])
+    renderWithProviders(
+      <HoldingLedger
+        asset={makeHolding({ connection_id: connectionId })}
+        locale="en-US"
+        dateLocale="en-US"
+        mask={(value) => value}
+        canWrite
+        onAdd={vi.fn()}
+        onChanged={vi.fn()}
+      />,
+    )
+
+    await screen.findByText(t('assets.txBuy'))
+    expect(screen.queryByTitle(t('common.delete')) !== null).toBe(editable)
+  })
+
   it('lists a split as its ratio, with no amount', async () => {
     api.assets.transactions.mockResolvedValue([
       makeTransaction({

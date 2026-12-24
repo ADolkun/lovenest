@@ -11,7 +11,7 @@ reason is checked where it can be: a table scoped through its parent must
 really hang off a workspace-owned parent, and a table owned by a user must
 really point at one.
 """
-from sqlalchemy import Table, UniqueConstraint
+from sqlalchemy import PrimaryKeyConstraint, Table, UniqueConstraint
 
 from app.core.database import Base
 from app.models import *  # noqa: F401,F403
@@ -23,12 +23,16 @@ GLOBAL: dict[str, str] = {
     "app_settings": "instance-wide settings, written by admins",
     "fx_rates": "exchange rates are public facts, shared by every workspace (ADR 0008)",
     "plugin_logos": "images from a public plugin release, kept per commit and shared by every workspace that runs it",
+    "admin_access_log": "an instance-wide record of administrative access to accounts, readable by the account and by workspace owners (ADR 0042)",
+    "admin_access_log_viewer": "who may read one entry of admin_access_log, recorded with it so it survives the account (ADR 0042)",
 }
 
 #: Tables owned by a user across workspaces: their credentials and their own AI keys.
 USER_OWNED: dict[str, str] = {
     "users": "the account itself",
     "user_passkeys": "a user's sign-in credentials",
+    "user_quotas": "the limits an account may hold on a managed instance, across the workspaces it created (ADR 0049)",
+    "user_module_limits": "the modules an account's workspaces may use on a managed instance, copied onto each workspace it created (ADR 0054)",
     "agent_llm_connections": "a user's own LLM provider keys",
     "agent_llm_usage": "a user's LLM usage log; outlives the agent or conversation",
 }
@@ -42,6 +46,7 @@ VIA_PARENT: dict[str, str] = {
     "collection_accounts": "collection_id",
     "collection_asset_groups": "collection_id",
     "institutions": "connection_id",
+    "plugin_connection_routines": "connection_id",
 }
 
 EXEMPT = GLOBAL.keys() | USER_OWNED.keys() | VIA_PARENT.keys()
@@ -81,10 +86,11 @@ def test_workspace_id_is_required_indexed_and_cascades():
         targets = [(fk.column.table.name, fk.column.name, fk.ondelete) for fk in column.foreign_keys]
         if targets != [("workspaces", "id", "CASCADE")]:
             problems.append(f"{name}: workspace_id must reference workspaces.id ON DELETE CASCADE, got {targets}")
-        # A unique constraint builds an index too, so one that leads with the column counts.
+        # A unique constraint or a primary key builds an index too, so one that
+        # leads with the column counts.
         leading = [index.columns for index in table.indexes] + [
             constraint.columns for constraint in table.constraints
-            if isinstance(constraint, UniqueConstraint)
+            if isinstance(constraint, (UniqueConstraint, PrimaryKeyConstraint))
         ]
         indexed = column.index or any(
             len(columns) and next(iter(columns)).name == "workspace_id" for columns in leading

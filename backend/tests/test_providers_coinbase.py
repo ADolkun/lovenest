@@ -17,11 +17,11 @@ from typing import Any
 from unittest.mock import patch
 
 import httpx
+import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from httpx import Request, Response
-from jose import jwt  # pyrefly: ignore[untyped-import] -- python-jose ships no type stubs
 
 from app.agents.services.crypto import encrypt
 from app.providers.base import (
