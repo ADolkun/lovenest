@@ -33,6 +33,7 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from functools import partial
 from typing import Any, TypeIs, cast
 
 import httpx
@@ -1085,17 +1086,10 @@ async def _solana_transfers(
         params: dict[str, Any] = {"limit": SOLANA_SIGNATURE_PAGE, "commitment": "finalized"}
         if coverage.next_cursor is not None:
             params["before"] = coverage.next_cursor
+        read_page = partial(
+            _json_rpc, chain, "getSignaturesForAddress", [address, params], client=client, deadline=deadline
+        )
         try:
-
-            async def read_page() -> JsonValue:
-                return await _json_rpc(
-                    chain,
-                    "getSignaturesForAddress",
-                    [address, params],
-                    client=client,
-                    deadline=deadline,
-                )
-
             signatures = (
                 await reads.read(
                     f"solana:{coverage.next_cursor or ''}",
@@ -1624,11 +1618,8 @@ async def _blockscout_history(
     previous_time: int | None = None
     page_limit = reads.page_limit(path, BLOCKSCOUT_HISTORY_MAX_PAGES) if reads else BLOCKSCOUT_HISTORY_MAX_PAGES
     for page_number in range(page_limit):
+        read_page = partial(_get_json, url, "Blockscout", client, params=params, endpoint=index, deadline=deadline)
         try:
-
-            async def read_page() -> JsonValue:
-                return await _get_json(url, "Blockscout", client, params=params, endpoint=index, deadline=deadline)
-
             payload = (
                 await reads.read(
                     f"{path}:{json.dumps(params, sort_keys=True)}",
@@ -1949,9 +1940,7 @@ async def _bitcoin_history(
         if cursor:
             path = f"{path}/chain/{cursor}"
 
-        async def read_page() -> JsonValue:
-            return await _esplora(chain, path, client, deadline=deadline)
-
+        read_page = partial(_esplora, chain, path, client, deadline=deadline)
         try:
             page = (
                 await reads.read(

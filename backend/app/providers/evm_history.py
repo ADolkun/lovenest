@@ -67,6 +67,10 @@ def _hex(value: object, size: int) -> str | None:
     )
 
 
+def _party(value: object) -> str | None:
+    return _hex(value.get("hash") if isinstance(value, dict) else value, 20)
+
+
 def _hex32(value: object) -> str | None:
     return _hex(value, 32)
 
@@ -460,11 +464,7 @@ def decode_evm_transaction(
                 result["attempted"].append({"path": label, "reverted": reverted})
                 continue
 
-            def party(side: str) -> str | None:
-                value = row.get(side)
-                return _hex(value.get("hash") if isinstance(value, dict) else value, 20)
-
-            source, destination, value = party("from"), party("to"), _uint(row.get("value"))
+            source, destination, value = _party(row.get("from")), _party(row.get("to")), _uint(row.get("value"))
             success = row.get("isError") == "0" or row.get("success") is True
             unresolved = not explicit or not success
             if (
