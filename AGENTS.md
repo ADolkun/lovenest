@@ -94,13 +94,13 @@ docker compose up -d                                # dev stack
 
 Keep each checkout's installs in step with its lockfiles after a branch switch, pull, rebase or `git worktree add`. Hooks are per clone (its worktrees share them), and nothing runs until they are installed. `lefthook.yml` defines them. Pre-commit lints staged files and pre-push runs the `check` group, the same list CI's `Checks` job runs. A clone that had the earlier prek hooks must remove them first: their config is gone, so they fail every commit. Then, once per clone from the repository root (also a clone whose hooks came from a lefthook on PATH), install the hooks with the lefthook locked in `tools/uv.lock`:
 
-A branch cut before the hooks came from `tools/uv.lock` needs `lovenest` merged in before it can commit.
-
 ```bash
 prek uninstall -t pre-commit -t post-checkout -t post-merge -t post-rewrite  # only if prek's hooks were installed
 tools/dev/sync-deps.sh
 uv run --locked --project tools lefthook install
 ```
+
+A `lovenest` work branch cut before the hooks came from `tools/uv.lock` needs `lovenest` merged in before it can commit.
 
 Claude Code runs the hooks in `.claude/settings.json` and enables the `stack-intel` MCP server once you trust the folder.
 
