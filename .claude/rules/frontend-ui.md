@@ -8,7 +8,8 @@ paths:
 
 - **Shared primitives first.** Buttons, dialogs, tables, selects and tooltips come from `src/components/ui/` (Radix-backed); compose classes with `cn`, never template strings.
 - **Links that look like buttons** are `<Button asChild><Link to="...">` with `Link` from `react-router-dom` (`src/components/balance-details.tsx`).
-- **Icon-only controls need an accessible name.** `jsx-a11y/control-has-associated-label` in `frontend/eslint.config.js` fails `npm run lint` for a `Button` without one; use `aria-label` or visible text.
+- **Icon-only controls need an accessible name.** `lovenest/button-has-name` (`frontend/eslint-rules/button-has-name.js`) refuses a `Button` or `button` that holds only elements and no `aria-label`, `title` or possible text; a `title` passes, `aria-label` reads better.
+- **Classes must produce CSS.** `frontend/eslint.lovenest.js` refuses unknown and conflicting Tailwind classes. Both rules cover upstream files too: at a sync, fix a hit in new upstream code, or allow the class there with the reason.
 - **Selectable buttons set `aria-pressed`** (`src/components/transactions-view-switcher.tsx`, `src/components/positions-tab.tsx`).
 - **Touch targets** that would otherwise be small use `min-h-11` (44px) (`src/components/owned-coin-timeline.tsx`).
 - **Feedback uses `toast` from `sonner`.** The single `<Toaster />` is mounted in `src/App.tsx`.
