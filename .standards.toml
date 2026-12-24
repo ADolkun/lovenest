@@ -422,7 +422,6 @@ may_miss = [
   "bad-specialization",
   "implicit-any-empty-container",
   "implicit-any-lambda",
-  "implicit-any-lambda",
   "implicit-any-parameter",
   "implicit-any-type-argument",
   "instance-var-assign",
