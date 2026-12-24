@@ -1,0 +1,17 @@
+id: file-suppression-py
+valid:
+  - "x = 1  # noqa: F401 -- re-exported for the API"
+  - "import os\n# type: ignore[attr] -- one line below the code\nx = 1"
+invalid:
+  - '## ruff: noqa'
+  - '# ruff : noqa: F401'
+  - "# ruff: noqa\nimport os"
+  - "# ruff: noqa: F401\nimport os"
+  - "# flake8: noqa"
+  - "# pyrefly: ignore-errors\nx = 1"
+  - "# mypy: ignore-errors"
+  - "# pyright: reportGeneralTypeIssues=false"
+  - "#!/usr/bin/env python3\n# type: ignore\nimport os"
+  - "# flake8: NOQA"
+  - "# ruff: disable[F401]\nimport os"
+  - "# isort: skip_file\nimport os"

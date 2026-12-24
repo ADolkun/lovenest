@@ -330,6 +330,7 @@ async def test_export_keeps_rpc_u64_and_changed_source_requires_restart(
             **saved.request, collection_id=saved.collection_id, expected_revision=saved.revision,
         ))
     assert incompatible.value.status_code == 409
+    # pyrefly: ignore[unnecessary-type-conversion] -- detail is a dict; search its values too
     assert "private-secret" not in str(incompatible.value.detail)
 
 

@@ -1,0 +1,11 @@
+# For Python outside backend/, which keeps upstream's own ruff table. The
+# new-lines check reads the line length and Python version from here.
+line-length = 120
+target-version = "py314"
+extend-exclude = [".standards"]
+
+[lint]
+# Old files here were never linted; new lines get every rule from the new-lines
+# check. S602 reports on a call's first line, which that check misses for an added
+# argument, so it covers every file here.
+select = ["S602"]

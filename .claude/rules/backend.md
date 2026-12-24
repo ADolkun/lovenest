@@ -12,4 +12,5 @@ paths:
 - **Import boundaries.** `backend/.importlinter` keeps services free of FastAPI and Starlette, models and schemas free of services, and `app.api` imported by `app/main.py` alone. Its ignored imports are old cases; fix a new hit instead of adding to them, or give the reason when upstream brought it.
 - **Lint contract.** Ruff's rule selection is explicit in `[tool.ruff.lint]` in `backend/pyproject.toml`; widen it deliberately, in its own change.
 - **Type gate.** pyrefly is both the gate (`[tool.pyrefly]`, the `pyrefly` job of the `check` group in `lefthook.yml`) and the editor and agent language server. A suppression needs an error code and a reason; `pyrefly suppress --remove-unused=all` drops the dead ones.
+- **Added lines.** They must also pass the stricter `new-lines` job of the `check` group (`.standards/new_lines.py`), which ignores this project's rule selection.
 - **Dependencies.** Change `pyproject.toml` and run `backend/scripts/lock.sh`; commit `uv.lock` with it, because CI uses `uv sync --locked`. `lock.sh` also refreshes `.stack-intel/library-capture.json`; commit that too, because CI runs `stack-intel capture --check`.

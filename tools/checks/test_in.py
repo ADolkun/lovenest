@@ -10,12 +10,14 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from typing import override
 
 SCRIPT = Path(__file__).resolve().parent / "in.sh"
 
 
 class InTreeTests(unittest.TestCase):
-    def setUp(self):
+    @override
+    def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
@@ -27,7 +29,7 @@ class InTreeTests(unittest.TestCase):
         self.bin = self.root / "bin"
         self.executable(self.bin / "uv", f'#!/bin/sh\necho "uv $*" >>"{self.root}/calls"\n')
 
-    def executable(self, path: Path, body: str = "#!/bin/sh\n"):
+    def executable(self, path: Path, body: str = "#!/bin/sh\n") -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(body)
         path.chmod(0o755)
@@ -38,9 +40,10 @@ class InTreeTests(unittest.TestCase):
             env={"PATH": f"{self.bin}:/usr/bin:/bin"},
             capture_output=True,
             text=True,
+            check=False,
         )
 
-    def test_missing_dependencies_fail_and_name_the_fix(self):
+    def test_missing_dependencies_fail_and_name_the_fix(self) -> None:
         for tree in ("backend", "frontend"):
             with self.subTest(tree=tree):
                 result = self.run_in(tree, "true")
@@ -49,17 +52,17 @@ class InTreeTests(unittest.TestCase):
                 self.assertIn("tools/dev/sync-deps.sh", result.stderr)
         self.assertFalse((self.root / "calls").exists(), "uv must not be reached: it would install")
 
-    def test_installed_backend_runs_through_a_locked_uv(self):
+    def test_installed_backend_runs_through_a_locked_uv(self) -> None:
         self.executable(self.root / "backend/.venv/bin/ruff")
         self.assertEqual(self.run_in("backend", "ruff", "check").returncode, 0)
         self.assertEqual((self.root / "calls").read_text(), "uv run --locked ruff check\n")
 
-    def test_installed_frontend_runs_its_own_binaries(self):
+    def test_installed_frontend_runs_its_own_binaries(self) -> None:
         self.executable(self.root / "frontend/node_modules/.bin/eslint", "#!/bin/sh\necho local-eslint\n")
         result = self.run_in("frontend", "eslint")
         self.assertEqual((result.returncode, result.stdout), (0, "local-eslint\n"))
 
-    def test_unknown_tree_fails(self):
+    def test_unknown_tree_fails(self) -> None:
         self.assertEqual(self.run_in("..", "true").returncode, 2)
 
 

@@ -29,8 +29,8 @@ No new dependency: ``jose`` signs the token, ``cryptography`` backs it, and
 """
 from __future__ import annotations
 
-import json
 import hashlib
+import json
 import logging
 import secrets
 import time
@@ -43,7 +43,7 @@ from urllib.parse import urlsplit
 import httpx
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
-from jose import jwt
+from jose import jwt  # pyrefly: ignore[untyped-import] -- python-jose ships no type stubs
 
 from app.agents.services.crypto import decrypt, encrypt
 from app.core.config import get_settings
@@ -59,10 +59,10 @@ from app.providers.base import (
     SessionExpiredError,
     TradeData,
     TransactionData,
-    iso_currency as _iso_currency,
-    normalize_ticker as _ticker,
-    to_decimal as _to_decimal,
 )
+from app.providers.base import iso_currency as _iso_currency
+from app.providers.base import normalize_ticker as _ticker
+from app.providers.base import to_decimal as _to_decimal
 from app.providers.favicon import favicon_url_for
 from app.schemas.investment_evidence import EvidenceLegInput, EvidenceObservationInput
 from app.services.investment_evidence_parser import evidence_settlement, evidence_time

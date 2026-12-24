@@ -163,7 +163,7 @@ def decode_evm_transaction(reference: str, payload: dict, *, chain: str, owner: 
     when = _moment(block.get("timestamp"))
     inclusion = bool(block_hash and _hex(block.get("hash"), 32) == block_hash
                      and _uint(block.get("number")) == number)
-    identity = bool(_hex(tx.get("hash"), 32) == reference == _hex(receipt.get("transactionHash"), 32))
+    identity = _hex(tx.get("hash"), 32) == reference == _hex(receipt.get("transactionHash"), 32)
     if not identity:
         gaps.append("transaction_identity_mismatch")
         execution = "unknown"
@@ -338,7 +338,8 @@ def decode_evm_transaction(reference: str, payload: dict, *, chain: str, owner: 
             reverted = any(parent.get("isError") == "1" or parent.get("success") is False or parent.get("error")
                            for parent in [row, *[p for p in ancestors if p is not None]])
             if reverted or execution != "success" or not supported:
-                result["attempted"].append({"path": "trace:" + "/".join(map(str, path)), "reverted": bool(reverted)})
+                label = "trace:" + "/".join(map(str, path))
+                result["attempted"].append({"path": label, "reverted": reverted})
                 continue
             def party(side):
                 value = row.get(side)

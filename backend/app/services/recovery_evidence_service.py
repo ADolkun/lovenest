@@ -213,6 +213,7 @@ def _review_blockers(state, review, active_ids, seen=None):
         try:
             _validate_review(state, review.group_id, data.model_copy(update={'supersedes_id': None}), seen)
         except HTTPException as exc:
+            # pyrefly: ignore[unnecessary-type-conversion] -- FastAPI's detail can be a dict
             blockers.extend(['current_review_unqualified', str(exc.detail)])
     if data.kind != 'allocation':
         if data.kind == 'relation' and data.relation_state != 'confirmed':

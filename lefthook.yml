@@ -23,41 +23,66 @@ check:
   jobs:
     - name: ruff
       run: tools/checks/in.sh backend ruff check .
+      fail_text: "Fix what ruff names."
+    # backend/ has its own ruff table; ruff.toml holds the rules for these.
+    - name: ruff-ours
+      run: uv run --locked --project tools ruff check . --extend-exclude backend
+      fail_text: "Fix what ruff names."
+    - name: new-lines
+      run: uv run --locked --project tools python .standards/new_lines.py
+      fail_text: "Fix what it names; a line you keep needs its code and a reason."
+    - name: shared-copy
+      run: cd .standards && shasum -a 256 -c --quiet SHA256
+      fail_text: "Do not edit .standards/: change the source and sync it."
     - name: pyrefly
       run: tools/checks/in.sh backend pyrefly check
+      fail_text: "Fix the type; an ignore names its code and gives its reason."
     - name: alembic-chain
       run: tools/checks/in.sh backend python scripts/check_migration_chain.py
+      fail_text: "Give the new migration the next number, with down_revision set to the current head."
     - name: eslint
       run: tools/checks/in.sh frontend npm run lint -- --max-warnings=0 --cache --cache-strategy content --cache-location node_modules/.cache/eslint/
+      fail_text: "Fix what eslint names, warnings too."
     - name: import-contracts
       run: tools/checks/imports.sh
+      fail_text: "Fix what it names: move the import, or add the missing __init__.py."
     - name: tsc
       run: tools/checks/in.sh frontend npm run typecheck
+      fail_text: "Fix the type."
     - name: lock-backend
       run: uv lock --check --project backend
+      fail_text: "Run backend/scripts/lock.sh and commit backend/uv.lock."
     - name: lock-tax
       run: uv lock --check --project extras/tax
+      fail_text: "Run `uv lock --project extras/tax` and commit its uv.lock."
     - name: lock-tools
       run: uv lock --check --project tools
+      fail_text: "Run `uv lock --project tools` and commit tools/uv.lock."
     - name: lock-frontend
       run: cd frontend && npm ci --dry-run --ignore-scripts --no-audit --no-fund
+      fail_text: "Run `npm install` in frontend/ and commit package-lock.json."
     - name: doc-check
       run: uvx -p 3.14 'stack-intel[locked]@latest' doc-check
+      fail_text: "Update the docs or agent files named above."
     # The fork's own workflows only: upstream's files are not ours to change, and
     # they would fail. List a new fork-only workflow in both jobs below.
     - name: zizmor
       run: uv run --locked --project tools zizmor --quiet .github/workflows/lovenest-ci.yml .github/workflows/clean-pr-caches.yml .github/workflows/stack-intel.yml
+      fail_text: "Fix the workflow finding named above."
     - name: actionlint
       run: SHELLCHECK_OPTS=--severity=warning uv run --locked --project tools actionlint -pyflakes= .github/workflows/lovenest-ci.yml .github/workflows/clean-pr-caches.yml .github/workflows/stack-intel.yml
+      fail_text: "Fix the workflow error named above."
     - name: shellcheck
-      run: git ls-files -z --cached --others --exclude-standard -- 'tools/*.sh' '.lefthook/*.sh' scripts/upgrade-postgres.sh | xargs -0 uv run --locked --project tools shellcheck -x -S warning
+      run: git ls-files -z --cached --others --exclude-standard -- 'tools/*.sh' scripts/upgrade-postgres.sh | xargs -0 uv run --locked --project tools shellcheck -x -S warning
+      fail_text: "Fix what shellcheck names."
 
 pre-push:
   jobs:
     # It checks the working tree, not the pushed commits: CI checks those.
     - name: check
-      script: check.sh
+      script: ../../.standards/pre-push.sh
       runner: sh
+      use_stdin: true
 
 post-checkout:
   jobs:
@@ -79,6 +104,11 @@ post-rewrite:
       run: out=$(tools/dev/sync-deps.sh post-rewrite {0} 2>&1) || { printf '%s\n' "$out"; exit 1; }
 
 pre-commit:
+  # The job itself is in .stack-intel/lefthook.yml, which `stack-intel init` rewrites,
+  # so only its message is here. `lefthook validate` refuses an entry without `run`.
+  commands:
+    stack-intel-doc-impact:
+      fail_text: "Update the docs named above in this commit."
   jobs:
     # Staged files only, from the working tree. A merge or rebase stages files
     # that were checked on their own branch.
@@ -87,11 +117,13 @@ pre-commit:
       root: backend/
       glob: "**/*.py"
       run: ../tools/checks/in.sh backend ruff check --force-exclude {staged_files}
+      fail_text: "Fix what ruff names."
     - name: eslint
       skip: [merge, rebase]
       root: frontend/
       glob: "**/*.{ts,tsx}"
       run: ../tools/checks/in.sh frontend eslint --max-warnings=0 --no-warn-ignored {staged_files}
+      fail_text: "Fix what eslint names, warnings too."
     # Checks statically and starts the app only when the capture is stale. A
     # capture the commit would not hold (rewritten here, or left unstaged) fails
     # the commit: stage the file and commit again. CI's `capture --check` still
@@ -101,6 +133,7 @@ pre-commit:
       run: |
         out=$(uvx -p 3.14 'stack-intel[locked]@latest' capture --if-stale 2>&1) || { printf '%s\n' "$out"; exit 1; }
         git diff --quiet -- .stack-intel/library-capture.json || { printf '%s\n' "$out" "Stage .stack-intel/library-capture.json and commit again."; exit 1; }
+      fail_text: "Follow the lines above, then commit again."
 
 extends:
   - .stack-intel/lefthook.yml

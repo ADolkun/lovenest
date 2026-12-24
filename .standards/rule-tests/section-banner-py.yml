@@ -1,0 +1,13 @@
+id: section-banner-py
+valid:
+  - "# A range like 1---3 is inclusive\nx = 1"
+  - "# The file starts with --- front matter.\nx = 1"
+  - "# | name | size |\n# |------|------|\nx = 1"
+  - "# -*- coding: utf-8 -*-\nx = 1"
+  - "# name  size\n# ----  ----\nx = 1"
+invalid:
+  - "# === Imports ===\nimport os"
+  - "# ── Text report ──────────────\nx = 1"
+  - "# --- Helper functions ---\nx = 1"
+  - "########################\nx = 1"
+  - "# Helpers ------\nx = 1"

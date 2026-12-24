@@ -123,6 +123,8 @@ docker run -d --rm --name lovenest-test-pg -e POSTGRES_USER=securo_test -e POSTG
 export POSTGRES_TEST_URL=postgresql+asyncpg://securo_test:securo_test@127.0.0.1:55433/securo_test
 ```
 
+A line you add must also pass ruff's `ALL`, pyrefly's `strict` preset and the rules in `.standards/`, less what `.standards/rules.toml` and `.standards.toml` leave off; `uv run --locked --project tools python .standards/new_lines.py` checks that alone.
+
 Before a PR, run the smallest relevant check and report it clearly:
 
 ```bash

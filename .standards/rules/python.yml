@@ -1,0 +1,64 @@
+id: suppression-reason-py
+language: python
+severity: error
+message: 'A suppression names its rule and says why in the same comment: `# noqa: CODE -- why it is right here`. Better, fix the finding.'
+rule:
+  kind: comment
+  any:
+    - all:
+        - regex: '(^|\s)#\s*((?i:noqa)|type:\s*ignore|pyrefly:\s*ignore($|[^-])|pyright:\s*ignore|ruff:\s*(ignore|disable)\b|nosec|pragma:\s*no\s*(cover|branch))'
+        - not:
+            regex: '((?i:noqa):\s*[A-Z]+[0-9]+([,\s]+[A-Z]+[0-9]+)*|(ignore|disable)\[[^\]]+\]|no\s*(cover|branch)|nosec(\s+B[0-9]+)*)\s*(--|—|–|-\s|#|:|\()\s*\S+\s+\S+'
+    # Two on one line: each needs its own reason, and neither is the other's.
+    # Like `x  # noqa: F401  # type: ignore[import] -- why`: nothing but a mark between them.
+    - regex: '#\s*((?i:noqa)(:\s*[A-Z]+[0-9]+([,\s]+[A-Z]+[0-9]+)*)?|(type|pyrefly|pyright):\s*ignore(\[[^\]]*\])?|pragma:\s*no\s*(cover|branch)|nosec(\s+B[0-9]+)*|ruff:\s*ignore(\[[^\]]*\])?)\s*(--|—|–|-|#|:|\()?\s*#?\s*((?i:noqa)(:\s*[A-Z]+[0-9]+([,\s]+[A-Z]+[0-9]+)*)?|(type|pyrefly|pyright):\s*ignore(\[[^\]]*\])?|pragma:\s*no\s*(cover|branch)|nosec(\s+B[0-9]+)*|ruff:\s*ignore(\[[^\]]*\])?)'
+    # Like `x  # noqa: F401 -- why  # type: ignore[import]`: the second one ends the line bare.
+    - regex: '#\s*((?i:noqa)(:\s*[A-Z]+[0-9]+([,\s]+[A-Z]+[0-9]+)*)?|(type|pyrefly|pyright):\s*ignore(\[[^\]]*\])?|pragma:\s*no\s*(cover|branch)|nosec(\s+B[0-9]+)*|ruff:\s*ignore(\[[^\]]*\])?).*#\s*((?i:noqa)(:\s*[A-Z]+[0-9]+([,\s]+[A-Z]+[0-9]+)*)?|(type|pyrefly|pyright):\s*ignore(\[[^\]]*\])?|pragma:\s*no\s*(cover|branch)|nosec(\s+B[0-9]+)*|ruff:\s*ignore(\[[^\]]*\])?)\s*(--|—|–|-|#|:|\()?\s*\S*\s*$'
+---
+id: file-suppression-py
+language: python
+severity: error
+message: 'This switches a check off for a whole file or block, so new lines go unjudged. Keep it with an [[off]] for `file-suppression` on this path, with a reason, in .standards.toml; or remove it, and the whole-tree check may then need a per-file-ignores entry.'
+rule:
+  kind: comment
+  any:
+    - regex: '(^|\s|#)#\s*(ruff|flake8)\s*:\s*((?i:noqa)|file-ignore|disable|isort:\s*skip_file)'
+    - regex: '^#\s*isort:\s*skip_file'
+    - regex: '(^|\s)#\s*(pyrefly:\s*ignore-errors|mypy:\s*(ignore-errors|disable-error-code))'
+    - regex: '^#\s*pyright:\s*(basic|off|report\w+\s*=\s*(false|none))'
+    - all:
+        - regex: '^#\s*type:\s*ignore\s*($|\[)'
+        - inside: {kind: module}
+        - not:
+            follows:
+              stopBy: end
+              not: {kind: comment}
+---
+id: ast-grep-ignore-py
+language: python
+severity: error
+message: '`ast-grep-ignore` silences every rule on the line. Delete it and fix the finding.'
+rule:
+  kind: comment
+  regex: '(^|\s)#\s*ast-grep.ignore'
+---
+id: section-banner-py
+language: python
+severity: error
+message: 'Section banner. Delete it; if the file needs sections, split the module.'
+rule:
+  kind: comment
+  regex: '^#\s*([-=─━═*~_]{3,}|#{4,}|.*[-=─━═*~_]{4,}\s*$)'
+  # An encoding line, and the rule under a plain-text table's header.
+  not:
+    any:
+      - regex: '^#\s*-\*-.*-\*-\s*$'
+      - regex: '^#\s*[-=]+(\s+[-=]+)+\s*$'
+---
+id: change-marker-py
+language: python
+severity: error
+message: 'Change marker. Delete it; git history records what changed.'
+rule:
+  kind: comment
+  regex: '^#\s*(NEW|FIX|FIXED|CHANGED|ADDED|REMOVED|UPDATED|MODIFIED)(\s*[:!]|\s+-\s)'

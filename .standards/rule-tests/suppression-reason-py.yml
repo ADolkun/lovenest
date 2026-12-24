@@ -1,0 +1,28 @@
+id: suppression-reason-py
+valid:
+  # A formatter directive hides no finding.
+  - "x = [1,2]  # fmt: skip"
+  - "x = 1  # noqa: BLE001 - one file must not stop the check"
+  - "import os  # noqa: F401,F811 -- re-exported for the public API"
+  - "x = f()  # pyrefly: ignore[bad-argument-type] -- the stub is wrong"
+  - "x = f()  # type: ignore[arg-type]  # upstream stub is wrong"
+  - "x = 1  # pragma: no cover — only on Linux"
+  - "x = 1  # an ordinary comment"
+  - "# A `# noqa` comment with no code is refused.\nx = 1"
+  - "x = 1  # NOQA: F401 -- re-exported for the API"
+  - "x = 1  # noqa: F401 -- re-exported here  # type: ignore[misc] -- stub is wrong"
+invalid:
+  - "import os  # noqa"
+  - "import os  # noqa: F401"
+  - "x = f()  # type: ignore"
+  - "x = f()  # type: ignore[arg-type]"
+  - "x = f()  # pyrefly: ignore[bad-argument-type]"
+  - "x = f()  # pyrefly: ignore -- the stub is wrong"
+  - "x = 1  # noqa -- no code named here"
+  - "x = 1  # pragma: no cover"
+  - "x = 1  # noqa: BLE001 -"
+  - "import os  # NOQA: F401"
+  - "import os  # noqa: F401  # type: ignore[import]"
+  - "import os  # type: ignore[import]  # noqa: F401"
+  - "x = 1  # noqa: F401 -- kept for the loader  # type: ignore[misc]"
+  - "x = 1  # type: ignore[misc] -- stub is wrong  # noqa: F401"
