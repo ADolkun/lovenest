@@ -28,6 +28,9 @@ check:
     - name: ruff-ours
       run: uv run --locked --project tools ruff check . --extend-exclude backend
       fail_text: "Fix what ruff names."
+    - name: format-ours
+      run: tools/checks/format.sh
+      fail_text: "Run `uv run --locked --project tools ruff format <file>` on each file named."
     - name: new-lines
       run: uv run --locked --project tools python .standards/new_lines.py
       fail_text: "Fix what it names; a line you keep needs its code and a reason."
@@ -77,6 +80,10 @@ check:
       fail_text: "Fix what shellcheck names."
 
 pre-push:
+  # `check` runs doc-check. The generated command repeats it, and lefthook skips it on a branch equal to its upstream.
+  commands:
+    stack-intel-doc-check:
+      skip: true
   jobs:
     # It checks the working tree, not the pushed commits: CI checks those.
     - name: check
@@ -118,6 +125,11 @@ pre-commit:
       glob: "**/*.py"
       run: ../tools/checks/in.sh backend ruff check --force-exclude {staged_files}
       fail_text: "Fix what ruff names."
+    - name: format-ours
+      skip: [merge, rebase]
+      glob: "**/*.{py,pyi}"
+      run: tools/checks/format.sh {staged_files}
+      fail_text: "Run `uv run --locked --project tools ruff format <file>` on each file named."
     - name: eslint
       skip: [merge, rebase]
       root: frontend/

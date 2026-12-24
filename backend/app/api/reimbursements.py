@@ -1,5 +1,4 @@
 import uuid
-from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,9 +24,7 @@ async def list_reimbursements(
     session: AsyncSession = Depends(get_async_session),
 ):
     try:
-        return await reimbursement_service.get_reimbursements(
-            session, ctx.workspace.id, transaction_id
-        )
+        return await reimbursement_service.get_reimbursements(session, ctx.workspace.id, transaction_id)
     except LookupError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 
@@ -58,11 +55,9 @@ async def delete_reimbursement(
     link_id: uuid.UUID,
     ctx: WorkspaceContext = Depends(current_writable_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> None:
     try:
-        await reimbursement_service.delete_reimbursement(
-            session, ctx.workspace.id, transaction_id, link_id
-        )
+        await reimbursement_service.delete_reimbursement(session, ctx.workspace.id, transaction_id, link_id)
     except LookupError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 
@@ -70,7 +65,7 @@ async def delete_reimbursement(
 @router.get("/reimbursement-candidates", response_model=list[ReimbursementCandidate])
 async def list_reimbursement_candidates(
     transaction_id: uuid.UUID,
-    q: Optional[str] = Query(None, description="Search description or payee, ignoring the date window"),
+    q: str | None = Query(None, description="Search description or payee, ignoring the date window"),
     limit: int = Query(20, ge=1, le=100),
     ctx: WorkspaceContext = Depends(current_workspace),
     session: AsyncSession = Depends(get_async_session),
@@ -90,8 +85,6 @@ async def list_reimbursement_candidates(
     ]
     await _attach_reimbursement_links(session, ctx, items)
     return [
-        ReimbursementCandidate(
-            transaction=item, remaining=float(remaining), allocated_here=float(here)
-        )
+        ReimbursementCandidate(transaction=item, remaining=float(remaining), allocated_here=float(here))
         for item, (_, remaining, here) in zip(items, rows)
     ]

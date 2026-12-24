@@ -94,7 +94,7 @@ This fork has a strict two-branch model. Read this before you open a PR.
 ### Contributor flow
 
 1. Fork lovenest on GitHub with "Copy the `lovenest` branch only" unticked: the
-   `new-lines` check compares with `main`.
+   `new-lines` and formatting checks compare with `main`, at commit and at push.
 2. Clone your fork and branch off `lovenest`:
    ```bash
    git clone https://github.com/your-username/lovenest.git
@@ -118,7 +118,7 @@ tools/deploy/setup.sh
 
 For development, install the Python/Node tools and dependencies described below.
 The git hooks in `lefthook.yml` keep dependencies in sync after a checkout, merge or
-rebase, lint staged files before a commit and run the whole `check` group before a
+rebase, lint staged files and check their formatting before a commit and run the whole `check` group before a
 push. lefthook and the other check tools come from `tools/uv.lock`:
 
 A clone that had the earlier prek hooks must remove them first, before
@@ -139,6 +139,13 @@ runs the install command once more. A `lovenest` work branch cut before
 A line you add must also pass ruff's `ALL`, pyrefly's `strict` preset and the rules
 in `.standards/`, less what `.standards/rules.toml` and `.standards.toml` leave off; `uv run --locked --project tools python .standards/new_lines.py`
 checks that alone.
+
+Python files only this fork has are also formatted at 120 columns
+(`uv run --locked --project tools ruff format <file>`). Upstream's files keep
+their layout, and so do migrations up to 140, which have run. Old lines of files only
+this fork has, those migrations apart, are checked too; they may still miss the
+size rules in `.standards/rules.toml` and what `may_miss` in `.standards.toml`
+lists. A line you change meets every rule but those an `[[off]]` there names.
 
 In Claude Code, trust the folder once: that enables the `stack-intel` MCP server and
 the hooks in `.claude/settings.json`.

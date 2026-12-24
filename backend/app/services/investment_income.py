@@ -30,9 +30,9 @@ import re
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date as _date, timedelta
-from decimal import Decimal, ROUND_HALF_UP
-from typing import Optional
+from datetime import date as _date
+from datetime import timedelta
+from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -95,9 +95,9 @@ class Payout:
     kind: str
     #: Set only where a description named the ticker — the one case in which
     #: the Holding that earned the payout is stated rather than guessed.
-    asset_id: Optional[uuid.UUID] = None
-    group_id: Optional[uuid.UUID] = None
-    tax_treatment: Optional[str] = None
+    asset_id: uuid.UUID | None = None
+    group_id: uuid.UUID | None = None
+    tax_treatment: str | None = None
 
 
 def _median(values: list[int]) -> float:
@@ -108,7 +108,7 @@ def _median(values: list[int]) -> float:
     return (ordered[mid - 1] + ordered[mid]) / 2
 
 
-def cadence_of(payouts: list[Payout]) -> tuple[Optional[str], Optional[int]]:
+def cadence_of(payouts: list[Payout]) -> tuple[str | None, int | None]:
     """How often the payouts arrive, and how many of them a year holds.
 
     ``(None, None)`` when there are too few to see a pattern, or when the
@@ -118,11 +118,7 @@ def cadence_of(payouts: list[Payout]) -> tuple[Optional[str], Optional[int]]:
     if len(payouts) < _MIN_PAYOUTS_FOR_CADENCE:
         return None, None
     ordered = sorted(payouts, key=lambda p: p.date)
-    gaps = [
-        (b.date - a.date).days
-        for a, b in zip(ordered, ordered[1:])
-        if (b.date - a.date).days > 0
-    ]
+    gaps = [(b.date - a.date).days for a, b in zip(ordered, ordered[1:]) if (b.date - a.date).days > 0]
     if len(gaps) < _MIN_PAYOUTS_FOR_CADENCE - 1:
         return None, None
     median = _median(gaps)
@@ -146,11 +142,7 @@ def summarise(payouts: list[Payout]) -> dict:
     cadence, per_year = cadence_of(payouts)
     ordered = sorted(payouts, key=lambda p: p.date)
     recent = ordered[-_RUN_RATE_SAMPLE:]
-    run_rate = (
-        sum((p.amount for p in recent), Decimal(0)) / len(recent) * per_year
-        if per_year and recent
-        else None
-    )
+    run_rate = sum((p.amount for p in recent), Decimal(0)) / len(recent) * per_year if per_year and recent else None
     last = ordered[-1] if ordered else None
     return {
         "total": float(total),
@@ -279,7 +271,7 @@ async def workspace_income(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     *,
-    as_of: Optional[_date] = None,
+    as_of: _date | None = None,
     months: int = 12,
 ) -> dict:
     """Trailing income per Holding and per Wallet.
@@ -337,9 +329,7 @@ async def reportable_income(
     what it left out instead of silently dropping it. It must never reach a
     tax figure.
     """
-    payouts = await collect_payouts(
-        session, workspace_id, since=start, until=end - timedelta(days=1)
-    )
+    payouts = await collect_payouts(session, workspace_id, since=start, until=end - timedelta(days=1))
     buckets = {KIND_INTEREST: Decimal(0), KIND_DIVIDEND: Decimal(0), KIND_REWARD: Decimal(0)}
     non_reportable = Decimal(0)
     for payout in payouts:

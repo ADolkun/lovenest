@@ -6,21 +6,17 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 
 
-def test_migrations_have_single_head():
+def test_migrations_have_single_head() -> None:
     script = ScriptDirectory.from_config(Config("alembic.ini"))
 
     assert len(script.get_heads()) == 1
 
 
-def test_invoice_attachment_downgrade_skips_numbers_that_overflow_integer(monkeypatch):
-    path = (
-        Path(__file__).resolve().parents[1]
-        / "alembic"
-        / "versions"
-        / "093_invoice_attachments.py"
-    )
+def test_invoice_attachment_downgrade_skips_numbers_that_overflow_integer(monkeypatch) -> None:
+    path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "093_invoice_attachments.py"
     spec = importlib.util.spec_from_file_location("invoice_attachment_migration", path)
-    assert spec is not None and spec.loader is not None
+    assert spec is not None
+    assert spec.loader is not None
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
 

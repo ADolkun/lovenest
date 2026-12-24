@@ -1,6 +1,7 @@
 """Synthetic producer -> persisted observation -> account/wallet API contracts."""
+
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 
@@ -14,41 +15,61 @@ from app.models.asset_value import AssetValue
 from app.models.bank_connection import BankConnection
 from app.models.workspace import Workspace
 from app.providers.base import AccountData, HoldingData
-from app.providers.onchain import OnChainProvider
 from app.providers.coinbase import CoinbaseProvider
+from app.providers.onchain import OnChainProvider
 from app.providers.simplefin import SimpleFinProvider
 from app.schemas.account import AccountCreate
 from app.services import account_service, asset_group_service
 from app.services.connection_service import (
-    _record_balance_observation, _upsert_asset_from_holding, _upsert_asset_value_for_today,
+    _record_balance_observation,
+    _upsert_asset_from_holding,
+    _upsert_asset_value_for_today,
 )
 
-T0 = datetime(2024, 2, 3, 12, tzinfo=timezone.utc)
+T0 = datetime(2024, 2, 3, 12, tzinfo=UTC)
 
 
 async def _portfolio(session, user, workspace, *, balance="120", values=("70", "20")):
     raw = {
-        "id": "synthetic-account", "name": "Synthetic investment", "currency": "BRL",
-        "balance": balance, "balance-date": int(T0.timestamp()),
-        "holdings": [{"id": f"synthetic-holding-{i}", "market_value": value}
-                     for i, value in enumerate(values)],
+        "id": "synthetic-account",
+        "name": "Synthetic investment",
+        "currency": "BRL",
+        "balance": balance,
+        "balance-date": int(T0.timestamp()),
+        "holdings": [{"id": f"synthetic-holding-{i}", "market_value": value} for i, value in enumerate(values)],
     }
     _, [data] = SimpleFinProvider._parse_accounts({"accounts": [raw]})
     connection = BankConnection(
-        id=uuid.uuid4(), user_id=user.id, workspace_id=workspace.id, provider="simplefin",
-        external_id=str(uuid.uuid4()), institution_name="Synthetic investment", credentials={},
-        settings={}, status="active", last_sync_at=T0,
+        id=uuid.uuid4(),
+        user_id=user.id,
+        workspace_id=workspace.id,
+        provider="simplefin",
+        external_id=str(uuid.uuid4()),
+        institution_name="Synthetic investment",
+        credentials={},
+        settings={},
+        status="active",
+        last_sync_at=T0,
     )
-    _record_balance_observation(connection, [data], SimpleFinProvider(),
-                                persisted_account_ids={data.external_id})
+    _record_balance_observation(connection, [data], SimpleFinProvider(), persisted_account_ids={data.external_id})
     account = Account(
-        id=uuid.uuid4(), user_id=user.id, workspace_id=workspace.id, connection_id=connection.id,
-        external_id=data.external_id, name=data.name, type="investment", currency=data.currency,
+        id=uuid.uuid4(),
+        user_id=user.id,
+        workspace_id=workspace.id,
+        connection_id=connection.id,
+        external_id=data.external_id,
+        name=data.name,
+        type="investment",
+        currency=data.currency,
         balance=data.balance,
     )
     group = AssetGroup(
-        id=uuid.uuid4(), user_id=user.id, workspace_id=workspace.id, name="Synthetic wallet",
-        source="simplefin", connection_id=connection.id,
+        id=uuid.uuid4(),
+        user_id=user.id,
+        workspace_id=workspace.id,
+        name="Synthetic wallet",
+        source="simplefin",
+        connection_id=connection.id,
     )
     session.add_all([connection, account, group])
     await session.flush()
@@ -57,29 +78,51 @@ async def _portfolio(session, user, workspace, *, balance="120", values=("70", "
         # Independent quote fixture at the exact declared source boundary.
         # SimpleFIN's holding `created` is deliberately never used as quote age.
         asset = Asset(
-            id=uuid.uuid4(), user_id=user.id, workspace_id=workspace.id, group_id=group.id,
-            name=f"Synthetic holding {i}", type="stock" if i == 0 else "other",
-            ticker="SYNTH" if i == 0 else None, source="simplefin", connection_id=connection.id,
-            account_external_id=data.external_id, currency="BRL", units=Decimal("1"),
-            valuation_method="market_price", last_price=Decimal(value) if value is not None else None,
+            id=uuid.uuid4(),
+            user_id=user.id,
+            workspace_id=workspace.id,
+            group_id=group.id,
+            name=f"Synthetic holding {i}",
+            type="stock" if i == 0 else "other",
+            ticker="SYNTH" if i == 0 else None,
+            source="simplefin",
+            connection_id=connection.id,
+            account_external_id=data.external_id,
+            currency="BRL",
+            units=Decimal("1"),
+            valuation_method="market_price",
+            last_price=Decimal(value) if value is not None else None,
             last_price_at=T0,
         )
         session.add(asset)
         if i > 0 and value is not None:
             holding = HoldingData(
-                external_id=f"synthetic-{group.id}-{i}", name=asset.name, currency="BRL",
-                current_value=Decimal(value), quantity=Decimal("1"),
+                external_id=f"synthetic-{group.id}-{i}",
+                name=asset.name,
+                currency="BRL",
+                current_value=Decimal(value),
+                quantity=Decimal("1"),
                 account_external_id=data.external_id,
-                metadata={"valuation_observation": {
-                    "observed_at": T0.isoformat(), "amount": value, "currency": "BRL",
-                }},
+                metadata={
+                    "valuation_observation": {
+                        "observed_at": T0.isoformat(),
+                        "amount": value,
+                        "currency": "BRL",
+                    }
+                },
             )
             asset.valuation_method = "manual"
             asset.last_price = None
             asset.last_price_at = None
             await session.flush()
             await _upsert_asset_from_holding(
-                session, asset, holding, user.id, connection.id, "simplefin", workspace.id,
+                session,
+                asset,
+                holding,
+                user.id,
+                connection.id,
+                "simplefin",
+                workspace.id,
             )
             await _upsert_asset_value_for_today(session, asset, holding.current_value, T0.date())
         holdings.append(asset)
@@ -88,8 +131,12 @@ async def _portfolio(session, user, workspace, *, balance="120", values=("70", "
 
 
 async def test_same_contract_from_account_list_detail_and_wallet(
-    session, client, auth_headers, test_user, test_workspace,
-):
+    session,
+    client,
+    auth_headers,
+    test_user,
+    test_workspace,
+) -> None:
     account, group, _, _ = await _portfolio(session, test_user, test_workspace)
     accounts = (await client.get("/api/accounts", headers=auth_headers)).json()
     detail = (await client.get(f"/api/accounts/{account.id}", headers=auth_headers)).json()
@@ -109,15 +156,24 @@ async def test_same_contract_from_account_list_detail_and_wallet(
     assert account.balance == Decimal("120")
 
 
-@pytest.mark.parametrize("balance,values,expected,coverage", [
-    ("0", ("0", "0"), 0, "complete"),
-    ("120", (None, None), None, "unavailable"),
-    ("120", ("70", None), None, "partial"),
-    ("0", ("70", "20"), 0, "complete"),
-])
+@pytest.mark.parametrize(
+    ("balance", "values", "expected", "coverage"),
+    [
+        ("0", ("0", "0"), 0, "complete"),
+        ("120", (None, None), None, "unavailable"),
+        ("120", ("70", None), None, "partial"),
+        ("0", ("70", "20"), 0, "complete"),
+    ],
+)
 async def test_unknown_zero_and_nonnegative_residual(
-    session, test_user, test_workspace, balance, values, expected, coverage,
-):
+    session,
+    test_user,
+    test_workspace,
+    balance,
+    values,
+    expected,
+    coverage,
+) -> None:
     account, group, _, _ = await _portfolio(session, test_user, test_workspace, balance=balance, values=values)
     read = await asset_group_service.get_group(session, group.id, test_workspace.id, test_user.id)
     assert read is not None
@@ -135,16 +191,23 @@ async def test_unknown_zero_and_nonnegative_residual(
     assert account.balance == Decimal(balance)
 
 
-@pytest.mark.parametrize("change,reason", [
-    ("time", "observation_time_mismatch"),
-    ("unknown_time", "observation_time_unknown"),
-    ("currency", "currency_mismatch"),
-    ("split", "account_scope_mismatch"),
-    ("legacy", "coverage_unknown"),
-])
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ("time", "observation_time_mismatch"),
+        ("unknown_time", "observation_time_unknown"),
+        ("currency", "currency_mismatch"),
+        ("split", "account_scope_mismatch"),
+        ("legacy", "coverage_unknown"),
+    ],
+)
 async def test_incompatible_scopes_never_derive_cash(
-    session, test_user, test_workspace, change, reason,
-):
+    session,
+    test_user,
+    test_workspace,
+    change,
+    reason,
+) -> None:
     _, group, connection, holdings = await _portfolio(session, test_user, test_workspace)
     if change == "time":
         holdings[0].last_price_at = T0 + timedelta(seconds=1)
@@ -153,27 +216,45 @@ async def test_incompatible_scopes_never_derive_cash(
     elif change == "currency":
         holdings[0].currency = "USD"
     elif change == "split":
-        other = AssetGroup(id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
-                           name="Other scope", source="simplefin", connection_id=connection.id)
+        other = AssetGroup(
+            id=uuid.uuid4(),
+            user_id=test_user.id,
+            workspace_id=test_workspace.id,
+            name="Other scope",
+            source="simplefin",
+            connection_id=connection.id,
+        )
         session.add(other)
         holdings[1].group_id = other.id
     else:
         connection.settings = {}
     await session.commit()
     read = await asset_group_service.get_group(session, group.id, test_workspace.id, test_user.id)
-    assert read is not None and read.balance_explanation is not None
+    assert read is not None
+    assert read.balance_explanation is not None
     assert read.balance_explanation.residual_cash is None
     assert read.balance_explanation.reconciliation == "not_comparable"
     assert reason in read.balance_explanation.reason_codes
 
 
 async def test_manual_ledger_list_detail_and_link_remain_separate(
-    session, client, auth_headers, test_user, test_workspace,
-):
-    account = await account_service.create_account(session, test_workspace.id, test_user.id,
-                                                  AccountCreate(name="Cash ledger", type="investment", balance=45, currency="BRL"))
-    group = (await client.post("/api/asset-groups", headers=auth_headers,
-                               json={"name": "Manual holdings", "account_id": str(account.id)})).json()
+    session,
+    client,
+    auth_headers,
+    test_user,
+    test_workspace,
+) -> None:
+    account = await account_service.create_account(
+        session,
+        test_workspace.id,
+        test_user.id,
+        AccountCreate(name="Cash ledger", type="investment", balance=45, currency="BRL"),
+    )
+    group = (
+        await client.post(
+            "/api/asset-groups", headers=auth_headers, json={"name": "Manual holdings", "account_id": str(account.id)}
+        )
+    ).json()
     accounts = (await client.get("/api/accounts", headers=auth_headers)).json()
     detail = (await client.get(f"/api/accounts/{account.id}", headers=auth_headers)).json()
     for read in (accounts[0], detail, group):
@@ -186,12 +267,15 @@ async def test_manual_ledger_list_detail_and_link_remain_separate(
 
 
 async def test_reused_provider_id_does_not_include_sibling_connection(
-    session, test_user, test_workspace,
-):
+    session,
+    test_user,
+    test_workspace,
+) -> None:
     first, group, _, _ = await _portfolio(session, test_user, test_workspace)
     second, _, _, _ = await _portfolio(session, test_user, test_workspace, balance="800", values=("600", "100"))
     read = await asset_group_service.get_group(session, group.id, test_workspace.id, test_user.id)
-    assert read is not None and read.balance_explanation is not None
+    assert read is not None
+    assert read.balance_explanation is not None
     assert read.balance_explanation.account_id == first.id != second.id
     assert read.balance_explanation.amount == 120
     assert read.balance_explanation.holdings_value == 90
@@ -199,22 +283,30 @@ async def test_reused_provider_id_does_not_include_sibling_connection(
 
 
 async def test_retained_onchain_value_keeps_original_collection_time(
-    session, test_user, test_workspace,
-):
+    session,
+    test_user,
+    test_workspace,
+) -> None:
     account, group, connection, _ = await _portfolio(session, test_user, test_workspace)
     connection.provider = "onchain"
     provider = OnChainProvider()
     assert account.external_id is not None
-    data = AccountData(external_id=account.external_id, name="Synthetic", type="investment",
-                       balance=account.balance, currency="BRL")
+    data = AccountData(
+        external_id=account.external_id, name="Synthetic", type="investment", balance=account.balance, currency="BRL"
+    )
     provider.holdings_observation = provider.account_holdings_observation = {
-        "observed_at": T0.isoformat(), "complete": True, "reasons": [], "unreadable_count": 0,
+        "observed_at": T0.isoformat(),
+        "complete": True,
+        "reasons": [],
+        "unreadable_count": 0,
     }
     _record_balance_observation(connection, [data], provider, persisted_account_ids={data.external_id})
     t1 = T0 + timedelta(hours=1)
     provider.holdings_observation = provider.account_holdings_observation = {
-        "observed_at": t1.isoformat(), "complete": False,
-        "reasons": ["token_rate_limited"], "unreadable_count": 1,
+        "observed_at": t1.isoformat(),
+        "complete": False,
+        "reasons": ["token_rate_limited"],
+        "unreadable_count": 1,
     }
     data.balance = None
     _record_balance_observation(connection, [data], provider, persisted_account_ids=set())
@@ -236,8 +328,11 @@ async def test_retained_onchain_value_keeps_original_collection_time(
 
 @pytest.mark.parametrize("raw", [None, "invalid", ""])
 async def test_unusable_provider_balance_does_not_certify_default_zero(
-    session, test_user, test_workspace, raw,
-):
+    session,
+    test_user,
+    test_workspace,
+    raw,
+) -> None:
     account, _, _, _ = await _portfolio(session, test_user, test_workspace, balance=raw, values=())
     [read] = await account_service.get_accounts(session, test_workspace.id, account_id=account.id)
     assert read["balance_explanation"].amount is None
@@ -246,17 +341,22 @@ async def test_unusable_provider_balance_does_not_certify_default_zero(
 
 @pytest.mark.parametrize("balance", ["120", "121"])
 async def test_account_write_without_holdings_cannot_reuse_old_reconciliation(
-    session, test_user, test_workspace, balance,
-):
+    session,
+    test_user,
+    test_workspace,
+    balance,
+) -> None:
     account, group, connection, _ = await _portfolio(session, test_user, test_workspace)
     account.balance = Decimal(balance)
     assert account.external_id is not None
-    data = AccountData(external_id=account.external_id, name="Synthetic", type="investment",
-                       balance=account.balance, currency="BRL")
+    data = AccountData(
+        external_id=account.external_id, name="Synthetic", type="investment", balance=account.balance, currency="BRL"
+    )
     _record_balance_observation(connection, [data], SimpleFinProvider(), persisted_account_ids=set())
     await session.commit()
     read = await asset_group_service.get_group(session, group.id, test_workspace.id, test_user.id)
-    assert read is not None and read.balance_explanation is not None
+    assert read is not None
+    assert read.balance_explanation is not None
     detail = read.balance_explanation
     assert detail.amount == float(balance)
     assert detail.residual_cash is None
@@ -269,16 +369,23 @@ async def test_account_write_without_holdings_cannot_reuse_old_reconciliation(
 
 
 async def test_source_clock_does_not_follow_a_changed_holding_value(
-    session, test_user, test_workspace,
-):
+    session,
+    test_user,
+    test_workspace,
+) -> None:
     _, group, _, holdings = await _portfolio(session, test_user, test_workspace)
-    latest = (await session.execute(select(AssetValue).where(
-        AssetValue.asset_id == holdings[1].id,
-    ))).scalar_one()
+    latest = (
+        await session.execute(
+            select(AssetValue).where(
+                AssetValue.asset_id == holdings[1].id,
+            )
+        )
+    ).scalar_one()
     latest.amount = Decimal("21")
     await session.commit()
     read = await asset_group_service.get_group(session, group.id, test_workspace.id, test_user.id)
-    assert read is not None and read.balance_explanation is not None
+    assert read is not None
+    assert read.balance_explanation is not None
     detail = read.balance_explanation
     assert detail.holdings[1].value == 21
     assert detail.holdings[1].observation_basis == "recorded"
@@ -286,8 +393,12 @@ async def test_source_clock_does_not_follow_a_changed_holding_value(
 
 
 async def test_connected_credit_card_explanation_preserves_display_sign(
-    session, client, auth_headers, test_user, test_workspace,
-):
+    session,
+    client,
+    auth_headers,
+    test_user,
+    test_workspace,
+) -> None:
     account, _, _, _ = await _portfolio(session, test_user, test_workspace, values=())
     account.type = "credit_card"
     await session.commit()
@@ -296,8 +407,12 @@ async def test_connected_credit_card_explanation_preserves_display_sign(
 
 
 async def test_connected_loan_explanation_preserves_display_sign(
-    session, client, auth_headers, test_user, test_workspace,
-):
+    session,
+    client,
+    auth_headers,
+    test_user,
+    test_workspace,
+) -> None:
     account, _, _, _ = await _portfolio(session, test_user, test_workspace, values=())
     account.type = "loan"
     await session.commit()
@@ -306,45 +421,67 @@ async def test_connected_loan_explanation_preserves_display_sign(
 
 
 async def test_disconnected_connection_says_values_will_not_refresh(
-    session, client, auth_headers, test_user, test_workspace,
-):
+    session,
+    client,
+    auth_headers,
+    test_user,
+    test_workspace,
+) -> None:
     account, _, _, _ = await _portfolio(session, test_user, test_workspace)
     connection = await session.get(BankConnection, account.connection_id)
     connection.status = "disconnected"
     await session.commit()
-    explanation = (await client.get(f"/api/accounts/{account.id}", headers=auth_headers)).json()[
-        "balance_explanation"
-    ]
+    explanation = (await client.get(f"/api/accounts/{account.id}", headers=auth_headers)).json()["balance_explanation"]
     assert explanation["refresh_status"] == "disconnected"
     assert "refresh_disconnected" in explanation["reason_codes"]
     assert explanation["residual_cash"] is None
 
 
 async def test_manual_balance_with_an_unconverted_foreign_row_is_partial(
-    session, client, auth_headers, test_user, test_workspace,
-):
+    session,
+    client,
+    auth_headers,
+    test_user,
+    test_workspace,
+) -> None:
     """A foreign row without a converted amount counts as zero in the manual
     balance (#1302), so the balance does not cover everything — in the
-    account's read and in the wallet linked to it alike."""
+    account's read and in the wallet linked to it alike.
+    """
     from datetime import date
 
     from app.models.transaction import Transaction
 
     account = await account_service.create_account(
-        session, test_workspace.id, test_user.id,
+        session,
+        test_workspace.id,
+        test_user.id,
         AccountCreate(name="Cash ledger", type="investment", balance=45, currency="BRL"),
     )
-    group = (await client.post("/api/asset-groups", headers=auth_headers,
-                               json={"name": "Manual holdings", "account_id": str(account.id)})).json()
+    group = (
+        await client.post(
+            "/api/asset-groups", headers=auth_headers, json={"name": "Manual holdings", "account_id": str(account.id)}
+        )
+    ).json()
     complete = (await client.get(f"/api/accounts/{account.id}", headers=auth_headers)).json()
     assert complete["balance_explanation"]["coverage"] == "complete"
     assert group["balance_explanation"]["coverage"] == "complete"
 
-    session.add(Transaction(
-        id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
-        account_id=account.id, description="Abroad", amount=Decimal("10"), currency="USD",
-        date=date(2024, 1, 2), type="debit", source="manual", status="posted",
-    ))
+    session.add(
+        Transaction(
+            id=uuid.uuid4(),
+            user_id=test_user.id,
+            workspace_id=test_workspace.id,
+            account_id=account.id,
+            description="Abroad",
+            amount=Decimal("10"),
+            currency="USD",
+            date=date(2024, 1, 2),
+            type="debit",
+            source="manual",
+            status="posted",
+        )
+    )
     await session.commit()
     read = (await client.get(f"/api/accounts/{account.id}", headers=auth_headers)).json()
     assert read["current_balance"] == 45
@@ -355,12 +492,21 @@ async def test_manual_balance_with_an_unconverted_foreign_row_is_partial(
         assert "unconverted_rows" in explanation["reason_codes"]
 
 
-async def test_coinbase_all_unpriced_reports_omitted_values_not_known_zero(monkeypatch):
+async def test_coinbase_all_unpriced_reports_omitted_values_not_known_zero(monkeypatch) -> None:
     provider = CoinbaseProvider()
-    monkeypatch.setattr(provider, "_walk_accounts", AsyncMock(return_value=[{
-        "id": "synthetic-crypto", "currency": {"code": "SYNTH", "type": "crypto"},
-        "balance": {"amount": "5", "currency": "SYNTH"},
-    }]))
+    monkeypatch.setattr(
+        provider,
+        "_walk_accounts",
+        AsyncMock(
+            return_value=[
+                {
+                    "id": "synthetic-crypto",
+                    "currency": {"code": "SYNTH", "type": "crypto"},
+                    "balance": {"amount": "5", "currency": "SYNTH"},
+                }
+            ]
+        ),
+    )
     monkeypatch.setattr(provider, "_usd_prices", AsyncMock(return_value={}))
     [account] = await provider.get_accounts({})
     assert account.balance_metadata is not None
@@ -370,21 +516,33 @@ async def test_coinbase_all_unpriced_reports_omitted_values_not_known_zero(monke
 
 
 @pytest.mark.parametrize("timestamp", [None, True, "invalid", 0, -1, 10**100])
-def test_missing_or_invalid_source_epoch_is_unknown(timestamp):
-    _, [account] = SimpleFinProvider._parse_accounts({"accounts": [{
-        "id": "synthetic", "balance": "0", "currency": "BRL", "balance-date": timestamp,
-    }]})
+def test_missing_or_invalid_source_epoch_is_unknown(timestamp) -> None:
+    _, [account] = SimpleFinProvider._parse_accounts(
+        {
+            "accounts": [
+                {
+                    "id": "synthetic",
+                    "balance": "0",
+                    "currency": "BRL",
+                    "balance-date": timestamp,
+                }
+            ]
+        }
+    )
     assert account.balance_metadata is not None
     assert account.balance_metadata["observed_at"] is None
     assert account.balance_metadata["value_available"] is True
 
 
 async def test_cross_workspace_same_names_and_external_ids_do_not_leak(
-    session, test_user, test_workspace,
-):
+    session,
+    test_user,
+    test_workspace,
+) -> None:
     first, group, _, _ = await _portfolio(session, test_user, test_workspace)
-    other = Workspace(id=uuid.uuid4(), name="Other synthetic workspace", kind="personal",
-                      created_by_user_id=test_user.id)
+    other = Workspace(
+        id=uuid.uuid4(), name="Other synthetic workspace", kind="personal", created_by_user_id=test_user.id
+    )
     session.add(other)
     await session.flush()
     second, _, _, _ = await _portfolio(session, test_user, other, balance="800", values=("600", "100"))
@@ -395,19 +553,35 @@ async def test_cross_workspace_same_names_and_external_ids_do_not_leak(
     assert await asset_group_service.get_group(session, group.id, other.id, test_user.id) is None
 
 
-@pytest.mark.parametrize("observation", [None, {}, {
-    "observed_at": "2024-02-03T12:00:00", "amount": "20", "currency": "BRL",
-}, {
-    "observed_at": T0.isoformat(), "amount": "20", "currency": "USD",
-}])
+@pytest.mark.parametrize(
+    "observation",
+    [
+        None,
+        {},
+        {
+            "observed_at": "2024-02-03T12:00:00",
+            "amount": "20",
+            "currency": "BRL",
+        },
+        {
+            "observed_at": T0.isoformat(),
+            "amount": "20",
+            "currency": "USD",
+        },
+    ],
+)
 async def test_unproved_non_ticker_source_clock_stays_unknown(
-    session, test_user, test_workspace, observation,
-):
+    session,
+    test_user,
+    test_workspace,
+    observation,
+) -> None:
     _, group, _, holdings = await _portfolio(session, test_user, test_workspace)
     holdings[1].external_metadata = {"valuation_observation": observation}
     await session.commit()
     read = await asset_group_service.get_group(session, group.id, test_workspace.id, test_user.id)
-    assert read is not None and read.balance_explanation is not None
+    assert read is not None
+    assert read.balance_explanation is not None
     detail = read.balance_explanation
     assert detail.holdings[1].observation_basis == "recorded"
     assert detail.holdings[1].value_date is None
@@ -416,8 +590,12 @@ async def test_unproved_non_ticker_source_clock_stays_unknown(
 
 
 async def test_database_sync_clock_is_serialized_as_utc(
-    session, client, auth_headers, test_user, test_workspace,
-):
+    session,
+    client,
+    auth_headers,
+    test_user,
+    test_workspace,
+) -> None:
     account, _, connection, _ = await _portfolio(session, test_user, test_workspace)
     connection.last_sync_at = T0.replace(tzinfo=None)
     await session.commit()
@@ -426,16 +604,26 @@ async def test_database_sync_clock_is_serialized_as_utc(
 
 
 async def test_unknown_source_currency_is_not_the_provider_fallback(
-    session, test_user, test_workspace,
-):
+    session,
+    test_user,
+    test_workspace,
+) -> None:
     account, _, connection, _ = await _portfolio(session, test_user, test_workspace, values=())
-    _, [data] = SimpleFinProvider._parse_accounts({"accounts": [{
-        "id": account.external_id, "balance": "120", "currency": "invalid",
-        "balance-date": int(T0.timestamp()), "holdings": [],
-    }]})
+    _, [data] = SimpleFinProvider._parse_accounts(
+        {
+            "accounts": [
+                {
+                    "id": account.external_id,
+                    "balance": "120",
+                    "currency": "invalid",
+                    "balance-date": int(T0.timestamp()),
+                    "holdings": [],
+                }
+            ]
+        }
+    )
     account.currency = data.currency
-    _record_balance_observation(connection, [data], SimpleFinProvider(),
-                                persisted_account_ids={data.external_id})
+    _record_balance_observation(connection, [data], SimpleFinProvider(), persisted_account_ids={data.external_id})
     await session.commit()
     [read] = await account_service.get_accounts(session, test_workspace.id)
     assert read["balance_explanation"].currency is None
@@ -444,152 +632,214 @@ async def test_unknown_source_currency_is_not_the_provider_fallback(
     assert read["balance_explanation"].residual_cash is None
 
 
-@pytest.mark.parametrize('sync_assets', [False, True])
-@pytest.mark.parametrize('source_balance,expected_amount', [(None, None), ('', None), ('invalid', None), ('0', 0), ('120', 120)])
-async def test_real_sync_invalid_balance_without_successful_holdings(session, test_user, test_workspace, sync_assets, source_balance, expected_amount):
+@pytest.mark.parametrize("sync_assets", [False, True])
+@pytest.mark.parametrize(
+    ("source_balance", "expected_amount"), [(None, None), ("", None), ("invalid", None), ("0", 0), ("120", 120)]
+)
+async def test_real_sync_invalid_balance_without_successful_holdings(
+    session, test_user, test_workspace, sync_assets, source_balance, expected_amount
+) -> None:
     from app.services.connection_service import sync_connection
+
     account, _, connection, _ = await _portfolio(session, test_user, test_workspace, values=())
-    connection.credentials = {'synthetic': 'credential'}
-    connection.settings = {'sync_assets': sync_assets}
+    connection.credentials = {"synthetic": "credential"}
+    connection.settings = {"sync_assets": sync_assets}
     await session.commit()
-    _, [data] = SimpleFinProvider._parse_accounts({'accounts': [{
-        'id': account.external_id, 'balance': source_balance, 'currency': 'BRL', 'holdings': [],
-    }]})
+    _, [data] = SimpleFinProvider._parse_accounts(
+        {
+            "accounts": [
+                {
+                    "id": account.external_id,
+                    "balance": source_balance,
+                    "currency": "BRL",
+                    "holdings": [],
+                }
+            ]
+        }
+    )
     provider = SimpleFinProvider()
-    provider.refresh_credentials = AsyncMock(return_value={'synthetic': 'credential'})
+    provider.refresh_credentials = AsyncMock(return_value={"synthetic": "credential"})
     provider.get_institution_logo = AsyncMock(return_value=None)
     provider.get_accounts = AsyncMock(return_value=[data])
     provider.get_transactions = AsyncMock(return_value=[])
-    provider.get_holdings = AsyncMock(side_effect=RuntimeError('Synthetic holdings failure'))
+    provider.get_holdings = AsyncMock(side_effect=RuntimeError("Synthetic holdings failure"))
     provider.get_trades = AsyncMock(return_value=[])
     saved_account_id, saved_workspace_id = account.id, test_workspace.id
-    with patch('app.services.connection_service.get_provider', return_value=provider):
+    with patch("app.services.connection_service.get_provider", return_value=provider):
         await sync_connection(session, connection.id, test_workspace.id, test_user.id)
     [read] = await account_service.get_accounts(session, saved_workspace_id, account_id=saved_account_id)
-    detail = read['balance_explanation']
+    detail = read["balance_explanation"]
     assert detail.amount == expected_amount
     assert detail.residual_cash is None
 
 
-@pytest.mark.parametrize('source_balance', ['-120', '120', '0'])
-async def test_real_simplefin_card_observation_binding(session, test_user, test_workspace, source_balance):
+@pytest.mark.parametrize("source_balance", ["-120", "120", "0"])
+async def test_real_simplefin_card_observation_binding(session, test_user, test_workspace, source_balance) -> None:
     from app.services.connection_service import sync_connection
+
     account, _, connection, _ = await _portfolio(session, test_user, test_workspace, values=())
-    account.type = 'credit_card'
-    connection.credentials = {'synthetic': 'credential'}
-    connection.settings = {'sync_assets': True}
+    account.type = "credit_card"
+    connection.credentials = {"synthetic": "credential"}
+    connection.settings = {"sync_assets": True}
     await session.commit()
-    _, [data] = SimpleFinProvider._parse_accounts({'accounts': [{
-        'id': account.external_id, 'balance': source_balance, 'currency': 'BRL',
-        'holdings': [], 'balance-date': int(T0.timestamp()),
-    }]})
+    _, [data] = SimpleFinProvider._parse_accounts(
+        {
+            "accounts": [
+                {
+                    "id": account.external_id,
+                    "balance": source_balance,
+                    "currency": "BRL",
+                    "holdings": [],
+                    "balance-date": int(T0.timestamp()),
+                }
+            ]
+        }
+    )
     provider = SimpleFinProvider()
-    provider.refresh_credentials = AsyncMock(return_value={'synthetic': 'credential'})
+    provider.refresh_credentials = AsyncMock(return_value={"synthetic": "credential"})
     provider.get_institution_logo = AsyncMock(return_value=None)
     provider.get_accounts = AsyncMock(return_value=[data])
     provider.get_transactions = AsyncMock(return_value=[])
     provider.get_holdings = AsyncMock(return_value=[])
     provider.get_trades = AsyncMock(return_value=[])
-    with patch('app.services.connection_service.get_provider', return_value=provider):
+    with patch("app.services.connection_service.get_provider", return_value=provider):
         await sync_connection(session, connection.id, test_workspace.id, test_user.id)
     [read] = await account_service.get_accounts(session, test_workspace.id, account_id=account.id)
-    detail = read['balance_explanation']
+    detail = read["balance_explanation"]
     assert detail.amount == float(source_balance)
     assert detail.observed_at == T0
-    assert 'account_observation_changed' not in detail.reason_codes
+    assert "account_observation_changed" not in detail.reason_codes
 
 
-@pytest.mark.parametrize('sync_assets', [False, True])
-@pytest.mark.parametrize('recovered_balance', ['0', '120'])
+@pytest.mark.parametrize("sync_assets", [False, True])
+@pytest.mark.parametrize("recovered_balance", ["0", "120"])
 async def test_account_validity_recovers_without_confirming_holdings(
-    session, test_user, test_workspace, sync_assets, recovered_balance,
-):
+    session,
+    test_user,
+    test_workspace,
+    sync_assets,
+    recovered_balance,
+) -> None:
     from app.services.connection_service import sync_connection
+
     account, _, connection, _ = await _portfolio(session, test_user, test_workspace, values=())
-    connection.credentials = {'synthetic': 'credential'}
-    connection.settings = {'sync_assets': sync_assets}
+    connection.credentials = {"synthetic": "credential"}
+    connection.settings = {"sync_assets": sync_assets}
     await session.commit()
     account_id, external_id = account.id, account.external_id
     connection_id, workspace_id, user_id = connection.id, test_workspace.id, test_user.id
     provider = SimpleFinProvider()
-    provider.refresh_credentials = AsyncMock(return_value={'synthetic': 'credential'})
+    provider.refresh_credentials = AsyncMock(return_value={"synthetic": "credential"})
     provider.get_institution_logo = AsyncMock(return_value=None)
     provider.get_transactions = AsyncMock(return_value=[])
-    provider.get_holdings = AsyncMock(side_effect=RuntimeError('Synthetic holdings failure'))
+    provider.get_holdings = AsyncMock(side_effect=RuntimeError("Synthetic holdings failure"))
     provider.get_trades = AsyncMock(return_value=[])
-    with patch('app.services.connection_service.get_provider', return_value=provider):
-        for balance, moment, expected in [(None, T0, None), (recovered_balance, T0 + timedelta(days=1), float(recovered_balance))]:
-            _, [data] = SimpleFinProvider._parse_accounts({'accounts': [{
-                'id': external_id, 'balance': balance, 'currency': 'BRL',
-                'holdings': [], 'balance-date': int(moment.timestamp()),
-            }]})
+    with patch("app.services.connection_service.get_provider", return_value=provider):
+        for balance, moment, expected in [
+            (None, T0, None),
+            (recovered_balance, T0 + timedelta(days=1), float(recovered_balance)),
+        ]:
+            _, [data] = SimpleFinProvider._parse_accounts(
+                {
+                    "accounts": [
+                        {
+                            "id": external_id,
+                            "balance": balance,
+                            "currency": "BRL",
+                            "holdings": [],
+                            "balance-date": int(moment.timestamp()),
+                        }
+                    ]
+                }
+            )
             provider.get_accounts = AsyncMock(return_value=[data])
             await sync_connection(session, connection_id, workspace_id, user_id)
             [read] = await account_service.get_accounts(session, workspace_id, account_id=account_id)
-            detail = read['balance_explanation']
+            detail = read["balance_explanation"]
             assert detail.amount == expected
             assert detail.observed_at == moment
             assert detail.residual_cash is None
-            assert 'holdings_refresh_unconfirmed' in detail.reason_codes
+            assert "holdings_refresh_unconfirmed" in detail.reason_codes
             if expected is not None:
-                assert 'account_balance_unavailable' not in detail.reason_codes
+                assert "account_balance_unavailable" not in detail.reason_codes
 
 
-@pytest.mark.parametrize('balance', ['120', '130'])
+@pytest.mark.parametrize("balance", ["120", "130"])
 async def test_rejected_current_currency_survives_retained_snapshot_binding(
-    session, test_user, test_workspace, balance,
-):
+    session,
+    test_user,
+    test_workspace,
+    balance,
+) -> None:
     from app.services.connection_service import sync_connection
+
     account, _, connection, _ = await _portfolio(session, test_user, test_workspace, values=())
-    connection.credentials = {'synthetic': 'credential'}
+    connection.credentials = {"synthetic": "credential"}
     settings = connection.settings
     assert settings is not None
-    original = settings['account_balance_observations'][account.external_id]
-    settings = {**settings, 'sync_assets': False}
+    original = settings["account_balance_observations"][account.external_id]
+    settings = {**settings, "sync_assets": False}
     connection.settings = settings
-    account.currency = 'USD'
-    connection.settings = {**settings, 'account_balance_observations': {
-        account.external_id: {**original, 'currency': 'USD'},
-    }}
+    account.currency = "USD"
+    connection.settings = {
+        **settings,
+        "account_balance_observations": {
+            account.external_id: {**original, "currency": "USD"},
+        },
+    }
     await session.commit()
     account_id, external_id = account.id, account.external_id
     connection_id, workspace_id, user_id = connection.id, test_workspace.id, test_user.id
     provider = SimpleFinProvider()
-    provider.refresh_credentials = AsyncMock(return_value={'synthetic': 'credential'})
+    provider.refresh_credentials = AsyncMock(return_value={"synthetic": "credential"})
     provider.get_institution_logo = AsyncMock(return_value=None)
     provider.get_transactions = AsyncMock(return_value=[])
-    with patch('app.services.connection_service.get_provider', return_value=provider):
-        for currency in ('invalid', 'USD'):
-            _, [data] = SimpleFinProvider._parse_accounts({'accounts': [{
-                'id': external_id, 'balance': balance, 'currency': currency,
-                'holdings': [], 'balance-date': int((T0 + timedelta(days=1)).timestamp()),
-            }]})
+    with patch("app.services.connection_service.get_provider", return_value=provider):
+        for currency in ("invalid", "USD"):
+            _, [data] = SimpleFinProvider._parse_accounts(
+                {
+                    "accounts": [
+                        {
+                            "id": external_id,
+                            "balance": balance,
+                            "currency": currency,
+                            "holdings": [],
+                            "balance-date": int((T0 + timedelta(days=1)).timestamp()),
+                        }
+                    ]
+                }
+            )
             provider.get_accounts = AsyncMock(return_value=[data])
             await sync_connection(session, connection_id, workspace_id, user_id)
             [read] = await account_service.get_accounts(session, workspace_id, account_id=account_id)
-            detail = read['balance_explanation']
+            detail = read["balance_explanation"]
             assert detail.amount == float(balance)
-            assert detail.currency == (None if currency == 'invalid' else 'USD')
-            assert ('currency_unknown' in detail.reason_codes) == (currency == 'invalid')
+            assert detail.currency == (None if currency == "invalid" else "USD")
+            assert ("currency_unknown" in detail.reason_codes) == (currency == "invalid")
             assert detail.residual_cash is None
-            if balance == '120':
+            if balance == "120":
                 assert detail.observed_at == T0
 
 
 async def test_asset_api_clocks_match_explanation_instants(
-    session, client, auth_headers, test_user, test_workspace,
-):
+    session,
+    client,
+    auth_headers,
+    test_user,
+    test_workspace,
+) -> None:
     _, group, _, holdings = await _portfolio(session, test_user, test_workspace)
     holdings[0].last_price_at = T0.replace(tzinfo=None)
     recorded = await session.scalar(select(AssetValue).where(AssetValue.asset_id == holdings[1].id))
     assert recorded is not None
     recorded.recorded_at = T0.replace(tzinfo=None)
     await session.commit()
-    response = await client.get('/api/assets', headers=auth_headers)
+    response = await client.get("/api/assets", headers=auth_headers)
     assert response.status_code == 200
-    by_id = {item['id']: item for item in response.json()}
-    assert datetime.fromisoformat(by_id[str(holdings[0].id)]['last_price_at']) == T0
-    assert datetime.fromisoformat(by_id[str(holdings[1].id)]['value_updated_at']) == T0
+    by_id = {item["id"]: item for item in response.json()}
+    assert datetime.fromisoformat(by_id[str(holdings[0].id)]["last_price_at"]) == T0
+    assert datetime.fromisoformat(by_id[str(holdings[1].id)]["value_updated_at"]) == T0
     read = await asset_group_service.get_group(session, group.id, test_workspace.id, test_user.id)
-    assert read is not None and read.balance_explanation is not None
+    assert read is not None
+    assert read.balance_explanation is not None
     assert read.balance_explanation.holdings[0].observed_at == T0

@@ -1,6 +1,7 @@
 """Synthetic source overlap, application, replay and authorization boundaries."""
+
 import uuid
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -18,7 +19,10 @@ from app.models.bank_connection import BankConnection
 from app.models.investment_evidence import InvestmentEvent, InvestmentLeg, InvestmentObservation
 from app.providers.base import HoldingData, InvestmentActivity, TradeData
 from app.schemas.investment_evidence import (
-    EvidenceAllocation, EvidenceDecision, EvidenceLegInput, EvidenceObservationInput,
+    EvidenceAllocation,
+    EvidenceDecision,
+    EvidenceLegInput,
+    EvidenceObservationInput,
     EvidenceOpeningBoundary,
 )
 from app.services import investment_evidence_service as service
@@ -35,27 +39,51 @@ async def wallet(session, test_workspace, test_user):
 
 def observation(ref="csv-row-Q", *, source="csv", quantity="12", price="7", execution="execution-Q", **kwargs):
     return EvidenceObservationInput(
-        reference=ref, source=source, provider="coinbase", source_account_id="currency-wallet-A",
-        source_local_id=ref, source_locator=f"synthetic/{ref}",
-        event_date=date(2025, 2, 3), time_precision="second",
+        reference=ref,
+        source=source,
+        provider="coinbase",
+        source_account_id="currency-wallet-A",
+        source_local_id=ref,
+        source_locator=f"synthetic/{ref}",
+        event_date=date(2025, 2, 3),
+        time_precision="second",
         event_time_raw="2025-02-03T10:11:12+00:00",
-        event_at=datetime(2025, 2, 3, 10, 11, 12, tzinfo=timezone.utc),
-        settlement_status="settled", provider_status="completed",
-        account_external_id="portfolio-A", holding_external_id="currency-wallet-A",
-        legs=[EvidenceLegInput(
-            key="amount", asset_symbol="SYN", provider_asset_id="currency-SYN",
-            classification="buy", direction="in", quantity=quantity, unit_price=price,
-            subtotal=str(Decimal(quantity) * Decimal(price)), total=str(Decimal(quantity) * Decimal(price)),
-            fee="0", fee_currency="USD", valuation_currency="USD", execution_id=execution,
-            execution_currency="USD", unit_price_origin="reported",
-        )], **kwargs,
+        event_at=datetime(2025, 2, 3, 10, 11, 12, tzinfo=UTC),
+        settlement_status="settled",
+        provider_status="completed",
+        account_external_id="portfolio-A",
+        holding_external_id="currency-wallet-A",
+        legs=[
+            EvidenceLegInput(
+                key="amount",
+                asset_symbol="SYN",
+                provider_asset_id="currency-SYN",
+                classification="buy",
+                direction="in",
+                quantity=quantity,
+                unit_price=price,
+                subtotal=str(Decimal(quantity) * Decimal(price)),
+                total=str(Decimal(quantity) * Decimal(price)),
+                fee="0",
+                fee_currency="USD",
+                valuation_currency="USD",
+                execution_id=execution,
+                execution_currency="USD",
+                unit_price_origin="reported",
+            )
+        ],
+        **kwargs,
     )
 
 
 async def save(session, workspace, user, wallet, observations):
     preview = await service.preview_evidence(session, workspace.id, wallet.id, observations)
     return await service.import_evidence(
-        session, workspace.id, user.id, wallet.id, observations,
+        session,
+        workspace.id,
+        user.id,
+        wallet.id,
+        observations,
         expected_revision=preview.revision,
     )
 
@@ -64,19 +92,25 @@ async def apply(session, workspace, user, wallet, preview, reference=None):
     ref = reference or preview.observations[0].reference
     decision = EvidenceDecision(observation_ref=ref, leg_key="amount", action="apply")
     return await service.confirm_evidence(
-        session, workspace.id, user.id, wallet.id, [decision], preview.revision, allow_unpriced=True,
+        session,
+        workspace.id,
+        user.id,
+        wallet.id,
+        [decision],
+        preview.revision,
+        allow_unpriced=True,
     )
 
 
 @pytest.mark.parametrize("bad", ["bad", "NaN", "Infinity", "-1", 0.1])
-def test_invalid_source_and_allocation_amounts_are_validation_errors(bad):
+def test_invalid_source_and_allocation_amounts_are_validation_errors(bad) -> None:
     with pytest.raises(ValidationError):
         EvidenceLegInput(key="amount", quantity=bad)
     with pytest.raises(ValidationError):
         EvidenceAllocation(leg_id=uuid.uuid4(), quantity=bad)
 
 
-def test_source_totals_and_aggregates_do_not_round_at_decimal_default_precision():
+def test_source_totals_and_aggregates_do_not_round_at_decimal_default_precision() -> None:
     item = observation()
     leg = item.legs[0]
     value = Decimal("84.00000000000000000000000000001")
@@ -89,7 +123,7 @@ def test_source_totals_and_aggregates_do_not_round_at_decimal_default_precision(
 
 
 @pytest.mark.asyncio
-async def test_exact_observation_roundtrip_and_preview_is_read_only(session, test_workspace, test_user, wallet):
+async def test_exact_observation_roundtrip_and_preview_is_read_only(session, test_workspace, test_user, wallet) -> None:
     item = observation(quantity="0.1234567890123456789012345678")
     preview = await service.preview_evidence(session, test_workspace.id, wallet.id, [item])
     assert list(await session.scalars(select(InvestmentObservation))) == []
@@ -104,26 +138,45 @@ async def test_exact_observation_roundtrip_and_preview_is_read_only(session, tes
 
 
 @pytest.mark.asyncio
-async def test_apply_replay_link_and_unlink_never_duplicate_economics(session, test_workspace, test_user, wallet):
+async def test_apply_replay_link_and_unlink_never_duplicate_economics(
+    session, test_workspace, test_user, wallet
+) -> None:
     first = await save(session, test_workspace, test_user, wallet, [observation()])
     applied = await apply(session, test_workspace, test_user, wallet, first.evidence)
     assert applied.imported == 1
     original = (await session.scalars(select(AssetTransaction))).one()
-    assert original.quantity == Decimal("12") and original.price == Decimal("7")
-    second = await save(session, test_workspace, test_user, wallet, [observation("api-trade-A", source="coinbase_api", execution="execution-A")])
+    assert original.quantity == Decimal("12")
+    assert original.price == Decimal("7")
+    second = await save(
+        session,
+        test_workspace,
+        test_user,
+        wallet,
+        [observation("api-trade-A", source="coinbase_api", execution="execution-A")],
+    )
     candidate = next(r for r in second.evidence.records if r.application_status != "already_applied")
-    assert candidate.match_status == "candidate" and candidate.effects.ledger_rows == 0
+    assert candidate.match_status == "candidate"
+    assert candidate.effects.ledger_rows == 0
     decision = EvidenceDecision(
-        observation_ref=candidate.observation_ref, leg_key="amount", action="link",
+        observation_ref=candidate.observation_ref,
+        leg_key="amount",
+        action="link",
         allocations=[EvidenceAllocation(leg_id=candidate.candidate_legs[0].leg_id, quantity="12")],
         reason="Synthetic source order documents the same purchase",
     )
-    linked = await service.confirm_evidence(session, test_workspace.id, test_user.id, wallet.id, [decision], second.evidence.revision)
-    assert linked.imported == 0 and linked.linked == 1
-    replay = await service.confirm_evidence(session, test_workspace.id, test_user.id, wallet.id, [decision], second.evidence.revision)
+    linked = await service.confirm_evidence(
+        session, test_workspace.id, test_user.id, wallet.id, [decision], second.evidence.revision
+    )
+    assert linked.imported == 0
+    assert linked.linked == 1
+    replay = await service.confirm_evidence(
+        session, test_workspace.id, test_user.id, wallet.id, [decision], second.evidence.revision
+    )
     assert replay.imported == 0
     record = next(r for r in linked.evidence.records if r.observation_ref == candidate.observation_ref)
-    reversed_preview = await service.reverse_link(session, test_workspace.id, record.link_ids[0], linked.evidence.revision)
+    reversed_preview = await service.reverse_link(
+        session, test_workspace.id, record.link_ids[0], linked.evidence.revision
+    )
     reversed_record = next(r for r in reversed_preview.records if r.observation_ref == candidate.observation_ref)
     assert reversed_record.application_status == "already_applied"
     assert list(await session.scalars(select(AssetTransaction))) == [original]
@@ -131,18 +184,31 @@ async def test_apply_replay_link_and_unlink_never_duplicate_economics(session, t
 
 
 @pytest.mark.asyncio
-async def test_distinct_verified_executions_survive_identical_fingerprints(session, test_workspace, test_user, wallet):
-    result = await save(session, test_workspace, test_user, wallet, [
-        observation("row-A", execution="execution-A"), observation("row-B", execution="execution-B"),
-    ])
+async def test_distinct_verified_executions_survive_identical_fingerprints(
+    session, test_workspace, test_user, wallet
+) -> None:
+    result = await save(
+        session,
+        test_workspace,
+        test_user,
+        wallet,
+        [
+            observation("row-A", execution="execution-A"),
+            observation("row-B", execution="execution-B"),
+        ],
+    )
     assert all(r.application_status == "eligible" for r in result.evidence.records)
-    first = await apply(session, test_workspace, test_user, wallet, result.evidence, result.evidence.observations[0].reference)
+    first = await apply(
+        session, test_workspace, test_user, wallet, result.evidence, result.evidence.observations[0].reference
+    )
     await apply(session, test_workspace, test_user, wallet, first.evidence, first.evidence.observations[1].reference)
     assert len(list(await session.scalars(select(AssetTransaction)))) == 2
 
 
 @pytest.mark.asyncio
-async def test_missing_identity_and_mismatched_money_stay_reviewable(session, test_workspace, test_user, wallet):
+async def test_missing_identity_and_mismatched_money_stay_reviewable(
+    session, test_workspace, test_user, wallet
+) -> None:
     first = observation("anonymous-A", execution=None)
     second = observation("anonymous-B", execution=None)
     first.source_local_id = second.source_local_id = None
@@ -158,7 +224,7 @@ async def test_missing_identity_and_mismatched_money_stay_reviewable(session, te
 
 
 @pytest.mark.asyncio
-async def test_group_and_asset_scope_and_stale_review_fail_closed(session, test_workspace, test_user, wallet):
+async def test_group_and_asset_scope_and_stale_review_fail_closed(session, test_workspace, test_user, wallet) -> None:
     with pytest.raises(HTTPException) as outside:
         await service.preview_evidence(session, uuid.uuid4(), wallet.id, [observation()])
     assert outside.value.status_code == 404
@@ -168,7 +234,9 @@ async def test_group_and_asset_scope_and_stale_review_fail_closed(session, test_
         await service.preview_evidence(session, test_workspace.id, wallet.id, [foreign])
     assert outside_asset.value.status_code == 404
     first = await save(session, test_workspace, test_user, wallet, [observation()])
-    await save(session, test_workspace, test_user, wallet, [observation("independent", quantity="3", execution="distinct")])
+    await save(
+        session, test_workspace, test_user, wallet, [observation("independent", quantity="3", execution="distinct")]
+    )
     with pytest.raises(HTTPException) as stale:
         await apply(session, test_workspace, test_user, wallet, first.evidence)
     assert stale.value.status_code == 409
@@ -176,18 +244,45 @@ async def test_group_and_asset_scope_and_stale_review_fail_closed(session, test_
 
 
 @pytest.mark.asyncio
-async def test_a_stock_split_is_not_evidence_of_an_outflow(session, test_workspace, test_user, wallet):
+async def test_a_stock_split_is_not_evidence_of_an_outflow(session, test_workspace, test_user, wallet) -> None:
     """A split row carries no quantity and moves no units, so it must neither
-    stand in the pool as an "out" leg a sale could match nor be linkable."""
-    asset = Asset(workspace_id=test_workspace.id, user_id=test_user.id, group_id=wallet.id, name="Synthetic",
-                  type="stock", currency="USD", ticker="SYN", valuation_method="market_price", units=Decimal("24"))
+    stand in the pool as an "out" leg a sale could match nor be linkable.
+    """
+    asset = Asset(
+        workspace_id=test_workspace.id,
+        user_id=test_user.id,
+        group_id=wallet.id,
+        name="Synthetic",
+        type="stock",
+        currency="USD",
+        ticker="SYN",
+        valuation_method="market_price",
+        units=Decimal("24"),
+    )
     session.add(asset)
     await session.flush()
-    buy = AssetTransaction(asset_id=asset.id, workspace_id=test_workspace.id, kind="buy", quantity=Decimal("12"),
-                           price=Decimal("7"), fee=Decimal("0"), date=date(2025, 1, 2), source="manual")
-    split = AssetTransaction(asset_id=asset.id, workspace_id=test_workspace.id, kind="split", quantity=Decimal("0"),
-                             price=Decimal("0"), fee=Decimal("0"), date=date(2025, 2, 3), source="manual",
-                             old_units=1, new_units=2)
+    buy = AssetTransaction(
+        asset_id=asset.id,
+        workspace_id=test_workspace.id,
+        kind="buy",
+        quantity=Decimal("12"),
+        price=Decimal("7"),
+        fee=Decimal("0"),
+        date=date(2025, 1, 2),
+        source="manual",
+    )
+    split = AssetTransaction(
+        asset_id=asset.id,
+        workspace_id=test_workspace.id,
+        kind="split",
+        quantity=Decimal("0"),
+        price=Decimal("0"),
+        fee=Decimal("0"),
+        date=date(2025, 2, 3),
+        source="manual",
+        old_units=1,
+        new_units=2,
+    )
     session.add_all([buy, split])
     await session.commit()
 
@@ -201,21 +296,32 @@ async def test_a_stock_split_is_not_evidence_of_an_outflow(session, test_workspa
     assert all(observation.reference != f"ledger:{split.id}" for observation in result.evidence.observations)
 
     decision = EvidenceDecision(
-        observation_ref=result.evidence.observations[0].reference, leg_key="amount", action="link",
-        allocations=[EvidenceAllocation(leg_id=split.id, quantity="5")], reason="Synthetic link to a split",
+        observation_ref=result.evidence.observations[0].reference,
+        leg_key="amount",
+        action="link",
+        allocations=[EvidenceAllocation(leg_id=split.id, quantity="5")],
+        reason="Synthetic link to a split",
     )
     with pytest.raises(HTTPException) as refused:
-        await service.confirm_evidence(session, test_workspace.id, test_user.id, wallet.id, [decision], result.evidence.revision)
+        await service.confirm_evidence(
+            session, test_workspace.id, test_user.id, wallet.id, [decision], result.evidence.revision
+        )
     assert refused.value.status_code == 422
     assert "split" in refused.value.detail
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("csv_first", [False, True])
-async def test_full_holdings_and_api_sync_is_safe_in_either_order(session, test_workspace, test_user, wallet, monkeypatch, csv_first):
+async def test_full_holdings_and_api_sync_is_safe_in_either_order(
+    session, test_workspace, test_user, wallet, monkeypatch, csv_first
+) -> None:
     connection = BankConnection(
-        workspace_id=test_workspace.id, user_id=test_user.id, provider="coinbase",
-        external_id="connection-A", institution_name="Synthetic Exchange", credentials={"synthetic": True},
+        workspace_id=test_workspace.id,
+        user_id=test_user.id,
+        provider="coinbase",
+        external_id="connection-A",
+        institution_name="Synthetic Exchange",
+        credentials={"synthetic": True},
     )
     session.add(connection)
     await session.flush()
@@ -223,14 +329,23 @@ async def test_full_holdings_and_api_sync_is_safe_in_either_order(session, test_
     await session.commit()
     api = observation("api-trade-A", source="coinbase_api", execution="api-trade-A")
     holding = HoldingData(
-        external_id="currency-wallet-A", name="Synthetic", currency="USD", ticker="SYN",
-        quantity=Decimal("12"), current_value=Decimal("84"), account_external_id="portfolio-A",
+        external_id="currency-wallet-A",
+        name="Synthetic",
+        currency="USD",
+        ticker="SYN",
+        quantity=Decimal("12"),
+        current_value=Decimal("84"),
+        account_external_id="portfolio-A",
         metadata={"provider_asset_id": "currency-SYN"},
     )
     assert api.event_at is not None
     trade = TradeData(
-        external_id="api-trade-A", holding_external_id="currency-wallet-A", kind="buy",
-        quantity=Decimal("12"), price=Decimal("7"), occurred_at=api.event_at,
+        external_id="api-trade-A",
+        holding_external_id="currency-wallet-A",
+        kind="buy",
+        quantity=Decimal("12"),
+        price=Decimal("7"),
+        occurred_at=api.event_at,
     )
     provider = SimpleNamespace(
         get_holdings=AsyncMock(return_value=[holding]),
@@ -251,7 +366,9 @@ async def test_full_holdings_and_api_sync_is_safe_in_either_order(session, test_
     pending = next(r for r in preview.records if r.application_status != "already_applied")
     assert pending.match_status == "candidate"
     decision = EvidenceDecision(
-        observation_ref=pending.observation_ref, leg_key="amount", action="link",
+        observation_ref=pending.observation_ref,
+        leg_key="amount",
+        action="link",
         allocations=[EvidenceAllocation(leg_id=pending.candidate_legs[0].leg_id, quantity="12")],
         reason="Reviewed documented synthetic purchase",
     )
@@ -264,7 +381,9 @@ async def test_full_holdings_and_api_sync_is_safe_in_either_order(session, test_
 
 
 @pytest.mark.asyncio
-async def test_shared_order_groups_two_conversion_legs_without_dropping_either(session, test_workspace, test_user, wallet):
+async def test_shared_order_groups_two_conversion_legs_without_dropping_either(
+    session, test_workspace, test_user, wallet
+) -> None:
     incoming = observation("conversion-in", source="coinbase_api", order_ref="order-synthetic")
     outgoing = observation("conversion-out", source="coinbase_api", order_ref="order-synthetic")
     outgoing.legs[0].asset_symbol = "SECOND"
@@ -277,7 +396,9 @@ async def test_shared_order_groups_two_conversion_legs_without_dropping_either(s
 
 
 @pytest.mark.asyncio
-async def test_status_progression_retains_both_observations_and_can_apply_settled_version(session, test_workspace, test_user, wallet):
+async def test_status_progression_retains_both_observations_and_can_apply_settled_version(
+    session, test_workspace, test_user, wallet
+) -> None:
     pending = observation("status-version", source="coinbase_api")
     pending.provider_status, pending.network_status, pending.settlement_status = "completed", "unconfirmed", "pending"
     await save(session, test_workspace, test_user, wallet, [pending])
@@ -292,7 +413,9 @@ async def test_status_progression_retains_both_observations_and_can_apply_settle
 
 
 @pytest.mark.asyncio
-async def test_unknown_fee_is_not_zero_and_total_basis_is_not_charged_twice(session, test_workspace, test_user, wallet):
+async def test_unknown_fee_is_not_zero_and_total_basis_is_not_charged_twice(
+    session, test_workspace, test_user, wallet
+) -> None:
     item = observation()
     item.legs[0].fee = None
     preview = await service.preview_evidence(session, test_workspace.id, wallet.id, [item])
@@ -309,8 +432,11 @@ async def test_unknown_fee_is_not_zero_and_total_basis_is_not_charged_twice(sess
 
 
 @pytest.mark.asyncio
-async def test_undo_removes_only_owned_application_and_retains_source_replay_marker(session, test_workspace, test_user, wallet):
+async def test_undo_removes_only_owned_application_and_retains_source_replay_marker(
+    session, test_workspace, test_user, wallet
+) -> None:
     from app.models.import_log import ImportLog
+
     result = await save(session, test_workspace, test_user, wallet, [observation()])
     applied = await apply(session, test_workspace, test_user, wallet, result.evidence)
     log = await session.get(ImportLog, applied.import_log_id)
@@ -323,21 +449,43 @@ async def test_undo_removes_only_owned_application_and_retains_source_replay_mar
 
 
 @pytest.mark.asyncio
-async def test_reviewed_opening_boundary_allows_later_distinct_acquisitions(session, test_workspace, test_user, wallet):
+async def test_reviewed_opening_boundary_allows_later_distinct_acquisitions(
+    session, test_workspace, test_user, wallet
+) -> None:
     opening = observation("opening-lot", source_kind="remaining_lots")
     opening.legs[0].acquisition_basis = Decimal("84")
-    boundary = EvidenceOpeningBoundary(as_of=date(2025, 2, 4), overlap_reviewed=True, assumption="Synthetic opening inventory")
-    preview = await service.preview_evidence(session, test_workspace.id, wallet.id, [opening], opening_boundary=boundary)
-    saved = await service.import_evidence(
-        session, test_workspace.id, test_user.id, wallet.id, [opening],
-        expected_revision=preview.revision, opening_boundary=boundary,
+    boundary = EvidenceOpeningBoundary(
+        as_of=date(2025, 2, 4), overlap_reviewed=True, assumption="Synthetic opening inventory"
     )
-    applied = await service.confirm_evidence(session, test_workspace.id, test_user.id, wallet.id, [
-        EvidenceDecision(observation_ref=saved.evidence.observations[0].reference, leg_key="amount", action="apply"),
-    ], saved.evidence.revision, opening_boundary=boundary, allow_unpriced=True)
+    preview = await service.preview_evidence(
+        session, test_workspace.id, wallet.id, [opening], opening_boundary=boundary
+    )
+    saved = await service.import_evidence(
+        session,
+        test_workspace.id,
+        test_user.id,
+        wallet.id,
+        [opening],
+        expected_revision=preview.revision,
+        opening_boundary=boundary,
+    )
+    applied = await service.confirm_evidence(
+        session,
+        test_workspace.id,
+        test_user.id,
+        wallet.id,
+        [
+            EvidenceDecision(
+                observation_ref=saved.evidence.observations[0].reference, leg_key="amount", action="apply"
+            ),
+        ],
+        saved.evidence.revision,
+        opening_boundary=boundary,
+        allow_unpriced=True,
+    )
     assert applied.imported == 1
     later = observation("later-acquisition", quantity="3", execution="later-execution")
-    later.event_date, later.event_at = date(2025, 3, 3), datetime(2025, 3, 3, tzinfo=timezone.utc)
+    later.event_date, later.event_at = date(2025, 3, 3), datetime(2025, 3, 3, tzinfo=UTC)
     later.event_time_raw = later.event_at.isoformat()
     preview = await service.preview_evidence(session, test_workspace.id, wallet.id, [later])
     record = next(r for r in preview.records if r.observation_ref == "later-acquisition")
@@ -345,25 +493,45 @@ async def test_reviewed_opening_boundary_allows_later_distinct_acquisitions(sess
 
 
 @pytest.mark.asyncio
-async def test_unlink_uses_the_same_opening_boundary_revision_as_get(session, test_workspace, test_user, wallet, client, auth_headers):
+async def test_unlink_uses_the_same_opening_boundary_revision_as_get(
+    session, test_workspace, test_user, wallet, client, auth_headers
+) -> None:
     result = await save(session, test_workspace, test_user, wallet, [observation()])
     await apply(session, test_workspace, test_user, wallet, result.evidence)
     result = await save(session, test_workspace, test_user, wallet, [observation("api-A", source="coinbase_api")])
     record = next(r for r in result.evidence.records if r.application_status != "already_applied")
-    linked = await service.confirm_evidence(session, test_workspace.id, test_user.id, wallet.id, [
-        EvidenceDecision(
-            observation_ref=record.observation_ref, leg_key="amount", action="link",
-            allocations=[EvidenceAllocation(leg_id=record.candidate_legs[0].leg_id, quantity="12")],
-            reason="Synthetic documented purchase",
-        ),
-    ], result.evidence.revision)
+    linked = await service.confirm_evidence(
+        session,
+        test_workspace.id,
+        test_user.id,
+        wallet.id,
+        [
+            EvidenceDecision(
+                observation_ref=record.observation_ref,
+                leg_key="amount",
+                action="link",
+                allocations=[EvidenceAllocation(leg_id=record.candidate_legs[0].leg_id, quantity="12")],
+                reason="Synthetic documented purchase",
+            ),
+        ],
+        result.evidence.revision,
+    )
     link_id = next(r for r in linked.evidence.records if r.observation_ref == record.observation_ref).link_ids[0]
     headers = {**auth_headers, "X-Workspace-Id": str(test_workspace.id)}
-    boundary = {"opening_as_of": "2026-01-01", "opening_assumption": "Synthetic opening boundary", "overlap_reviewed": "true"}
+    boundary = {
+        "opening_as_of": "2026-01-01",
+        "opening_assumption": "Synthetic opening boundary",
+        "overlap_reviewed": "true",
+    }
     preview = await client.get("/api/assets/evidence", headers=headers, params={"group_id": str(wallet.id), **boundary})
     assert preview.status_code == 200
-    response = await client.delete(f"/api/assets/evidence/links/{link_id}", headers=headers, params={
-        "expected_revision": preview.json()["revision"], **boundary,
-    })
+    response = await client.delete(
+        f"/api/assets/evidence/links/{link_id}",
+        headers=headers,
+        params={
+            "expected_revision": preview.json()["revision"],
+            **boundary,
+        },
+    )
     assert response.status_code == 200, response.text
     assert len(list(await session.scalars(select(AssetTransaction)))) == 1

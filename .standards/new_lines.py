@@ -1,14 +1,19 @@
-"""Hold the lines a branch adds to the strict rule sets.
+"""Hold the lines a branch adds, and with `[old_lines]` the old ones too, to the strict rule sets.
 
 New lines are those the working tree adds since the merge base with the default branch, so uncommitted and untracked
 ones count. With an upstream (a fork), lines the upstream already has are left out. On the default branch itself the
-new lines are those origin's copy of it does not have: unpushed commits and uncommitted lines. Run it with the
-repository's own Python, which holds ruff, pyrefly and ast-grep-cli:
+new lines are those origin's copy of it does not have: unpushed commits and uncommitted lines.
+
+With `[old_lines]` in .standards.toml old lines are judged too, in every file git lists; in a fork only in files the
+upstream does not have. A rule on `may_miss` there, or in rules.toml, still counts on new lines only.
+
+Run it with the repository's own Python, which holds ruff, pyrefly and ast-grep-cli:
 
     uv run --locked python .standards/new_lines.py [--base REF] [--json]
 
-Every changed Python, TypeScript and JavaScript file that git lists is judged by each tool for its kind, left out by a
-named setting, or makes the run fail. JavaScript and TypeScript get the ast-grep rules only.
+The Python, TypeScript and JavaScript files looked at are the changed ones, or with `[old_lines]` all of them. Each is
+judged by each tool for its kind, left out by a named setting, or makes the run fail. JavaScript and TypeScript get the
+ast-grep rules only.
 
 Exit 0: nothing found. 1: findings. 2: something could not be checked.
 """
@@ -38,7 +43,7 @@ HERE = Path(__file__).resolve().parent
 REPO_CONFIG = ".standards.toml"
 PYTHON = (".py", ".pyi")
 SCRIPT = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
-KNOWN_KEYS = {"base": str, "upstream": str, "off": list}
+KNOWN_KEYS = {"base": str, "upstream": str, "off": list, "old_lines": dict}
 HUNK = re.compile(rb"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
 # ast-grep honours its ignore comments, even for the rule that refuses them; it scans copies with them disarmed.
 IGNORE_COMMENT, DISARMED = b"ast-grep-ignore", b"ast-grep~ignore"
@@ -89,6 +94,17 @@ class Finding:
     message: str
 
 
+def names(name: str, tool: str, rule: str) -> bool:
+    """Whether `name`, as [[off]] and `may_miss` write it, covers a tool's rule."""
+    # A ruff prefix: "D" is D103 and not DOC201.
+    return name == rule or (tool == "ruff" and rule.startswith(name) and rule[len(name) :].isdigit())
+
+
+def bare_id(rule_id: str) -> str:
+    """An ast-grep id without the language it is written for."""
+    return re.sub(r"-(py|js)$", "", rule_id)
+
+
 def glob_matches(path: str, pattern: str) -> bool:
     """`*` and `?` stay inside a folder, `**` crosses folders. pathlib has this only from Python 3.13."""
     parts = re.split(r"(\*\*/|\*\*|\*|\?)", pattern)
@@ -105,14 +121,8 @@ class Off:
         return not self.paths or any(glob_matches(path, pattern) for pattern in self.paths)
 
     def silences(self, finding: Finding) -> bool:
-        return (
-            self.covers(finding.path)
-            and any(
-                rule in ("*", finding.rule)
-                # A ruff prefix: "D" is D103 and not DOC201.
-                or (finding.tool == "ruff" and finding.rule.startswith(rule) and finding.rule[len(rule) :].isdigit())
-                for rule in self.rules
-            )
+        return self.covers(finding.path) and any(
+            rule == "*" or names(rule, finding.tool, finding.rule) for rule in self.rules
         )
 
 
@@ -121,6 +131,8 @@ class Config:
     base: str | None
     upstream: str | None
     off: list[Off]
+    # The rules that old lines may miss; None when old lines do not count.
+    may_miss: tuple[str, ...] | None
 
 
 def load_toml(path: Path) -> dict[str, Any]:
@@ -151,8 +163,43 @@ def read_off(entries: object, source: str) -> list[Off]:
     return found
 
 
+def read_may_miss(table: dict[str, object], source: str) -> list[str]:
+    rules = table.get("may_miss")
+    if set(table) != {"may_miss"} or not isinstance(rules, list) or not all(isinstance(rule, str) for rule in rules):
+        msg = f"{source}: [old_lines] has one key, `may_miss`, a list of rule names"
+        raise UncheckedError(msg)
+    return cast("list[str]", rules)
+
+
+def refuse_unknown(rules: list[str]) -> None:
+    """A name that no installed tool can report would stay on `may_miss` for good."""
+    done = run([tool("ruff", "ruff"), "rule", "--all", "--output-format", "json"], "ruff")
+    rows = cast("list[dict[str, Any]]", read_json(done, "ruff"))
+    codes = [row["code"] for row in rows if row["code"] and "Removed" not in row["status"]]
+    ids = {
+        bare_id(found)
+        for file in (HERE / "rules").glob("*.yml")
+        for found in re.findall(r"^id: (\S+)", file.read_text(encoding="utf-8"), re.MULTILINE)
+    }
+    rest = [rule for rule in rules if rule not in ids and not any(names(rule, "ruff", code) for code in codes)]
+    if not rest:
+        return
+    # pyrefly lists no rules, but refuses a configuration that names one it does not have.
+    with tempfile.TemporaryDirectory() as temporary:
+        generated, empty = Path(temporary, "pyrefly.toml"), Path(temporary, "empty.py")
+        generated.write_text("\n".join(["[errors]", *(f'{json.dumps(rule)} = "error"' for rule in rest)]), "utf-8")
+        empty.touch()
+        done = run([tool("pyrefly", "pyrefly"), "check", "-c", str(generated), str(empty)], "pyrefly")
+    if done.returncode:
+        unknown = re.search(r"unknown variant `([^`]*)`", done.stdout + done.stderr)
+        why = f"`may_miss` names a rule that no tool knows: {unknown[1]!r}" if unknown else done.stderr.strip()[-2000:]
+        msg = f"{REPO_CONFIG}: {why}"
+        raise UncheckedError(msg)
+
+
 def load_config(root: Path) -> Config:
-    shared = read_off(load_toml(HERE / "rules.toml").get("off", []), "rules.toml")
+    ours = load_toml(HERE / "rules.toml")
+    shared = read_off(ours.get("off", []), "rules.toml")
     repo = load_toml(root / REPO_CONFIG) if (root / REPO_CONFIG).exists() else {}
     for key, value in repo.items():
         if key not in KNOWN_KEYS or not isinstance(value, KNOWN_KEYS[key]):
@@ -167,7 +214,12 @@ def load_config(root: Path) -> Config:
             )
             raise UncheckedError(msg)
     off = shared + read_off(repo.get("off", []), REPO_CONFIG)
-    return Config(base=repo.get("base"), upstream=repo.get("upstream"), off=off)
+    may_miss = None
+    if "old_lines" in repo:
+        asked = read_may_miss(repo["old_lines"], REPO_CONFIG)
+        refuse_unknown(asked)
+        may_miss = (*read_may_miss(ours.get("old_lines", {}), "rules.toml"), *asked)
+    return Config(base=repo.get("base"), upstream=repo.get("upstream"), off=off, may_miss=may_miss)
 
 
 def git_bytes(*args: str) -> bytes:
@@ -284,6 +336,19 @@ def new_lines(base: str, upstream: str | None) -> dict[str, set[int]]:
         ours = added_since(merge_base(upstream), added.__contains__)
         added = {path: lines & ours.get(path, set()) for path, lines in added.items()}
     return added
+
+
+def old_files(upstream: str | None) -> set[str]:
+    """The files whose old lines count: all that git lists, or in a fork those the upstream does not have."""
+    listed = set(git_names("ls-files", "-z", "--cached", "--others", "--exclude-standard"))
+    listed -= set(git_names("ls-files", "-z", "--deleted")) | shared_copy()
+    found = {path for path in listed if family(path) is not None}
+    if upstream:
+        rev = merge_base(upstream)
+        theirs = set(git_names("ls-tree", "-r", "-z", "--name-only", rev))
+        renamed = renames_since(rev)
+        found = {path for path in found if path not in theirs and renamed.get(path) not in theirs}
+    return found
 
 
 def tool(name: str, package: str) -> str:
@@ -431,8 +496,8 @@ def pyrefly(files: list[str]) -> tuple[list[Finding], set[str]]:
             options = ("-c", str(generated), "--min-severity=warn", "--summary=full", *JSON_FILES)
             done = run([binary, "check", *options, *group], "pyrefly")
         report = cast("dict[str, Any]", read_json(done, "pyrefly"))
-        modules = re.search(r"(\d+) modules? \(", done.stderr)
-        seen |= all_or_none(int(modules[1]) if modules else 0, group)
+        modules = re.search(r"([\d,]+) modules? \(", done.stderr)
+        seen |= all_or_none(int(modules[1].replace(",", "")) if modules else 0, group)
         for row in report["errors"]:
             if row["name"] == "parse-error":
                 msg = f"pyrefly could not read {row['path']}: {row['description']}"
@@ -464,7 +529,7 @@ def ast_grep(files: list[str]) -> tuple[list[Finding], set[str]]:
     found = [
         Finding(
             "ast-grep",
-            re.sub(r"-(py|js)$", "", row["ruleId"]),
+            bare_id(row["ruleId"]),
             Path(row["file"]).as_posix(),
             row["range"]["start"]["line"] + 1,
             row["range"]["end"]["line"] + 1,
@@ -494,7 +559,7 @@ def unreadable(path: str) -> str | None:
 
 
 def left_out_by(path: str, config: Config) -> str | None:
-    """The named setting that keeps a changed file from being judged."""
+    """The named setting that keeps a file from being judged."""
     if any("*" in off.rules and off.covers(path) for off in config.off):
         return "by [[off]]"
     if Path(path).is_symlink():
@@ -519,7 +584,10 @@ def is_new(finding: Finding, lines: set[int]) -> bool:
     return finding.line in lines
 
 
-def check(added: dict[str, set[int]], config: Config) -> tuple[list[Finding], list[str], str]:
+def check(
+    added: dict[str, set[int]], config: Config, old: frozenset[str] = frozenset()
+) -> tuple[list[Finding], list[str], str]:
+    """Judges the files of `added`: their new lines, and every line of those in `old`."""
     problems: list[str] = []
     judged: list[str] = []
     left: dict[str, int] = {}
@@ -532,7 +600,7 @@ def check(added: dict[str, set[int]], config: Config) -> tuple[list[Finding], li
         if why:
             left[why] = left.get(why, 0) + 1
         elif not Path(path).is_file():
-            problems.append(f"{path}: git lists it as changed and it is not a file here")
+            problems.append(f"{path}: git lists it and it is not a file here")
         elif reason := unreadable(path):
             problems.append(f"{path}: {reason}")
         else:
@@ -555,9 +623,19 @@ def check(added: dict[str, set[int]], config: Config) -> tuple[list[Finding], li
             found += results
             if missed := [path for path in files if path not in seen]:
                 problems.append(f"{name} did not look at {len(missed)} of {len(files)} files: {', '.join(missed)}")
-    kept = [f for f in found if is_new(f, added.get(f.path, set())) and not any(off.silences(f) for off in config.off)]
-    counted = [path for path in judged if added[path]]
-    summary = f"{sum(len(added[path]) for path in counted)} new lines in {len(counted)} files"
+
+    def counts(finding: Finding) -> bool:
+        if any(off.silences(finding) for off in config.off):
+            return False
+        if is_new(finding, added.get(finding.path, set())):
+            return True
+        missable = config.may_miss or ()
+        return finding.path in old and not any(names(rule, finding.tool, finding.rule) for rule in missable)
+
+    kept = [finding for finding in found if counts(finding)]
+    lines = [len(every_line(path)) if path in old else len(added[path]) for path in judged]
+    counted = f"{sum(lines)} {'new lines' if config.may_miss is None else 'lines'} in {sum(map(bool, lines))} files"
+    summary = counted if config.may_miss is None else f"{counted}, old lines included"
     summary += "".join(f"; {count} left out {why}" for why, count in sorted(left.items()))
     return sorted(kept, key=lambda f: (f.path, f.line, f.rule)), problems, summary
 
@@ -575,7 +653,10 @@ def main(argv: list[str] | None = None) -> int:
         os.chdir(os.fsdecode(git_bytes("rev-parse", "--show-toplevel").rstrip(b"\r\n")))
         config = load_config(Path.cwd())
         added = new_lines(base_ref(args.base or config.base), config.upstream)
-        found, problems, summary = check(added, config)
+        old = frozenset[str]() if config.may_miss is None else frozenset(old_files(config.upstream))
+        for path in old:
+            added.setdefault(path, set())
+        found, problems, summary = check(added, config, old)
     except UncheckedError as error:
         problems = [str(error)]
     if args.json:
@@ -586,8 +667,8 @@ def main(argv: list[str] | None = None) -> int:
     notes.append(f"new-lines: {len(found)} findings on {summary}")
     if found:
         notes.append(
-            "Fix each one. To keep one, put its code and the reason on that line (`# noqa: CODE -- why`, "
-            "`# pyrefly: ignore[name] -- why`), or, for a whole kind, "
+            "Fix each one. To keep one, put its code and the reason on that line (`# noqa: CODE -- why`; "
+            "`# pyrefly: ignore[name] -- why`, unless `enabled-ignores` is `[]` here), or, for a whole kind, "
             f"add an [[off]] with its reason to {REPO_CONFIG}."
         )
     sys.stderr.writelines(f"{note}\n" for note in notes)

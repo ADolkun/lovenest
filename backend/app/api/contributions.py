@@ -43,10 +43,9 @@ async def contribution_summary(
     session: AsyncSession = Depends(get_async_session),
 ):
     """Net Contribution per wallet, with the employer and vesting split and the
-    per-year totals annual limits are measured against."""
-    return await contribution_service.summaries(
-        session, ctx.workspace.id, ctx.user_id, as_of=app_today()
-    )
+    per-year totals annual limits are measured against.
+    """
+    return await contribution_service.summaries(session, ctx.workspace.id, ctx.user_id, as_of=app_today())
 
 
 @router.post("", response_model=AssetContributionRead, status_code=status.HTTP_201_CREATED)
@@ -55,9 +54,7 @@ async def create_contribution(
     ctx: WorkspaceContext = Depends(current_writable_workspace),
     session: AsyncSession = Depends(get_async_session),
 ):
-    return await contribution_service.create_contribution(
-        session, ctx.workspace.id, data, as_of=app_today()
-    )
+    return await contribution_service.create_contribution(session, ctx.workspace.id, data, as_of=app_today())
 
 
 @router.patch("/{contribution_id}", response_model=AssetContributionRead)
@@ -71,9 +68,7 @@ async def update_contribution(
         session, contribution_id, ctx.workspace.id, data, as_of=app_today()
     )
     if not row:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Contribution not found"
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Contribution not found")
     return row
 
 
@@ -82,14 +77,10 @@ async def delete_contribution(
     contribution_id: uuid.UUID,
     ctx: WorkspaceContext = Depends(current_writable_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
-    deleted = await contribution_service.delete_contribution(
-        session, contribution_id, ctx.workspace.id
-    )
+) -> None:
+    deleted = await contribution_service.delete_contribution(session, contribution_id, ctx.workspace.id)
     if not deleted:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Contribution not found"
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Contribution not found")
 
 
 @router.post("/import/preview", response_model=ContributionImportPreview)

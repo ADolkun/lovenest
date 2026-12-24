@@ -1,4 +1,5 @@
 """Owned-transfer races use independent transactions in disposable PostgreSQL schemas."""
+
 import asyncio
 from datetime import date
 from decimal import Decimal
@@ -15,7 +16,11 @@ from app.models.owned_transfer import InvestmentMovementApplication, InvestmentO
 from app.models.user import User
 from app.models.workspace import Workspace
 from app.schemas.owned_transfer import (
-    MovementConfirmRequest, MovementPreviewRequest, OwnershipCreate, TransferConfirmRequest, TransferPreviewRequest,
+    MovementConfirmRequest,
+    MovementPreviewRequest,
+    OwnershipCreate,
+    TransferConfirmRequest,
+    TransferPreviewRequest,
 )
 from tests.http_errors import error_code
 from tests.test_owned_transfers_integration import add_acquisition, make_holding, pair, retain_movement
@@ -37,15 +42,30 @@ async def transfer_pg_context(postgres_sessions):
         second_destination = await make_holding(session, workspace.id, user.id, "second destination")
         acquisition = await add_acquisition(session, source)
         v = SimpleNamespace(
-            sessions=postgres_sessions, workspace=workspace, user=user, a=source, b=destination,
-            c=second_destination, acquisition=acquisition, ownership={}, addresses={},
+            sessions=postgres_sessions,
+            workspace=workspace,
+            user=user,
+            a=source,
+            b=destination,
+            c=second_destination,
+            acquisition=acquisition,
+            ownership={},
+            addresses={},
         )
         for asset, address in zip([source, destination, second_destination], ["A" * 44, "B" * 44, "C" * 44]):
             assert asset.group_id is not None
-            ownership = await service.create_ownership(session, workspace.id, user.id, OwnershipCreate(
-                group_id=asset.group_id, beneficial_owner="synthetic-owner", chain="solana", address=address,
-                reason="Reviewed synthetic same-owner mapping",
-            ))
+            ownership = await service.create_ownership(
+                session,
+                workspace.id,
+                user.id,
+                OwnershipCreate(
+                    group_id=asset.group_id,
+                    beneficial_owner="synthetic-owner",
+                    chain="solana",
+                    address=address,
+                    reason="Reviewed synthetic same-owner mapping",
+                ),
+            )
             v.ownership[asset.id] = str(ownership.id)
             v.addresses[asset.id] = address
         return v
@@ -61,9 +81,16 @@ async def reviewed(v, request):
     from app.services import owned_transfer_service as service
 
     async with v.sessions() as session:
-        preview = await service.preview_transfer(session, v.workspace.id, TransferPreviewRequest.model_validate(request))
-        request = {**request, "allocations": [{"lot_id": preview.available_lots[0].lot_id, "quantity": str(preview.principal_quantity)}]}
-        preview = await service.preview_transfer(session, v.workspace.id, TransferPreviewRequest.model_validate(request))
+        preview = await service.preview_transfer(
+            session, v.workspace.id, TransferPreviewRequest.model_validate(request)
+        )
+        request = {
+            **request,
+            "allocations": [{"lot_id": preview.available_lots[0].lot_id, "quantity": str(preview.principal_quantity)}],
+        }
+        preview = await service.preview_transfer(
+            session, v.workspace.id, TransferPreviewRequest.model_validate(request)
+        )
         assert preview.can_confirm, preview
         return TransferConfirmRequest.model_validate({**request, "expected_revision": preview.revision})
 
@@ -95,7 +122,7 @@ async def race_confirmations(v, requests):
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def test_same_confirmation_race_has_one_pair_of_committed_movements(transfer_pg_context):
+async def test_same_confirmation_race_has_one_pair_of_committed_movements(transfer_pg_context) -> None:
     from app.services import owned_transfer_service as service
 
     v = transfer_pg_context
@@ -105,7 +132,8 @@ async def test_same_confirmation_race_has_one_pair_of_committed_movements(transf
     transfers = []
     for result in results:
         if isinstance(result, HTTPException):
-            assert result.status_code == 409 and error_code(result) == "investment_busy"
+            assert result.status_code == 409
+            assert error_code(result) == "investment_busy"
             async with v.sessions() as session:
                 result = await service.confirm_transfer(session, v.workspace.id, v.user.id, request)
         transfers.append(result)
@@ -118,7 +146,7 @@ async def test_same_confirmation_race_has_one_pair_of_committed_movements(transf
         assert (a.units, b.units) == (Decimal("7"), Decimal("3"))
 
 
-async def test_distinct_transfers_cannot_concurrently_consume_the_same_source_units(transfer_pg_context):
+async def test_distinct_transfers_cannot_concurrently_consume_the_same_source_units(transfer_pg_context) -> None:
     v = transfer_pg_context
     requests = [await pg_request(v, v.b, "synthetic-out-A"), await pg_request(v, v.c, "synthetic-out-B")]
     results = await race_confirmations(v, [await reviewed(v, request) for request in requests])
@@ -135,13 +163,13 @@ async def test_distinct_transfers_cannot_concurrently_consume_the_same_source_un
         assert len(list(await session.scalars(select(InvestmentMovementApplication)))) == 2
 
 
-async def test_second_leg_database_failure_rolls_back_reservations_both_ledgers_and_caches(transfer_pg_context):
+async def test_second_leg_database_failure_rolls_back_reservations_both_ledgers_and_caches(transfer_pg_context) -> None:
     from app.services import owned_transfer_service as service
 
     v = transfer_pg_context
     request = await reviewed(v, await pg_request(v, v.b, "synthetic-rollback", "3"))
 
-    def fail_destination(mapper, connection, target):
+    def fail_destination(mapper, connection, target) -> None:
         if target.asset_id == v.b.id:
             raise RuntimeError("synthetic destination insert failure")
 
@@ -163,7 +191,7 @@ async def test_second_leg_database_failure_rolls_back_reservations_both_ledgers_
         assert result.status == "confirmed"
 
 
-async def test_parallel_reversal_is_idempotent_and_returns_all_units(transfer_pg_context):
+async def test_parallel_reversal_is_idempotent_and_returns_all_units(transfer_pg_context) -> None:
     from app.services import owned_transfer_service as service
 
     v = transfer_pg_context
@@ -187,7 +215,8 @@ async def test_parallel_reversal_is_idempotent_and_returns_all_units(transfer_pg
     for result in results:
         if isinstance(result, HTTPException):
             assert isinstance(result.detail, dict)
-            assert result.status_code == 409 and result.detail["code"] == "investment_busy"
+            assert result.status_code == 409
+            assert result.detail["code"] == "investment_busy"
             result = await reverse()
         assert not isinstance(result, BaseException), result
         completed.append(result)
@@ -196,32 +225,55 @@ async def test_parallel_reversal_is_idempotent_and_returns_all_units(transfer_pg
         assert (await session.get(Asset, v.a.id)).units == Decimal("10")
         assert (await session.get(Asset, v.b.id)).units == Decimal("0")
         decisions = list(await session.scalars(select(InvestmentOwnedTransfer)))
-        assert len(decisions) == 1 and decisions[0].reversed_at is not None
+        assert len(decisions) == 1
+        assert decisions[0].reversed_at is not None
         applications = list(await session.scalars(select(InvestmentMovementApplication)))
-        assert len(applications) == 2 and all(application.reversed_at is not None for application in applications)
+        assert len(applications) == 2
+        assert all(application.reversed_at is not None for application in applications)
 
 
-async def test_postgres_exact_principal_fee_partial_basis_zero_and_unknown_roundtrip(transfer_pg_context):
+async def test_postgres_exact_principal_fee_partial_basis_zero_and_unknown_roundtrip(transfer_pg_context) -> None:
     from app.services import owned_transfer_service as service
 
     v = transfer_pg_context
     request = await reviewed(v, await pg_request(v, v.b, "synthetic-exact", "3.000000001"))
     async with v.sessions() as session:
         fee = await retain_movement(
-            session, v.a, direction="out", reference="synthetic-exact", quantity="0.02",
-            source=v.addresses[v.a.id], destination=None, leg_key="meta.fee", classification="fee",
-            quantity_role="network_fee", fee_payer=v.addresses[v.a.id], fee_semantics="separate",
+            session,
+            v.a,
+            direction="out",
+            reference="synthetic-exact",
+            quantity="0.02",
+            source=v.addresses[v.a.id],
+            destination=None,
+            leg_key="meta.fee",
+            classification="fee",
+            quantity_role="network_fee",
+            fee_payer=v.addresses[v.a.id],
+            fee_semantics="separate",
         )
         body = request.model_dump(mode="json", exclude={"expected_revision"})
-        body["fees"] = [{
-            "leg_id": str(fee.id), "asset_id": str(v.a.id), "ownership_id": v.ownership[v.a.id],
-            "allocations": [{"lot_id": body["allocations"][0]["lot_id"], "quantity": "0.02"}],
-            "reason": "Exact independent network fee",
-        }]
+        body["fees"] = [
+            {
+                "leg_id": str(fee.id),
+                "asset_id": str(v.a.id),
+                "ownership_id": v.ownership[v.a.id],
+                "allocations": [{"lot_id": body["allocations"][0]["lot_id"], "quantity": "0.02"}],
+                "reason": "Exact independent network fee",
+            }
+        ]
         preview = await service.preview_transfer(session, v.workspace.id, TransferPreviewRequest.model_validate(body))
-        confirmed = await service.confirm_transfer(session, v.workspace.id, v.user.id, TransferConfirmRequest.model_validate({
-            **body, "expected_revision": preview.revision,
-        }))
+        confirmed = await service.confirm_transfer(
+            session,
+            v.workspace.id,
+            v.user.id,
+            TransferConfirmRequest.model_validate(
+                {
+                    **body,
+                    "expected_revision": preview.revision,
+                }
+            ),
+        )
         assert confirmed.principal_quantity == Decimal("3.000000001")
         assert confirmed.acquisition_cost == Decimal("60.000000020")
         assert confirmed.performance_basis == Decimal("60.000000020")
@@ -237,10 +289,13 @@ async def test_postgres_exact_principal_fee_partial_basis_zero_and_unknown_round
         assert next(tx for tx in txs if tx.kind == "buy").fee == Decimal("0")
         detail = await service.get_transfer(session, v.workspace.id, confirmed.id)
         assert detail.acquisition_cost == Decimal("60.000000020")
-        assert next(row for row in detail.effects if row.asset_id == v.a.id).known_acquisition_cost == Decimal("139.599999980")
+        assert next(row for row in detail.effects if row.asset_id == v.a.id).known_acquisition_cost == Decimal(
+            "139.599999980"
+        )
         index = await service.list_transfers(session, v.workspace.id)
         principal = next(row for row in index.movements if row.leg_id == request.out_leg_id)
-        assert principal.raw_units == "3000000001" and principal.decimals == 9
+        assert principal.raw_units == "3000000001"
+        assert principal.decimals == 9
         assert principal.model_dump(mode="json")["quantity"] == "3.000000001"
         assert next(row for row in index.movements if row.leg_id == fee.id).quantity == Decimal("0.02")
         c = await session.get(Asset, v.c.id)
@@ -249,25 +304,41 @@ async def test_postgres_exact_principal_fee_partial_basis_zero_and_unknown_round
         assert zero_lots.lots[0].acquisition_cost == Decimal("0")
         assert zero_lots.lots[0].basis_complete
         unknown = await retain_movement(
-            session, v.c, direction="in", reference="synthetic-pg-unknown", quantity="1",
-            source="D" * 44, destination=v.addresses[v.c.id], when="2025-02-04T12:00:00+00:00",
+            session,
+            v.c,
+            direction="in",
+            reference="synthetic-pg-unknown",
+            quantity="1",
+            source="D" * 44,
+            destination=v.addresses[v.c.id],
+            when="2025-02-04T12:00:00+00:00",
         )
-        request = MovementPreviewRequest(leg_id=unknown.id, asset_id=v.c.id, ownership_id=v.ownership[v.c.id], reason="Reviewed unknown acquisition")
+        request = MovementPreviewRequest(
+            leg_id=unknown.id, asset_id=v.c.id, ownership_id=v.ownership[v.c.id], reason="Reviewed unknown acquisition"
+        )
         preview = await service.preview_movement(session, v.workspace.id, request)
-        applied = await service.apply_movement(session, v.workspace.id, v.user.id, MovementConfirmRequest(
-            **request.model_dump(), expected_revision=preview.revision,
-        ))
+        applied = await service.apply_movement(
+            session,
+            v.workspace.id,
+            v.user.id,
+            MovementConfirmRequest(
+                **request.model_dump(),
+                expected_revision=preview.revision,
+            ),
+        )
         result = next(row for row in applied.effects if row.asset_id == v.c.id)
         assert result.quantity == Decimal("2")
         assert result.known_basis_quantity == result.unknown_basis_quantity == Decimal("1")
         assert result.known_acquisition_cost == Decimal("0")
-        assert result.performance_basis is None and not result.basis_complete
+        assert result.performance_basis is None
+        assert not result.basis_complete
         raw = result.model_dump(mode="json")
         unknown_lot = next(lot for lot in raw["lots"] if not lot["basis_complete"])
-        assert unknown_lot["acquisition_cost"] is None and unknown_lot["acquired"] is None
+        assert unknown_lot["acquisition_cost"] is None
+        assert unknown_lot["acquired"] is None
 
 
-async def test_confirmation_and_manual_sale_share_inventory_lock(transfer_pg_context):
+async def test_confirmation_and_manual_sale_share_inventory_lock(transfer_pg_context) -> None:
     from app.schemas.asset import AssetTransactionCreate
     from app.services import asset_transaction_service, owned_transfer_service
 
@@ -283,9 +354,17 @@ async def test_confirmation_and_manual_sale_share_inventory_lock(transfer_pg_con
     async def sell():
         async with v.sessions() as session:
             await start.wait()
-            return await asset_transaction_service.add_transaction(session, v.a.id, v.workspace.id, AssetTransactionCreate(
-                kind="sell", quantity="8", price="30", date=date(2025, 2, 4),
-            ))
+            return await asset_transaction_service.add_transaction(
+                session,
+                v.a.id,
+                v.workspace.id,
+                AssetTransactionCreate(
+                    kind="sell",
+                    quantity="8",
+                    price="30",
+                    date=date(2025, 2, 4),
+                ),
+            )
 
     tasks = [asyncio.create_task(confirm()), asyncio.create_task(sell())]
     start.set()
@@ -308,7 +387,7 @@ async def test_confirmation_and_manual_sale_share_inventory_lock(transfer_pg_con
         assert (a.units, b.units) == ((Decimal("4"), Decimal("6")) if transfers else (Decimal("2"), Decimal("0")))
 
 
-async def test_reversal_failure_restores_both_applications_and_lot_allocations(transfer_pg_context):
+async def test_reversal_failure_restores_both_applications_and_lot_allocations(transfer_pg_context) -> None:
     from app.services import owned_transfer_service as service
 
     v = transfer_pg_context
@@ -316,7 +395,7 @@ async def test_reversal_failure_restores_both_applications_and_lot_allocations(t
     async with v.sessions() as session:
         original = await service.confirm_transfer(session, v.workspace.id, v.user.id, request)
 
-    def fail_destination(mapper, connection, target):
+    def fail_destination(mapper, connection, target) -> None:
         if target.asset_id == v.b.id:
             raise RuntimeError("synthetic destination reversal failure")
 

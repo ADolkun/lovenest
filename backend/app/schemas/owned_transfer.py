@@ -1,4 +1,5 @@
 """Reviewed movements and lineage: all exact amounts serialize as decimal strings."""
+
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal

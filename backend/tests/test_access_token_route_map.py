@@ -10,6 +10,7 @@ After a deliberate change, regenerate the list and review its diff:
 
     UPDATE_ACCESS_TOKEN_ROUTES=1 uv run --no-sync pytest tests/test_access_token_route_map.py
 """
+
 import os
 from pathlib import Path
 
@@ -58,7 +59,7 @@ def _current() -> list[str]:
     return sorted(lines)
 
 
-def test_every_route_has_a_reviewed_access_token_scope():
+def test_every_route_has_a_reviewed_access_token_scope() -> None:
     current = _current()
     if os.environ.get("UPDATE_ACCESS_TOKEN_ROUTES"):
         ROUTES.write_text("\n".join(current) + "\n")
@@ -70,7 +71,7 @@ def test_every_route_has_a_reviewed_access_token_scope():
     )
 
 
-def test_the_forks_tax_and_evidence_routes_are_closed_to_tokens():
+def test_the_forks_tax_and_evidence_routes_are_closed_to_tokens() -> None:
     for method, path in [
         ("GET", "/api/assets/evidence"),
         ("POST", "/api/assets/evidence/confirm"),

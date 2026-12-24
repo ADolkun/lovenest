@@ -1,7 +1,7 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Literal, Optional
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_serializer, field_validator, model_validator
 
@@ -25,18 +25,18 @@ class TraceRequest(BaseModel):
     direction: Literal["out", "in"] = "out"
     max_hops: int = Field(default=3, ge=1, le=6)
     max_branches: int = Field(default=3, ge=1, le=5)
-    min_amount: Optional[Decimal] = Field(default=None, ge=Decimal(0))
-    since: Optional[datetime] = None
-    until: Optional[datetime] = None
-    continuation_token: Optional[str] = Field(default=None, max_length=256)
+    min_amount: Decimal | None = Field(default=None, ge=Decimal(0))
+    since: datetime | None = None
+    until: datetime | None = None
+    continuation_token: str | None = Field(default=None, max_length=256)
 
     @field_validator("since", "until")
     @classmethod
-    def utc_dates(cls, value: Optional[datetime]) -> Optional[datetime]:
+    def utc_dates(cls, value: datetime | None) -> datetime | None:
         if value is None:
             return None
         try:
-            return value.replace(tzinfo=value.tzinfo or timezone.utc).astimezone(timezone.utc)
+            return value.replace(tzinfo=value.tzinfo or UTC).astimezone(UTC)
         except (OverflowError, ValueError) as exc:
             raise ValueError("Date is outside the supported UTC range.") from exc
 
@@ -48,8 +48,8 @@ class TraceRequest(BaseModel):
 
 
 class TraceWindowRead(BaseModel):
-    since: Optional[datetime] = None
-    until: Optional[datetime] = None
+    since: datetime | None = None
+    until: datetime | None = None
 
 
 class UnfinishedWindowRead(TraceWindowRead):
@@ -57,29 +57,29 @@ class UnfinishedWindowRead(TraceWindowRead):
 
 
 class TransferCoverageRead(BaseModel):
-    requested_since: Optional[datetime] = None
-    requested_until: Optional[datetime] = None
-    fetched_at: Optional[datetime] = None
-    observed_oldest: Optional[datetime] = None
-    observed_newest: Optional[datetime] = None
-    examined_oldest: Optional[datetime] = None
-    examined_newest: Optional[datetime] = None
-    since_reached: Optional[bool] = None
-    until_reached: Optional[bool] = None
-    provider_exhausted: Optional[bool] = None
-    pages_read: Optional[int] = Field(default=None, ge=0)
-    rows_read: Optional[int] = Field(default=None, ge=0)
-    signatures_read: Optional[int] = Field(default=None, ge=0)
-    payloads_requested: Optional[int] = Field(default=None, ge=0)
-    payloads_read: Optional[int] = Field(default=None, ge=0)
-    missing_timestamps: Optional[int] = Field(default=None, ge=0)
-    missing_payloads: Optional[int] = Field(default=None, ge=0)
-    failed_payloads: Optional[int] = Field(default=None, ge=0)
-    pending_payloads: Optional[int] = Field(default=None, ge=0)
-    unsupported_payloads: Optional[int] = Field(default=None, ge=0)
-    omitted_signatures: Optional[int] = Field(default=None, ge=0)
-    omitted_transfers: Optional[int] = Field(default=None, ge=0)
-    next_cursor: Optional[str] = None
+    requested_since: datetime | None = None
+    requested_until: datetime | None = None
+    fetched_at: datetime | None = None
+    observed_oldest: datetime | None = None
+    observed_newest: datetime | None = None
+    examined_oldest: datetime | None = None
+    examined_newest: datetime | None = None
+    since_reached: bool | None = None
+    until_reached: bool | None = None
+    provider_exhausted: bool | None = None
+    pages_read: int | None = Field(default=None, ge=0)
+    rows_read: int | None = Field(default=None, ge=0)
+    signatures_read: int | None = Field(default=None, ge=0)
+    payloads_requested: int | None = Field(default=None, ge=0)
+    payloads_read: int | None = Field(default=None, ge=0)
+    missing_timestamps: int | None = Field(default=None, ge=0)
+    missing_payloads: int | None = Field(default=None, ge=0)
+    failed_payloads: int | None = Field(default=None, ge=0)
+    pending_payloads: int | None = Field(default=None, ge=0)
+    unsupported_payloads: int | None = Field(default=None, ge=0)
+    omitted_signatures: int | None = Field(default=None, ge=0)
+    omitted_transfers: int | None = Field(default=None, ge=0)
+    next_cursor: str | None = None
     stop_reasons: list[str] = Field(default_factory=list)
 
 
@@ -89,11 +89,11 @@ class TraceNodeRead(BaseModel):
     address: str
     depth: int
     symbol: str
-    balance: Optional[Decimal] = None
-    balance_observed_at: Optional[datetime] = None
-    terminal_reason: Optional[str] = None
+    balance: Decimal | None = None
+    balance_observed_at: datetime | None = None
+    terminal_reason: str | None = None
     effective_window: TraceWindowRead = Field(default_factory=TraceWindowRead)
-    coverage: Optional[TransferCoverageRead] = None
+    coverage: TransferCoverageRead | None = None
     window_coverages: list[TransferCoverageRead] = Field(default_factory=list)
     unfinished_windows: list[UnfinishedWindowRead] = Field(default_factory=list)
     stop_reasons: list[str] = Field(default_factory=list)
@@ -113,15 +113,15 @@ class TraceEdgeRead(BaseModel):
 class TraceInterruptionRead(BaseModel):
     code: Literal["deadline_exceeded", "upstream_rate_limited"]
     phase: Literal["history", "balances"]
-    retry_after_seconds: Optional[int] = Field(default=None, ge=0)
+    retry_after_seconds: int | None = Field(default=None, ge=0)
 
 
 class TraceContinuationRead(BaseModel):
     # Availability of remaining work is independent of history completeness.
     status: Literal["available", "not_needed", "unavailable"] = "not_needed"
-    token: Optional[str] = None
-    expires_at: Optional[datetime] = None
-    reason: Optional[str] = None
+    token: str | None = None
+    expires_at: datetime | None = None
+    reason: str | None = None
 
 
 class TraceRead(BaseModel):
@@ -132,18 +132,18 @@ class TraceRead(BaseModel):
     # True for any unread, unsupported or omitted history/traversal window.
     # Optional current balance reads do not change history completion.
     truncated: bool
-    interruption: Optional[TraceInterruptionRead] = None
+    interruption: TraceInterruptionRead | None = None
     scope: Literal["native_coin"] = "native_coin"
     root_window: TraceWindowRead = Field(default_factory=TraceWindowRead)
     complete: bool
-    request: Optional[TraceRequest] = None
-    workspace_id: Optional[uuid.UUID] = None
-    started_at: Optional[datetime] = None
-    retrieved_at: Optional[datetime] = None
+    request: TraceRequest | None = None
+    workspace_id: uuid.UUID | None = None
+    started_at: datetime | None = None
+    retrieved_at: datetime | None = None
     continuation: TraceContinuationRead = Field(default_factory=TraceContinuationRead)
 
     @field_serializer("request")
-    def serialize_request(self, request: Optional[TraceRequest]) -> Optional[dict]:
+    def serialize_request(self, request: TraceRequest | None) -> dict | None:
         if request is None:
             return None
         return request.model_dump(exclude={"continuation_token"}, exclude_none=True)

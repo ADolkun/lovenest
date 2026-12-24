@@ -1,4 +1,5 @@
 """Exact acquisition corrections and serialized confirmation in disposable PostgreSQL schemas."""
+
 import asyncio
 from decimal import Decimal
 
@@ -19,7 +20,7 @@ from tests.test_investment_evidence import apply, observation, save
 
 
 @pytest.mark.asyncio
-async def test_postgres_exact_correction_concurrent_apply_key_collision_and_reversal(postgres_sessions):
+async def test_postgres_exact_correction_concurrent_apply_key_collision_and_reversal(postgres_sessions) -> None:
     async with postgres_sessions() as session:
         user = User(email="source-review@example.invalid", hashed_password="unused-synthetic")
         session.add(user)
@@ -42,17 +43,42 @@ async def test_postgres_exact_correction_concurrent_apply_key_collision_and_reve
         legs = list(await session.scalars(select(InvestmentLeg)))
         selected = next(row for row in rows if row.payload["source"] == "csv")
         target = next(row for row in rows if row.payload["source"] == "coinbase_api")
-        declaration = SourceReviewRequest(group_id=group_id, request_key="association", action="associate", reason="Synthetic exact execution evidence",
+        declaration = SourceReviewRequest(
+            group_id=group_id,
+            request_key="association",
+            action="associate",
+            reason="Synthetic exact execution evidence",
             source_leg_id=next(row.id for row in legs if row.observation_id == selected.id),
-            target_leg_id=next(row.id for row in legs if row.observation_id == target.id), same_execution_reviewed=True,
-            source_semantics=SourceSemantics(clock_role="posted", amount_field="total", amount_meaning="fee_inclusive_total", decimal_places=18),
-            target_semantics=SourceSemantics(clock_role="execution", amount_field="unit_price", amount_meaning="valuation"))
+            target_leg_id=next(row.id for row in legs if row.observation_id == target.id),
+            same_execution_reviewed=True,
+            source_semantics=SourceSemantics(
+                clock_role="posted", amount_field="total", amount_meaning="fee_inclusive_total", decimal_places=18
+            ),
+            target_semantics=SourceSemantics(
+                clock_role="execution", amount_field="unit_price", amount_meaning="valuation"
+            ),
+        )
         preview = await reviews.preview_review(session, workspace_id, declaration)
-        package = await reviews.confirm_review(session, workspace_id, user_id, SourceReviewConfirm(request=declaration, expected_revision=preview.revision, preview_digest=preview.preview_digest))
-        request = SourceReviewRequest(group_id=group_id, request_key="correction", action="correct", review_id=package.reviews[-1].id, reason="Documented inclusive acquisition amount")
+        package = await reviews.confirm_review(
+            session,
+            workspace_id,
+            user_id,
+            SourceReviewConfirm(
+                request=declaration, expected_revision=preview.revision, preview_digest=preview.preview_digest
+            ),
+        )
+        request = SourceReviewRequest(
+            group_id=group_id,
+            request_key="correction",
+            action="correct",
+            review_id=package.reviews[-1].id,
+            reason="Documented inclusive acquisition amount",
+        )
         preview = await reviews.preview_review(session, workspace_id, request)
         assert preview.supported, preview.blockers
-        confirm = SourceReviewConfirm(request=request, expected_revision=preview.revision, preview_digest=preview.preview_digest)
+        confirm = SourceReviewConfirm(
+            request=request, expected_revision=preview.revision, preview_digest=preview.preview_digest
+        )
 
     async def apply_once(data):
         async with postgres_sessions() as session:
@@ -65,24 +91,38 @@ async def test_postgres_exact_correction_concurrent_apply_key_collision_and_reve
     assert any(not isinstance(result, Exception) for result in results)
     for result in results:
         if isinstance(result, HTTPException):
-            assert result.status_code == 409 and error_code(result) == "investment_busy"
+            assert result.status_code == 409
+            assert error_code(result) == "investment_busy"
             result = await apply_once(confirm)
         assert not isinstance(result, Exception)
-    collision = confirm.model_copy(update={"request": request.model_copy(update={"reason": "Conflicting request identity"})})
+    collision = confirm.model_copy(
+        update={"request": request.model_copy(update={"reason": "Conflicting request identity"})}
+    )
     collided = await apply_once(collision)
-    assert isinstance(collided, HTTPException) and collided.status_code == 409
+    assert isinstance(collided, HTTPException)
+    assert collided.status_code == 409
     async with postgres_sessions() as session:
         txs = list(await session.scalars(select(AssetTransaction)))
-        assert len(txs) == 1 and txs[0].quantity == Decimal("0.123456789012345678")
-        assert txs[0].price == 8 and txs[0].fee == 0
+        assert len(txs) == 1
+        assert txs[0].quantity == Decimal("0.123456789012345678")
+        assert txs[0].price == 8
+        assert txs[0].fee == 0
         retained = list(await session.scalars(select(InvestmentSourceReview)))
         assert len(retained) == 2
         applied = next(row for row in retained if row.payload["request"]["action"] == "correct")
         assert applied.payload["effects"]["original_source_fee"] is None
-        reverse = SourceReviewRequest(group_id=group_id, request_key="reverse", action="reverse", review_id=applied.id, reason="Restore prior synthetic acquisition")
+        reverse = SourceReviewRequest(
+            group_id=group_id,
+            request_key="reverse",
+            action="reverse",
+            review_id=applied.id,
+            reason="Restore prior synthetic acquisition",
+        )
         preview = await reviews.preview_review(session, workspace_id, reverse)
         assert preview.supported, preview.blockers
-        data = SourceReviewConfirm(request=reverse, expected_revision=preview.revision, preview_digest=preview.preview_digest)
+        data = SourceReviewConfirm(
+            request=reverse, expected_revision=preview.revision, preview_digest=preview.preview_digest
+        )
     results = await asyncio.wait_for(asyncio.gather(apply_once(data), apply_once(data)), timeout=15)
     for result in results:
         if isinstance(result, HTTPException):

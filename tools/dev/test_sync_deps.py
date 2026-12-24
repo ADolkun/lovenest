@@ -191,7 +191,8 @@ class Sandbox:
         script: Path | None = None,
     ) -> Result:
         """Run the copied script the way lefthook.yml does: the file itself, via its
-        shebang, with the git hook's name and arguments (none when run by hand)."""
+        shebang, with the git hook's name and arguments (none when run by hand).
+        """
         self.log.write_text("")
         done = subprocess.run(
             [str(script or self.root / "tools/dev/sync-deps.sh"), *hook],

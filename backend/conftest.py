@@ -2,7 +2,7 @@ import os
 import zlib
 
 
-def pytest_collection_modifyitems(config, items):
+def pytest_collection_modifyitems(config, items) -> None:
     """Keep one slice of the suite when CI splits it across jobs (PYTEST_SHARD=i/n)."""
     spec = os.environ.get("PYTEST_SHARD")
     if not spec:

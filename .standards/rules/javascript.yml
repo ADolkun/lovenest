@@ -1,3 +1,8 @@
+# A directive's regex is an opener and the directive, and the opener says where the tools look for it:
+#   eslint, oxlint, prettier, oxfmt: after `//` or `/*`                       ^(//|/\*)\s*
+#   TypeScript: after two or more slashes, or on a block's last line          ^(//+|/\*((?s:.*)\n)?[\s/*]*)\s*  ...[^\n]*$
+#   biome: after `//`, or on any line of a block                              ^(//|/\*+|/\*(?s:.*)\n[\s*]*)\s*
+#   ast-grep: after anything but a letter                                     ^\P{Alphabetic}*
 id: suppression-reason-js
 language: tsx
 severity: error
@@ -6,12 +11,15 @@ rule:
   kind: comment
   any:
     - all:
-        - regex: '^(///?|/\*+)\s*(eslint-disable|oxlint-disable|@ts-expect-error|biome-ignore|prettier-ignore|oxfmt-ignore)'
+        - any:
+            - regex: '^(//|/\*)\s*(eslint-disable|oxlint-disable|prettier-ignore|oxfmt-ignore)'
+            - regex: '^(//+|/\*((?s:.*)\n)?[\s/*]*)\s*@ts-expect-error[^\n]*$'
+            - regex: '^(//|/\*+|/\*(?s:.*)\n[\s*]*)\s*biome-ignore'
         - not:
             regex: '((eslint|oxlint)-disable(-next-line|-line)?\s+[@\w][^\n]*\s--\s+|@ts-expect-error\s*(:|--|—|-)?\s*|biome-ignore\s+[^:]+:\s*|(prettier|oxfmt)-ignore\s*(--|—|:|-)\s*)[^\s*]+\s+[^\s*]+'
-    - regex: '^(///?|/\*+)\s*@ts-ignore'
+    - regex: '^(//+|/\*((?s:.*)\n)?[\s/*]*)\s*@ts-ignore[^\n]*$'
     # Another directive is no reason.
-    - regex: '^(///?|/\*+)\s*(eslint-|oxlint-|@ts-|biome-|prettier-|oxfmt-).*(\s--|@ts-expect-error\s*:?)\s*[-—]*\s*(//|/\*)?\s*(eslint-(disable|enable)|oxlint-disable|@ts-(expect-error|ignore|nocheck)|biome-ignore|prettier-ignore|oxfmt-ignore)'
+    - regex: '^(//+|/\*((?s:.*)\n)?[\s/*]*)\s*(eslint-|oxlint-|@ts-|biome-|prettier-|oxfmt-).*(\s--|@ts-expect-error\s*:?)\s*[-—]*\s*(//|/\*)?\s*(eslint-(disable|enable)|oxlint-disable|@ts-(expect-error|ignore|nocheck)|biome-ignore|prettier-ignore|oxfmt-ignore)'
 ---
 id: file-suppression-js
 language: tsx
@@ -20,7 +28,8 @@ message: 'This switches a check off for the whole file or the rest of it, so new
 rule:
   kind: comment
   any:
-    - regex: '^(///?|/\*+)\s*((?i:@ts-nocheck)|(eslint|oxlint)-disable(\s|\*/|$))'
+    - regex: '^///?\s*(?i:@ts-nocheck)'
+    - regex: '^(//|/\*)\s*(eslint|oxlint)-disable(\s|\*/|$)'
     # An inline config comment that turns a rule off or down, after any other entries.
     - regex: '^/\*\s*(eslint|oxlint)\s+(["'']?[@\w/-]+["'']?\s*:\s*(\[([^\[\]]|\[[^\]]*\])*\]|["'']?\w+["'']?)\s*,\s*)*["'']?[@\w/-]+["'']?\s*:\s*\[?\s*["'']?(off|warn|0|1)\b'
 ---
@@ -30,7 +39,7 @@ severity: error
 message: '`ast-grep-ignore` silences every rule on the line. Delete it and fix the finding.'
 rule:
   kind: comment
-  regex: '^(//|/\*+)\s*ast-grep.ignore'
+  regex: '^\P{Alphabetic}*ast-grep.ignore'
 ---
 id: section-banner-js
 language: tsx

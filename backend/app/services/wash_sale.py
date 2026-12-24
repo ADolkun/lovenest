@@ -13,10 +13,10 @@ warning about rather than merely computing:
 This reports exposure only. No disallowed amount is rolled into any basis and no
 adjusted basis is reported (#47, Out of Scope).
 """
+
 import uuid
 from datetime import date, timedelta
 from decimal import Decimal
-from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -54,7 +54,7 @@ COVERED_ASSET_TYPES = frozenset({"stock", "etf", "fund", "investment", OPTION_TY
 UNRECOVERABLE_TAX_TREATMENTS = frozenset({"roth", "traditional", "hsa"})
 
 
-def is_covered(asset_type: Optional[str]) -> bool:
+def is_covered(asset_type: str | None) -> bool:
     return (asset_type or "") in COVERED_ASSET_TYPES
 
 
@@ -67,25 +67,27 @@ def in_window(acquired: date, sell_date: date) -> bool:
     return start <= acquired <= end
 
 
-def is_unrecoverable(tax_treatment: Optional[str]) -> bool:
+def is_unrecoverable(tax_treatment: str | None) -> bool:
     return (tax_treatment or "") in UNRECOVERABLE_TAX_TREATMENTS
 
 
 def _in_todays_units(buy: AssetTransaction, splits: list[AssetTransaction]) -> Decimal:
     """A buy's quantity in the units its Holding counts today: scaled through
     every split of that Holding after it. A split applies before the trades on
-    its own date, so a buy that day is already in the new units."""
+    its own date, so a buy that day is already in the new units.
+    """
     quantity = _d(buy.quantity)
     for split in splits:
         if split.asset_id == buy.asset_id and split.date > buy.date:
-            assert split.old_units is not None and split.new_units is not None
+            assert split.old_units is not None
+            assert split.new_units is not None
             quantity = split_units(quantity, split.old_units, split.new_units)
     return quantity
 
 
 def assess(
     *,
-    asset_type: Optional[str],
+    asset_type: str | None,
     reportable: bool,
     at_loss: bool,
     sell_date: date,
@@ -136,9 +138,7 @@ def assess(
         "window_start": start,
         "window_end": end,
         "warning": bool(covered and reportable and at_loss and matches),
-        "acquisitions": [
-            {**a, "unrecoverable": is_unrecoverable(a.get("tax_treatment"))} for a in matches
-        ],
+        "acquisitions": [{**a, "unrecoverable": is_unrecoverable(a.get("tax_treatment"))} for a in matches],
         "wallets": list(named.values()),
     }
 
@@ -150,8 +150,7 @@ def _serialise(exposure: dict) -> dict:
         "window_start": exposure["window_start"].isoformat(),
         "window_end": exposure["window_end"].isoformat(),
         "acquisitions": [
-            {**a, "date": a["date"].isoformat(), "quantity": float(a["quantity"])}
-            for a in exposure["acquisitions"]
+            {**a, "date": a["date"].isoformat(), "quantity": float(a["quantity"])} for a in exposure["acquisitions"]
         ],
     }
 
@@ -161,9 +160,9 @@ async def wash_sale_exposure(
     asset_id: uuid.UUID,
     workspace_id: uuid.UUID,
     *,
-    sell_date: Optional[date] = None,
-    price: Optional[Decimal] = None,
-) -> Optional[dict]:
+    sell_date: date | None = None,
+    price: Decimal | None = None,
+) -> dict | None:
     """Wash Sale exposure of selling this Holding on `sell_date` at `price`.
 
     The candidate price defaults to the last quote, and the sale counts as a
@@ -202,14 +201,13 @@ async def wash_sale_exposure(
             )
         )
     ).all()
+
     # A Holding in no wallet is its own identity, so two ungrouped Holdings of
     # the same ticker stay two entries instead of collapsing into one "no wallet".
     def _identity(sibling: Asset) -> str:
         return str(sibling.group_id or sibling.id)
 
-    wallets = {
-        sibling.id: (name, _identity(sibling), tax) for sibling, name, tax in siblings
-    }
+    wallets = {sibling.id: (name, _identity(sibling), tax) for sibling, name, tax in siblings}
 
     ledger = (
         (
@@ -238,11 +236,7 @@ async def wash_sale_exposure(
     exposure = assess(
         asset_type=asset.type,
         reportable=treatment in REPORTABLE_TAX_TREATMENTS,
-        at_loss=(
-            price is not None
-            and average is not None
-            and direction * (_d(price) * multiplier - _d(average)) < 0
-        ),
+        at_loss=(price is not None and average is not None and direction * (_d(price) * multiplier - _d(average)) < 0),
         sell_date=sell_date,
         acquisitions=[
             {

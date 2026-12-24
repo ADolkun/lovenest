@@ -12,17 +12,26 @@ import pytest
 from app.providers import onchain
 from app.services import onchain_trace
 from tests.test_providers_onchain import (
-    A, B, BTC_A, EVM, JAN23, _patched_client, _settings, _sig, _solana_handler, _tx,
+    BTC_A,
+    EVM,
+    JAN23,
+    A,
+    B,
+    _patched_client,
+    _settings,
+    _sig,
+    _solana_handler,
+    _tx,
 )
 
 pytestmark = pytest.mark.asyncio
 
 
-async def test_transfer_evidence_is_read_before_optional_balances():
+async def test_transfer_evidence_is_read_before_optional_balances() -> None:
     calls = []
     serve = _solana_handler(
         signatures={A: [_sig("synthetic-move", JAN23)]},
-        txs={"synthetic-move": _tx(JAN23, {A: -10**9, B: 10**9})},
+        txs={"synthetic-move": _tx(JAN23, {A: -(10**9), B: 10**9})},
     )
 
     def handler(request):
@@ -36,12 +45,12 @@ async def test_transfer_evidence_is_read_before_optional_balances():
     assert calls[2:] == ["getBalance", "getBalance"]
 
 
-async def test_a_payload_returning_after_the_deadline_cannot_finish_a_complete_trace():
+async def test_a_payload_returning_after_the_deadline_cannot_finish_a_complete_trace() -> None:
     now = [time.monotonic()]
     calls = []
     serve = _solana_handler(
         signatures={A: [_sig("synthetic-late", JAN23)]},
-        txs={"synthetic-late": _tx(JAN23, {A: -10**9, B: 10**9})},
+        txs={"synthetic-late": _tx(JAN23, {A: -(10**9), B: 10**9})},
     )
 
     def handler(request):
@@ -52,7 +61,8 @@ async def test_a_payload_returning_after_the_deadline_cannot_finish_a_complete_t
         return serve(request)
 
     with (
-        _settings(), _patched_client(handler),
+        _settings(),
+        _patched_client(handler),
         patch.object(onchain_trace, "time", SimpleNamespace(monotonic=lambda: now[0])),
     ):
         result = await onchain_trace.trace("solana", A, max_hops=1)
@@ -61,13 +71,13 @@ async def test_a_payload_returning_after_the_deadline_cannot_finish_a_complete_t
 
 
 @pytest.mark.parametrize("stage", ["getSignaturesForAddress", "getTransaction", "getBalance"])
-async def test_blocked_reads_stop_at_the_deadline_and_leave_no_payload_tasks(stage):
+async def test_blocked_reads_stop_at_the_deadline_and_leave_no_payload_tasks(stage) -> None:
     pending = 0
     cancelled = 0
     calls = []
     serve = _solana_handler(
         signatures={A: [_sig("synthetic-blocked", JAN23)]},
-        txs={"synthetic-blocked": _tx(JAN23, {A: -10**9, B: 10**9})},
+        txs={"synthetic-blocked": _tx(JAN23, {A: -(10**9), B: 10**9})},
     )
 
     async def handler(request):
@@ -86,7 +96,8 @@ async def test_blocked_reads_stop_at_the_deadline_and_leave_no_payload_tasks(sta
             pending -= 1
 
     with (
-        _settings(), _patched_client(handler),
+        _settings(),
+        _patched_client(handler),
         patch.object(onchain_trace, "TIME_BUDGET_SECONDS", 0.04),
     ):
         result = await asyncio.wait_for(onchain_trace.trace("solana", A, max_hops=2), 0.5)
@@ -104,10 +115,10 @@ async def test_blocked_reads_stop_at_the_deadline_and_leave_no_payload_tasks(sta
         assert not result.edges
 
 
-async def test_failed_optional_balances_stay_unknown_after_successful_history():
+async def test_failed_optional_balances_stay_unknown_after_successful_history() -> None:
     serve = _solana_handler(
         signatures={A: [_sig("synthetic-good", JAN23)]},
-        txs={"synthetic-good": _tx(JAN23, {A: -10**9, B: 10**9})},
+        txs={"synthetic-good": _tx(JAN23, {A: -(10**9), B: 10**9})},
     )
 
     def handler(request):
@@ -125,7 +136,7 @@ async def test_failed_optional_balances_stay_unknown_after_successful_history():
     assert all(edge.source in ids and edge.target in ids for edge in result.edges)
 
 
-async def test_one_failed_payload_cancels_and_drains_its_siblings():
+async def test_one_failed_payload_cancels_and_drains_its_siblings() -> None:
     sibling_started = asyncio.Event()
     release = asyncio.Event()
     pending: set[asyncio.Task[object]] = set()
@@ -133,9 +144,15 @@ async def test_one_failed_payload_cancels_and_drains_its_siblings():
     async def handler(request):
         body = json.loads(request.content)
         if body["method"] == "getSignaturesForAddress":
-            return httpx.Response(200, json={"result": [
-                _sig("synthetic-failure", JAN23), _sig("synthetic-sibling", JAN23),
-            ]})
+            return httpx.Response(
+                200,
+                json={
+                    "result": [
+                        _sig("synthetic-failure", JAN23),
+                        _sig("synthetic-sibling", JAN23),
+                    ]
+                },
+            )
         if body["params"][0] == "synthetic-failure":
             await sibling_started.wait()
             return httpx.Response(400)
@@ -162,7 +179,7 @@ async def test_one_failed_payload_cancels_and_drains_its_siblings():
     assert unfinished == 0
 
 
-async def test_external_cancellation_propagates_and_cleans_up_all_payloads():
+async def test_external_cancellation_propagates_and_cleans_up_all_payloads() -> None:
     started = asyncio.Event()
     pending = 0
 
@@ -170,9 +187,15 @@ async def test_external_cancellation_propagates_and_cleans_up_all_payloads():
         nonlocal pending
         method = json.loads(request.content)["method"]
         if method == "getSignaturesForAddress":
-            return httpx.Response(200, json={"result": [
-                _sig("synthetic-one", JAN23), _sig("synthetic-two", JAN23),
-            ]})
+            return httpx.Response(
+                200,
+                json={
+                    "result": [
+                        _sig("synthetic-one", JAN23),
+                        _sig("synthetic-two", JAN23),
+                    ]
+                },
+            )
         if method == "getBalance":
             return httpx.Response(200, json={"result": {"value": 0}})
         pending += 1
@@ -194,14 +217,14 @@ async def test_external_cancellation_propagates_and_cleans_up_all_payloads():
     assert pending == 0
 
 
-async def test_retry_sleep_crossing_the_trace_deadline_is_cancelled():
+async def test_retry_sleep_crossing_the_trace_deadline_is_cancelled() -> None:
     from app.providers import onchain_transport as rpc
     from tests.test_onchain_rpc import FakeClock, FakeCoordination
 
     cancelled = 0
     attempts = []
 
-    async def blocked_sleep(seconds):
+    async def blocked_sleep(seconds) -> None:
         nonlocal cancelled
         try:
             await asyncio.Event().wait()
@@ -215,7 +238,8 @@ async def test_retry_sleep_crossing_the_trace_deadline_is_cancelled():
 
     coordinator = FakeCoordination(FakeClock())
     with (
-        _settings(), _patched_client(handler),
+        _settings(),
+        _patched_client(handler),
         patch.object(rpc, "_redis_client", lambda: coordinator),
         patch.object(rpc, "asyncio", SimpleNamespace(timeout=asyncio.timeout, sleep=blocked_sleep)),
         patch.object(onchain, "RPC_RETRY_BACKOFF_SECONDS", 0.001),
@@ -229,13 +253,18 @@ async def test_retry_sleep_crossing_the_trace_deadline_is_cancelled():
     assert result.interruption.code == "deadline_exceeded"
 
 
-@pytest.mark.parametrize("chain,address,explorer_key", [
-    ("base", EVM, ""), ("base", EVM, "synthetic-key"), ("bitcoin", BTC_A, ""),
-])
-async def test_non_rpc_history_sources_share_the_trace_deadline(chain, address, explorer_key):
+@pytest.mark.parametrize(
+    ("chain", "address", "explorer_key"),
+    [
+        ("base", EVM, ""),
+        ("base", EVM, "synthetic-key"),
+        ("bitcoin", BTC_A, ""),
+    ],
+)
+async def test_non_rpc_history_sources_share_the_trace_deadline(chain, address, explorer_key) -> None:
     cancelled = 0
 
-    async def handler(request):
+    async def handler(request) -> None:
         nonlocal cancelled
         try:
             await asyncio.Event().wait()
@@ -244,7 +273,8 @@ async def test_non_rpc_history_sources_share_the_trace_deadline(chain, address, 
             raise
 
     with (
-        _settings(etherscan_api_key=explorer_key), _patched_client(handler),
+        _settings(etherscan_api_key=explorer_key),
+        _patched_client(handler),
         patch.object(onchain_trace, "TIME_BUDGET_SECONDS", 0.04),
     ):
         result = await asyncio.wait_for(onchain_trace.trace(chain, address), 0.5)

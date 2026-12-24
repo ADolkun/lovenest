@@ -1,4 +1,5 @@
 """Synthetic evidence keeps source facts separate from ledger proposals."""
+
 from decimal import Decimal
 
 import pytest
@@ -6,11 +7,12 @@ import pytest
 from app.services.investment_evidence_parser import parse_observations_csv
 
 
-def test_source_money_and_original_timestamp_survive_without_rounding():
+def test_source_money_and_original_timestamp_survive_without_rounding() -> None:
     result = parse_observations_csv(
         b"ID,Asset,Timestamp,Quantity Transacted,Transaction Type,Total,Subtotal,Fees and/or Spread,Price Currency\n"
         b"csv-row-Q,TKN,2026-01-02T12:30:40.123456789+02:30,12.00000000000000000123456789,Buy,84,82,3,USD\n",
-        provider="coinbase", source_account_id="invented-account",
+        provider="coinbase",
+        source_account_id="invented-account",
     )
     assert result["errors"] == []
     observation = result["observations"][0]
@@ -27,7 +29,7 @@ def test_source_money_and_original_timestamp_survive_without_rounding():
     assert leg.valuation_currency is None
 
 
-def test_a_withdrawal_value_is_neither_acquisition_basis_nor_funding():
+def test_a_withdrawal_value_is_neither_acquisition_basis_nor_funding() -> None:
     result = parse_observations_csv(
         b"ID,Instrument,Activity Date,Quantity,Trans Code,Market Value,Status,Network Status\n"
         b"withdrawal-W,TKN,2026-01-02,12,Withdrawal,84,completed,unconfirmed\n",
@@ -43,11 +45,16 @@ def test_a_withdrawal_value_is_neither_acquisition_basis_nor_funding():
     assert observation.settlement_status == "pending"
 
 
-@pytest.mark.parametrize("header,field", [
-    ("USD Value", "valuation_amount"), ("Native Amount", "valuation_amount"),
-    ("Fair Market Value", "valuation_amount"), ("Subtotal", "subtotal"),
-])
-def test_legacy_value_aliases_do_not_masquerade_as_acquisition_basis(header, field):
+@pytest.mark.parametrize(
+    ("header", "field"),
+    [
+        ("USD Value", "valuation_amount"),
+        ("Native Amount", "valuation_amount"),
+        ("Fair Market Value", "valuation_amount"),
+        ("Subtotal", "subtotal"),
+    ],
+)
+def test_legacy_value_aliases_do_not_masquerade_as_acquisition_basis(header, field) -> None:
     result = parse_observations_csv(
         f"Asset,Date,Quantity,Kind,{header}\nTKN,2026-01-02,12,Withdrawal,84\n".encode(),
     )
@@ -56,13 +63,16 @@ def test_legacy_value_aliases_do_not_masquerade_as_acquisition_basis(header, fie
     assert leg.acquisition_basis is leg.external_funding_amount is None
 
 
-@pytest.mark.parametrize("raw,precision,reason", [
-    ("2026-01-02", "date", None),
-    ("2026-01-02T12:30:40", "second", "unresolved_timezone"),
-    ("", "unknown", "missing_event_time"),
-    ("not-a-date", "unknown", "invalid_event_time"),
-])
-def test_a_clock_never_gets_an_invented_timezone_or_midnight(raw, precision, reason):
+@pytest.mark.parametrize(
+    ("raw", "precision", "reason"),
+    [
+        ("2026-01-02", "date", None),
+        ("2026-01-02T12:30:40", "second", "unresolved_timezone"),
+        ("", "unknown", "missing_event_time"),
+        ("not-a-date", "unknown", "invalid_event_time"),
+    ],
+)
+def test_a_clock_never_gets_an_invented_timezone_or_midnight(raw, precision, reason) -> None:
     result = parse_observations_csv(f"Asset,Date,Quantity\nTKN,{raw},12\n".encode())
     observation = result["observations"][0]
     assert observation.event_time_raw == (raw or None)
@@ -73,10 +83,9 @@ def test_a_clock_never_gets_an_invented_timezone_or_midnight(raw, precision, rea
         assert reason in observation.reason_codes
 
 
-def test_a_tax_workpaper_row_retains_both_dates_without_synthesizing_orders():
+def test_a_tax_workpaper_row_retains_both_dates_without_synthesizing_orders() -> None:
     result = parse_observations_csv(
-        b"ID,Coin,Date Acquired,Date Sold,Quantity,Cost Basis,Proceeds\n"
-        b"lot-L,TKN,2025-01-02,2026-01-02,12,84,96\n",
+        b"ID,Coin,Date Acquired,Date Sold,Quantity,Cost Basis,Proceeds\nlot-L,TKN,2025-01-02,2026-01-02,12,84,96\n",
         source_kind="tax_workpaper",
     )
     assert len(result["observations"]) == 1
@@ -88,7 +97,7 @@ def test_a_tax_workpaper_row_retains_both_dates_without_synthesizing_orders():
     assert observation.source_fields["proceeds"] == "96"
 
 
-def test_mapping_can_be_corrected_or_unmapped_even_when_autodetection_succeeded():
+def test_mapping_can_be_corrected_or_unmapped_even_when_autodetection_succeeded() -> None:
     result = parse_observations_csv(
         b"Asset,Date,Quantity,Price,Transaction ID,Order ID,Private Notes\n"
         b"TKN,2026-01-02,12,7,chain-ref,order-ref,not-retained\n",
@@ -104,7 +113,7 @@ def test_mapping_can_be_corrected_or_unmapped_even_when_autodetection_succeeded(
     assert "not-retained" not in observation.model_dump_json()
 
 
-def test_equal_rows_keep_distinct_replay_locators_and_malformed_numbers_stay_visible():
+def test_equal_rows_keep_distinct_replay_locators_and_malformed_numbers_stay_visible() -> None:
     content = b"Asset,Date,Quantity,Price\nTKN,2026-01-02,12,7\nTKN,2026-01-02,12,7\nTKN,2026-01-02,NaN,7\n"
     first = parse_observations_csv(content, source_locator="one.csv")
     repeated = parse_observations_csv(content, source_locator="renamed.csv")
@@ -116,7 +125,7 @@ def test_equal_rows_keep_distinct_replay_locators_and_malformed_numbers_stay_vis
     assert first["observations"][2].source_fields["quantity"] == "NaN"
 
 
-def test_an_ambiguous_decimal_separator_requires_review_instead_of_changing_units():
+def test_an_ambiguous_decimal_separator_requires_review_instead_of_changing_units() -> None:
     result = parse_observations_csv(b"Asset;Date;Quantity;Price\nTKN;2026-01-02;0,123;7\n")
     observation = result["observations"][0]
     assert observation.legs[0].quantity is None
@@ -125,7 +134,7 @@ def test_an_ambiguous_decimal_separator_requires_review_instead_of_changing_unit
     assert result["errors"] == [{"row": 2, "reason": "ambiguous_decimal_separator", "field": "quantity"}]
 
 
-def test_an_ambiguous_date_keeps_its_raw_value_until_the_file_order_is_chosen():
+def test_an_ambiguous_date_keeps_its_raw_value_until_the_file_order_is_chosen() -> None:
     content = b"Asset,Date,Quantity\nTKN,01/02/2026,12\n"
     uncertain = parse_observations_csv(content)["observations"][0]
     assert uncertain.event_date is None
@@ -135,7 +144,7 @@ def test_an_ambiguous_date_keeps_its_raw_value_until_the_file_order_is_chosen():
     assert str(chosen.event_date) == "2026-01-02"
 
 
-def test_execution_currency_and_native_valuation_currency_remain_separate():
+def test_execution_currency_and_native_valuation_currency_remain_separate() -> None:
     result = parse_observations_csv(
         b"Asset,Date,Quantity,Kind,Price,Price Currency,Native Amount,Native Currency\n"
         b"TKN,2026-01-02,12,Buy,7,USD,70,EUR\n",
@@ -145,7 +154,7 @@ def test_execution_currency_and_native_valuation_currency_remain_separate():
     assert (leg.valuation_amount, leg.valuation_currency) == (Decimal("70"), "EUR")
 
 
-def test_disagreeing_execution_currencies_are_retained_as_a_conflict():
+def test_disagreeing_execution_currencies_are_retained_as_a_conflict() -> None:
     result = parse_observations_csv(
         b"Asset,Date,Quantity,Kind,Total,Total Currency,Subtotal,Subtotal Currency\n"
         b"TKN,2026-01-02,12,Buy,84,USD,82,EUR\n",

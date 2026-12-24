@@ -33,7 +33,6 @@ from __future__ import annotations
 
 import math
 
-
 # =============================================================================
 # ASSUMPTIONS_2026 — edit everything here.
 # =============================================================================
@@ -53,7 +52,6 @@ ASSUMPTIONS_2026: dict = {
         (512_450.0, 0.35),
         (768_700.0, 0.37),
     ],
-
     # FINAL 2026. IRS Rev. Proc. 2025-32. Base MFJ standard deduction.
     # NOTE: OBBBA also created a temporary (2025-2028) "senior bonus" deduction
     # of up to $6,000 per taxpayer age 65+ (MAGI-phased $150k-$250k MFJ) and the
@@ -61,7 +59,6 @@ ASSUMPTIONS_2026: dict = {
     # which this estimator does not model, so they are NOT applied. Add manually
     # via itemized_deductions if relevant. VERIFY for 2026.
     "fed_standard_deduction_mfj": 32_200.0,
-
     # ---- FEDERAL: long-term cap gains / qualified dividends, MFJ ------------
     # FINAL 2026. IRS Rev. Proc. 2025-32 Table 6. Breakpoints are TAXABLE-INCOME
     # thresholds; preferential income stacks on top of ordinary taxable income.
@@ -71,20 +68,17 @@ ASSUMPTIONS_2026: dict = {
     "fed_ltcg_20_rate": 0.20,
     "fed_ltcg_15_rate": 0.15,
     "fed_ltcg_0_rate": 0.0,
-
     # ---- SELF-EMPLOYMENT / SOCIAL SECURITY ---------------------------------
     # FINAL 2026. SSA 2026 fact sheet. OASDI (Social Security) wage base.
     # VERIFY for 2026.
     "ss_wage_base": 184_500.0,
-    "se_net_earnings_factor": 0.9235,   # 92.35% of net profit is subject to SE tax (statutory).
-    "se_oasdi_rate": 0.124,             # 12.4% OASDI, capped at ss_wage_base. Statutory.
-    "se_medicare_rate": 0.029,          # 2.9% Medicare, uncapped. Statutory.
-
+    "se_net_earnings_factor": 0.9235,  # 92.35% of net profit is subject to SE tax (statutory).
+    "se_oasdi_rate": 0.124,  # 12.4% OASDI, capped at ss_wage_base. Statutory.
+    "se_medicare_rate": 0.029,  # 2.9% Medicare, uncapped. Statutory.
     # ---- NIIT (net investment income tax) ----------------------------------
     # FINAL 2026 (statutory, NOT inflation-indexed; unchanged since 2013).
     "niit_rate": 0.038,
     "niit_magi_threshold_mfj": 250_000.0,
-
     # ---- Additional Medicare tax -------------------------------------------
     # FINAL 2026 (statutory, NOT indexed). Liability threshold on earned income.
     "addl_medicare_rate": 0.009,
@@ -93,7 +87,6 @@ ASSUMPTIONS_2026: dict = {
     # regardless of filing status; the $250k MFJ figure is reconciled on the
     # return (Form 8959). Statutory.
     "addl_medicare_withholding_threshold": 200_000.0,
-
     # ---- QBI (Section 199A) -------------------------------------------------
     # 20% rate is FINAL 2026 (the proposed 23% was not enacted; OBBBA made QBI
     # permanent). SIMPLIFIED: this engine applies a flat 20% of SE net profit
@@ -101,17 +94,15 @@ ASSUMPTIONS_2026: dict = {
     # caps (MFJ phase-in $403,500-$553,500), or the taxable-income ceiling on
     # the deduction. See notes[] in output. VERIFY for 2026.
     "qbi_rate": 0.20,
-
     # ---- FEDERAL estimated-tax safe harbor ----------------------------------
     # FINAL 2026 (statutory, IRC 6654).
-    "fed_safe_harbor_current_pct": 0.90,    # 90% of current-year tax.
+    "fed_safe_harbor_current_pct": 0.90,  # 90% of current-year tax.
     "fed_safe_harbor_prior_pct_low": 1.00,  # 100% of prior-year if prior AGI <= 150k.
-    "fed_safe_harbor_prior_pct_high": 1.10, # 110% of prior-year if prior AGI > 150k.
+    "fed_safe_harbor_prior_pct_high": 1.10,  # 110% of prior-year if prior AGI > 150k.
     "fed_safe_harbor_agi_threshold": 150_000.0,
     # Four EQUAL federal installments. FINAL 2026 (weekday-verified, no shift).
     "fed_estimate_due_dates": ["2026-04-15", "2026-06-15", "2026-09-15", "2027-01-15"],
     "fed_estimate_fractions": [0.25, 0.25, 0.25, 0.25],
-
     # ---- CALIFORNIA: ordinary income tax, MFJ (Schedule Y) -----------------
     # 2025 FALLBACK. Official FTB 2025 Schedule Y. FTB had not published 2026
     # indexed brackets as of mid-2026 (2026 Form 540-ES still references the 2025
@@ -127,24 +118,20 @@ ASSUMPTIONS_2026: dict = {
         (891_542.0, 0.113),
         (1_485_906.0, 0.123),
     ],
-
     # 2025 FALLBACK. Official FTB 2025 MFJ standard deduction. CA did NOT conform
     # to the federal OBBBA standard-deduction increase. Expect ~+3.5% for 2026.
     # VERIFY for 2026.
     "ca_standard_deduction_mfj": 11_412.0,
-
     # CA Mental Health Services Tax (renamed Behavioral Health Services Tax for
     # tax years beginning 2025+; same mechanics). FINAL 2026 (structural).
     # Additional 1% on TAXABLE income over $1,000,000. $1M is NOT indexed and is
     # per-return (not doubled for MFJ).
     "ca_mental_health_rate": 0.01,
     "ca_mental_health_threshold": 1_000_000.0,
-
     # CA State Disability Insurance (SDI), employee rate. FINAL 2026 (EDD:
     # 1.1% 2024 -> 1.2% 2025 -> 1.3% 2026). NO wage cap since SB 951 (2024) —
     # applies to ALL wages. VERIFY for 2026.
     "ca_sdi_rate": 0.013,
-
     # ---- CALIFORNIA estimated-tax schedule ---------------------------------
     # FINAL 2026 (2026 Form 540-ES). Uneven 30/40/0/30 schedule. Q3 = 0%.
     "ca_estimate_due_dates": ["2026-04-15", "2026-06-15", "2026-09-15", "2027-01-15"],
@@ -157,11 +144,9 @@ ASSUMPTIONS_2026: dict = {
     "ca_safe_harbor_prior_pct_low": 1.00,
     "ca_safe_harbor_prior_pct_high": 1.10,
     "ca_safe_harbor_agi_threshold": 150_000.0,
-
     # ---- PAYCHECK helpers ---------------------------------------------------
-    "paycheck_ss_rate_employee": 0.062,    # 6.2% employee OASDI, capped at ss_wage_base. Statutory.
+    "paycheck_ss_rate_employee": 0.062,  # 6.2% employee OASDI, capped at ss_wage_base. Statutory.
     "paycheck_medicare_rate_employee": 0.0145,  # 1.45% employee Medicare, uncapped. Statutory.
-
     # ---- RETIREMENT PLAN helpers --------------------------------------------
     # FINAL 2026. IRS Notice 2025-67 / retirement-plan contribution limits.
     "elective_deferral_limit": 24_500.0,
@@ -178,7 +163,6 @@ ASSUMPTIONS_2026: dict = {
     # slightly higher; this user's MAGI is far below the band so the fallback
     # does not affect output. VERIFY for 2026.
     "roth_ira_phaseout_mfj": (236_000.0, 246_000.0),
-
     # ---- EARLY RETIREMENT / MULTI-YEAR PROJECTION ---------------------------
     # Penalties on non-qualified early distributions from tax-advantaged plans.
     # FINAL 2026 (statutory). Federal IRC 72(t) 10%; California FTB additional
@@ -308,14 +292,10 @@ def _ltcg_tax(ordinary_taxable: float, pref_income: float, a: dict) -> float:
 # Quarterly estimate splitter
 # =============================================================================
 def _quarterly(required_annual: float, dates: list, fractions: list) -> list:
-    return [
-        {"due": d, "amount": _r2(required_annual * f)}
-        for d, f in zip(dates, fractions)
-    ]
+    return [{"due": d, "amount": _r2(required_annual * f)} for d, f in zip(dates, fractions)]
 
 
-def _safe_harbor_annual(current_tax, prior_tax, prior_agi, a,
-                        cur_key, prior_low_key, prior_high_key, agi_key):
+def _safe_harbor_annual(current_tax, prior_tax, prior_agi, a, cur_key, prior_low_key, prior_high_key, agi_key):
     """Required annual payment = lesser of (current% of current tax) and
     (prior% of prior tax), where prior% is 110% if prior AGI exceeds the
     threshold else 100%. If prior-year tax is unknown (0), fall back to the
@@ -362,9 +342,7 @@ def estimate_taxes(inp: dict) -> dict:
         "`pretax_401k` is NOT subtracted again (would double-count)."
     )
     if pretax_401k > 0:
-        notes.append(
-            f"pretax_401k=${pretax_401k:,.0f} assumed already excluded from `wages`."
-        )
+        notes.append(f"pretax_401k=${pretax_401k:,.0f} assumed already excluded from `wages`.")
 
     # qualified_dividends are a SUBSET of ordinary_dividends per IRS reporting
     # (1099-DIV box 1b is part of box 1a). Total dividends in income = the
@@ -382,13 +360,7 @@ def estimate_taxes(inp: dict) -> dict:
 
     # ---- AGI ----------------------------------------------------------------
     total_income = (
-        wages
-        + se_net_profit
-        + interest_income
-        + total_dividends
-        + st_cap_gains
-        + lt_cap_gains
-        + other_ordinary_income
+        wages + se_net_profit + interest_income + total_dividends + st_cap_gains + lt_cap_gains + other_ordinary_income
     )
     above_line = direct_hsa_deduction + trad_ira_deduction + half_se_tax
     agi = total_income - above_line
@@ -429,17 +401,13 @@ def estimate_taxes(inp: dict) -> dict:
     pref_in_taxable = min(pref_income, taxable_total)
     federal_taxable_ordinary = max(0.0, taxable_total - pref_in_taxable)
 
-    federal_ordinary_tax = _tax_from_brackets(
-        federal_taxable_ordinary, a["fed_ordinary_brackets_mfj"]
-    )
+    federal_ordinary_tax = _tax_from_brackets(federal_taxable_ordinary, a["fed_ordinary_brackets_mfj"])
     federal_ltcg_tax = _ltcg_tax(federal_taxable_ordinary, pref_in_taxable, a)
 
     # ---- NIIT ---------------------------------------------------------------
     # Net investment income: interest + dividends + ST gains + LT gains.
     # (SE income is NOT investment income.)
-    net_investment_income = (
-        interest_income + total_dividends + st_cap_gains + max(lt_cap_gains, 0.0)
-    )
+    net_investment_income = interest_income + total_dividends + st_cap_gains + max(lt_cap_gains, 0.0)
     niit_base = min(
         max(net_investment_income, 0.0),
         max(magi - a["niit_magi_threshold_mfj"], 0.0),
@@ -449,15 +417,10 @@ def estimate_taxes(inp: dict) -> dict:
     # ---- Additional Medicare tax (0.9% on earned income over threshold) -----
     # Earned income = wages + 92.35%-of-SE-profit (the Medicare-wage equivalent).
     earned_income = wages + se_net_profit * a["se_net_earnings_factor"]
-    addl_medicare = (
-        max(earned_income - a["addl_medicare_threshold_mfj"], 0.0)
-        * a["addl_medicare_rate"]
-    )
+    addl_medicare = max(earned_income - a["addl_medicare_threshold_mfj"], 0.0) * a["addl_medicare_rate"]
 
     # ---- Federal total ------------------------------------------------------
-    federal_total_tax = (
-        federal_ordinary_tax + federal_ltcg_tax + se_tax + niit + addl_medicare
-    )
+    federal_total_tax = federal_ordinary_tax + federal_ltcg_tax + se_tax + niit + addl_medicare
     federal_effective_rate = (federal_total_tax / agi) if agi > 0 else 0.0
 
     # =========================================================================
@@ -489,10 +452,7 @@ def estimate_taxes(inp: dict) -> dict:
 
     ca_taxable = max(0.0, ca_agi - ca_deduction_used)
     ca_tax = _tax_from_brackets(ca_taxable, a["ca_ordinary_brackets_mfj"])
-    ca_mental_health_tax = (
-        max(ca_taxable - a["ca_mental_health_threshold"], 0.0)
-        * a["ca_mental_health_rate"]
-    )
+    ca_mental_health_tax = max(ca_taxable - a["ca_mental_health_threshold"], 0.0) * a["ca_mental_health_rate"]
     ca_total_tax = ca_tax + ca_mental_health_tax
     notes.append(
         "CA SDI (1.3% of all wages, no cap as of SB 951) is a payroll withholding, "
@@ -509,7 +469,10 @@ def estimate_taxes(inp: dict) -> dict:
     # ---- Quarterly estimates ------------------------------------------------
     # Federal safe harbor on the FEDERAL liability.
     safe_harbor_annual = _safe_harbor_annual(
-        federal_total_tax, prior_year_total_tax, prior_year_agi, a,
+        federal_total_tax,
+        prior_year_total_tax,
+        prior_year_agi,
+        a,
         "fed_safe_harbor_current_pct",
         "fed_safe_harbor_prior_pct_low",
         "fed_safe_harbor_prior_pct_high",
@@ -518,13 +481,14 @@ def estimate_taxes(inp: dict) -> dict:
     # Net required estimated payments = required annual minus what withholding
     # already covers (withholding is treated as paid evenly). Floor at 0.
     fed_est_required = max(0.0, safe_harbor_annual - fed_withholding)
-    fed_quarterly = _quarterly(
-        fed_est_required, a["fed_estimate_due_dates"], a["fed_estimate_fractions"]
-    )
+    fed_quarterly = _quarterly(fed_est_required, a["fed_estimate_due_dates"], a["fed_estimate_fractions"])
 
     # California estimates: 30/40/0/30 on CA required annual, net of CA withholding.
     ca_safe_harbor_annual = _safe_harbor_annual(
-        ca_total_tax, 0.0, prior_year_agi, a,
+        ca_total_tax,
+        0.0,
+        prior_year_agi,
+        a,
         "ca_safe_harbor_current_pct",
         "ca_safe_harbor_prior_pct_low",
         "ca_safe_harbor_prior_pct_high",
@@ -537,9 +501,7 @@ def estimate_taxes(inp: dict) -> dict:
         "is provided); 30/40/0/30 schedule, Q3 = 0%."
     )
     ca_est_required = max(0.0, ca_safe_harbor_annual - state_withholding)
-    ca_quarterly = _quarterly(
-        ca_est_required, a["ca_estimate_due_dates"], a["ca_estimate_fractions"]
-    )
+    ca_quarterly = _quarterly(ca_est_required, a["ca_estimate_due_dates"], a["ca_estimate_fractions"])
 
     notes.append(
         "Federal safe harbor = min(90% current, 110% prior) since prior AGI > "
@@ -606,10 +568,15 @@ def paycheck(inp: dict) -> dict:
 
     _nonnegative(
         inp,
-        "annual_salary", "pretax_401k_pct", "roth_401k_pct", "hsa_per_period",
-        "roth_ira_per_period", "other_pretax_per_period",
+        "annual_salary",
+        "pretax_401k_pct",
+        "roth_401k_pct",
+        "hsa_per_period",
+        "roth_ira_per_period",
+        "other_pretax_per_period",
         "extra_fed_withholding_per_period",
-        "ytd_social_security_wages", "ytd_medicare_wages",
+        "ytd_social_security_wages",
+        "ytd_medicare_wages",
     )
     if pay_periods <= 0:
         raise ValueError("pay_periods must be greater than zero")
@@ -630,8 +597,7 @@ def paycheck(inp: dict) -> dict:
     taxable_for_ca = gross - k401_pretax - other_pretax
     taxable_for_ca = max(0.0, taxable_for_ca)
     notes.append(
-        "HSA reduces federal taxable wages but NOT California taxable wages "
-        "(CA does not conform to the HSA deduction)."
+        "HSA reduces federal taxable wages but NOT California taxable wages (CA does not conform to the HSA deduction)."
     )
     notes.append("Roth 401(k) and Roth IRA contributions are post-tax and do not reduce taxable wages.")
 
@@ -664,14 +630,16 @@ def paycheck(inp: dict) -> dict:
     # handling correct after salary changes or bonuses.
     fica_wages = max(gross - hsa_pretax - other_pretax, 0.0)
     if "ytd_social_security_wages" in inp:
-        social_security = min(
-            fica_wages,
-            max(a["ss_wage_base"] - ytd_ss_wages, 0.0),
-        ) * a["paycheck_ss_rate_employee"]
+        social_security = (
+            min(
+                fica_wages,
+                max(a["ss_wage_base"] - ytd_ss_wages, 0.0),
+            )
+            * a["paycheck_ss_rate_employee"]
+        )
     else:
         social_security = (
-            min(fica_wages * pay_periods, a["ss_wage_base"])
-            * a["paycheck_ss_rate_employee"] / pay_periods
+            min(fica_wages * pay_periods, a["ss_wage_base"]) * a["paycheck_ss_rate_employee"] / pay_periods
         )
 
     medicare = fica_wages * a["paycheck_medicare_rate_employee"]
@@ -682,7 +650,8 @@ def paycheck(inp: dict) -> dict:
     else:
         addl_med = (
             max(fica_wages * pay_periods - a["addl_medicare_withholding_threshold"], 0.0)
-            * a["addl_medicare_rate"] / pay_periods
+            * a["addl_medicare_rate"]
+            / pay_periods
         )
     medicare += addl_med
     if addl_med > 0:
@@ -757,17 +726,43 @@ def plan_contributions(inp: dict) -> dict:
     """
     a = ASSUMPTIONS_2026
     keys = (
-        "annual_salary", "pay_periods", "remaining_paychecks", "age", "eligible_bonus",
-        "employee_401k_ytd", "employer_401k_ytd", "after_tax_401k_ytd",
-        "target_401k", "current_401k_pct", "future_roth_share_pct",
-        "current_roth_share_pct", "other_pretax_per_period",
-        "roth_ira_per_period", "extra_fed_withholding_per_period",
-        "ytd_social_security_wages", "ytd_medicare_wages",
-        "payroll_rate_increment", "plan_max_pct", "match_required_pct",
-        "hsa_goal", "hsa_ytd", "current_hsa_per_period", "ira_goal", "ira_ytd",
-        "ira_goal_self", "ira_ytd_self", "ira_goal_spouse", "ira_ytd_spouse",
-        "eligible_comp", "match_rate", "match_cap_pct", "frp_pct", "frp_ytd",
-        "years_of_service", "frp_vest_years", "magi",
+        "annual_salary",
+        "pay_periods",
+        "remaining_paychecks",
+        "age",
+        "eligible_bonus",
+        "employee_401k_ytd",
+        "employer_401k_ytd",
+        "after_tax_401k_ytd",
+        "target_401k",
+        "current_401k_pct",
+        "future_roth_share_pct",
+        "current_roth_share_pct",
+        "other_pretax_per_period",
+        "roth_ira_per_period",
+        "extra_fed_withholding_per_period",
+        "ytd_social_security_wages",
+        "ytd_medicare_wages",
+        "payroll_rate_increment",
+        "plan_max_pct",
+        "match_required_pct",
+        "hsa_goal",
+        "hsa_ytd",
+        "current_hsa_per_period",
+        "ira_goal",
+        "ira_ytd",
+        "ira_goal_self",
+        "ira_ytd_self",
+        "ira_goal_spouse",
+        "ira_ytd_spouse",
+        "eligible_comp",
+        "match_rate",
+        "match_cap_pct",
+        "frp_pct",
+        "frp_ytd",
+        "years_of_service",
+        "frp_vest_years",
+        "magi",
     )
     _nonnegative(inp, *keys)
 
@@ -792,10 +787,7 @@ def plan_contributions(inp: dict) -> dict:
     plan_max = _g(inp, "plan_max_pct") if "plan_max_pct" in inp else 100.0
     if increment <= 0:
         raise ValueError("payroll_rate_increment must be greater than zero")
-    if (
-        current_rate > 100 or current_roth_share > 100 or roth_share > 100
-        or plan_max > 100 or increment > 100
-    ):
+    if current_rate > 100 or current_roth_share > 100 or roth_share > 100 or plan_max > 100 or increment > 100:
         raise ValueError("percentage inputs cannot exceed 100")
 
     catch_up = 0.0
@@ -851,9 +843,7 @@ def plan_contributions(inp: dict) -> dict:
     match_left_on_table = max(full_match_annual - annual_match, 0.0)
     annual_frp = (frp_pct / 100.0) * eligible_comp
     employer_total_annual = annual_match + annual_frp
-    projected_total_additions = (
-        min(projected_401k, elective_limit) + after_tax_ytd + annual_match + annual_frp
-    )
+    projected_total_additions = min(projected_401k, elective_limit) + after_tax_ytd + annual_match + annual_frp
     additions_headroom = max(a["annual_additions_limit"] - projected_total_additions, 0.0)
 
     hsa_goal = _g(inp, "hsa_goal")
@@ -870,36 +860,38 @@ def plan_contributions(inp: dict) -> dict:
     hsa_projected_current = hsa_ytd + current_hsa * remaining_paychecks
     hsa_projected_overage = max(hsa_projected_current - hsa_goal, 0.0)
     hsa_gap_to_limit = max(hsa_limit - hsa_projected_current, 0.0)
-    hsa_per_paycheck_to_max = (
-        _r2(max(hsa_limit - hsa_ytd, 0.0) / remaining_paychecks) if remaining_paychecks else 0.0
-    )
+    hsa_per_paycheck_to_max = _r2(max(hsa_limit - hsa_ytd, 0.0) / remaining_paychecks) if remaining_paychecks else 0.0
 
     pretax_rate = recommended_rate * (100.0 - roth_share) / 100.0
     roth_rate = recommended_rate * roth_share / 100.0
-    current_paycheck = paycheck({
-        "annual_salary": salary,
-        "pay_periods": pay_periods,
-        "pretax_401k_pct": current_rate * (100.0 - current_roth_share) / 100.0,
-        "roth_401k_pct": current_rate * current_roth_share / 100.0,
-        "hsa_per_period": current_hsa,
-        "other_pretax_per_period": _g(inp, "other_pretax_per_period"),
-        "roth_ira_per_period": _g(inp, "roth_ira_per_period"),
-        "extra_fed_withholding_per_period": _g(inp, "extra_fed_withholding_per_period"),
-        "ytd_social_security_wages": _g(inp, "ytd_social_security_wages"),
-        "ytd_medicare_wages": _g(inp, "ytd_medicare_wages"),
-    })
-    recommended_paycheck = paycheck({
-        "annual_salary": salary,
-        "pay_periods": pay_periods,
-        "pretax_401k_pct": pretax_rate,
-        "roth_401k_pct": roth_rate,
-        "hsa_per_period": hsa_per_paycheck,
-        "other_pretax_per_period": _g(inp, "other_pretax_per_period"),
-        "roth_ira_per_period": _g(inp, "roth_ira_per_period"),
-        "extra_fed_withholding_per_period": _g(inp, "extra_fed_withholding_per_period"),
-        "ytd_social_security_wages": _g(inp, "ytd_social_security_wages"),
-        "ytd_medicare_wages": _g(inp, "ytd_medicare_wages"),
-    })
+    current_paycheck = paycheck(
+        {
+            "annual_salary": salary,
+            "pay_periods": pay_periods,
+            "pretax_401k_pct": current_rate * (100.0 - current_roth_share) / 100.0,
+            "roth_401k_pct": current_rate * current_roth_share / 100.0,
+            "hsa_per_period": current_hsa,
+            "other_pretax_per_period": _g(inp, "other_pretax_per_period"),
+            "roth_ira_per_period": _g(inp, "roth_ira_per_period"),
+            "extra_fed_withholding_per_period": _g(inp, "extra_fed_withholding_per_period"),
+            "ytd_social_security_wages": _g(inp, "ytd_social_security_wages"),
+            "ytd_medicare_wages": _g(inp, "ytd_medicare_wages"),
+        }
+    )
+    recommended_paycheck = paycheck(
+        {
+            "annual_salary": salary,
+            "pay_periods": pay_periods,
+            "pretax_401k_pct": pretax_rate,
+            "roth_401k_pct": roth_rate,
+            "hsa_per_period": hsa_per_paycheck,
+            "other_pretax_per_period": _g(inp, "other_pretax_per_period"),
+            "roth_ira_per_period": _g(inp, "roth_ira_per_period"),
+            "extra_fed_withholding_per_period": _g(inp, "extra_fed_withholding_per_period"),
+            "ytd_social_security_wages": _g(inp, "ytd_social_security_wages"),
+            "ytd_medicare_wages": _g(inp, "ytd_medicare_wages"),
+        }
+    )
 
     ira_limit = a["ira_limit"] + (a["ira_catch_up_limit"] if age >= 50 else 0.0)
     if "ira_goal_self" in inp or "ira_ytd_self" in inp:
@@ -923,20 +915,22 @@ def plan_contributions(inp: dict) -> dict:
     if requested_target > elective_limit:
         warnings.append(f"401(k) target capped at the 2026 employee limit of ${elective_limit:,.0f}.")
     if employee_ytd > elective_limit:
-        warnings.append("Employee deferrals already exceed the modeled 2026 limit; verify all plans and correct promptly.")
+        warnings.append(
+            "Employee deferrals already exceed the modeled 2026 limit; verify all plans and correct promptly."
+        )
     if remaining_401k and not remaining_gross:
         warnings.append("No eligible payroll remains, so the 401(k) target cannot be reached through payroll.")
     if raw_rate > plan_max:
         warnings.append("The target needs a rate above the plan maximum; the projection shows the resulting shortfall.")
     match_floor = _g(inp, "match_required_pct")
     if match_floor and recommended_rate < match_floor:
-        warnings.append("The recommended rate is below the full-match threshold; check whether the plan has an annual true-up.")
+        warnings.append(
+            "The recommended rate is below the full-match threshold; check whether the plan has an annual true-up."
+        )
     if additions_room <= 0 and remaining_401k:
         warnings.append("Employer/after-tax contributions have used the modeled annual-additions room.")
     if hsa_projected_overage:
-        warnings.append(
-            f"The current HSA pace exceeds the entered goal by ${hsa_projected_overage:,.2f}."
-        )
+        warnings.append(f"The current HSA pace exceeds the entered goal by ${hsa_projected_overage:,.2f}.")
     if hsa_goal > hsa_limit:
         warnings.append(
             f"The entered HSA goal exceeds the modeled 2026 {hsa_coverage}-coverage limit of ${hsa_limit:,.0f}."
@@ -1036,8 +1030,7 @@ def plan_contributions(inp: dict) -> dict:
         "current_take_home": current_paycheck["net_take_home_per_period"],
         "recommended_take_home": recommended_paycheck["net_take_home_per_period"],
         "take_home_change": _r2(
-            recommended_paycheck["net_take_home_per_period"]
-            - current_paycheck["net_take_home_per_period"]
+            recommended_paycheck["net_take_home_per_period"] - current_paycheck["net_take_home_per_period"]
         ),
         "recommended_paycheck_inputs": {
             "annual_salary": _r2(salary),
@@ -1072,10 +1065,24 @@ def project_retirement(inp: dict) -> dict:
         return _g(inp, key) if key in inp else dflt
 
     numeric_keys = (
-        "current_age", "retire_age", "end_age", "return_rate", "inflation_rate",
-        "trad_401k", "roth_ira", "roth_basis", "hsa", "hsa_receipts", "taxable",
-        "annual_trad_401k", "annual_roth", "annual_hsa", "annual_taxable",
-        "annual_spend", "annual_conversion", "effective_tax_rate",
+        "current_age",
+        "retire_age",
+        "end_age",
+        "return_rate",
+        "inflation_rate",
+        "trad_401k",
+        "roth_ira",
+        "roth_basis",
+        "hsa",
+        "hsa_receipts",
+        "taxable",
+        "annual_trad_401k",
+        "annual_roth",
+        "annual_hsa",
+        "annual_taxable",
+        "annual_spend",
+        "annual_conversion",
+        "effective_tax_rate",
     )
     _nonnegative(inp, *numeric_keys)
 
@@ -1093,8 +1100,11 @@ def project_retirement(inp: dict) -> dict:
     return_rate = _default("return_rate", 7.5)
     inflation_rate = _default("inflation_rate", 2.5)
     effective_tax_rate = _default("effective_tax_rate", 12.0)
-    for label, pct in (("return_rate", return_rate), ("inflation_rate", inflation_rate),
-                       ("effective_tax_rate", effective_tax_rate)):
+    for label, pct in (
+        ("return_rate", return_rate),
+        ("inflation_rate", inflation_rate),
+        ("effective_tax_rate", effective_tax_rate),
+    ):
         if pct >= 100:
             raise ValueError(f"{label} is a percent and must be below 100")
 
@@ -1125,7 +1135,8 @@ def project_retirement(inp: dict) -> dict:
 
     def _gross_withdraw(source: float, net_needed: float, taxed: bool, penalized: bool):
         """Gross up a withdrawal so the after-tax/after-penalty net covers the
-        need. Returns (net_delivered, tax, penalty, remaining_source)."""
+        need. Returns (net_delivered, tax, penalty, remaining_source).
+        """
         denom = 1.0 - (eff if taxed else 0.0) - (penalty if penalized else 0.0)
         gross = min(net_needed / denom, source)
         return gross * denom, gross * (eff if taxed else 0.0), gross * (penalty if penalized else 0.0), source - gross
@@ -1161,7 +1172,9 @@ def project_retirement(inp: dict) -> dict:
             factor = (1 + infl) ** (age - current_age) if grow_contrib else 1.0
             trad += ann_trad * factor
             roth += ann_roth * factor
-            roth_basis += ann_roth * factor  # ponytail: basis tracks cumulative contributions only; it is NOT grown at return_rate (cost basis never compounds).
+            roth_basis += (
+                ann_roth * factor
+            )  # ponytail: basis tracks cumulative contributions only; it is NOT grown at return_rate (cost basis never compounds).
             hsa += ann_hsa * factor
             taxable += ann_taxable * factor
         else:
@@ -1179,27 +1192,44 @@ def project_retirement(inp: dict) -> dict:
                 if age + seasoning < penalty_free_age:
                     conversions_seasoned_before_pf += amt
 
-            take = min(need, taxable); taxable -= take; need -= take
-            take = min(need, roth_basis); roth_basis -= take; roth -= take; need -= take
+            take = min(need, taxable)
+            taxable -= take
+            need -= take
+            take = min(need, roth_basis)
+            roth_basis -= take
+            roth -= take
+            need -= take
             for tr in tranches:
                 if need <= 0:
                     break
                 if tr[0] <= age:
-                    take = min(need, tr[1]); tr[1] -= take; need -= take
-            take = min(need, hsa_receipts); hsa_receipts -= take; need -= take
+                    take = min(need, tr[1])
+                    tr[1] -= take
+                    need -= take
+            take = min(need, hsa_receipts)
+            hsa_receipts -= take
+            need -= take
 
             if need > 1e-9 and trad > 0:
                 net, tax_amt, pen_amt, trad = _gross_withdraw(trad, need, True, age < penalty_free_age)
-                need -= net; year_tax += tax_amt; year_penalty += pen_amt
-                total_taxes += tax_amt; total_penalties += pen_amt
+                need -= net
+                year_tax += tax_amt
+                year_penalty += pen_amt
+                total_taxes += tax_amt
+                total_penalties += pen_amt
 
             if need > 1e-9 and roth > 0:
                 if age >= penalty_free_age:
-                    take = min(need, roth); roth -= take; need -= take  # qualified Roth: tax- and penalty-free
+                    take = min(need, roth)
+                    roth -= take
+                    need -= take  # qualified Roth: tax- and penalty-free
                 else:
                     net, tax_amt, pen_amt, roth = _gross_withdraw(roth, need, True, True)
-                    need -= net; year_tax += tax_amt; year_penalty += pen_amt
-                    total_taxes += tax_amt; total_penalties += pen_amt
+                    need -= net
+                    year_tax += tax_amt
+                    year_penalty += pen_amt
+                    total_taxes += tax_amt
+                    total_penalties += pen_amt
 
             if need > 1e-6:
                 year_shortfall = need
@@ -1216,18 +1246,20 @@ def project_retirement(inp: dict) -> dict:
                     bridge_holds = False
 
         outstanding = sum(t[1] for t in tranches)
-        series.append({
-            "age": age,
-            "trad_401k": _r2(trad),
-            "roth_ira": _r2(roth),
-            "hsa": _r2(hsa),
-            "taxable": _r2(taxable),
-            "total": _r2(trad + roth + hsa + taxable + outstanding),
-            "spend": _r2(spend),
-            "penalty": _r2(year_penalty),
-            "tax": _r2(year_tax),
-            "shortfall": _r2(year_shortfall),
-        })
+        series.append(
+            {
+                "age": age,
+                "trad_401k": _r2(trad),
+                "roth_ira": _r2(roth),
+                "hsa": _r2(hsa),
+                "taxable": _r2(taxable),
+                "total": _r2(trad + roth + hsa + taxable + outstanding),
+                "spend": _r2(spend),
+                "penalty": _r2(year_penalty),
+                "tax": _r2(year_tax),
+                "shortfall": _r2(year_shortfall),
+            }
+        )
 
     depleted_age = first_shortfall_age
     ending_balance = series[-1]["total"]
@@ -1239,8 +1271,11 @@ def project_retirement(inp: dict) -> dict:
     swr_covered = safe_withdrawal >= spend_at_retirement
 
     lean_on_ladder = (
-        bridge_holds and total_penalties == 0 and first_shortfall_age is None
-        and bridge_spend_total > 0 and conversions_seasoned_before_pf > 0.25 * bridge_spend_total
+        bridge_holds
+        and total_penalties == 0
+        and first_shortfall_age is None
+        and bridge_spend_total > 0
+        and conversions_seasoned_before_pf > 0.25 * bridge_spend_total
     )
     if first_shortfall_age is not None:
         feasibility = "at_risk"
@@ -1262,15 +1297,17 @@ def project_retirement(inp: dict) -> dict:
         )
     else:
         feasibility = "strong"
-        feasibility_reason = (
-            f"The {retire_age}-to-{penalty_free_age} bridge is funded penalty-free and the portfolio lasts to {end_age}."
-        )
+        feasibility_reason = f"The {retire_age}-to-{penalty_free_age} bridge is funded penalty-free and the portfolio lasts to {end_age}."
 
     years_to_retire = retire_age - current_age
     suggestions: list = []
     gap = max(bridge_spend_total - accessible_penalty_free, 0.0)
-    if bridge_spend_total > 0 and taxable_at_retire < 0.5 * bridge_spend_total and years_to_retire > 0 \
-            and (gap > 0 or not bridge_holds):
+    if (
+        bridge_spend_total > 0
+        and taxable_at_retire < 0.5 * bridge_spend_total
+        and years_to_retire > 0
+        and (gap > 0 or not bridge_holds)
+    ):
         annual = (gap if gap > 0 else bridge_spend_total * 0.5) / years_to_retire
         suggestions.append(
             f"Taxable/brokerage savings are thin (~${taxable_at_retire:,.0f} at retirement) versus the "
@@ -1372,7 +1409,7 @@ if __name__ == "__main__":
     print("SCENARIO 1 — estimate_taxes (MFJ, CA)")
     print("=" * 78)
     s1_in = {
-        "wages": 185_000,            # one ~120k + one ~65k W2 (Box 1, net of 401k)
+        "wages": 185_000,  # one ~120k + one ~65k W2 (Box 1, net of 401k)
         "se_net_profit": 15_000,
         "lt_cap_gains": 8_000,
         "qualified_dividends": 1_200,
@@ -1390,22 +1427,43 @@ if __name__ == "__main__":
     r1 = estimate_taxes(s1_in)
 
     print("\n-- Income & deductions --")
-    _print_kv(r1, [
-        "agi", "magi", "federal_standard_deduction", "federal_itemized",
-        "federal_deduction_used", "qbi_deduction", "federal_taxable_ordinary",
-    ])
+    _print_kv(
+        r1,
+        [
+            "agi",
+            "magi",
+            "federal_standard_deduction",
+            "federal_itemized",
+            "federal_deduction_used",
+            "qbi_deduction",
+            "federal_taxable_ordinary",
+        ],
+    )
     print("\n-- Federal tax --")
-    _print_kv(r1, [
-        "federal_ordinary_tax", "federal_ltcg_tax", "se_tax", "niit",
-        "additional_medicare", "federal_total_tax", "federal_effective_rate",
-    ])
+    _print_kv(
+        r1,
+        [
+            "federal_ordinary_tax",
+            "federal_ltcg_tax",
+            "se_tax",
+            "niit",
+            "additional_medicare",
+            "federal_total_tax",
+            "federal_effective_rate",
+        ],
+    )
     print("\n-- California tax --")
     _print_kv(r1, ["ca_taxable", "ca_tax", "ca_mental_health_tax", "ca_total_tax"])
     print("\n-- Totals --")
-    _print_kv(r1, [
-        "total_tax", "total_withholding", "balance_due_or_refund",
-        "safe_harbor_annual",
-    ])
+    _print_kv(
+        r1,
+        [
+            "total_tax",
+            "total_withholding",
+            "balance_due_or_refund",
+            "safe_harbor_annual",
+        ],
+    )
     print("\n-- std_vs_itemized --")
     sv = r1["std_vs_itemized"]
     print(f"  federal_standard : {sv['federal_standard']:>16,.2f}")
@@ -1438,12 +1496,23 @@ if __name__ == "__main__":
     r2 = paycheck(s2_in)
 
     print("\n-- Per-period (biweekly) --")
-    _print_kv(r2, [
-        "gross", "401k_pretax", "hsa_pretax", "taxable_for_fed", "taxable_for_ca",
-        "federal_income_withholding", "social_security", "medicare",
-        "ca_income_withholding", "ca_sdi", "roth_ira_per_period",
-        "net_take_home_per_period",
-    ])
+    _print_kv(
+        r2,
+        [
+            "gross",
+            "401k_pretax",
+            "hsa_pretax",
+            "taxable_for_fed",
+            "taxable_for_ca",
+            "federal_income_withholding",
+            "social_security",
+            "medicare",
+            "ca_income_withholding",
+            "ca_sdi",
+            "roth_ira_per_period",
+            "net_take_home_per_period",
+        ],
+    )
     print(f"\n  pay_periods            : {r2['pay_periods']}")
     print("\n-- Distribution (per period) --")
     dist = r2["distribution"]

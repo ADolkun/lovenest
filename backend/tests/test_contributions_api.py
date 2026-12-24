@@ -5,9 +5,9 @@ keep meaningless rows out of the table, and the aggregate the tax sidecar's
 projection reads.
 """
 
+import uuid
 from datetime import date
 from decimal import Decimal
-import uuid
 
 import pytest
 
@@ -38,7 +38,7 @@ async def _contribute(client, headers, group_id, **overrides):
 
 
 @pytest.mark.asyncio
-async def test_a_contribution_and_a_distribution_can_each_be_recorded(client, auth_headers):
+async def test_a_contribution_and_a_distribution_can_each_be_recorded(client, auth_headers) -> None:
     wallet = await _wallet(client, auth_headers, "Brokerage")
 
     created = await _contribute(client, auth_headers, wallet, amount=5000)
@@ -55,7 +55,7 @@ async def test_a_contribution_and_a_distribution_can_each_be_recorded(client, au
 
 
 @pytest.mark.asyncio
-async def test_net_contribution_falls_when_a_distribution_is_recorded(client, auth_headers):
+async def test_net_contribution_falls_when_a_distribution_is_recorded(client, auth_headers) -> None:
     wallet = await _wallet(client, auth_headers, "Roth IRA", tax_treatment="roth")
     await _contribute(client, auth_headers, wallet, amount=7000)
 
@@ -69,7 +69,7 @@ async def test_net_contribution_falls_when_a_distribution_is_recorded(client, au
 
 
 @pytest.mark.asyncio
-async def test_the_summary_carries_the_employer_and_vesting_split(client, auth_headers):
+async def test_the_summary_carries_the_employer_and_vesting_split(client, auth_headers) -> None:
     wallet = await _wallet(client, auth_headers, "401(k)", tax_treatment="traditional")
     await _contribute(client, auth_headers, wallet, amount=10000)
     await _contribute(
@@ -89,9 +89,7 @@ async def test_the_summary_carries_the_employer_and_vesting_split(client, auth_h
 
 
 @pytest.mark.asyncio
-async def test_a_year_a_contribution_counts_against_can_differ_from_its_date(
-    client, auth_headers
-):
+async def test_a_year_a_contribution_counts_against_can_differ_from_its_date(client, auth_headers) -> None:
     """A prior-year total typed in today still belongs to that year."""
     wallet = await _wallet(client, auth_headers, "Roth IRA", tax_treatment="roth")
     await _contribute(client, auth_headers, wallet, amount=5500, tax_year=2019)
@@ -101,30 +99,24 @@ async def test_a_year_a_contribution_counts_against_can_differ_from_its_date(
 
     filtered = await client.get("/api/contributions?tax_year=2019", headers=auth_headers)
     assert len(filtered.json()) == 1
-    assert (await client.get(
-        f"/api/contributions?tax_year={TODAY.year}", headers=auth_headers
-    )).json() == []
+    assert (await client.get(f"/api/contributions?tax_year={TODAY.year}", headers=auth_headers)).json() == []
 
 
 @pytest.mark.asyncio
-async def test_a_tax_year_defaults_to_the_year_it_was_paid(client, auth_headers):
+async def test_a_tax_year_defaults_to_the_year_it_was_paid(client, auth_headers) -> None:
     wallet = await _wallet(client, auth_headers, "Brokerage")
     created = await _contribute(client, auth_headers, wallet, date="2024-06-01")
     assert created.json()["tax_year"] == 2024
 
 
 @pytest.mark.asyncio
-async def test_combinations_that_mean_nothing_are_refused(client, auth_headers):
+async def test_combinations_that_mean_nothing_are_refused(client, auth_headers) -> None:
     wallet = await _wallet(client, auth_headers, "Brokerage")
 
-    employer_paying_out = await _contribute(
-        client, auth_headers, wallet, kind="distribution", party="employer"
-    )
+    employer_paying_out = await _contribute(client, auth_headers, wallet, kind="distribution", party="employer")
     assert employer_paying_out.status_code == 422
 
-    own_money_vesting = await _contribute(
-        client, auth_headers, wallet, vested_on=TODAY.isoformat()
-    )
+    own_money_vesting = await _contribute(client, auth_headers, wallet, vested_on=TODAY.isoformat())
     assert own_money_vesting.status_code == 422
 
     nothing_at_all = await _contribute(client, auth_headers, wallet, amount=0)
@@ -132,13 +124,11 @@ async def test_combinations_that_mean_nothing_are_refused(client, auth_headers):
 
 
 @pytest.mark.asyncio
-async def test_editing_a_row_keeps_the_same_rules(client, auth_headers):
+async def test_editing_a_row_keeps_the_same_rules(client, auth_headers) -> None:
     wallet = await _wallet(client, auth_headers, "Brokerage")
     row = (await _contribute(client, auth_headers, wallet, amount=1000)).json()
 
-    edited = await client.patch(
-        f"/api/contributions/{row['id']}", json={"amount": 1200}, headers=auth_headers
-    )
+    edited = await client.patch(f"/api/contributions/{row['id']}", json={"amount": 1200}, headers=auth_headers)
     assert edited.status_code == 200
     assert edited.json()["amount"] == 1200.0
 
@@ -151,13 +141,11 @@ async def test_editing_a_row_keeps_the_same_rules(client, auth_headers):
 
 
 @pytest.mark.asyncio
-async def test_moving_a_date_moves_the_year_it_counts_against_with_it(client, auth_headers):
+async def test_moving_a_date_moves_the_year_it_counts_against_with_it(client, auth_headers) -> None:
     wallet = await _wallet(client, auth_headers, "Brokerage")
     row = (await _contribute(client, auth_headers, wallet, date="2024-06-01")).json()
 
-    moved = await client.patch(
-        f"/api/contributions/{row['id']}", json={"date": "2025-06-01"}, headers=auth_headers
-    )
+    moved = await client.patch(f"/api/contributions/{row['id']}", json={"date": "2025-06-01"}, headers=auth_headers)
     assert moved.json()["tax_year"] == 2025
 
     pinned = await client.patch(
@@ -169,29 +157,25 @@ async def test_moving_a_date_moves_the_year_it_counts_against_with_it(client, au
 
 
 @pytest.mark.asyncio
-async def test_a_deleted_row_stops_counting(client, auth_headers):
+async def test_a_deleted_row_stops_counting(client, auth_headers) -> None:
     wallet = await _wallet(client, auth_headers, "Brokerage")
     row = (await _contribute(client, auth_headers, wallet, amount=1000)).json()
 
     deleted = await client.delete(f"/api/contributions/{row['id']}", headers=auth_headers)
     assert deleted.status_code == 204
     assert (await client.get("/api/contributions/summary", headers=auth_headers)).json() == []
-    assert (
-        await client.delete(f"/api/contributions/{row['id']}", headers=auth_headers)
-    ).status_code == 404
+    assert (await client.delete(f"/api/contributions/{row['id']}", headers=auth_headers)).status_code == 404
 
 
 @pytest.mark.asyncio
 async def test_another_workspace_neither_sees_nor_writes_these_rows(
     client, auth_headers, other_workspace_headers
-):
+) -> None:
     wallet = await _wallet(client, auth_headers, "Brokerage")
     row = (await _contribute(client, auth_headers, wallet, amount=1000)).json()
 
     assert (await client.get("/api/contributions", headers=other_workspace_headers)).json() == []
-    assert (
-        await client.get("/api/contributions/summary", headers=other_workspace_headers)
-    ).json() == []
+    assert (await client.get("/api/contributions/summary", headers=other_workspace_headers)).json() == []
 
     written = await _contribute(client, other_workspace_headers, wallet, amount=1)
     assert written.status_code == 404
@@ -206,25 +190,20 @@ async def test_another_workspace_neither_sees_nor_writes_these_rows(
 
 
 @pytest.mark.asyncio
-async def test_a_viewer_may_read_the_figures_but_not_change_them(
-    client, auth_headers, viewer_auth_headers
-):
+async def test_a_viewer_may_read_the_figures_but_not_change_them(client, auth_headers, viewer_auth_headers) -> None:
     wallet = await _wallet(client, auth_headers, "Brokerage")
     row = (await _contribute(client, auth_headers, wallet, amount=1000)).json()
 
-    assert (
-        await client.get("/api/contributions/summary", headers=viewer_auth_headers)
-    ).status_code == 200
+    assert (await client.get("/api/contributions/summary", headers=viewer_auth_headers)).status_code == 200
     assert (await _contribute(client, viewer_auth_headers, wallet)).status_code == 403
-    assert (
-        await client.delete(f"/api/contributions/{row['id']}", headers=viewer_auth_headers)
-    ).status_code == 403
+    assert (await client.delete(f"/api/contributions/{row['id']}", headers=viewer_auth_headers)).status_code == 403
 
 
 @pytest.mark.asyncio
-async def test_a_movement_can_be_refiled_under_another_wallet(client, auth_headers):
+async def test_a_movement_can_be_refiled_under_another_wallet(client, auth_headers) -> None:
     """The dialog offers the wallet select; the payload has to be honoured, or
-    correcting a mis-filed contribution silently does nothing."""
+    correcting a mis-filed contribution silently does nothing.
+    """
     first = await _wallet(client, auth_headers, "Roth IRA", tax_treatment="roth")
     second = await _wallet(client, auth_headers, "401(k)", tax_treatment="traditional")
     row = (await _contribute(client, auth_headers, first, amount=7000)).json()
@@ -242,7 +221,7 @@ async def test_a_movement_can_be_refiled_under_another_wallet(client, auth_heade
 @pytest.mark.asyncio
 async def test_a_movement_cannot_be_refiled_into_another_workspace(
     client, auth_headers, other_workspace_headers
-):
+) -> None:
     mine = await _wallet(client, auth_headers, "Roth IRA", tax_treatment="roth")
     theirs = await _wallet(client, other_workspace_headers, "Theirs")
     row = (await _contribute(client, auth_headers, mine, amount=7000)).json()
@@ -257,18 +236,17 @@ async def test_a_movement_cannot_be_refiled_into_another_workspace(
 
 
 @pytest.mark.asyncio
-async def test_the_summary_reports_the_wallets_own_currency(client, auth_headers):
+async def test_the_summary_reports_the_wallets_own_currency(client, auth_headers) -> None:
     """A contribution carries no currency of its own — it is in the currency
     of the wallet it was paid into. Comparing it against a balance converted
     to the reader's display currency would subtract euros from dollars, and
     two members of one workspace would read different returns off the same
-    rows."""
+    rows.
+    """
     wallet = await _wallet(client, auth_headers, "Roth IRA", tax_treatment="roth")
     await _contribute(client, auth_headers, wallet, amount=7000)
 
-    summary = (
-        await client.get("/api/contributions/summary", headers=auth_headers)
-    ).json()[0]
+    summary = (await client.get("/api/contributions/summary", headers=auth_headers)).json()[0]
 
     # No holdings, so the wallet has no currency and there is nothing to
     # compare against — reported as unknown rather than as a wrong number.
@@ -278,48 +256,76 @@ async def test_the_summary_reports_the_wallets_own_currency(client, auth_headers
     assert summary["net"] == 7000.0
 
 
-@pytest.mark.parametrize("prices,expected_value", [
-    ([None], None),
-    ([None, Decimal("25")], None),
-    ([Decimal("0")], 0.0),
-    ([Decimal("25")], 25.0),
-])
+@pytest.mark.parametrize(
+    ("prices", "expected_value"),
+    [
+        ([None], None),
+        ([None, Decimal("25")], None),
+        ([Decimal("0")], 0.0),
+        ([Decimal("25")], 25.0),
+    ],
+)
 async def test_summary_requires_a_complete_valuation_to_report_return(
-    session, client, auth_headers, test_user, test_workspace, prices, expected_value,
-):
+    session,
+    client,
+    auth_headers,
+    test_user,
+    test_workspace,
+    prices,
+    expected_value,
+) -> None:
     wallet = await _wallet(client, auth_headers, "Brokerage")
     await _contribute(client, auth_headers, wallet, amount=1000)
     for index, price in enumerate(prices):
-        session.add(Asset(
-            user_id=test_user.id, workspace_id=test_workspace.id, group_id=uuid.UUID(wallet),
-            name=f"Holding {index}", type="crypto", currency="BRL",
-            valuation_method="market_price", units=Decimal("1"), last_price=price,
-            purchase_price=Decimal("1000"),
-        ))
+        session.add(
+            Asset(
+                user_id=test_user.id,
+                workspace_id=test_workspace.id,
+                group_id=uuid.UUID(wallet),
+                name=f"Holding {index}",
+                type="crypto",
+                currency="BRL",
+                valuation_method="market_price",
+                units=Decimal("1"),
+                last_price=price,
+                purchase_price=Decimal("1000"),
+            )
+        )
     await session.commit()
 
     summary = (await client.get("/api/contributions/summary", headers=auth_headers)).json()[0]
     assert summary["current_value"] == expected_value
-    assert summary["return_net_of_contributions"] == (
-        None if expected_value is None else expected_value - 1000
-    )
+    assert summary["return_net_of_contributions"] == (None if expected_value is None else expected_value - 1000)
     assert summary["net"] == 1000
     assert summary["currency"] == "BRL"
 
 
 @pytest.mark.asyncio
 async def test_a_holding_with_no_fx_rate_still_reports_return_in_its_wallets_currency(
-    session, client, auth_headers, test_user, test_workspace,
-):
+    session,
+    client,
+    auth_headers,
+    test_user,
+    test_workspace,
+) -> None:
     # The return compares native amounts in the wallet's own currency, so a
     # missing rate into the reader's currency takes nothing out of it.
     wallet = await _wallet(client, auth_headers, "Euro brokerage")
     await _contribute(client, auth_headers, wallet, amount=1000)
-    session.add(Asset(
-        user_id=test_user.id, workspace_id=test_workspace.id, group_id=uuid.UUID(wallet),
-        name="Fund", type="stock", currency="XTS", valuation_method="market_price",
-        units=Decimal("1"), last_price=Decimal("1200"), purchase_price=Decimal("1000"),
-    ))
+    session.add(
+        Asset(
+            user_id=test_user.id,
+            workspace_id=test_workspace.id,
+            group_id=uuid.UUID(wallet),
+            name="Fund",
+            type="stock",
+            currency="XTS",
+            valuation_method="market_price",
+            units=Decimal("1"),
+            last_price=Decimal("1200"),
+            purchase_price=Decimal("1000"),
+        )
+    )
     await session.commit()
 
     groups = (await client.get("/api/asset-groups", headers=auth_headers)).json()
@@ -339,20 +345,28 @@ async def test_a_holding_with_no_fx_rate_still_reports_return_in_its_wallets_cur
 
 
 @pytest.mark.asyncio
-async def test_the_feed_uses_the_key_names_the_projection_already_reads(client, auth_headers):
+async def test_the_feed_uses_the_key_names_the_projection_already_reads(client, auth_headers) -> None:
     """The sidecar's engine reads a plain dict; a renamed key is silently
-    read as zero, so the contract is the names themselves."""
+    read as zero, so the contract is the names themselves.
+    """
     feed = (await client.get("/api/assets/projection-feed", headers=auth_headers)).json()
     for key in (
-        "trad_401k", "roth_ira", "hsa", "taxable", "roth_basis",
-        "annual_trad_401k", "annual_roth", "annual_hsa", "annual_taxable",
+        "trad_401k",
+        "roth_ira",
+        "hsa",
+        "taxable",
+        "roth_basis",
+        "annual_trad_401k",
+        "annual_roth",
+        "annual_hsa",
+        "annual_taxable",
     ):
         assert key in feed, key
     assert feed["annual_is_year_to_date"] is True
 
 
 @pytest.mark.asyncio
-async def test_the_feed_buckets_wallets_by_tax_character(client, auth_headers):
+async def test_the_feed_buckets_wallets_by_tax_character(client, auth_headers) -> None:
     roth = await _wallet(client, auth_headers, "Roth IRA", tax_treatment="roth")
     await _wallet(client, auth_headers, "401(k)", tax_treatment="traditional")
     await _contribute(client, auth_headers, roth, amount=7000)
@@ -365,48 +379,69 @@ async def test_the_feed_buckets_wallets_by_tax_character(client, auth_headers):
 
 
 @pytest.mark.asyncio
-async def test_a_bucket_with_no_wallet_is_not_claimed_as_live(client, auth_headers):
+async def test_a_bucket_with_no_wallet_is_not_claimed_as_live(client, auth_headers) -> None:
     """The zero is this application's, not the user's. Claiming it would
-    overwrite a real HSA balance they typed into the planner with 0."""
+    overwrite a real HSA balance they typed into the planner with 0.
+    """
     await _wallet(client, auth_headers, "Roth IRA", tax_treatment="roth")
 
     feed = (await client.get("/api/assets/projection-feed", headers=auth_headers)).json()
     assert feed["hsa"] == 0.0
     assert "hsa" not in feed["live"]
     assert "annual_hsa" not in feed["live"]
-    assert "roth_ira" in feed["live"] and "roth_basis" in feed["live"]
+    assert "roth_ira" in feed["live"]
+    assert "roth_basis" in feed["live"]
 
 
 @pytest.mark.asyncio
-async def test_a_tracked_bucket_holding_nothing_is_still_claimed(client, auth_headers):
+async def test_a_tracked_bucket_holding_nothing_is_still_claimed(client, auth_headers) -> None:
     """A wallet the user keeps and has not funded is a real zero."""
     await _wallet(client, auth_headers, "HSA", tax_treatment="hsa")
 
     feed = (await client.get("/api/assets/projection-feed", headers=auth_headers)).json()
     assert feed["annual_hsa"] == 0.0
-    assert "hsa" in feed["live"] and "annual_hsa" in feed["live"]
+    assert "hsa" in feed["live"]
+    assert "annual_hsa" in feed["live"]
 
 
-@pytest.mark.parametrize("treatment,balance_key,annual_key", [
-    ("roth", "roth_ira", "annual_roth"),
-    ("traditional", "trad_401k", "annual_trad_401k"),
-    ("taxable", "taxable", "annual_taxable"),
-    ("hsa", "hsa", "annual_hsa"),
-])
+@pytest.mark.parametrize(
+    ("treatment", "balance_key", "annual_key"),
+    [
+        ("roth", "roth_ira", "annual_roth"),
+        ("traditional", "trad_401k", "annual_trad_401k"),
+        ("taxable", "taxable", "annual_taxable"),
+        ("hsa", "hsa", "annual_hsa"),
+    ],
+)
 async def test_an_incomplete_wallet_keeps_its_whole_bucket_out_of_live_balances(
-    session, client, auth_headers, test_user, test_workspace, treatment, balance_key, annual_key,
-):
+    session,
+    client,
+    auth_headers,
+    test_user,
+    test_workspace,
+    treatment,
+    balance_key,
+    annual_key,
+) -> None:
     # One complete wallet cannot make an incomplete sibling's combined balance
     # authoritative. Both still have valid contribution and basis evidence.
     partial = await _wallet(client, auth_headers, "Missing quote", tax_treatment=treatment)
     complete = await _wallet(client, auth_headers, "Known value", tax_treatment=treatment)
     await _contribute(client, auth_headers, partial, amount=300)
     for wallet, price in ((partial, None), (complete, Decimal("50"))):
-        session.add(Asset(
-            user_id=test_user.id, workspace_id=test_workspace.id, group_id=uuid.UUID(wallet),
-            name="Holding", type="crypto", currency="BRL", valuation_method="market_price",
-            units=Decimal("1"), last_price=price,
-        ))
+        session.add(
+            Asset(
+                user_id=test_user.id,
+                workspace_id=test_workspace.id,
+                group_id=uuid.UUID(wallet),
+                name="Holding",
+                type="crypto",
+                currency="BRL",
+                valuation_method="market_price",
+                units=Decimal("1"),
+                last_price=price,
+            )
+        )
     unaffected_treatment = "taxable" if treatment != "taxable" else "hsa"
     await _wallet(client, auth_headers, "Unaffected", tax_treatment=unaffected_treatment)
     await session.commit()
@@ -423,30 +458,41 @@ async def test_an_incomplete_wallet_keeps_its_whole_bucket_out_of_live_balances(
 
 @pytest.mark.asyncio
 async def test_a_holding_with_no_fx_rate_keeps_its_bucket_out_of_live_balances(
-    session, client, auth_headers, test_user, test_workspace,
-):
+    session,
+    client,
+    auth_headers,
+    test_user,
+    test_workspace,
+) -> None:
     # Upstream #1266 leaves such a holding out of `current_value_primary`
     # rather than adding it at 1:1, so the bucket's balance is short by it.
     roth = await _wallet(client, auth_headers, "Roth IRA", tax_treatment="roth")
     await _contribute(client, auth_headers, roth, amount=300)
     for currency, price in (("BRL", Decimal("50")), ("XTS", Decimal("70"))):
-        session.add(Asset(
-            user_id=test_user.id, workspace_id=test_workspace.id, group_id=uuid.UUID(roth),
-            name=f"{currency} holding", type="stock", currency=currency,
-            valuation_method="market_price", units=Decimal("1"), last_price=price,
-        ))
+        session.add(
+            Asset(
+                user_id=test_user.id,
+                workspace_id=test_workspace.id,
+                group_id=uuid.UUID(roth),
+                name=f"{currency} holding",
+                type="stock",
+                currency=currency,
+                valuation_method="market_price",
+                units=Decimal("1"),
+                last_price=price,
+            )
+        )
     await session.commit()
 
     feed = (await client.get("/api/assets/projection-feed", headers=auth_headers)).json()
     assert feed["roth_ira"] == 50.0
     assert "roth_ira" not in feed["live"]
-    assert "annual_roth" in feed["live"] and "roth_basis" in feed["live"]
+    assert "annual_roth" in feed["live"]
+    assert "roth_basis" in feed["live"]
 
 
 @pytest.mark.asyncio
-async def test_the_feeds_withdrawable_basis_is_the_roth_wallets_net_contribution(
-    client, auth_headers
-):
+async def test_the_feeds_withdrawable_basis_is_the_roth_wallets_net_contribution(client, auth_headers) -> None:
     roth = await _wallet(client, auth_headers, "Roth IRA", tax_treatment="roth")
     await _contribute(client, auth_headers, roth, amount=7000)
     await _contribute(client, auth_headers, roth, kind="distribution", amount=1000)
@@ -456,7 +502,7 @@ async def test_the_feeds_withdrawable_basis_is_the_roth_wallets_net_contribution
 
 
 @pytest.mark.asyncio
-async def test_one_over_distributed_wallet_does_not_eat_anothers_basis(client, auth_headers):
+async def test_one_over_distributed_wallet_does_not_eat_anothers_basis(client, auth_headers) -> None:
     """The penalty rule is applied account by account, so the floor is too."""
     first = await _wallet(client, auth_headers, "Roth IRA A", tax_treatment="roth")
     second = await _wallet(client, auth_headers, "Roth IRA B", tax_treatment="roth")
@@ -468,9 +514,7 @@ async def test_one_over_distributed_wallet_does_not_eat_anothers_basis(client, a
 
 
 @pytest.mark.asyncio
-async def test_the_feed_counts_employer_money_towards_the_year_even_unvested(
-    client, auth_headers
-):
+async def test_the_feed_counts_employer_money_towards_the_year_even_unvested(client, auth_headers) -> None:
     """Unvested money still lands in the account and still compounds."""
     plan = await _wallet(client, auth_headers, "401(k)", tax_treatment="traditional")
     await _contribute(client, auth_headers, plan, amount=20000)
@@ -488,7 +532,7 @@ async def test_the_feed_counts_employer_money_towards_the_year_even_unvested(
 
 
 @pytest.mark.asyncio
-async def test_the_feed_says_what_it_could_not_bucket(client, auth_headers):
+async def test_the_feed_says_what_it_could_not_bucket(client, auth_headers) -> None:
     other = await _wallet(client, auth_headers, "Trust", tax_treatment="other")
     await _contribute(client, auth_headers, other, amount=1000)
 
@@ -498,14 +542,10 @@ async def test_the_feed_says_what_it_could_not_bucket(client, auth_headers):
 
 
 @pytest.mark.asyncio
-async def test_the_feed_is_scoped_to_one_workspace(
-    client, auth_headers, other_workspace_headers
-):
+async def test_the_feed_is_scoped_to_one_workspace(client, auth_headers, other_workspace_headers) -> None:
     roth = await _wallet(client, auth_headers, "Roth IRA", tax_treatment="roth")
     await _contribute(client, auth_headers, roth, amount=7000)
 
-    feed = (await client.get(
-        "/api/assets/projection-feed", headers=other_workspace_headers
-    )).json()
+    feed = (await client.get("/api/assets/projection-feed", headers=other_workspace_headers)).json()
     assert feed["annual_roth"] == 0.0
     assert feed["roth_basis"] == 0.0

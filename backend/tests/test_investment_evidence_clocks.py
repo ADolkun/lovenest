@@ -13,11 +13,12 @@ from app.models.asset import Asset
 from app.models.asset_transaction import AssetTransaction
 from app.models.bank_connection import BankConnection
 from app.models.investment_evidence import InvestmentObservation
-from app.providers.base import HoldingData, InvestmentActivity, TradeData, INCOME_AT_RECEIPT_NOTE
+from app.providers.base import INCOME_AT_RECEIPT_NOTE, HoldingData, InvestmentActivity, TradeData
 from app.schemas.investment_evidence import EvidenceDecision
 from app.services import investment_evidence_service as service
 from app.services.connection_service import _sync_holdings, _sync_trades
-from tests.test_investment_evidence import observation, save, apply, wallet as wallet  # noqa: F401
+from tests.test_investment_evidence import apply, observation, save  # noqa: F401
+from tests.test_investment_evidence import wallet as wallet
 
 pytestmark = pytest.mark.asyncio
 
@@ -26,7 +27,7 @@ pytestmark = pytest.mark.asyncio
 def observation_ids():
     ids = {}
 
-    def assign_id(mapper, connection, row):
+    def assign_id(mapper, connection, row) -> None:
         if row.payload["reference"] in ids:
             row.id = ids[row.payload["reference"]]
 
@@ -49,7 +50,7 @@ async def test_clock_enrichment_selects_independently_eligible_revision(
     persist,
     reverse_order,
     complete_sorts_first,
-):
+) -> None:
     complete = observation("a-complete" if complete_sorts_first else "z-complete")
     incomplete = complete.model_copy(deep=True)
     incomplete.reference = "z-incomplete" if complete_sorts_first else "a-incomplete"
@@ -61,9 +62,7 @@ async def test_clock_enrichment_selects_independently_eligible_revision(
     elif gap == "date":
         incomplete.event_date = incomplete.event_at = None
     elif gap == "value":
-        incomplete.legs[0].unit_price = incomplete.legs[0].subtotal = incomplete.legs[0].total = (
-            None
-        )
+        incomplete.legs[0].unit_price = incomplete.legs[0].subtotal = incomplete.legs[0].total = None
     else:
         incomplete.legs[0].fee = None
     batch = [incomplete, complete]
@@ -81,18 +80,12 @@ async def test_clock_enrichment_selects_independently_eligible_revision(
     )
     preview = await service.preview_evidence(session, test_workspace.id, wallet.id, batch)
     reference = complete.reference
-    assert [r.observation_ref for r in preview.records if r.application_status == "eligible"] == [
-        reference
-    ]
+    assert [r.observation_ref for r in preview.records if r.application_status == "eligible"] == [reference]
     if persist:
         saved = await save(session, test_workspace, test_user, wallet, batch)
         preview = saved.evidence
-        reference = next(
-            o.reference for o in preview.observations if o.source_reference == complete.reference
-        )
-        assert [
-            r.observation_ref for r in preview.records if r.application_status == "eligible"
-        ] == [reference]
+        reference = next(o.reference for o in preview.observations if o.source_reference == complete.reference)
+        assert [r.observation_ref for r in preview.records if r.application_status == "eligible"] == [reference]
         result = await apply(session, test_workspace, test_user, wallet, preview, reference)
     else:
         result = await service.import_evidence(
@@ -101,9 +94,7 @@ async def test_clock_enrichment_selects_independently_eligible_revision(
             test_user.id,
             wallet.id,
             batch,
-            decisions=[
-                EvidenceDecision(observation_ref=reference, leg_key="amount", action="apply")
-            ],
+            decisions=[EvidenceDecision(observation_ref=reference, leg_key="amount", action="apply")],
             expected_revision=preview.revision,
             allow_unpriced=True,
         )
@@ -116,7 +107,7 @@ async def test_clock_enrichment_selects_independently_eligible_revision(
 @pytest.mark.parametrize("kind", ["date_only_alias", "unknown_fee_reward"])
 async def test_sync_clock_enrichment_uses_actual_writer_readiness(
     session, test_workspace, test_user, wallet, monkeypatch, observation_ids, reverse_order, kind
-):
+) -> None:
     connection = BankConnection(
         workspace_id=test_workspace.id,
         user_id=test_user.id,
@@ -148,9 +139,7 @@ async def test_sync_clock_enrichment_uses_actual_writer_readiness(
     observation_ids.update(
         {
             item.reference: uuid.UUID(
-                "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaa1"
-                if item is new
-                else "ffffffff-ffff-4fff-afff-fffffffffff2"
+                "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaa1" if item is new else "ffffffff-ffff-4fff-afff-fffffffffff2"
             )
             for item in batch
         }
@@ -177,9 +166,7 @@ async def test_sync_clock_enrichment_uses_actual_writer_readiness(
     )
     provider = SimpleNamespace(
         get_holdings=AsyncMock(return_value=[holding]),
-        get_investment_activity=AsyncMock(
-            return_value=InvestmentActivity(trades=[trade], observations=batch)
-        ),
+        get_investment_activity=AsyncMock(return_value=InvestmentActivity(trades=[trade], observations=batch)),
     )
     monkeypatch.setattr("app.services.connection_service.get_provider", lambda *_, **__: provider)
     await _sync_holdings(session, test_user.id, connection, {}, {"portfolio-A"})
@@ -191,21 +178,22 @@ async def test_sync_clock_enrichment_uses_actual_writer_readiness(
     await _sync_trades(session, connection, {}, {"portfolio-A"})
     await session.commit()
     rows = list(await session.scalars(select(AssetTransaction)))
-    assert len(rows) == 1 and rows[0].quantity == 12 and rows[0].price == 7
+    assert len(rows) == 1
+    assert rows[0].quantity == 12
+    assert rows[0].price == 7
     if kind == "unknown_fee_reward":
         from app.services.investment_income import collect_payouts
 
-        payouts = await collect_payouts(
-            session, test_workspace.id, since=date(2025, 1, 1), until=date(2026, 1, 1)
-        )
-        assert len(payouts) == 1 and payouts[0].amount == 84
+        payouts = await collect_payouts(session, test_workspace.id, since=date(2025, 1, 1), until=date(2026, 1, 1))
+        assert len(payouts) == 1
+        assert payouts[0].amount == 84
 
 
 @pytest.mark.parametrize("persist", [False, True])
 @pytest.mark.parametrize("classification", ["transfer", "income"])
 async def test_compatible_nonmanual_movements_count_once(
     session, test_workspace, test_user, wallet, persist, classification
-):
+) -> None:
     first = observation("source-movement")
     first.legs[0].classification, first.legs[0].fee = classification, None
     later = first.model_copy(deep=True)
@@ -223,7 +211,7 @@ async def test_compatible_nonmanual_movements_count_once(
 
 async def test_saved_source_family_keeps_its_original_connection_namespace(
     session, test_workspace, test_user, wallet
-):
+) -> None:
     original = observation("same-source")
     await save(session, test_workspace, test_user, wallet, [original])
     connection = BankConnection(
@@ -246,7 +234,7 @@ async def test_saved_source_family_keeps_its_original_connection_namespace(
 
 async def test_incompatible_source_family_movements_remain_unresolved(
     session, test_workspace, test_user, wallet
-):
+) -> None:
     unknown = observation("movement-source")
     unknown.legs[0].classification = "transfer"
     unknown.legs[0].quantity = None
@@ -255,9 +243,7 @@ async def test_incompatible_source_family_movements_remain_unresolved(
     first.reference, first.legs[0].quantity = "first-value", Decimal("12")
     other = unknown.model_copy(deep=True)
     other.reference, other.legs[0].quantity = "other-value", Decimal("13")
-    preview = await service.preview_evidence(
-        session, test_workspace.id, wallet.id, [unknown, first, other]
-    )
+    preview = await service.preview_evidence(session, test_workspace.id, wallet.id, [unknown, first, other])
     assert all("source_version" in record.conflicting_fields for record in preview.records)
     assert preview.reconciliation[0].settled_movement_quantity == 0
     assert "unresolved_movements" in preview.reconciliation[0].missing_coverage
@@ -266,7 +252,7 @@ async def test_incompatible_source_family_movements_remain_unresolved(
 @pytest.mark.parametrize("reverse_order", [False, True])
 async def test_compatible_transfer_identity_enrichment_and_sparse_link_target_share_scope(
     session, test_workspace, test_user, wallet, reverse_order
-):
+) -> None:
     from app.schemas.investment_evidence import EvidenceAllocation
 
     sparse = observation("sparse-execution")
@@ -291,13 +277,9 @@ async def test_compatible_transfer_identity_enrichment_and_sparse_link_target_sh
     saved = await save(session, test_workspace, test_user, wallet, [support])
     source = next(o for o in saved.evidence.observations if o.source_local_id == "support-row")
     record = next(r for r in saved.evidence.records if r.observation_ref == source.reference)
-    sparse_ref = next(
-        o.reference for o in saved.evidence.observations if o.source_reference == sparse.reference
-    )
+    sparse_ref = next(o.reference for o in saved.evidence.observations if o.source_reference == sparse.reference)
     target = next(
-        candidate
-        for candidate in record.candidate_legs
-        if candidate.source_refs[0].observation_ref == sparse_ref
+        candidate for candidate in record.candidate_legs if candidate.source_refs[0].observation_ref == sparse_ref
     )
     linked = await service.confirm_evidence(
         session,
@@ -318,18 +300,13 @@ async def test_compatible_transfer_identity_enrichment_and_sparse_link_target_sh
     assert len(linked.evidence.reconciliation) == 1
     assert linked.evidence.reconciliation[0].settled_movement_quantity == 12
     assert linked.evidence.reconciliation[0].provider_asset_id == "currency-SYN"
-    assert (
-        next(o for o in linked.evidence.observations if o.reference == sparse_ref)
-        .legs[0]
-        .provider_asset_id
-        is None
-    )
+    assert next(o for o in linked.evidence.observations if o.reference == sparse_ref).legs[0].provider_asset_id is None
 
 
 @pytest.mark.parametrize("support", ["active", "reversed", "none", "conflicting", "other_leg"])
 async def test_reviewed_old_alias_support_follows_actual_writer_and_http_undo(
     session, test_workspace, test_user, wallet, client, auth_headers, support
-):
+) -> None:
     from app.models.investment_evidence import InvestmentLeg, InvestmentObservationLink
     from app.schemas.investment_evidence import EvidenceAllocation
 
@@ -345,12 +322,8 @@ async def test_reviewed_old_alias_support_follows_actual_writer_and_http_undo(
     saved = await save(session, test_workspace, test_user, wallet, items)
     source_ref = link_id = target_id = None
     if support != "none":
-        source_ref = next(
-            o.reference for o in saved.evidence.observations if o.source_local_id == "csv-support"
-        )
-        target_ref = next(
-            o.reference for o in saved.evidence.observations if o.source == "coinbase_api"
-        )
+        source_ref = next(o.reference for o in saved.evidence.observations if o.source_local_id == "csv-support")
+        target_ref = next(o.reference for o in saved.evidence.observations if o.source == "coinbase_api")
         target_key = "independent-leg" if support == "other_leg" else "amount"
         target_id = await session.scalar(
             select(InvestmentLeg.id).where(
@@ -374,22 +347,14 @@ async def test_reviewed_old_alias_support_follows_actual_writer_and_http_undo(
             ],
             saved.evidence.revision,
         )
-        link_id = next(
-            r for r in linked.evidence.records if r.observation_ref == source_ref
-        ).link_ids[0]
+        link_id = next(r for r in linked.evidence.records if r.observation_ref == source_ref).link_ids[0]
     enriched = target.model_copy(deep=True)
     enriched.reference, enriched.legs[0].fee = "api-fee-supplied", Decimal("3")
     saved = await save(session, test_workspace, test_user, wallet, [enriched])
-    writer = next(
-        o.reference for o in saved.evidence.observations if o.source_reference == enriched.reference
-    )
+    writer = next(o.reference for o in saved.evidence.observations if o.source_reference == enriched.reference)
     applied = await apply(session, test_workspace, test_user, wallet, saved.evidence, writer)
     if source_ref:
-        status = next(
-            r.application_status
-            for r in applied.evidence.records
-            if r.observation_ref == source_ref
-        )
+        status = next(r.application_status for r in applied.evidence.records if r.observation_ref == source_ref)
         assert status == ("blocked" if support == "other_leg" else "already_applied")
     if support == "reversed":
         await service.reverse_link(session, test_workspace.id, link_id, applied.evidence.revision)
@@ -398,30 +363,25 @@ async def test_reviewed_old_alias_support_follows_actual_writer_and_http_undo(
         conflict.reference = "api-conflicting-fee"
         conflict.legs[0].fee, conflict.legs[0].total = Decimal("4"), Decimal("88")
         saved = await save(session, test_workspace, test_user, wallet, [conflict])
-        assert any(
-            "source_version" in record.conflicting_fields for record in saved.evidence.records
-        )
+        assert any("source_version" in record.conflicting_fields for record in saved.evidence.records)
     headers = {**auth_headers, "X-Workspace-Id": str(test_workspace.id)}
     response = await client.delete(f"/api/import-logs/{applied.import_log_id}", headers=headers)
     assert response.status_code == (409 if support == "conflicting" else 204), response.text
     rows = list(await session.scalars(select(AssetTransaction)))
     if support in {"active", "conflicting"}:
-        assert len(rows) == 1 and rows[0].quantity == 12 and rows[0].fee == 3
+        assert len(rows) == 1
+        assert rows[0].quantity == 12
+        assert rows[0].fee == 3
         assert rows[0].import_id == (applied.import_log_id if support == "conflicting" else None)
     else:
         assert not rows
         preview = await service.preview_evidence(session, test_workspace.id, wallet.id)
         assert "application_reversed" in next(
-            r.reason_codes
-            for r in preview.records
-            if r.observation_ref == writer and r.leg_key == "amount"
+            r.reason_codes for r in preview.records if r.observation_ref == writer and r.leg_key == "amount"
         )
     if link_id:
         link = await session.get(InvestmentObservationLink, link_id)
         assert link.leg_id == target_id
         assert (link.reversed_at is not None) == (support == "reversed")
     preview = await service.preview_evidence(session, test_workspace.id, wallet.id)
-    assert (
-        next(o for o in preview.observations if o.source_reference == target.reference).legs[0].fee
-        is None
-    )
+    assert next(o for o in preview.observations if o.source_reference == target.reference).legs[0].fee is None

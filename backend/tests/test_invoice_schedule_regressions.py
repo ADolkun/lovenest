@@ -1,6 +1,7 @@
 """Calendar and attribution regressions found while integrating recurring invoices."""
+
 import uuid
-from datetime import date, datetime, timezone, tzinfo
+from datetime import UTC, date, datetime, tzinfo
 from typing import Self
 
 import pytest
@@ -10,7 +11,8 @@ from app.core import app_clock
 from app.models.app_settings import AppSetting
 from app.models.user import User
 from app.models.workspace import Workspace
-from app.services import admin_service, invoice_schedule_service as schedules
+from app.services import admin_service
+from app.services import invoice_schedule_service as schedules
 from app.tasks import invoice_schedule_tasks
 from tests.clock_helpers import instant_in
 
@@ -18,7 +20,7 @@ from tests.clock_helpers import instant_in
 @pytest.fixture
 def frozen_clock(monkeypatch):
     class FixedDatetime(datetime):
-        instant = datetime(2026, 10, 5, 1, tzinfo=timezone.utc)
+        instant = datetime(2026, 10, 5, 1, tzinfo=UTC)
 
         @classmethod
         def now(cls, tz: tzinfo | None = None) -> Self:
@@ -30,15 +32,15 @@ def frozen_clock(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "zone,instant,local_day",
+    ("zone", "instant", "local_day"),
     [
-        ("America/Los_Angeles", datetime(2026, 10, 5, 1, tzinfo=timezone.utc), date(2026, 10, 4)),
-        ("Asia/Tokyo", datetime(2026, 10, 4, 23, tzinfo=timezone.utc), date(2026, 10, 5)),
+        ("America/Los_Angeles", datetime(2026, 10, 5, 1, tzinfo=UTC), date(2026, 10, 4)),
+        ("Asia/Tokyo", datetime(2026, 10, 4, 23, tzinfo=UTC), date(2026, 10, 5)),
     ],
 )
 async def test_schedule_creation_keeps_the_workspace_first_period(
     client, auth_headers, session, test_workspace, frozen_clock, zone, instant, local_day
-):
+) -> None:
     frozen_clock.instant = instant
     test_workspace.kind = "business"
     test_workspace.timezone = zone
@@ -52,7 +54,9 @@ async def test_schedule_creation_keeps_the_workspace_first_period(
             "/api/invoice-schedules",
             headers=headers,
             json={
-                "name": "Monthly retainer", "frequency": "monthly", **dates,
+                "name": "Monthly retainer",
+                "frequency": "monthly",
+                **dates,
                 "lines": [{"description": "Service", "unit_price": "100"}],
             },
         )
@@ -63,22 +67,28 @@ async def test_schedule_creation_keeps_the_workspace_first_period(
 
 
 @pytest.mark.parametrize(
-    "zone,instant,expected_count",
+    ("zone", "instant", "expected_count"),
     [
-        ("America/Los_Angeles", datetime(2026, 10, 5, 1, tzinfo=timezone.utc), 0),
-        ("Asia/Tokyo", datetime(2026, 10, 4, 23, tzinfo=timezone.utc), 1),
+        ("America/Los_Angeles", datetime(2026, 10, 5, 1, tzinfo=UTC), 0),
+        ("Asia/Tokyo", datetime(2026, 10, 4, 23, tzinfo=UTC), 1),
     ],
 )
 async def test_schedule_worker_uses_each_workspace_calendar(
     session, test_user, test_workspace, frozen_clock, zone, instant, expected_count
-):
+) -> None:
     frozen_clock.instant = instant
     test_workspace.timezone = zone
     session.add(AppSetting(key="timezone", value="UTC"))
     schedule = await schedules.create_schedule(
-        session, test_workspace.id, test_user.id,
-        {"name": "Retainer", "frequency": "monthly", "start_date": date(2026, 10, 5),
-         "lines": [{"description": "Service", "unit_price": "100"}]},
+        session,
+        test_workspace.id,
+        test_user.id,
+        {
+            "name": "Retainer",
+            "frequency": "monthly",
+            "start_date": date(2026, 10, 5),
+            "lines": [{"description": "Service", "unit_price": "100"}],
+        },
         today=date(2026, 10, 1),
     )
     await session.commit()
@@ -92,18 +102,24 @@ async def test_schedule_worker_uses_each_workspace_calendar(
 
 
 @pytest.mark.parametrize(
-    "cached_zone,saved_zone,expected_count",
+    ("cached_zone", "saved_zone", "expected_count"),
     [("UTC", "America/Los_Angeles", 0), ("America/Los_Angeles", "UTC", 1)],
 )
 async def test_schedule_worker_reads_past_a_stale_application_timezone(
     session, test_user, test_workspace, frozen_clock, cached_zone, saved_zone, expected_count
-):
+) -> None:
     setting = AppSetting(key="timezone", value=cached_zone)
     session.add(setting)
     schedule = await schedules.create_schedule(
-        session, test_workspace.id, test_user.id,
-        {"name": "Retainer", "frequency": "monthly", "start_date": date(2026, 10, 5),
-         "lines": [{"description": "Service", "unit_price": "100"}]},
+        session,
+        test_workspace.id,
+        test_user.id,
+        {
+            "name": "Retainer",
+            "frequency": "monthly",
+            "start_date": date(2026, 10, 5),
+            "lines": [{"description": "Service", "unit_price": "100"}],
+        },
         today=date(2026, 10, 1),
     )
     await session.commit()
@@ -119,27 +135,44 @@ async def test_schedule_worker_reads_past_a_stale_application_timezone(
     assert schedule.next_sequence == 1 + expected_count
 
 
-async def test_deleting_a_schedule_author_preserves_and_continues_billing(postgres_sessions):
+async def test_deleting_a_schedule_author_preserves_and_continues_billing(postgres_sessions) -> None:
     async with postgres_sessions() as session:
         admin = User(
-            id=uuid.uuid4(), email="admin@example.invalid", hashed_password="unused",
-            is_active=True, is_superuser=True, is_verified=True,
+            id=uuid.uuid4(),
+            email="admin@example.invalid",
+            hashed_password="unused",
+            is_active=True,
+            is_superuser=True,
+            is_verified=True,
         )
         author = User(
-            id=uuid.uuid4(), email="author@example.invalid", hashed_password="unused",
-            is_active=True, is_superuser=False, is_verified=True,
+            id=uuid.uuid4(),
+            email="author@example.invalid",
+            hashed_password="unused",
+            is_active=True,
+            is_superuser=False,
+            is_verified=True,
         )
         session.add_all([admin, author])
         await session.flush()
         workspace = Workspace(
-            id=uuid.uuid4(), name="Business", kind="business", created_by_user_id=admin.id,
+            id=uuid.uuid4(),
+            name="Business",
+            kind="business",
+            created_by_user_id=admin.id,
         )
         session.add(workspace)
         await session.flush()
         schedule = await schedules.create_schedule(
-            session, workspace.id, author.id,
-            {"name": "Retainer", "frequency": "monthly", "start_date": date(2026, 10, 5),
-             "lines": [{"description": "Service", "unit_price": "100"}]},
+            session,
+            workspace.id,
+            author.id,
+            {
+                "name": "Retainer",
+                "frequency": "monthly",
+                "start_date": date(2026, 10, 5),
+                "lines": [{"description": "Service", "unit_price": "100"}],
+            },
             today=date(2026, 10, 1),
         )
         author_id = author.id
@@ -155,5 +188,6 @@ async def test_deleting_a_schedule_author_preserves_and_continues_billing(postgr
         assert invoice.user_id is None
         assert invoice.workspace_id == workspace.id
         assert invoice.status == "open"
-        assert invoice.sequence == 1 and invoice.total == 100
+        assert invoice.sequence == 1
+        assert invoice.total == 100
         assert schedule.next_sequence == 2

@@ -15,7 +15,7 @@ from app.services._query_filters import counts_as_user_pnl, reimbursement_unlink
 from app.services.transaction_semantics import credit_card_payment_filter
 
 
-def test_a_builder_returns_the_same_expression_for_the_same_entity():
+def test_a_builder_returns_the_same_expression_for_the_same_entity() -> None:
     own = aliased(Transaction)
 
     assert counts_as_user_pnl() is counts_as_user_pnl()
@@ -31,7 +31,7 @@ def _build_for_a_fresh_alias() -> weakref.ref:
     return weakref.ref(own)
 
 
-def test_per_query_aliases_do_not_accumulate():
+def test_per_query_aliases_do_not_accumulate() -> None:
     refs = [_build_for_a_fresh_alias() for _ in range(50)]
     gc.collect()
 

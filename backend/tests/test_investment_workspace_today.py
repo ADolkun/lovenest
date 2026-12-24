@@ -6,7 +6,7 @@ and from the unfrozen host date, so any other source of "today" shows.
 """
 
 import uuid
-from datetime import date, datetime, timezone, tzinfo
+from datetime import UTC, date, datetime, tzinfo
 from decimal import Decimal
 from typing import Self
 from unittest.mock import patch
@@ -21,7 +21,7 @@ from app.providers.base import INCOME_AT_RECEIPT_NOTE
 from tests.clock_helpers import instant_in
 
 WORKSPACE_ZONE = "Pacific/Kiritimati"
-INSTANT = datetime(2024, 12, 31, 10, 30, tzinfo=timezone.utc)
+INSTANT = datetime(2024, 12, 31, 10, 30, tzinfo=UTC)
 WORKSPACE_TODAY = date(2025, 1, 1)
 
 
@@ -41,8 +41,14 @@ async def headers(session, test_workspace, auth_headers):
 
 async def _wallet(session, test_user, test_workspace, treatment: str = "taxable") -> AssetGroup:
     wallet = AssetGroup(
-        id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
-        name="Individual", icon="wallet", color="#0EA5E9", position=0, source="manual",
+        id=uuid.uuid4(),
+        user_id=test_user.id,
+        workspace_id=test_workspace.id,
+        name="Individual",
+        icon="wallet",
+        color="#0EA5E9",
+        position=0,
+        source="manual",
         tax_treatment=treatment,
     )
     session.add(wallet)
@@ -52,17 +58,32 @@ async def _wallet(session, test_user, test_workspace, treatment: str = "taxable"
 
 async def _holding(session, test_user, test_workspace, wallet, *, bought: date) -> Asset:
     asset = Asset(
-        id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
-        name="VOO", type="stock", currency="USD", valuation_method="market_price",
-        ticker="VOO", group_id=wallet.id, position=0, units=Decimal("10"),
-        last_price=Decimal("80"), average_price=Decimal("100"),
+        id=uuid.uuid4(),
+        user_id=test_user.id,
+        workspace_id=test_workspace.id,
+        name="VOO",
+        type="stock",
+        currency="USD",
+        valuation_method="market_price",
+        ticker="VOO",
+        group_id=wallet.id,
+        position=0,
+        units=Decimal("10"),
+        last_price=Decimal("80"),
+        average_price=Decimal("100"),
     )
     session.add(asset)
     session.add(
         AssetTransaction(
-            id=uuid.uuid4(), asset_id=asset.id, workspace_id=test_workspace.id,
-            kind="buy", quantity=Decimal("10"), price=Decimal("100"), fee=Decimal("0"),
-            date=bought, source="manual",
+            id=uuid.uuid4(),
+            asset_id=asset.id,
+            workspace_id=test_workspace.id,
+            kind="buy",
+            quantity=Decimal("10"),
+            price=Decimal("100"),
+            fee=Decimal("0"),
+            date=bought,
+            source="manual",
         )
     )
     await session.commit()
@@ -70,7 +91,7 @@ async def _holding(session, test_user, test_workspace, wallet, *, bought: date) 
 
 
 @pytest.mark.asyncio
-async def test_the_projection_feed_reports_the_workspace_day_and_tax_year(client, headers):
+async def test_the_projection_feed_reports_the_workspace_day_and_tax_year(client, headers) -> None:
     feed = (await client.get("/api/assets/projection-feed", headers=headers)).json()
 
     assert feed["as_of"] == WORKSPACE_TODAY.isoformat()
@@ -78,7 +99,7 @@ async def test_the_projection_feed_reports_the_workspace_day_and_tax_year(client
 
 
 @pytest.mark.asyncio
-async def test_contributions_judge_vesting_on_the_workspace_day(client, headers):
+async def test_contributions_judge_vesting_on_the_workspace_day(client, headers) -> None:
     wallet = await client.post(
         "/api/asset-groups",
         json={"name": "401(k)", "tax_treatment": "traditional"},
@@ -89,19 +110,19 @@ async def test_contributions_judge_vesting_on_the_workspace_day(client, headers)
 
     def employer(vested_on: date) -> dict:
         return {
-            "group_id": group_id, "kind": "contribution", "party": "employer",
-            "amount": 1000, "date": "2024-12-15", "vested_on": vested_on.isoformat(),
+            "group_id": group_id,
+            "kind": "contribution",
+            "party": "employer",
+            "amount": 1000,
+            "date": "2024-12-15",
+            "vested_on": vested_on.isoformat(),
         }
 
-    vests_today = await client.post(
-        "/api/contributions", json=employer(WORKSPACE_TODAY), headers=headers
-    )
+    vests_today = await client.post("/api/contributions", json=employer(WORKSPACE_TODAY), headers=headers)
     assert vests_today.status_code == 201, vests_today.text
     assert vests_today.json()["is_vested"] is True
 
-    vests_tomorrow = await client.post(
-        "/api/contributions", json=employer(date(2025, 1, 2)), headers=headers
-    )
+    vests_tomorrow = await client.post("/api/contributions", json=employer(date(2025, 1, 2)), headers=headers)
     assert vests_tomorrow.status_code == 201, vests_tomorrow.text
     assert vests_tomorrow.json()["is_vested"] is False
 
@@ -124,9 +145,7 @@ async def test_contributions_judge_vesting_on_the_workspace_day(client, headers)
 
 
 @pytest.mark.asyncio
-async def test_open_lots_are_aged_to_the_workspace_day(
-    client, headers, session, test_user, test_workspace
-):
+async def test_open_lots_are_aged_to_the_workspace_day(client, headers, session, test_user, test_workspace) -> None:
     wallet = await _wallet(session, test_user, test_workspace)
     bought = date(2024, 12, 1)
     asset = await _holding(session, test_user, test_workspace, wallet, bought=bought)
@@ -142,7 +161,7 @@ async def test_open_lots_are_aged_to_the_workspace_day(
 @pytest.mark.asyncio
 async def test_a_wash_sale_check_defaults_to_selling_on_the_workspace_day(
     client, headers, session, test_user, test_workspace
-):
+) -> None:
     wallet = await _wallet(session, test_user, test_workspace)
     asset = await _holding(session, test_user, test_workspace, wallet, bought=date(2024, 6, 1))
 
@@ -155,19 +174,33 @@ async def test_a_wash_sale_check_defaults_to_selling_on_the_workspace_day(
 @pytest.mark.asyncio
 async def test_trailing_income_runs_through_the_workspace_day(
     client, headers, session, test_user, test_workspace
-):
+) -> None:
     wallet = await _wallet(session, test_user, test_workspace)
     asset = Asset(
-        id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
-        name="USDC", type="cash_equivalent", currency="USD", valuation_method="manual",
-        ticker="USDC", units=Decimal("1000"), position=0, group_id=wallet.id,
+        id=uuid.uuid4(),
+        user_id=test_user.id,
+        workspace_id=test_workspace.id,
+        name="USDC",
+        type="cash_equivalent",
+        currency="USD",
+        valuation_method="manual",
+        ticker="USDC",
+        units=Decimal("1000"),
+        position=0,
+        group_id=wallet.id,
     )
     session.add(asset)
     session.add(
         AssetTransaction(
-            id=uuid.uuid4(), asset_id=asset.id, workspace_id=test_workspace.id,
-            kind="buy", quantity=Decimal("2"), price=Decimal("1"), fee=Decimal("0"),
-            date=WORKSPACE_TODAY, source="coinbase",
+            id=uuid.uuid4(),
+            asset_id=asset.id,
+            workspace_id=test_workspace.id,
+            kind="buy",
+            quantity=Decimal("2"),
+            price=Decimal("1"),
+            fee=Decimal("0"),
+            date=WORKSPACE_TODAY,
+            source="coinbase",
             notes=f"Coinbase interest — {INCOME_AT_RECEIPT_NOTE}",
         )
     )

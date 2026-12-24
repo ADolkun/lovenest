@@ -1,4 +1,5 @@
 """Migration 140 on real PostgreSQL: amount rules keep matching what they did."""
+
 import importlib.util
 import uuid
 from decimal import Decimal
@@ -13,14 +14,10 @@ from app.models.transaction import Transaction
 from app.services import rule_engine
 from app.services.rule_engine import evaluate_conditions
 
-_MIGRATION_PATH = (
-    Path(__file__).resolve().parent.parent
-    / "alembic"
-    / "versions"
-    / "140_sign_debit_rule_amounts.py"
-)
+_MIGRATION_PATH = Path(__file__).resolve().parent.parent / "alembic" / "versions" / "140_sign_debit_rule_amounts.py"
 _SPEC = importlib.util.spec_from_file_location("sign_debit_rule_amounts", _MIGRATION_PATH)
-assert _SPEC is not None and _SPEC.loader is not None
+assert _SPEC is not None
+assert _SPEC.loader is not None
 migration = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(migration)
 
@@ -41,7 +38,7 @@ async def session(postgres_sessions):
 
 
 @pytest.fixture
-def clean_db(postgres_sessions):
+def clean_db(postgres_sessions) -> None:
     """The reused user fixture starts in a fresh per-test PostgreSQL schema."""
 
 
@@ -49,10 +46,7 @@ def _matches(conditions_op, conditions, *, magnitude: bool, monkeypatch) -> list
     with monkeypatch.context() as patch:
         if magnitude:
             patch.setattr(rule_engine, "_signed_amount", lambda tx, raw: rule_engine._to_decimal(raw))
-        return [
-            i for i, tx in enumerate(TRANSACTIONS)
-            if evaluate_conditions(conditions_op, conditions, tx)
-        ]
+        return [i for i, tx in enumerate(TRANSACTIONS) if evaluate_conditions(conditions_op, conditions, tx)]
 
 
 async def _run(session, monkeypatch, step: str) -> None:
@@ -61,7 +55,7 @@ async def _run(session, monkeypatch, step: str) -> None:
     # The migration's raw SQL bypasses schema_translate_map.
     await conn.execute(text(f'SET LOCAL search_path TO "{schema}"'))
 
-    def run(sync_conn):
+    def run(sync_conn) -> None:
         monkeypatch.setattr(migration.op, "get_bind", lambda: sync_conn)
         getattr(migration, step)()
 
@@ -75,15 +69,20 @@ async def _conditions(session, rule_id) -> list:
 
 def _rule(user_id, workspace_id, conditions, *, conditions_op="and", source=None) -> Rule:
     return Rule(
-        id=uuid.uuid4(), user_id=user_id, workspace_id=workspace_id, name=f"r-{uuid.uuid4().hex[:6]}",
-        conditions_op=conditions_op, conditions=conditions,
-        actions=[{"op": "append_notes", "value": "#x"}], source=source,
+        id=uuid.uuid4(),
+        user_id=user_id,
+        workspace_id=workspace_id,
+        name=f"r-{uuid.uuid4().hex[:6]}",
+        conditions_op=conditions_op,
+        conditions=conditions,
+        actions=[{"op": "append_notes", "value": "#x"}],
+        source=source,
     )
 
 
 async def test_upgrade_signs_debit_rules_and_downgrade_restores_them(
     session, test_user, test_workspace, monkeypatch, caplog
-):
+) -> None:
     band = [
         DEBIT,
         {"field": "amount", "op": "gte", "value": "20"},
@@ -91,10 +90,13 @@ async def test_upgrade_signs_debit_rules_and_downgrade_restores_them(
     ]
     grouped = [
         DEBIT,
-        {"op": "or", "conditions": [
-            {"field": "amount", "op": "lt", "value": "10.00"},
-            {"field": "amount", "op": "gt", "value": 100.0},
-        ]},
+        {
+            "op": "or",
+            "conditions": [
+                {"field": "amount", "op": "lt", "value": "10.00"},
+                {"field": "amount", "op": "gt", "value": 100.0},
+            ],
+        },
     ]
     already_signed = [DEBIT, {"field": "amount", "op": "lte", "value": "-50"}]
     unscoped = [
@@ -103,10 +105,13 @@ async def test_upgrade_signs_debit_rules_and_downgrade_restores_them(
     ]
     unscoped_signed = [
         {"field": "description", "op": "contains", "value": "SHOP"},
-        {"op": "or", "conditions": [
-            {"field": "amount", "op": "equals", "value": "50.00"},
-            {"field": "amount", "op": "equals", "value": "-50.00"},
-        ]},
+        {
+            "op": "or",
+            "conditions": [
+                {"field": "amount", "op": "equals", "value": "50.00"},
+                {"field": "amount", "op": "equals", "value": "-50.00"},
+            ],
+        },
     ]
     negative_bound = [{"field": "amount", "op": "gte", "value": "-50"}]
     from_pack = [DEBIT, {"field": "amount", "op": "gte", "value": "20"}]
@@ -163,6 +168,7 @@ async def test_upgrade_signs_debit_rules_and_downgrade_restores_them(
     assert await _conditions(session, ids["unscoped"]) == unscoped
     # Saved signed under the new engine, so the old one needs it in magnitudes.
     assert await _conditions(session, ids["already_signed"]) == [
-        DEBIT, {"field": "amount", "op": "gte", "value": "50"},
+        DEBIT,
+        {"field": "amount", "op": "gte", "value": "50"},
     ]
     assert await _conditions(session, ids["from_pack"]) == from_pack

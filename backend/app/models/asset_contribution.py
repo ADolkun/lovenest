@@ -1,7 +1,8 @@
 import uuid
-from datetime import date as _date, datetime
+from datetime import date as _date
+from datetime import datetime
 from decimal import Decimal
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING
 
 from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Integer, Numeric, String, func
 from sqlalchemy.dialects.postgresql import UUID
@@ -75,14 +76,14 @@ class AssetContribution(Base):
     #: When employer money becomes the user's. Null means no vesting schedule
     #: applies — the reading an absent restriction deserves, and what an
     #: immediately-vested safe-harbour match actually is.
-    vested_on: Mapped[Optional[_date]] = mapped_column(Date, nullable=True)
+    vested_on: Mapped[_date | None] = mapped_column(Date, nullable=True)
     source: Mapped[str] = mapped_column(String(20), default="manual")  # manual, import
-    notes: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    notes: Mapped[str | None] = mapped_column(String(500), nullable=True)
     #: The import that wrote this row, so deleting that import can take it back
     #: out again — the same undo contract asset_transactions has.
-    import_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+    import_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("import_logs.id", ondelete="SET NULL"), nullable=True, index=True
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
-    group: Mapped["AssetGroup"] = relationship()
+    group: Mapped[AssetGroup] = relationship()

@@ -1,6 +1,11 @@
 # The strict run is ruff's `ALL`, pyrefly's `strict` preset and the rules in rules/, less what is off here. A repository
 # adds its own [[off]] entries, each with a reason, in .standards.toml at its root.
 
+# Where old lines count, these still count on new lines only: they limit size, and splitting an old function changes its
+# logic, so it needs a reason of its own.
+[old_lines]
+may_miss = ["C901", "PLR0911", "PLR0912", "PLR0913", "PLR0915", "PLR0917"]
+
 [[off]]
 rules = ["COM812"]
 reason = "The formatter owns trailing commas."
@@ -14,8 +19,20 @@ rules = ["D100", "D101", "D102", "D103", "D104", "D105", "D106", "D107"]
 reason = "Docstrings only where they add what the signature cannot."
 
 [[off]]
+rules = ["D205", "D401"]
+reason = "How a docstring is worded says nothing about what the code does."
+
+[[off]]
 rules = ["EM101", "EM102", "TRY003"]
 reason = "An error carries its message at the raise site."
+
+[[off]]
+rules = ["FURB157"]
+reason = "`Decimal(\"5\")` says what `Decimal(5)` does, and a change to money must stay readable."
+
+[[off]]
+rules = ["PLR2004"]
+reason = "A named constant for `len(x) == 3` changes nothing the code does."
 
 [[off]]
 rules = ["RUF001", "RUF002", "RUF003"]
@@ -26,13 +43,23 @@ rules = ["S603"]
 reason = "Subprocess calls pass an argv list; S602 and S604 still refuse shell=True."
 
 [[off]]
+rules = ["SIM905"]
+reason = "A readable word list beats a long list literal."
+
+[[off]]
 rules = ["TC001", "TC002", "TC003"]
 reason = "Annotations are read at run time, so imports stay real."
 
 [[off]]
 paths = ["**/tests/**"]
-rules = ["ARG", "D", "FBT", "INP001", "PLR2004", "S101", "S105", "S108", "S311", "S607", "SLF001"]
-reason = "pytest asserts, fixture secrets and paths, stand-ins that keep names, calls to private helpers."
+rules = ["ARG", "D", "FBT", "INP001", "S101", "S105", "S108", "S311", "S607", "SLF001", "implicit-any-lambda"]
+reason = """pytest asserts, fixture secrets and paths, stand-ins that keep names, calls to private helpers, and lambdas, \
+whose parameters cannot be annotated and get no type from pytest.param."""
+
+[[off]]
+paths = ["**/tests/**"]
+rules = ["ANN401", "PLC0415"]
+reason = "Helpers take `Any`, and some imports follow a monkeypatch on purpose."
 
 [[off]]
 paths = ["**/scripts/**"]

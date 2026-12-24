@@ -17,10 +17,10 @@ So a sale's gain is the average-cost gain, attributed to long and short in the
 proportion of the quantity FIFO consumed from each. The parts always sum back to
 the Realised Gain the ledger reports. See Lovenest ADR 0003.
 """
+
 import uuid
 from datetime import date
 from decimal import Decimal, InvalidOperation, localcontext
-from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,7 +34,12 @@ from app.models.investment_evidence import InvestmentLeg, InvestmentObservation
 from app.schemas.asset_group import REPORTABLE_TAX_TREATMENTS
 from app.services.asset_service import split_units
 from app.services.asset_transaction_service import (
-    _d, _detect_oversell, _recompute, _replay_order, _split_trade, _units_after_split,
+    _d,
+    _detect_oversell,
+    _recompute,
+    _replay_order,
+    _split_trade,
+    _units_after_split,
 )
 from app.services.option_contract import is_option, multiplier_for
 
@@ -65,9 +70,7 @@ def days_until_long_term(acquired: date, as_of: date) -> int:
     return max((long_term_on(acquired) - as_of).days, 0)
 
 
-def _lot_view(
-    acquired: date, quantity: Decimal, unit_price: Decimal, as_of: date, written: bool
-) -> dict:
+def _lot_view(acquired: date, quantity: Decimal, unit_price: Decimal, as_of: date, written: bool) -> dict:
     return {
         "acquired": acquired,
         "quantity": quantity,
@@ -100,7 +103,8 @@ def _split_lots(open_lots: list[dict], tx: AssetTransaction) -> list[dict]:
     dust rounded to nothing hands its cost to the lot after it rather than
     letting the cost leave the holding.
     """
-    assert tx.old_units is not None and tx.new_units is not None
+    assert tx.old_units is not None
+    assert tx.new_units is not None
     split: list[dict] = []
     before = after = carried = Decimal("0")
     for lot in open_lots:
@@ -119,9 +123,7 @@ def _split_lots(open_lots: list[dict], tx: AssetTransaction) -> list[dict]:
     return split
 
 
-def build_lots(
-    transactions: list[AssetTransaction], *, as_of: date, asset_type: Optional[str] = None
-) -> dict:
+def build_lots(transactions: list[AssetTransaction], *, as_of: date, asset_type: str | None = None) -> dict:
     """Replay a Holding's ledger → its open Lots and its realised gain by
     holding period.
 
@@ -189,35 +191,36 @@ def build_lots(
             # same way, by holding the position at zero rather than going short.
             sell_qty = long_qty + short_qty
             long_gain = (gain * long_qty / sell_qty) if sell_qty > 0 else Decimal("0")
-            sales.append({
-                "date": tx.date,
-                "quantity": sell_qty,
-                "gain": gain,
-                "long_quantity": long_qty,
-                "short_quantity": short_qty,
-                "long_gain": long_gain,
-                # Subtracted rather than computed, so the two parts always sum
-                # back to the gain even where the ratio does not divide evenly.
-                "short_gain": gain - long_gain,
-            })
+            sales.append(
+                {
+                    "date": tx.date,
+                    "quantity": sell_qty,
+                    "gain": gain,
+                    "long_quantity": long_qty,
+                    "short_quantity": short_qty,
+                    "long_gain": long_gain,
+                    # Subtracted rather than computed, so the two parts always sum
+                    # back to the gain even where the ratio does not divide evenly.
+                    "short_gain": gain - long_gain,
+                }
+            )
             position -= (Decimal("1") if position > 0 else Decimal("-1")) * closing
         if opening:
             side = Decimal("1") if signed > 0 else Decimal("-1")
             # The magnitude the position was opened at: cost plus fee for a
             # buy, premium less fee for a written contract.
             gross = side * (side * opening * _d(tx.price) * multiplier + (fee - fee_close))
-            open_lots.append({
-                "acquired": tx.date,
-                "quantity": opening,
-                "unit_price": gross / opening,
-                "written": side < 0,
-            })
+            open_lots.append(
+                {
+                    "acquired": tx.date,
+                    "quantity": opening,
+                    "unit_price": gross / opening,
+                    "written": side < 0,
+                }
+            )
             position += side * opening
 
-    lots = [
-        _lot_view(lot["acquired"], lot["quantity"], lot["unit_price"], as_of, lot["written"])
-        for lot in open_lots
-    ]
+    lots = [_lot_view(lot["acquired"], lot["quantity"], lot["unit_price"], as_of, lot["written"]) for lot in open_lots]
     return {
         "as_of": as_of,
         "lots": lots,
@@ -239,7 +242,8 @@ def _split_to_cents(total: Decimal, long_part: Decimal) -> tuple[float, float]:
     """Round a gain and its long half to cents, then take the short half as
     what is left — so the two parts still add up to the whole after rounding.
     Rounding each half on its own loses a cent on any 50/50 split of an odd
-    number of them, which is the invariant Lovenest ADR 0003 rests on."""
+    number of them, which is the invariant Lovenest ADR 0003 rests on.
+    """
     whole = _money(total)
     long_cents = _money(long_part)
     return long_cents, round(whole - long_cents, 2)
@@ -255,15 +259,17 @@ def _serialise(position: dict) -> dict:
     sales = []
     for sale in position["sales"]:
         long_gain, short_gain = _split_to_cents(sale["gain"], sale["long_gain"])
-        sales.append({
-            "date": sale["date"].isoformat(),
-            "quantity": float(sale["quantity"]),
-            "gain": _money(sale["gain"]),
-            "long_quantity": float(sale["long_quantity"]),
-            "short_quantity": float(sale["short_quantity"]),
-            "long_gain": long_gain,
-            "short_gain": short_gain,
-        })
+        sales.append(
+            {
+                "date": sale["date"].isoformat(),
+                "quantity": float(sale["quantity"]),
+                "gain": _money(sale["gain"]),
+                "long_quantity": float(sale["long_quantity"]),
+                "short_quantity": float(sale["short_quantity"]),
+                "long_gain": long_gain,
+                "short_gain": short_gain,
+            }
+        )
     return {
         "as_of": position["as_of"].isoformat(),
         "lots": [
@@ -315,16 +321,24 @@ def _exact_serialise(value):
 
 def _movement_lots(transactions, as_of):
     from app.services.movement_replay import replay
+
     pos = replay(transactions)
 
     def view(lot, on):
         acquired = date.fromisoformat(lot["acquired"]) if lot.get("acquired") else None
         quantity, cost = lot["quantity"], lot["acquisition_cost"]
-        return {**lot, "acquired": acquired, "cost": cost, "unit_price": cost / quantity if cost is not None and quantity else None,
-                "holding_days": max(0, (on - acquired).days) if acquired else None, "written": False,
-                "long_term": is_long_term(acquired, on) if acquired else None,
-                "days_until_long_term": days_until_long_term(acquired, on) if acquired else None,
-                "basis_complete": cost is not None}
+        return {
+            **lot,
+            "acquired": acquired,
+            "cost": cost,
+            "unit_price": cost / quantity if cost is not None and quantity else None,
+            "holding_days": max(0, (on - acquired).days) if acquired else None,
+            "written": False,
+            "long_term": is_long_term(acquired, on) if acquired else None,
+            "days_until_long_term": days_until_long_term(acquired, on) if acquired else None,
+            "basis_complete": cost is not None,
+        }
+
     lots = [view(lot, as_of) for lot in sorted(pos["lots"], key=lambda lot: (lot.get("acquired") or "", lot["lot_id"]))]
     sales = []
     for sale in pos["sales"]:
@@ -332,17 +346,52 @@ def _movement_lots(transactions, as_of):
         long_qty = sum((lot["quantity"] for lot in pieces if lot["long_term"] is True), Decimal(0))
         short_qty = sum((lot["quantity"] for lot in pieces if lot["long_term"] is False), Decimal(0))
         period_known = long_qty + short_qty == sale["quantity"]
-        long_gain = sale["gain"] * long_qty / sale["quantity"] if sale["gain"] is not None and period_known and sale["quantity"] else None
-        sales.append({**sale, "lots": pieces, "long_quantity": long_qty, "short_quantity": short_qty,
-                      "long_gain": long_gain, "short_gain": sale["gain"] - long_gain if long_gain is not None else None})
-    return {"as_of": as_of, "lots": lots, "sales": sales,
-            "long_quantity": sum((lot["quantity"] for lot in lots if lot["long_term"] is True), Decimal(0)),
-            "short_quantity": sum((lot["quantity"] for lot in lots if lot["long_term"] is False), Decimal(0)),
-            "long_cost": sum((lot["cost"] for lot in lots if lot["long_term"] is True and lot["cost"] is not None), Decimal(0)),
-            "short_cost": sum((lot["cost"] for lot in lots if lot["long_term"] is False and lot["cost"] is not None), Decimal(0)),
-            "realised_long": sum((s["long_gain"] for s in sales if s["long_gain"] is not None), Decimal(0)) if all(s["long_gain"] is not None for s in sales) else None,
-            "realised_short": sum((s["short_gain"] for s in sales if s["short_gain"] is not None), Decimal(0)) if all(s["short_gain"] is not None for s in sales) else None,
-            **{key: pos[key] for key in ("known_basis_quantity", "unknown_basis_quantity", "known_acquisition_cost", "basis_complete", "settlement_complete", "unknown_disposition_quantity", "missing_links")}}
+        long_gain = (
+            sale["gain"] * long_qty / sale["quantity"]
+            if sale["gain"] is not None and period_known and sale["quantity"]
+            else None
+        )
+        sales.append(
+            {
+                **sale,
+                "lots": pieces,
+                "long_quantity": long_qty,
+                "short_quantity": short_qty,
+                "long_gain": long_gain,
+                "short_gain": sale["gain"] - long_gain if long_gain is not None else None,
+            }
+        )
+    return {
+        "as_of": as_of,
+        "lots": lots,
+        "sales": sales,
+        "long_quantity": sum((lot["quantity"] for lot in lots if lot["long_term"] is True), Decimal(0)),
+        "short_quantity": sum((lot["quantity"] for lot in lots if lot["long_term"] is False), Decimal(0)),
+        "long_cost": sum(
+            (lot["cost"] for lot in lots if lot["long_term"] is True and lot["cost"] is not None), Decimal(0)
+        ),
+        "short_cost": sum(
+            (lot["cost"] for lot in lots if lot["long_term"] is False and lot["cost"] is not None), Decimal(0)
+        ),
+        "realised_long": sum((s["long_gain"] for s in sales if s["long_gain"] is not None), Decimal(0))
+        if all(s["long_gain"] is not None for s in sales)
+        else None,
+        "realised_short": sum((s["short_gain"] for s in sales if s["short_gain"] is not None), Decimal(0))
+        if all(s["short_gain"] is not None for s in sales)
+        else None,
+        **{
+            key: pos[key]
+            for key in (
+                "known_basis_quantity",
+                "unknown_basis_quantity",
+                "known_acquisition_cost",
+                "basis_complete",
+                "settlement_complete",
+                "unknown_disposition_quantity",
+                "missing_links",
+            )
+        },
+    }
 
 
 def _quantity_qualification(asset, connection, txs, position, sources):
@@ -363,7 +412,7 @@ def _quantity_qualification(asset, connection, txs, position, sources):
             reported = Decimal(str(observation["quantity"]))
             if not reported.is_finite():
                 reported = None
-    except (InvalidOperation, ValueError):
+    except InvalidOperation, ValueError:
         pass
     collected_at = observation.get("collected_at")
     if not observation:
@@ -386,16 +435,14 @@ def _quantity_qualification(asset, connection, txs, position, sources):
     # A cycle marker is the only quantity receipt. Account/quote/value times
     # cannot turn retained units into a current provider quantity.
     comparable = not (reasons - {"lifetime_history_unverified"})
-    replayed = sum(((-lot["quantity"] if lot["written"] else lot["quantity"])
-                    for lot in position["lots"]), Decimal(0))
+    replayed = sum(((-lot["quantity"] if lot["written"] else lot["quantity"]) for lot in position["lots"]), Decimal(0))
     discrepancy = tolerance = None
     comparison = "not_comparable"
     if comparable and reported is not None:
         discrepancy = replayed - reported
         tolerance = abs(reported) * LEDGER_RECONCILE_TOLERANCE
         comparison = (
-            "exact_match" if discrepancy == 0 else
-            "within_tolerance" if abs(discrepancy) <= tolerance else "mismatch"
+            "exact_match" if discrepancy == 0 else "within_tolerance" if abs(discrepancy) <= tolerance else "mismatch"
         )
     if not txs:
         reasons.add("recorded_transactions_missing")
@@ -403,11 +450,17 @@ def _quantity_qualification(asset, connection, txs, position, sources):
         reasons.add("oversell")
     if not position.get("settlement_complete", True):
         reasons.add("movement_settlement_unqualified")
-    if any(not source.is_current or source.payload.get("settlement_status") != "settled"
-           for source, applied in sources if applied):
+    if any(
+        not source.is_current or source.payload.get("settlement_status") != "settled"
+        for source, applied in sources
+        if applied
+    ):
         reasons.add("source_activity_unqualified")
     quantity_supported = comparison in {"exact_match", "within_tolerance"} and not reasons & {
-        "recorded_transactions_missing", "oversell", "movement_settlement_unqualified", "source_activity_unqualified",
+        "recorded_transactions_missing",
+        "oversell",
+        "movement_settlement_unqualified",
+        "source_activity_unqualified",
     }
     if not position.get("basis_complete", True) or any(tx.kind == "buy" and tx.price is None for tx in txs):
         reasons.add("acquisition_basis_incomplete")
@@ -415,13 +468,20 @@ def _quantity_qualification(asset, connection, txs, position, sources):
         reasons.add("source_coverage_incomplete")
     if (settings.get("holdings_observation") or {}).get("complete") is False:
         reasons.add("partial_refresh")
-    return _exact_serialise({
-        "scope": "latest_reported_vs_recorded", "comparison": comparison,
-        "quantity_supported": quantity_supported,
-        "reported_quantity": reported, "stored_quantity": asset.units,
-        "replayed_quantity": replayed, "discrepancy": discrepancy, "tolerance": tolerance,
-        "collected_at": collected_at, "reason_codes": sorted(reasons),
-    })
+    return _exact_serialise(
+        {
+            "scope": "latest_reported_vs_recorded",
+            "comparison": comparison,
+            "quantity_supported": quantity_supported,
+            "reported_quantity": reported,
+            "stored_quantity": asset.units,
+            "replayed_quantity": replayed,
+            "discrepancy": discrepancy,
+            "tolerance": tolerance,
+            "collected_at": collected_at,
+            "reason_codes": sorted(reasons),
+        }
+    )
 
 
 async def asset_tax_lots(
@@ -429,8 +489,8 @@ async def asset_tax_lots(
     asset_id: uuid.UUID,
     workspace_id: uuid.UUID,
     *,
-    as_of: Optional[date] = None,
-) -> Optional[dict]:
+    as_of: date | None = None,
+) -> dict | None:
     """The Lots of one Holding, with tax character only where it has one.
 
     A Holding in a wallet that is not Taxable reports `tax_character: false` and
@@ -446,6 +506,7 @@ async def asset_tax_lots(
     Tax-Advantaged one while meaning something else entirely.
     """
     from app.services.owned_transfer_service import prepare_replay
+
     await prepare_replay(session, workspace_id, if_movements=True)
     row = (
         await session.execute(
@@ -465,7 +526,8 @@ async def asset_tax_lots(
         (
             await session.execute(
                 select(AssetTransaction).where(
-                    AssetTransaction.asset_id == asset_id, AssetTransaction.workspace_id == workspace_id,
+                    AssetTransaction.asset_id == asset_id,
+                    AssetTransaction.workspace_id == workspace_id,
                 )
             )
         )
@@ -482,13 +544,27 @@ async def asset_tax_lots(
     }
     if not head["tax_character"]:
         return {**head, "as_of": as_of.isoformat(), **_EMPTY}
-    connection = await session.scalar(select(BankConnection).where(
-        BankConnection.id == asset.connection_id, BankConnection.workspace_id == workspace_id,
-    )) if asset.connection_id else None
-    sources = (await session.execute(select(InvestmentObservation, InvestmentLeg.asset_transaction_id)
-        .join(InvestmentLeg, InvestmentLeg.observation_id == InvestmentObservation.id)
-        .where(InvestmentLeg.asset_id == asset.id, InvestmentLeg.workspace_id == workspace_id,
-               InvestmentObservation.workspace_id == workspace_id))).all()
+    connection = (
+        await session.scalar(
+            select(BankConnection).where(
+                BankConnection.id == asset.connection_id,
+                BankConnection.workspace_id == workspace_id,
+            )
+        )
+        if asset.connection_id
+        else None
+    )
+    sources = (
+        await session.execute(
+            select(InvestmentObservation, InvestmentLeg.asset_transaction_id)
+            .join(InvestmentLeg, InvestmentLeg.observation_id == InvestmentObservation.id)
+            .where(
+                InvestmentLeg.asset_id == asset.id,
+                InvestmentLeg.workspace_id == workspace_id,
+                InvestmentObservation.workspace_id == workspace_id,
+            )
+        )
+    ).all()
     with localcontext(prec=128):
         position = build_lots(txs, as_of=as_of, asset_type=asset.type)
         qualification = _quantity_qualification(asset, connection, txs, position, sources)

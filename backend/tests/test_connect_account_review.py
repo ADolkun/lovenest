@@ -1,6 +1,7 @@
 """Reviewing accounts before the first import on connect (issue #53)."""
+
 import uuid
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 
@@ -47,50 +48,48 @@ def _provider(accounts: list[AccountData]) -> AsyncMock:
             _transaction(f"tx-{account_external_id}")
         ]
     )
-    provider.handle_oauth_callback = AsyncMock(return_value=ConnectionData(
-        external_id=f"ext-{uuid.uuid4().hex[:8]}",
-        institution_name="Review Bank",
-        credentials={"token": "x"},
-        accounts=accounts,
-    ))
+    provider.handle_oauth_callback = AsyncMock(
+        return_value=ConnectionData(
+            external_id=f"ext-{uuid.uuid4().hex[:8]}",
+            institution_name="Review Bank",
+            credentials={"token": "x"},
+            accounts=accounts,
+        )
+    )
     return provider
 
 
 async def _connect(session, workspace, user, provider, **kwargs) -> BankConnection:
-    with patch("app.services.connection_service.get_provider", return_value=provider), \
-         patch("app.services.connection_service.detect_transfer_pairs", new_callable=AsyncMock), \
-         patch("app.services.connection_service.stamp_primary_amount", new_callable=AsyncMock), \
-         patch("app.services.connection_service.apply_rules_to_transaction", new_callable=AsyncMock):
-        return await handle_oauth_callback(
-            session, workspace.id, user.id, "code", provider_name="test", **kwargs
-        )
+    with (
+        patch("app.services.connection_service.get_provider", return_value=provider),
+        patch("app.services.connection_service.detect_transfer_pairs", new_callable=AsyncMock),
+        patch("app.services.connection_service.stamp_primary_amount", new_callable=AsyncMock),
+        patch("app.services.connection_service.apply_rules_to_transaction", new_callable=AsyncMock),
+    ):
+        return await handle_oauth_callback(session, workspace.id, user.id, "code", provider_name="test", **kwargs)
 
 
 async def _sync(session, connection, workspace, user, provider):
-    with patch("app.services.connection_service.get_provider", return_value=provider), \
-         patch("app.services.connection_service.detect_transfer_pairs", new_callable=AsyncMock), \
-         patch("app.services.connection_service.stamp_primary_amount", new_callable=AsyncMock), \
-         patch("app.services.connection_service.apply_rules_to_transaction", new_callable=AsyncMock):
+    with (
+        patch("app.services.connection_service.get_provider", return_value=provider),
+        patch("app.services.connection_service.detect_transfer_pairs", new_callable=AsyncMock),
+        patch("app.services.connection_service.stamp_primary_amount", new_callable=AsyncMock),
+        patch("app.services.connection_service.apply_rules_to_transaction", new_callable=AsyncMock),
+    ):
         return await sync_connection(session, connection.id, workspace.id, user.id)
 
 
 async def _external_ids(session: AsyncSession, connection: BankConnection) -> list[str]:
-    rows = await session.execute(
-        select(Account.external_id).where(Account.connection_id == connection.id)
-    )
+    rows = await session.execute(select(Account.external_id).where(Account.connection_id == connection.id))
     return sorted(str(external_id) for external_id in rows.scalars().all())
 
 
 @pytest.mark.asyncio
-async def test_review_first_connect_imports_nothing(
-    session: AsyncSession, test_user, test_workspace
-):
+async def test_review_first_connect_imports_nothing(session: AsyncSession, test_user, test_workspace) -> None:
     """The point of the choice: unwanted accounts are never created even once."""
     provider = _provider([_account("acc-1"), _account("acc-2", "Savings")])
 
-    connection = await _connect(
-        session, test_workspace, test_user, provider, account_allowlist=[]
-    )
+    connection = await _connect(session, test_workspace, test_user, provider, account_allowlist=[])
 
     assert (connection.settings or {})["account_allowlist"] == []
     assert await _external_ids(session, connection) == []
@@ -99,19 +98,13 @@ async def test_review_first_connect_imports_nothing(
 @pytest.mark.asyncio
 async def test_review_first_connect_leaves_every_account_pending(
     client, auth_headers, session: AsyncSession, test_user, test_workspace
-):
+) -> None:
     """The user has been shown nothing yet, so nothing counts as deliberately excluded."""
     accounts = [_account("acc-1"), _account("acc-2", "Savings")]
-    connection = await _connect(
-        session, test_workspace, test_user, _provider(accounts), account_allowlist=[]
-    )
+    connection = await _connect(session, test_workspace, test_user, _provider(accounts), account_allowlist=[])
 
-    with patch(
-        "app.services.connection_service.get_provider", return_value=_provider(accounts)
-    ):
-        resp = await client.get(
-            f"/api/connections/{connection.id}/provider-accounts", headers=auth_headers
-        )
+    with patch("app.services.connection_service.get_provider", return_value=_provider(accounts)):
+        resp = await client.get(f"/api/connections/{connection.id}/provider-accounts", headers=auth_headers)
 
     assert resp.status_code == 200
     assert [row["status"] for row in resp.json()] == ["pending", "pending"]
@@ -120,11 +113,9 @@ async def test_review_first_connect_leaves_every_account_pending(
 @pytest.mark.asyncio
 async def test_first_sync_imports_exactly_the_reviewed_selection(
     client, auth_headers, session: AsyncSession, test_user, test_workspace
-):
+) -> None:
     accounts = [_account("acc-1"), _account("acc-2", "Savings")]
-    connection = await _connect(
-        session, test_workspace, test_user, _provider(accounts), account_allowlist=[]
-    )
+    connection = await _connect(session, test_workspace, test_user, _provider(accounts), account_allowlist=[])
 
     resp = await client.patch(
         f"/api/connections/{connection.id}/settings",
@@ -140,9 +131,7 @@ async def test_first_sync_imports_exactly_the_reviewed_selection(
 
 
 @pytest.mark.asyncio
-async def test_connect_without_review_imports_everything(
-    session: AsyncSession, test_user, test_workspace
-):
+async def test_connect_without_review_imports_everything(session: AsyncSession, test_user, test_workspace) -> None:
     """Not taking the choice leaves the connection on the legacy default."""
     provider = _provider([_account("acc-1"), _account("acc-2", "Savings")])
 
@@ -155,27 +144,21 @@ async def test_connect_without_review_imports_everything(
 @pytest.mark.asyncio
 async def test_provider_that_cannot_enumerate_falls_back_to_legacy(
     session: AsyncSession, test_user, test_workspace
-):
+) -> None:
     """An empty allowlist plus an empty account list would sync nothing forever."""
     provider = _provider([])
 
-    connection = await _connect(
-        session, test_workspace, test_user, provider, account_allowlist=[]
-    )
+    connection = await _connect(session, test_workspace, test_user, provider, account_allowlist=[])
 
     assert "account_allowlist" not in (connection.settings or {})
 
-    await _sync(
-        session, connection, test_workspace, test_user, _provider([_account("acc-1")])
-    )
+    await _sync(session, connection, test_workspace, test_user, _provider([_account("acc-1")]))
 
     assert await _external_ids(session, connection) == ["acc-1"]
 
 
 @pytest.mark.asyncio
-async def test_reconnect_does_not_reset_the_allowlist(
-    session: AsyncSession, test_user, test_workspace
-):
+async def test_reconnect_does_not_reset_the_allowlist(session: AsyncSession, test_user, test_workspace) -> None:
     """Re-authorising is not a re-review — the stored selection stands."""
     connection = BankConnection(
         id=uuid.uuid4(),
@@ -187,7 +170,7 @@ async def test_reconnect_does_not_reset_the_allowlist(
         credentials={"token": "old"},
         status="active",
         settings={"account_allowlist": ["acc-1"], "reviewed_account_ids": ["acc-1", "acc-2"]},
-        created_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
     )
     session.add(connection)
     await session.commit()

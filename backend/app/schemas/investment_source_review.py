@@ -1,4 +1,5 @@
 """Source declarations are interpretations; financial effects need a separate review."""
+
 from datetime import datetime
 from typing import Literal
 from uuid import UUID
@@ -8,7 +9,15 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.schemas.investment_evidence import EvidenceTarget
 
 AmountField = Literal["unit_price", "subtotal", "total", "valuation_amount", "fee", "acquisition_basis"]
-AmountMeaning = Literal["execution_unit_price", "execution_subtotal", "fee_inclusive_total", "valuation", "reported_fee", "reported_basis", "unknown"]
+AmountMeaning = Literal[
+    "execution_unit_price",
+    "execution_subtotal",
+    "fee_inclusive_total",
+    "valuation",
+    "reported_fee",
+    "reported_basis",
+    "unknown",
+]
 
 
 class SourceSemantics(BaseModel):
@@ -35,9 +44,20 @@ class SourceReviewRequest(BaseModel):
     @model_validator(mode="after")
     def action_fields(self):
         if self.action == "associate":
-            if not all((self.source_leg_id, self.target_leg_id, self.source_semantics, self.target_semantics)) or self.review_id:
+            if (
+                not all((self.source_leg_id, self.target_leg_id, self.source_semantics, self.target_semantics))
+                or self.review_id
+            ):
                 raise ValueError("Association requires two source legs and both declarations")
-        elif not self.review_id or any((self.source_leg_id, self.target_leg_id, self.source_semantics, self.target_semantics, self.same_execution_reviewed)):
+        elif not self.review_id or any(
+            (
+                self.source_leg_id,
+                self.target_leg_id,
+                self.source_semantics,
+                self.target_semantics,
+                self.same_execution_reviewed,
+            )
+        ):
             raise ValueError("This action requires only its retained review ID and reason")
         return self
 

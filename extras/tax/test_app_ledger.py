@@ -5,6 +5,7 @@ P&L counts; write-offs keep their own inclusion rules.
 The query tests need Postgres: point TAX_TEST_DATABASE_URL at a disposable
 database. Every table is TEMP, so nothing outlives the test's session.
 """
+
 import ast
 import os
 import pathlib
@@ -16,10 +17,7 @@ from unittest import mock
 import app
 
 TEST_DB = os.environ.get("TAX_TEST_DATABASE_URL", "")
-SEMANTICS = (
-    pathlib.Path(__file__).resolve().parents[2]
-    / "backend" / "app" / "services" / "transaction_semantics.py"
-)
+SEMANTICS = pathlib.Path(__file__).resolve().parents[2] / "backend" / "app" / "services" / "transaction_semantics.py"
 WS = str(uuid.uuid4())
 
 SCHEMA = """
@@ -67,25 +65,25 @@ CREATE TEMP TABLE transaction_reimbursements (
 
 class CardPaymentMarkersTest(unittest.TestCase):
     @unittest.skipUnless(SEMANTICS.exists(), "backend source not checked out")
-    def test_markers_match_the_backend(self):
+    def test_markers_match_the_backend(self) -> None:
         """A repayment the backend recognizes but this app does not would be
-        taxed as income."""
+        taxed as income.
+        """
         tree = ast.parse(SEMANTICS.read_text())
         backend = {
             node.targets[0].id: ast.literal_eval(node.value)
             for node in tree.body
-            if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
+            if isinstance(node, ast.Assign)
+            and isinstance(node.targets[0], ast.Name)
             and node.targets[0].id.endswith("_PAYMENT_MARKERS")
         }
         self.assertEqual(backend["_CARD_CREDIT_PAYMENT_MARKERS"], app._CARD_CREDIT_PAYMENT_MARKERS)
-        self.assertEqual(
-            backend["_BANK_DEBIT_CARD_PAYMENT_MARKERS"], app._BANK_DEBIT_CARD_PAYMENT_MARKERS
-        )
+        self.assertEqual(backend["_BANK_DEBIT_CARD_PAYMENT_MARKERS"], app._BANK_DEBIT_CARD_PAYMENT_MARKERS)
 
 
 @unittest.skipUnless(TEST_DB, "set TAX_TEST_DATABASE_URL to a disposable Postgres")
 class LedgerQueryTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         import psycopg
 
         self.conn = psycopg.connect(TEST_DB, autocommit=True)
@@ -102,8 +100,7 @@ class LedgerQueryTest(unittest.TestCase):
     def _row(self, table, **values):
         values.setdefault("id", uuid.uuid4())
         self.conn.execute(
-            f"INSERT INTO {table} ({', '.join(values)}) "
-            f"VALUES ({', '.join(f'%({k})s' for k in values)})",
+            f"INSERT INTO {table} ({', '.join(values)}) VALUES ({', '.join(f'%({k})s' for k in values)})",
             values,
         )
         return values["id"]
@@ -112,14 +109,22 @@ class LedgerQueryTest(unittest.TestCase):
         extra.setdefault("date", "2026-03-01")
         extra.setdefault("description", "TEST")
         return self._row(
-            "transactions", workspace_id=WS, account_id=account or self.checking,
-            category_id=category, type=type_, amount=amount, **extra,
+            "transactions",
+            workspace_id=WS,
+            account_id=account or self.checking,
+            category_id=category,
+            type=type_,
+            amount=amount,
+            **extra,
         )
 
-    def _link(self, reimbursement, expense, amount):
+    def _link(self, reimbursement, expense, amount) -> None:
         self._row(
-            "transaction_reimbursements", workspace_id=WS,
-            reimbursement_id=reimbursement, expense_id=expense, amount=amount,
+            "transaction_reimbursements",
+            workspace_id=WS,
+            reimbursement_id=reimbursement,
+            expense_id=expense,
+            amount=amount,
         )
 
     @contextmanager
@@ -127,17 +132,19 @@ class LedgerQueryTest(unittest.TestCase):
         yield self.conn
 
     def _call(self, endpoint):
-        with mock.patch.object(app, "DATABASE_URL", "postgresql://test"), \
-             mock.patch.object(app, "HUB_WORKSPACE_ID", WS), \
-             mock.patch.object(app, "db_conn", self._db), \
-             mock.patch.object(app, "_ytd_end", return_value="2027-01-01"), \
-             mock.patch.object(app, "_reportable_gain", return_value={}), \
-             mock.patch.object(app, "_reportable_income", return_value={}):
+        with (
+            mock.patch.object(app, "DATABASE_URL", "postgresql://test"),
+            mock.patch.object(app, "HUB_WORKSPACE_ID", WS),
+            mock.patch.object(app, "db_conn", self._db),
+            mock.patch.object(app, "_ytd_end", return_value="2027-01-01"),
+            mock.patch.object(app, "_reportable_gain", return_value={}),
+            mock.patch.object(app, "_reportable_income", return_value={}),
+        ):
             result = endpoint({"X-Workspace-Id": WS})
         self.assertNotIn("error", result)
         return result
 
-    def test_income_leaves_out_credits_that_offset_spending(self):
+    def test_income_leaves_out_credits_that_offset_spending(self) -> None:
         rewards = self._row("categories", name="Card rewards", is_income=True)
         self._txn("credit", 5000, self.salary)
         self._txn("credit", 15, rewards, self.card)
@@ -147,7 +154,7 @@ class LedgerQueryTest(unittest.TestCase):
 
         self.assertEqual(self._call(app.prefill)["total_income"], 5115)
 
-    def test_income_skips_what_user_pnl_skips(self):
+    def test_income_skips_what_user_pnl_skips(self) -> None:
         pair = uuid.uuid4()
         self._txn("credit", 300, transfer_pair_id=pair)
         self._txn("debit", 300, transfer_pair_id=pair)
@@ -163,7 +170,7 @@ class LedgerQueryTest(unittest.TestCase):
 
         self.assertEqual(self._call(app.prefill)["total_income"], 1)
 
-    def test_linked_reimbursement_leaves_income_and_shrinks_the_expense(self):
+    def test_linked_reimbursement_leaves_income_and_shrinks_the_expense(self) -> None:
         self._txn("credit", 1000, self.salary)
         flight = self._txn("debit", 200, self.travel, date="2026-03-02")
         repaid = self._txn("credit", 120, description="ACME PAYROLL EXPENSES")
@@ -177,9 +184,10 @@ class LedgerQueryTest(unittest.TestCase):
         self.assertEqual(writeoffs["schedule_c"][0]["category"], "Travel")
         self.assertEqual([i["amount"] for i in writeoffs["schedule_c"][0]["items"]], [80, 260])
 
-    def test_a_link_counts_only_while_both_rows_are_in_user_pnl(self):
+    def test_a_link_counts_only_while_both_rows_are_in_user_pnl(self) -> None:
         """Lovenest ADR 0012: a link whose other row left user P&L, or sits on a closed
-        account, moves nothing, so the credit is income in full again."""
+        account, moves nothing, so the credit is income in full again.
+        """
         moves = self._row("categories", name="Moves", treat_as_transfer=True)
         hidden = self._row("categories", name="Hidden", is_ignored=True)
         closed = self._row("accounts", type="checking", is_closed=True)
@@ -199,9 +207,10 @@ class LedgerQueryTest(unittest.TestCase):
 
         self.assertEqual(self._call(app.prefill)["total_income"], 70)
 
-    def test_writeoffs_keep_the_full_expense_when_its_link_is_inert(self):
+    def test_writeoffs_keep_the_full_expense_when_its_link_is_inert(self) -> None:
         """Both directions: a repaying credit out of user P&L, and a deductible
-        expense user P&L leaves out, each leave the other row whole."""
+        expense user P&L leaves out, each leave the other row whole.
+        """
         moves = self._row("categories", name="Moves", treat_as_transfer=True)
         flight = self._txn("debit", 200, self.travel)
         self._link(self._txn("credit", 200, is_ignored=True), flight, 200)
@@ -212,7 +221,7 @@ class LedgerQueryTest(unittest.TestCase):
         self.assertEqual(writeoffs["totals"], {"schedule_c_total": 200, "ded_total": 40})
         self.assertEqual(self._call(app.prefill)["total_income"], 40)
 
-    def test_writeoffs_net_refunds_and_drop_what_was_paid_back(self):
+    def test_writeoffs_net_refunds_and_drop_what_was_paid_back(self) -> None:
         self._txn("debit", 300, self.software, self.card, date="2026-02-01")
         self._txn("credit", 50, self.software, self.card, date="2026-02-10")
         fully_repaid = self._txn("debit", 90, self.travel)
@@ -222,18 +231,26 @@ class LedgerQueryTest(unittest.TestCase):
 
         result = self._call(app.writeoffs)
 
-        self.assertEqual(result["schedule_c"], [{
-            "category": "Software", "total": 250.0, "count": 2,
-            "items": [
-                {"date": "2026-02-10", "description": "TEST", "amount": -50.0},
-                {"date": "2026-02-01", "description": "TEST", "amount": 300.0},
+        self.assertEqual(
+            result["schedule_c"],
+            [
+                {
+                    "category": "Software",
+                    "total": 250.0,
+                    "count": 2,
+                    "items": [
+                        {"date": "2026-02-10", "description": "TEST", "amount": -50.0},
+                        {"date": "2026-02-01", "description": "TEST", "amount": 300.0},
+                    ],
+                }
             ],
-        }])
+        )
         self.assertEqual(result["totals"]["schedule_c_total"], 250)
 
-    def test_writeoffs_keep_rows_user_pnl_leaves_out(self):
+    def test_writeoffs_keep_rows_user_pnl_leaves_out(self) -> None:
         """The category or tag is the user saying a row is deductible; P&L's
-        reasons for dropping a row are about reporting, not tax."""
+        reasons for dropping a row are about reporting, not tax.
+        """
         transfers = self._row("categories", name="Internal Transfers", treat_as_transfer=True)
         self._txn("debit", 42.50, transfers, notes="CoinLedger #ded", date="2026-04-07")
         self._txn("debit", 42.49, transfers, notes="CoinLedger #ded", date="2026-04-07")
@@ -250,7 +267,7 @@ class LedgerQueryTest(unittest.TestCase):
         self.assertEqual(result["totals"]["ded_total"], 84.99)
         self.assertEqual(result["totals"]["schedule_c_total"], 170)
 
-    def test_deduction_tags_net_refunds_and_reimbursements(self):
+    def test_deduction_tags_net_refunds_and_reimbursements(self) -> None:
         self._txn("debit", 60, notes="gift #ded-charity")
         self._txn("credit", 10, None, self.card, notes="partial refund #ded-charity")
         visit = self._txn("debit", 100, notes="#ded-medical")
@@ -258,8 +275,9 @@ class LedgerQueryTest(unittest.TestCase):
 
         result = self._call(app.writeoffs)
 
-        self.assertEqual([(t["tag"], t["total"], t["count"]) for t in result["deduction_tags"]],
-                         [("#ded-charity", 50.0, 2)])
+        self.assertEqual(
+            [(t["tag"], t["total"], t["count"]) for t in result["deduction_tags"]], [("#ded-charity", 50.0, 2)]
+        )
         self.assertEqual(result["totals"]["ded_total"], 50)
 
 

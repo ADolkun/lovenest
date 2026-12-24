@@ -9,8 +9,6 @@ when a holding is first created: the verdict is stored on ``Asset.type`` and
 no later sync overwrites it, so a correction from the asset editor sticks.
 """
 
-from typing import Optional
-
 CASH_EQUIVALENT_TYPE = "cash_equivalent"
 
 # Government/treasury money-market funds and the major fiat-pegged stablecoins.
@@ -19,17 +17,37 @@ CASH_EQUIVALENT_TYPE = "cash_equivalent"
 CASH_EQUIVALENT_TICKERS = frozenset(
     {
         # Fidelity
-        "SPAXX", "FDRXX", "FZFXX", "SPRXX", "SPCXX", "FDLXX", "FZDXX",
+        "SPAXX",
+        "FDRXX",
+        "FZFXX",
+        "SPRXX",
+        "SPCXX",
+        "FDLXX",
+        "FZDXX",
         # Vanguard
-        "VMFXX", "VMRXX", "VUSXX", "VMSXX",
+        "VMFXX",
+        "VMRXX",
+        "VUSXX",
+        "VMSXX",
         # Schwab
-        "SWVXX", "SNVXX", "SNSXX", "SWGXX",
+        "SWVXX",
+        "SNVXX",
+        "SNSXX",
+        "SWGXX",
         # Stablecoins
-        "USDT", "USDC", "DAI", "BUSD", "TUSD", "USDP", "PYUSD", "FDUSD",
-        "GUSD", "EURC",
+        "USDT",
+        "USDC",
+        "DAI",
+        "BUSD",
+        "TUSD",
+        "USDP",
+        "PYUSD",
+        "FDUSD",
+        "GUSD",
+        "EURC",
     }
 )
 
 
-def is_cash_equivalent_ticker(ticker: Optional[str]) -> bool:
+def is_cash_equivalent_ticker(ticker: str | None) -> bool:
     return bool(ticker) and ticker.strip().upper() in CASH_EQUIVALENT_TICKERS

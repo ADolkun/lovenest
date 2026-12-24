@@ -10,9 +10,8 @@ authority for quantity and cost basis.
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Optional
 
 import pytest
 import pytest_asyncio
@@ -40,7 +39,7 @@ class _MockProvider(BankProvider):
 
     _holdings: list[HoldingData] = []
     _trades: list[TradeData] = []
-    _raise: Optional[Exception] = None
+    _raise: Exception | None = None
 
     @property
     def name(self) -> str:
@@ -91,7 +90,7 @@ async def connection(session: AsyncSession, test_user: User) -> BankConnection:
         institution_name="Mock Exchange",
         credentials={"key": "x"},
         status="active",
-        created_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
     )
     session.add(conn)
     await session.commit()
@@ -129,17 +128,13 @@ def _trade(
         kind=kind,
         quantity=Decimal(quantity),
         price=Decimal(price),
-        occurred_at=datetime(
-            when.year, when.month, when.day, hour, minute, tzinfo=timezone.utc
-        ),
+        occurred_at=datetime(when.year, when.month, when.day, hour, minute, tzinfo=UTC),
         notes=notes,
     )
 
 
 async def _ledger(session: AsyncSession) -> list[AssetTransaction]:
-    rows = await session.execute(
-        select(AssetTransaction).order_by(AssetTransaction.date, AssetTransaction.external_id)
-    )
+    rows = await session.execute(select(AssetTransaction).order_by(AssetTransaction.date, AssetTransaction.external_id))
     return list(rows.scalars().all())
 
 
@@ -150,19 +145,15 @@ async def _sync(
     synced_account_ids: set[str] | None = None,
 ) -> None:
     """One full pass in production order: holdings, then the ledger."""
-    await _sync_holdings(
-        session, user_id, connection, connection.credentials or {}, synced_account_ids
-    )
-    await _sync_trades(
-        session, connection, connection.credentials or {}, synced_account_ids
-    )
+    await _sync_holdings(session, user_id, connection, connection.credentials or {}, synced_account_ids)
+    await _sync_trades(session, connection, connection.credentials or {}, synced_account_ids)
     await session.commit()
 
 
 @pytest.mark.asyncio
 async def test_trades_land_on_the_ledger_and_drive_the_position(
     session: AsyncSession, test_user: User, connection: BankConnection
-):
+) -> None:
     _MockProvider._holdings = [_holding(quantity="30")]
     _MockProvider._trades = [
         _trade("tx-1", "buy", "20", "2"),
@@ -196,28 +187,25 @@ async def test_trades_land_on_the_ledger_and_drive_the_position(
 @pytest.mark.asyncio
 async def test_a_second_sync_over_the_same_payload_changes_nothing(
     session: AsyncSession, test_user: User, connection: BankConnection
-):
+) -> None:
     _MockProvider._holdings = [_holding(quantity="40")]
     _MockProvider._trades = [
         _trade("tx-1"),
         _trade(
-            "tx-2", when=date(2024, 6, 1),
+            "tx-2",
+            when=date(2024, 6, 1),
             notes="Coinbase staking_reward — income at receipt",
         ),
     ]
 
     await _sync(session, test_user.id, connection)
-    before = [
-        (t.id, t.external_id, t.quantity, t.price, t.notes) for t in await _ledger(session)
-    ]
+    before = [(t.id, t.external_id, t.quantity, t.price, t.notes) for t in await _ledger(session)]
     asset_before = (await session.execute(select(Asset))).scalar_one()
     position_before = (asset_before.units, asset_before.average_price, asset_before.realized_gain)
 
     await _sync(session, test_user.id, connection)
 
-    after = [
-        (t.id, t.external_id, t.quantity, t.price, t.notes) for t in await _ledger(session)
-    ]
+    after = [(t.id, t.external_id, t.quantity, t.price, t.notes) for t in await _ledger(session)]
     assert after == before
     assert before[1][-1] == "Coinbase staking_reward — income at receipt"
     asset_after = (await session.execute(select(Asset))).scalar_one()
@@ -227,7 +215,7 @@ async def test_a_second_sync_over_the_same_payload_changes_nothing(
 @pytest.mark.asyncio
 async def test_a_later_sync_appends_only_what_is_new(
     session: AsyncSession, test_user: User, connection: BankConnection
-):
+) -> None:
     _MockProvider._holdings = [_holding(quantity="20")]
     _MockProvider._trades = [_trade("tx-1")]
     await _sync(session, test_user.id, connection)
@@ -245,7 +233,7 @@ async def test_a_later_sync_appends_only_what_is_new(
 @pytest.mark.asyncio
 async def test_a_repeated_id_inside_one_payload_is_written_once(
     session: AsyncSession, test_user: User, connection: BankConnection
-):
+) -> None:
     """An overlapping cursor page hands the same transaction back twice."""
     _MockProvider._holdings = [_holding(quantity="20")]
     _MockProvider._trades = [_trade("tx-1"), _trade("tx-1")]
@@ -258,7 +246,7 @@ async def test_a_repeated_id_inside_one_payload_is_written_once(
 @pytest.mark.asyncio
 async def test_a_trade_with_no_holding_is_left_alone(
     session: AsyncSession, test_user: User, connection: BankConnection
-):
+) -> None:
     """The allowlist excluded the position; the ledger must not resurrect it."""
     _MockProvider._holdings = [_holding()]
     _MockProvider._trades = [_trade("tx-1", holding_external_id="w-doge")]
@@ -272,7 +260,7 @@ async def test_a_trade_with_no_holding_is_left_alone(
 @pytest.mark.asyncio
 async def test_a_provider_failure_costs_the_ledger_not_the_balances(
     session: AsyncSession, test_user: User, connection: BankConnection
-):
+) -> None:
     _MockProvider._holdings = [_holding()]
     _MockProvider._trades = [_trade("tx-1")]
     _MockProvider._raise = RuntimeError("history endpoint is down")
@@ -287,7 +275,7 @@ async def test_a_provider_failure_costs_the_ledger_not_the_balances(
 @pytest.mark.asyncio
 async def test_no_trades_leaves_the_snapshot_holding_untouched(
     session: AsyncSession, test_user: User, connection: BankConnection
-):
+) -> None:
     _MockProvider._holdings = [_holding()]
 
     await _sync(session, test_user.id, connection)
@@ -300,9 +288,10 @@ async def test_no_trades_leaves_the_snapshot_holding_untouched(
 @pytest.mark.asyncio
 async def test_a_sync_reporting_no_trades_still_reconciles_the_ledger(
     session: AsyncSession, test_user: User, connection: BankConnection
-):
+) -> None:
     """The holdings pass stomps `units` on every sync, so the replay runs on
-    every sync — including one where the provider hands back nothing new."""
+    every sync — including one where the provider hands back nothing new.
+    """
     _MockProvider._holdings = [_holding(quantity="20")]
     _MockProvider._trades = [_trade("tx-1")]
     await _sync(session, test_user.id, connection)
@@ -326,7 +315,7 @@ async def test_a_sync_reporting_no_trades_still_reconciles_the_ledger(
 @pytest.mark.asyncio
 async def test_trades_for_a_connection_with_no_holdings_go_nowhere(
     session: AsyncSession, test_user: User, connection: BankConnection
-):
+) -> None:
     """Assets sync disabled, or every holding excluded by the allowlist."""
     _MockProvider._trades = [_trade("tx-1")]
 
@@ -339,7 +328,7 @@ async def test_trades_for_a_connection_with_no_holdings_go_nowhere(
 @pytest.mark.asyncio
 async def test_a_ledger_short_of_the_balance_leaves_the_holding_a_snapshot(
     session: AsyncSession, test_user: User, connection: BankConnection
-):
+) -> None:
     """A sell whose buys arrived as transfers replays to zero (issue #70).
 
     `recompute_and_cache` reads zero units as a full exit and stamps a sell
@@ -362,7 +351,7 @@ async def test_a_ledger_short_of_the_balance_leaves_the_holding_a_snapshot(
 @pytest.mark.asyncio
 async def test_a_ledger_that_reconciles_once_the_history_is_whole_takes_over(
     session: AsyncSession, test_user: User, connection: BankConnection
-):
+) -> None:
     """The same holding, after the missing rows arrive: the ledger wins."""
     _MockProvider._holdings = [_holding(quantity="25")]
     _MockProvider._trades = [_trade("tx-1", "sell", "5", "4")]
@@ -384,7 +373,7 @@ async def test_a_ledger_that_reconciles_once_the_history_is_whole_takes_over(
 @pytest.mark.asyncio
 async def test_an_excluded_account_gets_no_ledger_rows(
     session: AsyncSession, test_user: User, connection: BankConnection
-):
+) -> None:
     """An account off the allowlist stops syncing, and a ledger row is a sync."""
     _MockProvider._holdings = [_holding(quantity="20")]
     _MockProvider._trades = [_trade("tx-1")]
@@ -400,7 +389,7 @@ async def test_an_excluded_account_gets_no_ledger_rows(
 @pytest.mark.asyncio
 async def test_a_same_day_buy_and_sell_replay_in_the_order_they_happened(
     session: AsyncSession, test_user: User, connection: BankConnection
-):
+) -> None:
     """Coinbase lists newest first, so the sell arrives before the buy."""
     _MockProvider._holdings = [_holding(quantity="0")]
     _MockProvider._trades = [
@@ -420,9 +409,10 @@ async def test_a_same_day_buy_and_sell_replay_in_the_order_they_happened(
 @pytest.mark.asyncio
 async def test_a_hand_set_sell_date_survives_the_replay(
     session: AsyncSession, test_user: User, connection: BankConnection
-):
+) -> None:
     """`_sync_holdings` declines to value a holding the user marked sold; the
-    trade sync must not undo the marking itself."""
+    trade sync must not undo the marking itself.
+    """
     _MockProvider._holdings = [_holding(quantity="20")]
     _MockProvider._trades = [_trade("tx-1")]
     await _sync(session, test_user.id, connection)
@@ -442,7 +432,7 @@ async def test_a_hand_set_sell_date_survives_the_replay(
 @pytest.mark.asyncio
 async def test_an_over_selling_ledger_is_not_believed(
     session: AsyncSession, test_user: User, connection: BankConnection
-):
+) -> None:
     """Sold out entirely, but most of it arrived as a transfer (issue #70).
 
     The replay clamps the over-sell to zero and the exchange reports zero too,
@@ -466,7 +456,7 @@ async def test_an_over_selling_ledger_is_not_believed(
 @pytest.mark.asyncio
 async def test_an_archived_holding_gets_no_new_ledger_rows(
     session: AsyncSession, test_user: User, connection: BankConnection
-):
+) -> None:
     """The provider stopped reporting it, so the holdings pass archived it."""
     _MockProvider._holdings = [_holding(quantity="20")]
     _MockProvider._trades = [_trade("tx-1")]

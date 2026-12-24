@@ -6,6 +6,14 @@ valid:
   - "// eslint-disable-next-line no-console -- the CLI prints its result\nconsole.log(1)"
   - "f() // eslint-disable-line no-alert -- the only dialog here"
   - "/* eslint no-console: \"error\" */"
+  # forms no tool honours
+  - "/// eslint-disable\nx()"
+  - "/** eslint-disable */\nx()"
+  - "// // eslint-disable\nx()"
+  - "// text // eslint-disable\nx()"
+  - "//// @ts-nocheck\nx()"
+  - "/* @ts-nocheck */\nx()"
+  - "/** @ts-nocheck */\nx()"
 invalid:
   - '/* eslint complexity: ["error", 10], no-console: "off" */'
   - '/* eslint complexity: warn */'
@@ -17,3 +25,36 @@ invalid:
   - "/* eslint no-console: \"off\" */\nf()"
   - "/* eslint no-console: 0, eqeqeq: 2 */"
   - "// @TS-NOCHECK\nf()"
+  # eslint-disable
+  - "//eslint-disable\nx()"
+  - "// eslint-disable\nx()"
+  - "/* eslint-disable */\nx()"
+  - "/*\n  eslint-disable */\nx()"
+  - "//eslint-disable -- why it is\nx()"
+  - "// eslint-disable -- why it is\nx()"
+  - "/* eslint-disable -- why it is */\nx()"
+  - "/*\n  eslint-disable -- why it is */\nx()"
+  # oxlint-disable
+  - "//oxlint-disable\nx()"
+  - "// oxlint-disable\nx()"
+  - "/* oxlint-disable */\nx()"
+  - "/*\n  oxlint-disable */\nx()"
+  - "//oxlint-disable -- why it is\nx()"
+  - "// oxlint-disable -- why it is\nx()"
+  - "/* oxlint-disable -- why it is */\nx()"
+  - "/*\n  oxlint-disable -- why it is */\nx()"
+  # @ts-nocheck
+  - "//@ts-nocheck\nx()"
+  - "// @ts-nocheck\nx()"
+  - "/// @ts-nocheck\nx()"
+  - "//@ts-nocheck -- why it is\nx()"
+  - "// @ts-nocheck -- why it is\nx()"
+  - "/// @ts-nocheck -- why it is\nx()"
+  # eslint no-alert: off
+  - "/* eslint no-alert: off */\nx()"
+  - "/*\n  eslint no-alert: off */\nx()"
+  - "/* eslint no-alert: off -- why it is */\nx()"
+  - "/*\n  eslint no-alert: off -- why it is */\nx()"
+  # oxlint no-alert: off
+  - "/* oxlint no-alert: off */\nx()"
+  - "/* oxlint no-alert: off -- why it is */\nx()"

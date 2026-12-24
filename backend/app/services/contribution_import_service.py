@@ -13,7 +13,6 @@ import io
 import uuid
 from collections import Counter
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Optional
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -94,9 +93,10 @@ _ACCOUNT_CANDIDATES = (
 )
 
 
-def _account_column(headers: list[str], mapping: dict[str, str]) -> Optional[str]:
+def _account_column(headers: list[str], mapping: dict[str, str]) -> str | None:
     """The account header, if the file has one the required columns did not
-    already claim."""
+    already claim.
+    """
     index = _header_index(headers)
     claimed = set(mapping.values())
     for candidate in _ACCOUNT_CANDIDATES:
@@ -142,10 +142,11 @@ def _crosses_boundary(action: str) -> bool:
 
 
 def parse_history_csv(
-    content: bytes, date_format: Optional[str] = None
+    content: bytes, date_format: str | None = None
 ) -> tuple[list[str], list[ContributionImportRow], list[ContributionImportSkip]]:
     """Read an account history into the rows that cross the boundary, plus the
-    rows that do not and why."""
+    rows that do not and why.
+    """
     text = _decode(content)
     rows = list(csv.reader(io.StringIO(text), dialect=_sniff_csv_dialect(text)))
     header_at, headers, mapping = _find_header(rows)
@@ -161,11 +162,7 @@ def parse_history_csv(
     # the line left after the preamble was dropped.
     dropped = len(content) - len(content.lstrip(_PREAMBLE_BYTES))
     first_line = header_at + 2 + content[:dropped].count(b"\n")
-    data = [
-        (first_line + offset, row)
-        for offset, row in enumerate(rows[header_at + 1:])
-        if len(row) >= len(headers)
-    ]
+    data = [(first_line + offset, row) for offset, row in enumerate(rows[header_at + 1 :]) if len(row) >= len(headers)]
 
     formats = _date_formats(date_format, [row[positions["date"]] for _, row in data])
 
@@ -178,38 +175,40 @@ def parse_history_csv(
 
         kind = classify_flow(action, amount)
         if kind is None or amount is None:
-            skipped.append(ContributionImportSkip(
-                row_number=number,
-                action=action,
-                reason=(
-                    "could not read the amount"
-                    if amount is None and _crosses_boundary(action)
-                    else "not a contribution or distribution"
-                ),
-            ))
+            skipped.append(
+                ContributionImportSkip(
+                    row_number=number,
+                    action=action,
+                    reason=(
+                        "could not read the amount"
+                        if amount is None and _crosses_boundary(action)
+                        else "not a contribution or distribution"
+                    ),
+                )
+            )
             continue
 
         when = _parse_date(cells["date"], formats)
         if when is None:
-            skipped.append(ContributionImportSkip(
-                row_number=number, action=action, reason="could not read the date"
-            ))
+            skipped.append(ContributionImportSkip(row_number=number, action=action, reason="could not read the date"))
             continue
 
-        matched.append(ContributionImportRow(
-            row_number=number,
-            date=when,
-            tax_year=tax_year_for(action, when),
-            kind=kind,
-            # A distribution has no party — it is the account paying out,
-            # whoever put the money there — and the table's check constraint
-            # says as much. "EMPLOYER CONTRIBUTION" on the paying-out side of a
-            # transfer would otherwise be refused by the database.
-            party=classify_party(action) if kind == "contribution" else "self",
-            amount=float(abs(amount).quantize(_CENTS, rounding=ROUND_HALF_UP)),
-            action=action,
-            account=row[account_at].strip() or None if account_at is not None else None,
-        ))
+        matched.append(
+            ContributionImportRow(
+                row_number=number,
+                date=when,
+                tax_year=tax_year_for(action, when),
+                kind=kind,
+                # A distribution has no party — it is the account paying out,
+                # whoever put the money there — and the table's check constraint
+                # says as much. "EMPLOYER CONTRIBUTION" on the paying-out side of a
+                # transfer would otherwise be refused by the database.
+                party=classify_party(action) if kind == "contribution" else "self",
+                amount=float(abs(amount).quantize(_CENTS, rounding=ROUND_HALF_UP)),
+                action=action,
+                account=row[account_at].strip() or None if account_at is not None else None,
+            )
+        )
     return headers, matched, skipped
 
 
@@ -220,7 +219,7 @@ def _accounts_in(matched: list[ContributionImportRow]) -> list[str]:
 def _narrow_to_account(
     matched: list[ContributionImportRow],
     skipped: list[ContributionImportSkip],
-    account: Optional[str],
+    account: str | None,
 ) -> list[ContributionImportRow]:
     """Keep only the rows belonging to the account being imported.
 
@@ -237,8 +236,7 @@ def _narrow_to_account(
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=(
-                    "This file covers more than one account "
-                    f"({', '.join(found)}). Choose which one this wallet is."
+                    f"This file covers more than one account ({', '.join(found)}). Choose which one this wallet is."
                 ),
             )
         return matched
@@ -253,19 +251,23 @@ def _narrow_to_account(
             if unattributed_is_ours:
                 kept.append(row)
             else:
-                skipped.append(ContributionImportSkip(
-                    row_number=row.row_number,
-                    action=row.action,
-                    reason="the file names no account for this row",
-                ))
+                skipped.append(
+                    ContributionImportSkip(
+                        row_number=row.row_number,
+                        action=row.action,
+                        reason="the file names no account for this row",
+                    )
+                )
         elif row.account.casefold() == wanted.casefold():
             kept.append(row)
         else:
-            skipped.append(ContributionImportSkip(
-                row_number=row.row_number,
-                action=row.action,
-                reason=f"belongs to another account ({row.account})",
-            ))
+            skipped.append(
+                ContributionImportSkip(
+                    row_number=row.row_number,
+                    action=row.action,
+                    reason=f"belongs to another account ({row.account})",
+                )
+            )
     return kept
 
 
@@ -291,21 +293,20 @@ def _fingerprint(kind: str, party: str, amount: Decimal, when, tax_year: int) ->
     )
 
 
-async def _already_imported(
-    session: AsyncSession, workspace_id: uuid.UUID, group_id: uuid.UUID
-) -> Counter:
+async def _already_imported(session: AsyncSession, workspace_id: uuid.UUID, group_id: uuid.UUID) -> Counter:
     rows = (
-        await session.execute(
-            select(AssetContribution).where(
-                AssetContribution.group_id == group_id,
-                AssetContribution.workspace_id == workspace_id,
+        (
+            await session.execute(
+                select(AssetContribution).where(
+                    AssetContribution.group_id == group_id,
+                    AssetContribution.workspace_id == workspace_id,
+                )
             )
         )
-    ).scalars().all()
-    return Counter(
-        _fingerprint(row.kind, row.party, Decimal(str(row.amount)), row.date, row.tax_year)
-        for row in rows
+        .scalars()
+        .all()
     )
+    return Counter(_fingerprint(row.kind, row.party, Decimal(str(row.amount)), row.date, row.tax_year) for row in rows)
 
 
 def _mark_duplicates(matched: list[ContributionImportRow], stored: Counter) -> int:
@@ -332,8 +333,8 @@ async def preview(
     content: bytes,
     *,
     group_id: uuid.UUID,
-    account: Optional[str] = None,
-    date_format: Optional[str] = None,
+    account: str | None = None,
+    date_format: str | None = None,
 ) -> ContributionImportPreview:
     """What importing this file would do, without doing any of it."""
     await contribution_service._require_group(session, group_id, workspace_id)
@@ -371,9 +372,9 @@ async def import_contributions(
     content: bytes,
     *,
     group_id: uuid.UUID,
-    account: Optional[str] = None,
-    filename: Optional[str] = None,
-    date_format: Optional[str] = None,
+    account: str | None = None,
+    filename: str | None = None,
+    date_format: str | None = None,
 ) -> ContributionImportResult:
     """Write the file's contributions to one wallet, once."""
     await contribution_service._require_group(session, group_id, workspace_id)
@@ -385,9 +386,7 @@ async def import_contributions(
     if not fresh:
         # No log for an import that wrote nothing: the history list is a list of
         # undoable things, and this one has nothing to take back.
-        return ContributionImportResult(
-            import_id=None, created=0, duplicates=duplicates, skipped=len(skipped)
-        )
+        return ContributionImportResult(import_id=None, created=0, duplicates=duplicates, skipped=len(skipped))
 
     log = ImportLog(
         user_id=user_id,
@@ -404,19 +403,19 @@ async def import_contributions(
     await session.flush()
 
     for row in fresh:
-        session.add(AssetContribution(
-            workspace_id=workspace_id,
-            group_id=group_id,
-            kind=row.kind,
-            party=row.party,
-            amount=_amount(row),
-            date=row.date,
-            tax_year=row.tax_year,
-            source="import",
-            import_id=log.id,
-        ))
+        session.add(
+            AssetContribution(
+                workspace_id=workspace_id,
+                group_id=group_id,
+                kind=row.kind,
+                party=row.party,
+                amount=_amount(row),
+                date=row.date,
+                tax_year=row.tax_year,
+                source="import",
+                import_id=log.id,
+            )
+        )
     await session.commit()
 
-    return ContributionImportResult(
-        import_id=log.id, created=len(fresh), duplicates=duplicates, skipped=len(skipped)
-    )
+    return ContributionImportResult(import_id=log.id, created=len(fresh), duplicates=duplicates, skipped=len(skipped))

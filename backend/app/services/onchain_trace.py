@@ -19,9 +19,9 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any, Literal, Optional
+from typing import Any, Literal
 
 from app.providers.base import ProviderNotConfiguredError, ProviderRateLimited
 from app.providers.onchain import (
@@ -69,14 +69,14 @@ TERMINAL_RATE_LIMITED = "rate_limited"
 
 @dataclass(frozen=True)
 class TraceWindow:
-    since: Optional[datetime] = None
-    until: Optional[datetime] = None
+    since: datetime | None = None
+    until: datetime | None = None
 
 
 @dataclass(frozen=True)
 class UnfinishedWindow:
-    since: Optional[datetime]
-    until: Optional[datetime]
+    since: datetime | None
+    until: datetime | None
     reason: str
 
 
@@ -87,11 +87,11 @@ class TraceNode:
     address: str
     depth: int
     symbol: str
-    balance: Optional[Decimal] = None
-    balance_observed_at: Optional[datetime] = None
-    terminal_reason: Optional[str] = None
+    balance: Decimal | None = None
+    balance_observed_at: datetime | None = None
+    terminal_reason: str | None = None
     effective_window: TraceWindow = field(default_factory=TraceWindow)
-    coverage: Optional[TransferCoverage] = None
+    coverage: TransferCoverage | None = None
     window_coverages: list[TransferCoverage] = field(default_factory=list)
     unfinished_windows: list[UnfinishedWindow] = field(default_factory=list)
     stop_reasons: list[str] = field(default_factory=list)
@@ -113,7 +113,7 @@ class TraceEdge:
 class TraceInterruption:
     code: Literal["deadline_exceeded", "upstream_rate_limited"]
     phase: Literal["history", "balances"]
-    retry_after_seconds: Optional[int] = None
+    retry_after_seconds: int | None = None
 
 
 @dataclass
@@ -123,7 +123,7 @@ class TraceResult:
     nodes: list[TraceNode] = field(default_factory=list)
     edges: list[TraceEdge] = field(default_factory=list)
     truncated: bool = False
-    interruption: Optional[TraceInterruption] = None
+    interruption: TraceInterruption | None = None
     scope: Literal["native_coin"] = "native_coin"
     root_window: TraceWindow = field(default_factory=TraceWindow)
 
@@ -136,10 +136,10 @@ class TraceResult:
 class _Pending:
     address: str
     depth: int
-    since: Optional[datetime]
-    until: Optional[datetime]
+    since: datetime | None
+    until: datetime | None
     done: bool = False
-    coverage: Optional[TransferCoverage] = None
+    coverage: TransferCoverage | None = None
     reasons: list[str] = field(default_factory=list)
     has_items: bool = False
 
@@ -148,7 +148,7 @@ class _Pending:
 class TraceState:
     """The actual bounded frontier and completed observations, never a replay recipe."""
 
-    result: Optional[TraceResult] = None
+    result: TraceResult | None = None
     work: list[_Pending] = field(default_factory=list)
     reads: dict[str, Any] = field(default_factory=dict)
     expanded: list[str] = field(default_factory=list)
@@ -160,7 +160,8 @@ class TraceState:
         if self.reads.get("limited"):
             return False
         return any(not work.done for work in self.work) or (
-            self.result is not None and self.result.interruption is not None
+            self.result is not None
+            and self.result.interruption is not None
             and self.result.interruption.phase == "balances"
         )
 
@@ -172,7 +173,7 @@ def resolve_chain(chain_key: str) -> Chain:
     return chain
 
 
-def _as_utc(moment: Optional[datetime]) -> Optional[datetime]:
+def _as_utc(moment: datetime | None) -> datetime | None:
     """Read a naive timestamp as UTC rather than as the server's local time.
 
     The window is what makes a trace a claim about *this* money, and a server
@@ -182,7 +183,7 @@ def _as_utc(moment: Optional[datetime]) -> Optional[datetime]:
     if moment is None:
         return None
     try:
-        return moment.replace(tzinfo=moment.tzinfo or timezone.utc).astimezone(timezone.utc)
+        return moment.replace(tzinfo=moment.tzinfo or UTC).astimezone(UTC)
     except (OverflowError, ValueError) as exc:
         raise ValueError("Date is outside the supported UTC range.") from exc
 
@@ -194,10 +195,10 @@ async def trace(
     direction: Direction = "out",
     max_hops: int = 3,
     max_branches: int = 3,
-    min_amount: Optional[Decimal] = None,
-    since: Optional[datetime] = None,
-    until: Optional[datetime] = None,
-    state: Optional[TraceState] = None,
+    min_amount: Decimal | None = None,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    state: TraceState | None = None,
 ) -> TraceResult:
     """Continue a bounded frontier, preserving selected edges and read observations.
 
@@ -223,11 +224,18 @@ async def trace(
     if state.result is None:
         root_window = TraceWindow(since, until)
         root = TraceNode(
-            id=_node_id(chain, start), chain=chain.key, address=start, depth=0,
-            symbol=chain.symbol, effective_window=root_window,
+            id=_node_id(chain, start),
+            chain=chain.key,
+            address=start,
+            depth=0,
+            symbol=chain.symbol,
+            effective_window=root_window,
         )
         state.result = TraceResult(
-            root=root.id, direction=direction, nodes=[root], root_window=root_window,
+            root=root.id,
+            direction=direction,
+            nodes=[root],
+            root_window=root_window,
         )
         state.work.append(_Pending(start, 0, since, until))
     result = state.result
@@ -235,7 +243,7 @@ async def trace(
     # Work added for a converging, already-seen address waits for explicit
     # continuation. This preserves the original once-per-address request bound.
     queue = [work for work in state.work if not work.done]
-    current: Optional[_Pending] = None
+    current: _Pending | None = None
     consumed = False
     phase: Literal["history", "balances"] = "history"
     deadline = time.monotonic() + TIME_BUDGET_SECONDS
@@ -256,11 +264,16 @@ async def trace(
                 _check_deadline(deadline)
                 try:
                     page = await transfers(
-                        chain, current.address, limit=TRANSFERS_PER_NODE,
-                        since=current.since, until=current.until,
-                        client=client, deadline=deadline, read_state=state.reads,
+                        chain,
+                        current.address,
+                        limit=TRANSFERS_PER_NODE,
+                        since=current.since,
+                        until=current.until,
+                        client=client,
+                        deadline=deadline,
+                        read_state=state.reads,
                     )
-                except (OnchainDeadlineExceeded, ProviderNotConfiguredError, ProviderRateLimited):
+                except OnchainDeadlineExceeded, ProviderNotConfiguredError, ProviderRateLimited:
                     raise
                 except Exception:
                     # Safe codes only. Provider failures must not expose URLs,
@@ -274,7 +287,9 @@ async def trace(
                     if page.interruption == "upstream_rate_limited" and not _has_progress(state):
                         raise OnchainRateLimited("Trace provider throttled", page.retry_after_seconds)
                     result.interruption = TraceInterruption(
-                        page.interruption, "history", page.retry_after_seconds,
+                        page.interruption,
+                        "history",
+                        page.retry_after_seconds,
                     )
                     break
 
@@ -288,7 +303,7 @@ async def trace(
                     _check_deadline(deadline)
                     node.balance = balance
                     if balance is not None:
-                        node.balance_observed_at = datetime.now(timezone.utc)
+                        node.balance_observed_at = datetime.now(UTC)
     except OnchainDeadlineExceeded:
         result.interruption = TraceInterruption("deadline_exceeded", phase)
     except TimeoutError:
@@ -299,7 +314,8 @@ async def trace(
         if phase == "history" and not _has_progress(state):
             raise
         result.interruption = TraceInterruption(
-            "upstream_rate_limited", phase,
+            "upstream_rate_limited",
+            phase,
             exc.retry_after_seconds if isinstance(exc, OnchainRateLimited) else None,
         )
 
@@ -308,13 +324,16 @@ async def trace(
         # only already-retained evidence here; never issue another RPC.
         if current is not None and not consumed:
             page = retained_transfers(
-                chain, current.address, limit=TRANSFERS_PER_NODE,
-                since=current.since, until=current.until, read_state=state.reads,
+                chain,
+                current.address,
+                limit=TRANSFERS_PER_NODE,
+                since=current.since,
+                until=current.until,
+                read_state=state.reads,
             )
             if page is not None:
                 _consume_page(state, current, page, chain, branches, min_amount, queue)
-        reason = ("time_budget" if result.interruption.code == "deadline_exceeded"
-                  else "upstream_rate_limited")
+        reason = "time_budget" if result.interruption.code == "deadline_exceeded" else "upstream_rate_limited"
         if current is not None:
             current.done = False
             if reason not in current.reasons:
@@ -328,9 +347,7 @@ async def trace(
 
 def _has_progress(state: TraceState) -> bool:
     return bool(state.result and state.result.edges) or any(
-        work.coverage is not None and (
-            work.coverage.pages_read or work.coverage.payloads_read
-        ) for work in state.work
+        work.coverage is not None and (work.coverage.pages_read or work.coverage.payloads_read) for work in state.work
     )
 
 
@@ -368,10 +385,17 @@ def _consume_page(state, work, page, chain, branches, min_amount, queue) -> None
         edge_key = (transfer.reference, _node_id(chain, transfer.sender), _node_id(chain, transfer.recipient))
         if edge_key not in seen_edges:
             seen_edges.add(edge_key)
-            result.edges.append(TraceEdge(
-                source=edge_key[1], target=edge_key[2], chain=chain.key, symbol=chain.symbol,
-                amount=transfer.amount, reference=transfer.reference, occurred_at=transfer.occurred_at,
-            ))
+            result.edges.append(
+                TraceEdge(
+                    source=edge_key[1],
+                    target=edge_key[2],
+                    chain=chain.key,
+                    symbol=chain.symbol,
+                    amount=transfer.amount,
+                    reference=transfer.reference,
+                    occurred_at=transfer.occurred_at,
+                )
+            )
         other = transfer.counterparty(work.address)
         other_id = _node_id(chain, other)
         window = TraceWindow(
@@ -382,8 +406,12 @@ def _consume_page(state, work, page, chain, branches, min_amount, queue) -> None
         existing = other_id in nodes
         if not existing:
             child = TraceNode(
-                id=other_id, chain=chain.key, address=other, depth=depth,
-                symbol=chain.symbol, effective_window=window,
+                id=other_id,
+                chain=chain.key,
+                address=other,
+                depth=depth,
+                symbol=chain.symbol,
+                effective_window=window,
             )
             nodes[other_id] = child
             result.nodes.append(child)
@@ -392,8 +420,7 @@ def _consume_page(state, work, page, chain, branches, min_amount, queue) -> None
         # Address-only dedup would lose a wider inherited horizon. A shallower
         # arrival also has more hop budget; it is separate bounded work.
         if any(
-            prior.address == other and prior.depth <= depth
-            and _contains(TraceWindow(prior.since, prior.until), window)
+            prior.address == other and prior.depth <= depth and _contains(TraceWindow(prior.since, prior.until), window)
             for prior in state.work
         ):
             continue
@@ -421,15 +448,15 @@ def _summarize(state: TraceState, chain: Chain, hops: int) -> None:
         for work in work_items:
             if work.depth >= hops:
                 work.done = True
-                work.reasons = [reason for reason in work.reasons
-                                if reason not in {"max_hops", "unexpanded_window"}]
+                work.reasons = [reason for reason in work.reasons if reason not in {"max_hops", "unexpanded_window"}]
                 # A recovered shorter path can finish this capped obligation.
                 # Retain its observations and every unrelated gap.
                 if not any(
-                    prior.depth < hops and prior.done
-                    and prior.coverage is not None and prior.coverage.complete
-                    and _contains(TraceWindow(prior.since, prior.until),
-                                  TraceWindow(work.since, work.until))
+                    prior.depth < hops
+                    and prior.done
+                    and prior.coverage is not None
+                    and prior.coverage.complete
+                    and _contains(TraceWindow(prior.since, prior.until), TraceWindow(work.since, work.until))
                     for prior in work_items
                 ):
                     work.reasons.append("max_hops")
@@ -441,15 +468,24 @@ def _summarize(state: TraceState, chain: Chain, hops: int) -> None:
         if node.stop_reasons:
             reasons = node.stop_reasons
             node.terminal_reason = (
-                TERMINAL_POOLED if "high_activity" in reasons else
-                TERMINAL_RATE_LIMITED if "upstream_rate_limited" in reasons else
-                TERMINAL_BUDGET if {"time_budget", "node_limit"}.intersection(reasons) else
-                TERMINAL_MAX_HOPS if reasons == ["max_hops"] else
-                TERMINAL_UNAVAILABLE if "provider_unavailable" in reasons else
-                TERMINAL_PARTIAL
+                TERMINAL_POOLED
+                if "high_activity" in reasons
+                else TERMINAL_RATE_LIMITED
+                if "upstream_rate_limited" in reasons
+                else TERMINAL_BUDGET
+                if {"time_budget", "node_limit"}.intersection(reasons)
+                else TERMINAL_MAX_HOPS
+                if reasons == ["max_hops"]
+                else TERMINAL_UNAVAILABLE
+                if "provider_unavailable" in reasons
+                else TERMINAL_PARTIAL
             )
             if state.selected.get(node.id) and not {
-                "high_activity", "upstream_rate_limited", "time_budget", "node_limit", "max_hops",
+                "high_activity",
+                "upstream_rate_limited",
+                "time_budget",
+                "node_limit",
+                "max_hops",
             }.intersection(reasons):
                 node.terminal_reason = None
         elif state.selected.get(node.id):
@@ -458,8 +494,7 @@ def _summarize(state: TraceState, chain: Chain, hops: int) -> None:
             # Zero selected branches is only a no-movement claim if the
             # provider examined a complete empty window.
             node.terminal_reason = (
-                TERMINAL_NO_MATCH if any(work.has_items for work in work_items)
-                else TERMINAL_NO_MOVEMENT
+                TERMINAL_NO_MATCH if any(work.has_items for work in work_items) else TERMINAL_NO_MOVEMENT
             )
     result.truncated = any(node.stop_reasons or node.unfinished_windows for node in result.nodes)
 
@@ -469,7 +504,7 @@ def _pick(
     address: str,
     direction: Direction,
     branches: int,
-    min_amount: Optional[Decimal],
+    min_amount: Decimal | None,
 ) -> tuple[list[Transfer], int]:
     """The transfers worth following: right way, big enough, largest first."""
     candidates = [
@@ -479,16 +514,12 @@ def _pick(
         and transfer.counterparty(address) != address
         and (min_amount is None or transfer.amount >= min_amount)
     ]
-    candidates.sort(
-        key=lambda t: (t.amount, t.occurred_at, t.reference, t.sender, t.recipient), reverse=True
-    )
+    candidates.sort(key=lambda t: (t.amount, t.occurred_at, t.reference, t.sender, t.recipient), reverse=True)
     return candidates[:branches], max(0, len(candidates) - branches)
 
 
 def _contains(outer: TraceWindow, inner: TraceWindow) -> bool:
-    return (
-        outer.since is None or (inner.since is not None and outer.since <= inner.since)
-    ) and (
+    return (outer.since is None or (inner.since is not None and outer.since <= inner.since)) and (
         outer.until is None or (inner.until is not None and outer.until >= inner.until)
     )
 
@@ -515,16 +546,14 @@ def _node_id(chain: Chain, address: str) -> str:
 
 def _check_deadline(deadline: float) -> None:
     if time.monotonic() >= deadline:
-        raise OnchainDeadlineExceeded()
+        raise OnchainDeadlineExceeded
 
 
-async def _balance_or_none(
-    chain: Chain, address: str, client, *, deadline: Optional[float] = None
-) -> Optional[Decimal]:
+async def _balance_or_none(chain: Chain, address: str, client, *, deadline: float | None = None) -> Decimal | None:
     """A node's balance is context, not the answer — never fail the trace for it."""
     try:
         return await native_balance(chain, address, client=client, deadline=deadline)
-    except (OnchainDeadlineExceeded, ProviderRateLimited):
+    except OnchainDeadlineExceeded, ProviderRateLimited:
         raise
     except Exception:
         logger.debug("No balance for %s", address, exc_info=True)

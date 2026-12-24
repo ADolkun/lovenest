@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from app.providers.base import ProviderRateLimited
@@ -38,7 +38,7 @@ class TraceReads:
     the enclosing checkpoint expires; Restart creates a new dictionary.
     """
 
-    def __init__(self, state: dict[str, Any], chain: str, source: str, window: str):
+    def __init__(self, state: dict[str, Any], chain: str, source: str, window: str) -> None:
         if state and state.get("version") != READ_STATE_VERSION:
             raise ValueError("Trace read state is incompatible; restart the trace.")
         state.setdefault("version", READ_STATE_VERSION)
@@ -50,9 +50,14 @@ class TraceReads:
         if window not in histories and len(histories) >= MAX_HISTORY_WINDOWS:
             state["limited"] = True
             raise ValueError("Trace retained window limit reached; restart the trace.")
-        self.history = histories.setdefault(window, {
-            "fetched_at": datetime.now(timezone.utc).isoformat(), "pages": {}, "payloads": {},
-        })
+        self.history = histories.setdefault(
+            window,
+            {
+                "fetched_at": datetime.now(UTC).isoformat(),
+                "pages": {},
+                "payloads": {},
+            },
+        )
         self.state = state
         self.transactions = state.setdefault("transactions", {})
         self.source = source
@@ -65,8 +70,12 @@ class TraceReads:
         return min(MAX_HISTORY_PAGES, completed + allowance)
 
     async def read(
-        self, key: str, fetch: Callable[[], Awaitable[Any]], valid: Callable[[Any], bool],
-        *, transaction: bool = False,
+        self,
+        key: str,
+        fetch: Callable[[], Awaitable[Any]],
+        valid: Callable[[Any], bool],
+        *,
+        transaction: bool = False,
     ) -> Any:
         cache = self.transactions if transaction else self.history["pages"]
         key = self.source + ":" + key if transaction else key
@@ -75,7 +84,7 @@ class TraceReads:
         if key in self.responses:
             return self.responses[key]
         if self.replay or self.state.get("limited"):
-            raise ReadPending()
+            raise ReadPending
         try:
             payload = await fetch()
         except BaseException as exc:
@@ -83,7 +92,7 @@ class TraceReads:
             raise
         self.responses[key] = payload
         if valid(payload):
-            entry = {"payload": payload, "fetched_at": datetime.now(timezone.utc).isoformat()}
+            entry = {"payload": payload, "fetched_at": datetime.now(UTC).isoformat()}
             size = len(json.dumps(entry, separators=(",", ":")).encode())
             used = self.state.get("bytes", 0)
             if used + size > MAX_READ_BYTES or (transaction and len(cache) >= MAX_TRANSACTION_READS):

@@ -1,4 +1,5 @@
 """Read-only activity: source facts, qualified relationships and bounded coverage."""
+
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal

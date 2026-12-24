@@ -8,12 +8,13 @@ derives a per-account status), so the rules live here rather than in either,
 and the two cannot drift apart.
 """
 
-from typing import Iterable, Literal, Optional
+from collections.abc import Iterable
+from typing import Literal
 
 AccountStatus = Literal["included", "excluded", "pending"]
 
 
-def allowlist_ids(settings: Optional[dict]) -> Optional[set[str]]:
+def allowlist_ids(settings: dict | None) -> set[str] | None:
     """Read the tri-state `account_allowlist`.
 
     The difference between the first two states is the compatibility contract:
@@ -32,14 +33,12 @@ def allowlist_ids(settings: Optional[dict]) -> Optional[set[str]]:
     return {str(item) for item in raw}
 
 
-def seen_account_ids(settings: Optional[dict]) -> set[str]:
+def seen_account_ids(settings: dict | None) -> set[str]:
     """Every provider account id the last sync saw, before the allowlist filter."""
     return {str(item) for item in (settings or {}).get("seen_account_ids") or []}
 
 
-def known_account_ids(
-    settings: Optional[dict], imported_ids: Iterable[str] = ()
-) -> set[str]:
+def known_account_ids(settings: dict | None, imported_ids: Iterable[str] = ()) -> set[str]:
     """The accounts the user has already had a chance to see.
 
     The pinned `reviewed_account_ids` when there is one. Without it — an
@@ -55,9 +54,7 @@ def known_account_ids(
     return seen_account_ids(settings) | set(imported_ids)
 
 
-def account_status(
-    settings: Optional[dict], external_id: str, known: set[str]
-) -> AccountStatus:
+def account_status(settings: dict | None, external_id: str, known: set[str]) -> AccountStatus:
     """Classify one provider account against the allowlist.
 
     Derived at read time, never stored, so it cannot drift from the allowlist
