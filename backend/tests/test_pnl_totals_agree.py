@@ -21,9 +21,10 @@ and every reader must give each of them the same figure.
 import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 import pytest
+from sqlalchemy.engine.interfaces import DBAPIConnection
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.account import Account
@@ -54,7 +55,7 @@ async def month_of_cases(
     food, transport, salary = test_categories
     ws = test_workspace.id
 
-    def account(name: str, type_) -> Account:
+    def account(name: str, type_: str) -> Account:
         return Account(
             id=uuid.uuid4(),
             user_id=test_user.id,
@@ -73,7 +74,15 @@ async def month_of_cases(
     session.add_all([checking, card, savings])
     await session.flush()
 
-    def tx(acct, amount, day, type_, description, category=None, **extra) -> Transaction:
+    def tx(
+        acct: Account,
+        amount: str,
+        day: int,
+        type_: str,
+        description: str,
+        category: Category | None = None,
+        **extra: object,
+    ) -> Transaction:
         return Transaction(
             id=uuid.uuid4(),
             user_id=test_user.id,
@@ -171,7 +180,7 @@ async def test_income_expense_report(
         # The report buckets by `to_char(date, 'YYYY-MM')`; PostgreSQL has it.
         connection = await session.connection()
         await connection.run_sync(
-            lambda conn: conn.connection.dbapi_connection.create_function(
+            lambda conn: cast("DBAPIConnection", conn.connection.dbapi_connection).create_function(
                 "to_char", 2, lambda value, _fmt: None if value is None else str(value)[:7]
             )
         )
@@ -362,7 +371,9 @@ async def _shared_workspace_split(session: AsyncSession, creator: str = "payer")
     }
 
 
-async def _expenses_by_reader(session: AsyncSession, user_id: uuid.UUID, workspace_id, dining_id) -> dict[str, Any]:
+async def _expenses_by_reader(
+    session: AsyncSession, user_id: uuid.UUID, workspace_id: uuid.UUID, dining_id: uuid.UUID
+) -> dict[str, Any]:
     summary = await dashboard_service.get_summary(session, workspace_id, user_id, MONTH)
     spending = await dashboard_service.get_spending_by_category(
         session,
@@ -440,11 +451,11 @@ def _expected(readers: dict[str, Any], expenses: float) -> dict[str, Any]:
 @pytest.mark.parametrize("creator", ["payer", "member"])
 @pytest.mark.parametrize("seat", list(SPLIT_EXPENSES))
 async def test_a_split_reads_the_viewers_part_in_every_reader(
-    session: AsyncSession, clean_db: None, seat, creator: str
+    session: AsyncSession, clean_db: None, seat: str, creator: str
 ) -> None:
     connection = await session.connection()
     await connection.run_sync(
-        lambda conn: conn.connection.dbapi_connection.create_function(
+        lambda conn: cast("DBAPIConnection", conn.connection.dbapi_connection).create_function(
             "to_char", 2, lambda value, _fmt: None if value is None else str(value)[:7]
         )
     )
