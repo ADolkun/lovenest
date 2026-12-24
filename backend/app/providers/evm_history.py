@@ -15,13 +15,14 @@ import json
 import re
 import time
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
-from fastapi import Response
+import httpx
 
 from app.providers import onchain
 from app.providers.onchain_reads import MAX_HISTORY_PAGES, interruption_code
 from app.providers.onchain_transport import (
+    JsonValue,
     OnchainDeadlineExceeded,
     OnchainRequestLimitExceeded,
     RequestBudget,
@@ -48,7 +49,7 @@ MAX_TRACE_FRAMES = 4096
 _NETWORKS = {"ethereum": 1, "base": 8453, "polygon": 137}
 
 
-def _uint(value: Any, bits: int = 256) -> int | None:
+def _uint(value: object, bits: int = 256) -> int | None:
     if isinstance(value, bool) or not isinstance(value, (str, int)):
         return None
     try:
@@ -58,7 +59,7 @@ def _uint(value: Any, bits: int = 256) -> int | None:
         return None
 
 
-def _hex(value: Any, size: int) -> str | None:
+def _hex(value: object, size: int) -> str | None:
     return (
         value.lower()
         if isinstance(value, str) and re.fullmatch(r"0x[0-9a-fA-F]{" + str(size * 2) + "}", value)
@@ -66,7 +67,11 @@ def _hex(value: Any, size: int) -> str | None:
     )
 
 
-def _mapping(value: Any) -> dict[str, Any]:
+def _hex32(value: object) -> str | None:
+    return _hex(value, 32)
+
+
+def _mapping(value: object) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
@@ -90,7 +95,7 @@ def _asset(chain: str, contract: str | None = None) -> dict[str, Any]:
     }
 
 
-def _moment(value: Any) -> datetime | None:
+def _moment(value: object) -> datetime | None:
     number = _uint(value, 64)
     if number is None:
         return None
@@ -111,7 +116,7 @@ def _index_time(row: dict[str, Any]) -> datetime | None:
         return None
 
 
-def _log(log: Any) -> tuple[str, str, str, int, int] | None:
+def _log(log: object) -> tuple[str, str, str, int, int] | None:
     if not isinstance(log, dict):
         return None
     topics = log.get("topics")
@@ -126,7 +131,7 @@ def _log(log: Any) -> tuple[str, str, str, int, int] | None:
     return contract, "0x" + source[-40:], "0x" + destination[-40:], int(data, 16), index
 
 
-def _fork(policy: dict[str, Any], timestamp: Any) -> str | None:
+def _fork(policy: dict[str, Any], timestamp: object) -> str | None:
     stamp = _uint(timestamp, 64)
     if stamp is None:
         return None
@@ -232,7 +237,7 @@ def decode_evm_transaction(
         comparisons = [
             ("value", _uint, tx.get("value")),
             ("blockNumber", _uint, receipt.get("blockNumber")),
-            ("blockHash", lambda value: _hex(value, 32), receipt.get("blockHash")),
+            ("blockHash", _hex32, receipt.get("blockHash")),
         ]
         for field, normalize, actual in comparisons:
             if field in row and normalize(row[field]) != normalize(actual):
@@ -285,7 +290,16 @@ def decode_evm_transaction(
         "attempted": [],
     }
 
-    def add(key: str, role, source, destination, units, contract=None, decimals=18, unresolved=False):
+    def add(
+        key: str,
+        role: str,
+        source: str | None,
+        destination: str | None,
+        units: int | None,
+        contract: str | None = None,
+        decimals: int | None = 18,
+        unresolved: bool = False,
+    ) -> dict[str, Any]:
         identity = key if len(key) <= 128 else "trace-path-sha256:" + _digest(key)
         leg: dict[str, Any] = {
             "key": f"{chain}:{reference}:{identity}",
@@ -446,7 +460,7 @@ def decode_evm_transaction(
                 result["attempted"].append({"path": label, "reverted": reverted})
                 continue
 
-            def party(side) -> str | None:
+            def party(side: str) -> str | None:
                 value = row.get(side)
                 return _hex(value.get("hash") if isinstance(value, dict) else value, 20)
 
@@ -496,7 +510,7 @@ def decode_evm_transaction(
 
     logs = receipt.get("logs")
     if not isinstance(logs, list):
-        logs = []
+        logs = cast("list[Any]", [])
         gaps.append("receipt_logs_unavailable")
     retained = {}
     for log in logs:
@@ -600,11 +614,11 @@ def _policy_identity(policy: dict[str, Any]) -> str:
 
 class _Reads:
     def __init__(
-        self, archive: dict[str, Any], budget: RequestBudget, deadline: float, byte_limit: int, *, replay=False
+        self, archive: dict[str, Any], budget: RequestBudget, deadline: float, byte_limit: int, *, replay: bool = False
     ) -> None:
         self.archive, self.budget, self.deadline = archive, budget, deadline
         self.byte_limit = byte_limit
-        self.cache = {}
+        self.cache: dict[str, tuple[JsonValue, str]] = {}
         if replay:
             for digest, raw in archive["payloads"].items():
                 method, params = raw["method"], raw["params"]
@@ -625,7 +639,7 @@ class _Reads:
                 if immutable and value is not None and not _mapping(raw["response"]).get("error"):
                     self.cache[_digest({"source": raw["source"], "method": method, "params": params})] = (value, digest)
 
-    def retain(self, method: str, params, response: Response, source) -> str:
+    def retain(self, method: str, params: object, response: object, source: str) -> str:
         raw = {"method": method, "params": copy.deepcopy(params), "response": copy.deepcopy(response)}
         digest = _digest(raw)
         size = len(json.dumps(raw, separators=(",", ":")).encode())
@@ -658,8 +672,17 @@ class _Reads:
         return digest
 
     async def read(
-        self, client, endpoint, method: str, params, *, rpc=True, source="rpc", url: str = None, private_params=None
-    ):
+        self,
+        client: httpx.AsyncClient,
+        endpoint: str,
+        method: str,
+        params: list[Any] | dict[str, Any],
+        *,
+        rpc: bool = True,
+        source: str = "rpc",
+        url: str | None = None,
+        private_params: dict[str, str] | None = None,
+    ) -> tuple[JsonValue, str]:
         if time.monotonic() >= self.deadline:
             raise OnchainDeadlineExceeded
         key = _digest({"source": source, "method": method, "params": params})
@@ -679,7 +702,7 @@ class _Reads:
             rpc=rpc,
             budget=self.budget,
             json_body={"jsonrpc": "2.0", "id": 1, "method": method, "params": params} if rpc else None,
-            params={**params, **(private_params or {})} if not rpc else None,
+            params={**cast("dict[str, Any]", params), **(private_params or {})} if not rpc else None,
         )
         ref = self.retain(method, params, response, source)
         value = (
@@ -890,12 +913,15 @@ async def collect_evm_history(
     )
     if any(archive.get(key) != value for key, value in binding.items()):
         raise ValueError("History source, configuration, decoder, owner or bounds changed; restart collection")
-    archive["gaps"] = []
+    archive["gaps"] = cast("list[str]", [])
     if reobserve:
-        archive["streams"] = {}  # Re-read indexed execution facts as well as receipts.
+        archive["streams"] = cast("dict[str, Any]", {})  # Re-read indexed execution facts as well as receipts.
     archive["interpretation_policy"] = {
         key: copy.deepcopy(policy.get(key, default))
-        for key, default in (("operator_fee_forks", []), ("standard_tokens", {}))
+        for key, default in (
+            ("operator_fee_forks", cast("list[Any]", [])),
+            ("standard_tokens", cast("dict[str, Any]", {})),
+        )
     }
     archive["limits"] = {
         "seconds": TIME_BUDGET_SECONDS,
@@ -927,7 +953,14 @@ async def collect_evm_history(
     pending: list[str] = []
     processed: set[str] = set()
 
-    def discover(reference, stream, ref, *, row=None, log=None) -> None:
+    def discover(
+        reference: object,
+        stream: dict[str, Any],
+        ref: str,
+        *,
+        row: dict[str, Any] | None = None,
+        log: dict[str, Any] | None = None,
+    ) -> None:
         reference = _hex(reference, 32)
         if reference is None:
             stream["gaps"].append("malformed_transaction_reference")
@@ -968,10 +1001,12 @@ async def collect_evm_history(
         if key not in pending:
             pending.append(key)
 
-    async def rpc(client, method: str, params, **kwargs):
-        return await reads.read(client, endpoint, method, params, **kwargs)
+    async def rpc(client: httpx.AsyncClient, method: str, params: list[Any], **kwargs: object) -> tuple[JsonValue, str]:
+        return await reads.read(client, endpoint, method, params, **cast("dict[str, Any]", kwargs))
 
-    async def optional(client, method: str, params, gaps, refs):
+    async def optional(
+        client: httpx.AsyncClient, method: str, params: list[Any], gaps: list[str], refs: list[str]
+    ) -> JsonValue:
         try:
             value, ref = await rpc(client, method, params)
             refs.append(ref)
@@ -982,7 +1017,13 @@ async def collect_evm_history(
             gaps.append(method + "_unavailable")
             return None
 
-    async def tokens(client, receipt, block, gaps, refs):
+    async def tokens(
+        client: httpx.AsyncClient,
+        receipt: dict[str, Any],
+        block: dict[str, Any],
+        gaps: list[str],
+        refs: list[str],
+    ) -> dict[str, Any]:
         result: dict[str, Any] = {}
         logs = receipt.get("logs") if isinstance(receipt.get("logs"), list) else []
         parsed = [item for log in logs if (item := _log(log)) is not None]
@@ -1100,12 +1141,12 @@ async def collect_evm_history(
                 evidence["semantics"] = "corroborated_standard_erc20"
         return result
 
-    async def transaction_read(client, key: str) -> None:
+    async def transaction_read(client: httpx.AsyncClient, key: str) -> None:
         transaction = archive["transactions"][key]
         if key in processed or (transaction["versions"] and not reobserve and not transaction.get("retrieval_gap")):
             return
         reference = transaction["signature"]
-        gaps, refs = [], list(transaction["discovery_refs"])
+        gaps, refs = cast("list[str]", []), list(transaction["discovery_refs"])
         tx = await optional(client, "eth_getTransactionByHash", [reference], gaps, refs)
         receipt = await optional(client, "eth_getTransactionReceipt", [reference], gaps, refs)
         if not isinstance(tx, dict) or not isinstance(receipt, dict):
@@ -1118,8 +1159,9 @@ async def collect_evm_history(
             else None
         )
         trace = await optional(client, "debug_traceTransaction", [reference, {"tracer": "callTracer"}], gaps, refs)
-        token_evidence = await tokens(client, receipt, block or {}, gaps, refs)
-        when = _moment((block or {}).get("timestamp"))
+        block_data = cast("dict[str, Any]", block or {})
+        token_evidence = await tokens(client, receipt, block_data, gaps, refs)
+        when = _moment(block_data.get("timestamp"))
         in_window = None if when is None else (since is None or when >= since) and (until is None or when <= until)
         if block_number is None:
             in_window = None
@@ -1183,7 +1225,7 @@ async def collect_evm_history(
     timeout = asyncio.timeout(max(0, deadline - time.monotonic()))
     try:
         async with timeout, onchain.session() as client:
-            head_gaps, head_refs = [], []
+            head_gaps, head_refs = cast("list[str]", []), cast("list[str]", [])
             if archive["anchor"] is None or reobserve:
                 latest = await optional(client, "eth_getBlockByNumber", ["latest", False], head_gaps, head_refs)
                 finalized = await optional(client, "eth_getBlockByNumber", ["finalized", False], head_gaps, head_refs)
@@ -1198,12 +1240,12 @@ async def collect_evm_history(
                 finalized_number = _uint(_mapping(finalized).get("number"))
                 if finalized_number is None or not _hex(_mapping(finalized).get("hash"), 32):
                     head_gaps.append("finalized_anchor_unavailable")
-                    finalized = {}
+                    finalized = cast("dict[str, Any]", {})
                 elif finalized_number > latest_number or (
                     finalized_number == latest_number and _mapping(finalized)["hash"] != latest["hash"]
                 ):
                     head_gaps.append("finalized_anchor_conflict")
-                    finalized = {}
+                    finalized = cast("dict[str, Any]", {})
                 anchor: dict[str, Any] = {
                     "number": latest_number,
                     "hash": latest["hash"],
@@ -1276,7 +1318,7 @@ async def collect_evm_history(
             for kind, stream in archive["streams"].items():
                 if stream["exhausted"]:
                     continue
-                stream["stop_reason"], stream["gaps"] = None, []
+                stream["stop_reason"], stream["gaps"] = None, cast("list[str]", [])
                 try:
                     for _ in range(MAX_HISTORY_PAGES):
                         if kind.startswith("logs"):
@@ -1436,7 +1478,7 @@ async def collect_evm_history(
             raise
         archive["gaps"].append("deadline_exceeded")
     except Exception as exc:
-        archive["gaps"].append(interruption_code(exc))
+        archive["gaps"].append(cast("str", interruption_code(exc)))
     archive["limits"]["attempts_used"] = budget.attempts - initial_attempts
     versions = [
         version
@@ -1486,7 +1528,7 @@ async def collect_evm_history(
     }
     archive["reconciliation"] = reconcile_evm_history(archive)
     if len(json.dumps(archive).encode()) > total_bytes:
-        archive["reconciliation"] = []
+        archive["reconciliation"] = cast("list[dict[str, Any]]", [])
         archive["gaps"].append("reconciliation_byte_limit")
         archive["coverage"]["interpretation"] = "partial"
     return archive

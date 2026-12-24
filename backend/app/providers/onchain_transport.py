@@ -29,6 +29,8 @@ OVERFLOW_COOLDOWN_SECONDS = 60.0
 # Milliseconds, even after adding the current epoch, remain exact in Lua doubles.
 MAX_COOLDOWN_SECONDS = 2**42
 
+type JsonValue = dict[str, Any] | list[Any] | str | int | float | bool | None
+
 _ACQUIRE_SCRIPT = """
 local clock = redis.call('TIME')
 local now = clock[1] * 1000 + math.floor(clock[2] / 1000)
@@ -131,7 +133,7 @@ def _retry_after(header: str | None) -> tuple[float | None, bool]:
     return delay, False
 
 
-def _is_rpc_throttle(payload: Any) -> bool:
+def _is_rpc_throttle(payload: object) -> bool:
     error = payload.get("error") if isinstance(payload, dict) else None
     if not isinstance(error, dict):
         return False
@@ -194,7 +196,7 @@ async def request_json(
     params: dict[str, Any] | None = None,
     rpc: bool = False,
     budget: RequestBudget | None = None,
-) -> Any:
+) -> JsonValue:
     """One bounded read, with atomic per-endpoint permits and shared cooldown.
 
     HTTP 429 and documented JSON-RPC throttles share this retry owner. HTTP

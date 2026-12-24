@@ -17,11 +17,14 @@ import time
 from asyncio import CancelledError
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
+
+import httpx
 
 from app.providers import onchain
 from app.providers.onchain_reads import MAX_HISTORY_PAGES, interruption_code
 from app.providers.onchain_transport import (
+    JsonValue,
     OnchainDeadlineExceeded,
     OnchainRequestLimitExceeded,
     RequestBudget,
@@ -52,13 +55,13 @@ def _native_mint(program: object) -> str | None:
     return NATIVE_MINTS.get(program) if isinstance(program, str) else None
 
 
-def _digest(value: Any) -> str:
+def _digest(value: object) -> str:
     return hashlib.sha256(
         json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     ).hexdigest()
 
 
-def _integer(value: Any) -> int | None:
+def _integer(value: object) -> int | None:
     if isinstance(value, bool) or not isinstance(value, (int, str)):
         return None
     try:
@@ -76,7 +79,7 @@ def _asset(mint: str | None = None, program: str | None = None) -> dict[str, Any
     return {"chain": "solana", "native": mint is None, "mint": mint, "token_program": program}
 
 
-def _timestamp(value: Any) -> str | None:
+def _timestamp(value: object) -> str | None:
     parsed = onchain._history_time(value)
     return parsed.isoformat() if parsed else None
 
@@ -118,7 +121,7 @@ def decode_solana_transaction(
     gaps: list[str] = []
     meta = payload.get("meta")
     transaction = payload.get("transaction")
-    message = transaction.get("message", {}) if isinstance(transaction, dict) else {}
+    message: dict[str, Any] = transaction.get("message", {}) if isinstance(transaction, dict) else {}
     if not isinstance(message, dict):
         gaps.append("malformed_transaction_message")
         message = {}
@@ -307,7 +310,7 @@ def decode_solana_transaction(
         units: int,
         asset: dict[str, Any],
         decimals: int,
-        **extra: Any,
+        **extra: object,
     ) -> dict[str, Any]:
         native = asset["native"]
         leg = {
@@ -798,7 +801,7 @@ async def collect_solana_history(
     )
     chain = onchain.CHAINS["solana"]
     endpoint = onchain.rpc_url(chain)
-    visited_reads: dict[str, tuple[Any, str]] = {}
+    visited_reads: dict[str, tuple[JsonValue, str]] = {}
 
     def inventory(address: str, kind: str, discovery: dict[str, Any], mapping: dict[str, Any] | None = None) -> None:
         if address not in archive["inventory"] and len(archive["inventory"]) >= MAX_INVENTORY_ENTRIES:
@@ -844,7 +847,7 @@ async def collect_solana_history(
             {"owner": owner, "period": "reviewed_assertion_unspecified_interval", "source": "user_review"},
         )
 
-    async def read(client: Any, method: str, params: list[Any]) -> tuple[Any, str]:
+    async def read(client: httpx.AsyncClient, method: str, params: list[Any]) -> tuple[JsonValue, str]:
         key = _digest({"method": method, "params": params})
         if key in visited_reads:
             return visited_reads[key]
@@ -897,7 +900,9 @@ async def collect_solana_history(
         visited_reads[key] = (result, digest)
         return result, digest
 
-    async def read_transaction(client: Any, signature: dict[str, Any], address: str, page_ref: str | None) -> bool:
+    async def read_transaction(
+        client: httpx.AsyncClient, signature: dict[str, Any], address: str, page_ref: str | None
+    ) -> bool:
         reference = signature["signature"]
         transaction = archive["transactions"].setdefault(
             "solana:" + reference,
@@ -1089,7 +1094,7 @@ async def collect_solana_history(
                 if not isinstance(entries, list):
                     archive["gaps"].append("inventory_unreadable")
                     continue
-                context_slot = (response.get("context") or {}).get("slot")
+                context_slot = (cast("dict[str, Any]", response).get("context") or {}).get("slot")
                 for entry in entries:
                     try:
                         address = entry["pubkey"]
