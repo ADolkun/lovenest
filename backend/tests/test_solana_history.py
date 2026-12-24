@@ -4,6 +4,7 @@ import asyncio
 import copy
 import hashlib
 import json
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -20,11 +21,13 @@ TOKEN_2022 = onchain.SOLANA_TOKEN_PROGRAMS[1]
 STAMP = 1_800_000_000
 
 
-def instruction(program, kind: str, **info):
+def instruction(program: str, kind: str, **info: object) -> dict[str, Any]:
     return {"programId": program, "parsed": {"type": kind, "info": info}}
 
 
-def balance(index, amount, *, owner: str = OWNER, mint="mint-A", program=TOKEN, decimals=6) -> dict[str, Any]:
+def balance(
+    index: int, amount: int, *, owner: str = OWNER, mint: str = "mint-A", program: object = TOKEN, decimals: int = 6
+) -> dict[str, Any]:
     result: dict[str, Any] = {
         "accountIndex": index,
         "mint": mint,
@@ -37,15 +40,15 @@ def balance(index, amount, *, owner: str = OWNER, mint="mint-A", program=TOKEN, 
 
 
 def transaction(
-    instructions=(),
+    instructions: Sequence[dict[str, Any]] = (),
     *,
-    keys=(OWNER, "recipient-A"),
-    pre=(11_000_000_000, 0),
-    post=(4_970_000_000, 6_000_000_000),
-    fee=30_000_000,
-    err=None,
-    tokens_pre=(),
-    tokens_post=(),
+    keys: Sequence[str] = (OWNER, "recipient-A"),
+    pre: Sequence[int] = (11_000_000_000, 0),
+    post: Sequence[int] = (4_970_000_000, 6_000_000_000),
+    fee: int = 30_000_000,
+    err: object = None,
+    tokens_pre: Sequence[dict[str, Any]] = (),
+    tokens_post: Sequence[dict[str, Any]] = (),
 ) -> dict[str, Any]:
     return {
         "slot": 10,
@@ -67,7 +70,7 @@ def transaction(
     }
 
 
-def decode(payload, confirmation="finalized"):
+def decode(payload: dict[str, Any], confirmation: str | None = "finalized") -> dict[str, Any]:
     return history.decode_solana_transaction(
         "synthetic-signature",
         payload,
@@ -78,11 +81,11 @@ def decode(payload, confirmation="finalized"):
     )
 
 
-def signature(reference, *, stamp=STAMP, status: str = "finalized"):
+def signature(reference: str, *, stamp: int | None = STAMP, status: str = "finalized") -> dict[str, Any]:
     return {"signature": reference, "blockTime": stamp, "confirmationStatus": status, "slot": 10, "err": None}
 
 
-def token_account(address: str, *, mint="mint-A", amount=0, program=TOKEN):
+def token_account(address: str, *, mint: str = "mint-A", amount: int = 0, program: str = TOKEN) -> dict[str, Any]:
     return {
         "pubkey": address,
         "account": {
@@ -101,14 +104,21 @@ def token_account(address: str, *, mint="mint-A", amount=0, program=TOKEN):
 
 
 class RPC:
-    def __init__(self, *, accounts=None, pages=None, payloads=None, statuses=None) -> None:
+    def __init__(
+        self,
+        *,
+        accounts: dict[str, list[dict[str, Any]]] | None = None,
+        pages: dict[tuple[str, Any], Any] | None = None,
+        payloads: dict[str, Any] | None = None,
+        statuses: dict[str, Any] | None = None,
+    ) -> None:
         self.accounts = accounts or {}
         self.pages = pages or {}
         self.payloads = payloads or {}
         self.statuses = statuses or {}
         self.calls = []
 
-    async def __call__(self, client: AsyncClient, method, url: str, **kwargs):
+    async def __call__(self, client: AsyncClient, method: str, url: str, **kwargs: Any) -> dict[str, Any]:
         kwargs["budget"].consume()
         body = kwargs["json_body"]
         method, params = body["method"], body["params"]
@@ -138,12 +148,12 @@ class RPC:
         return {"jsonrpc": "2.0", "id": 1, "result": copy.deepcopy(result)}
 
 
-def install(monkeypatch: pytest.MonkeyPatch, rpc) -> None:
+def install(monkeypatch: pytest.MonkeyPatch, rpc: Callable[..., object]) -> None:
     monkeypatch.setattr(history, "request_json", rpc)
     monkeypatch.setattr(onchain, "rpc_url", lambda chain: "https://synthetic.invalid/private-key?secret=hidden")
 
 
-async def collect(**kwargs):
+async def collect(**kwargs: Any) -> dict[str, Any]:
     return await history.collect_solana_history(OWNER, source_identity="solana:synthetic-config", **kwargs)
 
 
@@ -296,7 +306,7 @@ def test_token_2022_fee_and_unknown_owner_or_extensions_are_qualified() -> None:
 
 
 @pytest.mark.parametrize("program", [TOKEN, TOKEN_2022])
-def test_wrap_unwrap_rent_and_bridge_keep_distinct_measures(program) -> None:
+def test_wrap_unwrap_rent_and_bridge_keep_distinct_measures(program: str) -> None:
     mint = history.NATIVE_MINTS[program]
     funding = instruction(
         history.SYSTEM_PROGRAM, "createAccount", source=OWNER, newAccount="wrapped-A", lamports=6_002_000_000
@@ -424,7 +434,9 @@ async def test_partial_null_payload_resume_and_repeated_cursor_retain_success(mo
 
 
 @pytest.mark.parametrize("bad_page", [None, {}, [{"unexpected": 1}]])
-async def test_empty_exhaustion_is_distinct_from_malformed_page(monkeypatch: pytest.MonkeyPatch, bad_page) -> None:
+async def test_empty_exhaustion_is_distinct_from_malformed_page(
+    monkeypatch: pytest.MonkeyPatch, bad_page: list[dict[str, int]] | dict[str, Any] | None
+) -> None:
     rpc = RPC(pages={(OWNER, None): bad_page})
     install(monkeypatch, rpc)
     malformed = await collect()
@@ -576,7 +588,7 @@ async def test_timeout_cancels_inflight_without_background_work(monkeypatch: pyt
     inflight = loop.create_future()
     tasks_before = asyncio.all_tasks()
 
-    async def slow(*args, **kwargs):
+    async def slow(*args: Any, **kwargs: Any) -> dict[str, Any]:
         if kwargs["json_body"]["method"] == "getSignaturesForAddress":
             try:
                 # Expire only after reaching the intended read, regardless of
@@ -602,7 +614,7 @@ async def test_fake_monotonic_deadline_retains_successful_reads(monkeypatch: pyt
     rpc = RPC()
     clock = SimpleNamespace(now=0)
 
-    async def advance(*args, **kwargs):
+    async def advance(*args: Any, **kwargs: Any) -> dict[str, Any]:
         result = await rpc(*args, **kwargs)
         clock.now += 10
         return result
@@ -792,7 +804,7 @@ def test_changed_historical_owner_is_never_replaced_by_current_owner() -> None:
 
 
 @pytest.mark.parametrize("program", [TOKEN, TOKEN_2022])
-def test_wrap_then_transfer_uses_full_funding_and_receive_then_close_uses_received_units(program) -> None:
+def test_wrap_then_transfer_uses_full_funding_and_receive_then_close_uses_received_units(program: str) -> None:
     mint = history.NATIVE_MINTS[program]
     wrapped = transaction(
         [

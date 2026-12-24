@@ -106,7 +106,13 @@ async def _wallet(
 
 
 async def _holding(
-    session: AsyncSession, user: User, workspace: Workspace, *, ticker: str, account_external_id=None, group_id=None
+    session: AsyncSession,
+    user: User,
+    workspace: Workspace,
+    *,
+    ticker: str,
+    account_external_id: str | None = None,
+    group_id: uuid.UUID | None = None,
 ) -> Asset:
     asset = Asset(
         id=uuid.uuid4(),
@@ -142,7 +148,9 @@ async def _account(session: AsyncSession, user: User, workspace: Workspace, *, e
     return account
 
 
-def _credit(user: User, workspace: Workspace, account, *, description: str, amount: str, when: date) -> Transaction:
+def _credit(
+    user: User, workspace: Workspace, account: Account, *, description: str, amount: str, when: date
+) -> Transaction:
     return Transaction(
         id=uuid.uuid4(),
         user_id=user.id,

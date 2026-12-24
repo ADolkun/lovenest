@@ -3,11 +3,11 @@
 import asyncio
 import json
 from dataclasses import asdict
+from typing import Any, Literal
 from unittest.mock import patch
 
 import httpx
 import pytest
-from httpx._models import Response
 from pydantic import TypeAdapter
 
 from app.api import onchain as api
@@ -54,12 +54,12 @@ pytestmark = pytest.mark.asyncio
     ],
 )
 async def test_continue_reads_converging_window_without_dropping_edges_or_duplicate_payloads(
-    direction: str, moves
+    direction: Literal["in", "out"], moves: list[tuple[str, str, str, int, int]]
 ) -> None:
     serve = history(moves)
     calls = []
 
-    def handler(request: httpx.Request) -> Response:
+    def handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         calls.append((body["method"], body["params"][0]))
         return serve(request)
@@ -118,7 +118,7 @@ async def test_deadline_materializes_a_successful_sibling_and_leaves_no_task_ali
         txs={"good": _tx(JAN23, {A: -(10**9), B: 10**9})},
     )
 
-    async def handler(request: httpx.Request):
+    async def handler(request: httpx.Request) -> httpx.Response:
         nonlocal pending
         body = json.loads(request.content)
         calls.append(body["method"])
@@ -146,7 +146,7 @@ async def test_deadline_materializes_a_successful_sibling_and_leaves_no_task_ali
 
 
 async def test_root_throttle_after_signature_read_retains_checkpoint_even_without_edges() -> None:
-    async def rpc(chain: str, method, params, **kwargs):
+    async def rpc(chain: str, method: str, params: list[Any], **kwargs: object) -> list[dict[str, Any]]:
         if method == "getSignaturesForAddress":
             return [_sig("pending-only", JAN23)]
         raise onchain.OnchainRateLimited("synthetic throttle", 5)
@@ -170,7 +170,7 @@ async def test_generic_unavailable_child_preserves_earlier_edges_and_remains_ret
         txs={"good": _tx(JAN23, {A: -(10**9), B: 10**9})},
     )
 
-    def handler(request: httpx.Request) -> Response:
+    def handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         if body["method"] == "getSignaturesForAddress" and body["params"][0] == B:
             return httpx.Response(503)
@@ -188,7 +188,9 @@ async def test_generic_unavailable_child_preserves_earlier_edges_and_remains_ret
 
 @pytest.mark.parametrize("direction", ["out", "in"])
 @pytest.mark.parametrize("recovery", ["complete", "partial", "noncontaining", "branch_limit"])
-async def test_shallower_recovery_retires_only_a_completed_containing_hop_gap(direction: str, recovery: str) -> None:
+async def test_shallower_recovery_retires_only_a_completed_containing_hop_gap(
+    direction: Literal["in", "out"], recovery: str
+) -> None:
     moves = [
         ("long-start", A, B, 10, 10),
         ("long-end", B, C, 20, 9),
@@ -210,7 +212,7 @@ async def test_shallower_recovery_retires_only_a_completed_containing_hop_gap(di
     recovered = False
     calls = []
 
-    def handler(request: httpx.Request) -> Response:
+    def handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         key = (body["method"], body["params"][0])
         calls.append(key)

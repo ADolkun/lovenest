@@ -2,7 +2,7 @@
 
 import uuid
 from datetime import UTC, date, datetime, tzinfo
-from typing import Self
+from typing import ClassVar, Self
 
 import pytest
 from httpx import AsyncClient
@@ -18,9 +18,13 @@ from app.tasks import invoice_schedule_tasks
 from tests.clock_helpers import instant_in
 
 
+class FrozenDatetime(datetime):
+    instant: ClassVar[datetime]
+
+
 @pytest.fixture
-def frozen_clock(monkeypatch: pytest.MonkeyPatch) -> type[frozen_clock.FixedDatetime]:
-    class FixedDatetime(datetime):
+def frozen_clock(monkeypatch: pytest.MonkeyPatch) -> type[FrozenDatetime]:
+    class FixedDatetime(FrozenDatetime):
         instant = datetime(2026, 10, 5, 1, tzinfo=UTC)
 
         @classmethod
@@ -41,10 +45,10 @@ def frozen_clock(monkeypatch: pytest.MonkeyPatch) -> type[frozen_clock.FixedDate
 )
 async def test_schedule_creation_keeps_the_workspace_first_period(
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     session: AsyncSession,
     test_workspace: Workspace,
-    frozen_clock,
+    frozen_clock: type[FrozenDatetime],
     zone: str,
     instant: datetime,
     local_day: date,
@@ -57,7 +61,8 @@ async def test_schedule_creation_keeps_the_workspace_first_period(
     headers = {**auth_headers, "X-Workspace-Id": str(test_workspace.id)}
 
     # Both choosing "today" and leaving the default must keep period one.
-    for dates in ({"start_date": local_day.isoformat()}, {}):
+    date_choices: tuple[dict[str, str], ...] = ({"start_date": local_day.isoformat()}, {})
+    for dates in date_choices:
         response = await client.post(
             "/api/invoice-schedules",
             headers=headers,
@@ -85,7 +90,7 @@ async def test_schedule_worker_uses_each_workspace_calendar(
     session: AsyncSession,
     test_user: User,
     test_workspace: Workspace,
-    frozen_clock,
+    frozen_clock: type[FrozenDatetime],
     zone: str,
     instant: datetime,
     expected_count: int,
@@ -123,7 +128,7 @@ async def test_schedule_worker_reads_past_a_stale_application_timezone(
     session: AsyncSession,
     test_user: User,
     test_workspace: Workspace,
-    frozen_clock,
+    frozen_clock: type[FrozenDatetime],
     cached_zone: str,
     saved_zone: str,
     expected_count: int,
