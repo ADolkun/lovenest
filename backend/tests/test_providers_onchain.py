@@ -57,6 +57,7 @@ def _patched_client(handler):
     with (
         patch.object(onchain, "_client", fake_client),
         patch.object(onchain_transport, "_redis_client", lambda: coordination),
+        patch.dict(onchain._token_lists, clear=True),
     ):
         yield
 
@@ -993,23 +994,20 @@ def _jupiter_row(mint: str, symbol: str, price, verified: bool) -> dict:
     }
 
 
-def _token_handler(*, accounts=None, jupiter=None, blockscout=None, native=0):
-    """Route SPL account reads, Jupiter lookups and Blockscout balances at once.
+def _token_handler(*, accounts=None, jupiter=None, native=0):
+    """Route SPL account reads and Jupiter lookups at once.
 
     ``accounts`` is keyed by token program so a test can put a mint in the
     original program, Token-2022, or both.
     """
     accounts = accounts or {}
     jupiter = jupiter or []
-    blockscout = blockscout if blockscout is not None else []
 
     def handler(request: httpx.Request) -> httpx.Response:
         host = request.url.host
         if "jup.ag" in host:
             wanted = set((request.url.params.get("query") or "").split(","))
             return httpx.Response(200, json=[r for r in jupiter if r["id"] in wanted])
-        if "blockscout" in host:
-            return httpx.Response(200, json=blockscout)
         body = json.loads(request.content)
         if body["method"] == "getTokenAccountsByOwner":
             program = body["params"][1]["programId"]
@@ -1135,47 +1133,6 @@ async def test_an_emptied_token_account_is_not_a_position() -> None:
     )
     with _settings(), _patched_client(handler):
         assert (await onchain.token_holdings(SOL, A)).items == []
-
-
-def _blockscout_row(symbol: str, value: str, rate, reputation: str, kind="ERC-20") -> dict:
-    return {
-        "value": value,
-        "token": {
-            "address_hash": ERC20,
-            "symbol": symbol,
-            "decimals": "18",
-            "exchange_rate": rate,
-            "reputation": reputation,
-            "type": kind,
-        },
-    }
-
-
-@pytest.mark.asyncio
-async def test_erc20_balances_need_no_explorer_key() -> None:
-    """Blockscout answers where Etherscan's token endpoint is a paid tier, so
-    token balances work on a deployment that cannot trace EVM at all.
-    """
-    handler = _token_handler(blockscout=[_blockscout_row("USDC", str(3 * 10**18), 0.9999, "ok")])
-    with _settings(etherscan_api_key=""), _patched_client(handler):
-        [held] = (await onchain.token_holdings(BASE, EVM)).items
-    assert (held.symbol, held.quantity, held.trusted) == ("USDC", Decimal("3"), True)
-    assert held.contract == ERC20
-
-
-@pytest.mark.asyncio
-async def test_a_token_blockscout_will_not_vouch_for_is_listed_without_a_value() -> None:
-    handler = _token_handler(blockscout=[_blockscout_row("USDC", str(10**18), 1000, "scam")])
-    with _settings(), _patched_client(handler):
-        [held] = (await onchain.token_holdings(BASE, EVM)).items
-    assert held.trusted is False
-
-
-@pytest.mark.asyncio
-async def test_an_nft_is_not_a_token_balance() -> None:
-    handler = _token_handler(blockscout=[_blockscout_row("APE", "1", 5000, "ok", kind="ERC-721")])
-    with _settings(), _patched_client(handler):
-        assert (await onchain.token_holdings(BASE, EVM)).items == []
 
 
 @pytest.mark.asyncio
