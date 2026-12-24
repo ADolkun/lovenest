@@ -19,7 +19,7 @@ and every reader must give each of them the same figure.
 """
 
 import uuid
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
@@ -84,7 +84,7 @@ async def month_of_cases(session: AsyncSession, test_user, test_workspace, test_
             type=type_,
             source="manual",
             status="posted",
-            created_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
             **extra,
         )
 
@@ -314,7 +314,7 @@ async def _shared_workspace_split(session: AsyncSession, creator: str = "payer")
                 type=type_,
                 source="manual",
                 status="posted",
-                created_at=datetime.now(timezone.utc),
+                created_at=datetime.now(UTC),
             ),
             shares,
         )

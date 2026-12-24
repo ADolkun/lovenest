@@ -9,7 +9,7 @@ only shows up on the far side of a sync.
 
 import importlib.util
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -52,7 +52,7 @@ async def _connection(session, user, workspace) -> BankConnection:
         institution_name="First Bank",
         credentials={"token": "t"},
         status="active",
-        created_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
     )
     session.add(conn)
     await session.flush()

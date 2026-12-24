@@ -1,6 +1,6 @@
 """Bounded research selects retained facts; it supplies no ownership or tax proof."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal, DecimalException
 from typing import Literal
 from uuid import UUID
@@ -28,7 +28,7 @@ class InvestigationRequest(BaseModel):
         if value is not None:
             if value.utcoffset() is None:
                 raise ValueError("Research bounds require an explicit timezone")
-            return value.astimezone(timezone.utc)
+            return value.astimezone(UTC)
         return value
 
     @field_validator("minimums", mode="before")

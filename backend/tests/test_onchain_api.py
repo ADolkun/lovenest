@@ -2,7 +2,7 @@
 
 import uuid
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -128,7 +128,7 @@ async def test_a_trace_returns_its_hops_and_its_endpoints(client: AsyncClient, a
                 symbol="SOL",
                 amount=Decimal("16.797117111"),
                 reference="sig",
-                occurred_at=datetime(2025, 1, 23, 23, 0, 8, tzinfo=timezone.utc),
+                occurred_at=datetime(2025, 1, 23, 23, 0, 8, tzinfo=UTC),
             )
         ],
         truncated=True,
@@ -445,8 +445,8 @@ async def test_api_normalizes_naive_and_offset_dates_and_keeps_inclusive_boundar
         )
     assert response.status_code == 200
     body = response.json()
-    assert walk.call_args.kwargs["since"].tzinfo == timezone.utc
-    assert walk.call_args.kwargs["until"].tzinfo == timezone.utc
+    assert walk.call_args.kwargs["since"].tzinfo == UTC
+    assert walk.call_args.kwargs["until"].tzinfo == UTC
     assert body["scope"] == "native_coin"
     assert body["root_window"] == {"since": "2025-01-23T23:00:08Z", "until": "2025-01-23T23:00:08Z"}
     assert [edge["reference"] for edge in body["edges"]] == ["at-boundary"]

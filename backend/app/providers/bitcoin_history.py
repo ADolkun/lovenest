@@ -14,7 +14,7 @@ import hashlib
 import json
 import time
 from asyncio import CancelledError
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
@@ -616,8 +616,8 @@ class _BitcoinCollection:
         for bound in (since, until):
             if bound is not None and bound.utcoffset() is None:
                 raise ValueError("History bounds require a timezone")
-        self.since = since.astimezone(timezone.utc) if since else None
-        self.until = until.astimezone(timezone.utc) if until else None
+        self.since = since.astimezone(UTC) if since else None
+        self.until = until.astimezone(UTC) if until else None
         if self.since and self.until and self.since > self.until:
             raise ValueError("End must be on or after start")
         self.owner, self.reobserve = owner, reobserve
@@ -724,7 +724,7 @@ class _BitcoinCollection:
             raise _Stopped("payload_byte_limit")
         self.archive["payloads"][digest] = {
             **raw,
-            "retrieved_at": datetime.now(timezone.utc).isoformat(),
+            "retrieved_at": datetime.now(UTC).isoformat(),
             "source_identity": self.archive["source_identity"],
             "bytes": size,
         }

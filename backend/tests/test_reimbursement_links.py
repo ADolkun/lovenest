@@ -7,7 +7,7 @@ dashboard card, the category breakdown, the list footer and the budget bar.
 
 import uuid
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -103,7 +103,7 @@ async def _txn(
         source=source,
         currency=currency,
         status=status,
-        created_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
         **({"workspace_id": workspace_id} if workspace_id else {}),
     )
     session.add(txn)

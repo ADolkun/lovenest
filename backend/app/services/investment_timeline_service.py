@@ -2,7 +2,7 @@
 
 import json
 import uuid
-from datetime import timezone
+from datetime import UTC
 from typing import Any
 from urllib.parse import quote, urlencode
 
@@ -980,13 +980,13 @@ def _within_window(event, since, until):
 def _sort_key(event):
     value = event.time
     day = (
-        value.event_at.astimezone(timezone.utc).date().isoformat()
+        value.event_at.astimezone(UTC).date().isoformat()
         if value.event_at
         else value.event_date.isoformat()
         if value.event_date
         else ""
     )
-    return day, value.event_at.astimezone(timezone.utc).isoformat() if value.event_at else "", event.event_id
+    return day, value.event_at.astimezone(UTC).isoformat() if value.event_at else "", event.event_id
 
 
 async def list_timeline(
@@ -1012,8 +1012,8 @@ async def list_timeline(
             raise HTTPException(422, "Timeline bounds require an explicit timezone")
     if since and until and since > until:
         raise HTTPException(422, "Timeline end must be on or after start")
-    since = since.astimezone(timezone.utc) if since else None
-    until = until.astimezone(timezone.utc) if until else None
+    since = since.astimezone(UTC) if since else None
+    until = until.astimezone(UTC) if until else None
     state, events, _, _, coverage, errors, _, revision = await _project(session, workspace_id)
     groups = await _selected_groups(session, state, workspace_id, group_id, collection_id)
     scoped = [event for event in events.values() if any(account.group_id in groups for account in event.accounts)]

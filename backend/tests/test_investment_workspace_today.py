@@ -6,7 +6,7 @@ and from the unfrozen host date, so any other source of "today" shows.
 """
 
 import uuid
-from datetime import date, datetime, timezone, tzinfo
+from datetime import UTC, date, datetime, tzinfo
 from decimal import Decimal
 from typing import Self
 from unittest.mock import patch
@@ -21,7 +21,7 @@ from app.providers.base import INCOME_AT_RECEIPT_NOTE
 from tests.clock_helpers import instant_in
 
 WORKSPACE_ZONE = "Pacific/Kiritimati"
-INSTANT = datetime(2024, 12, 31, 10, 30, tzinfo=timezone.utc)
+INSTANT = datetime(2024, 12, 31, 10, 30, tzinfo=UTC)
 WORKSPACE_TODAY = date(2025, 1, 1)
 
 

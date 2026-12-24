@@ -4,7 +4,7 @@ import json
 import os
 import uuid
 from collections import Counter
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -57,7 +57,7 @@ def checkpoint_store(monkeypatch):
 
 
 def snapshot(workspace_id="synthetic-workspace"):
-    started = datetime.now(timezone.utc)
+    started = datetime.now(UTC)
     return {
         "version": checkpoints.VERSION,
         "workspace_id": workspace_id,

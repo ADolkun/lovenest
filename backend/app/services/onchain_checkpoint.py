@@ -8,7 +8,7 @@ import json
 import math
 import re
 import secrets
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from redis.exceptions import RedisError
@@ -82,7 +82,7 @@ def _key(workspace_id: str, token: str) -> str:
 
 
 async def save(workspace_id: str, token: str, snapshot: dict[str, Any]) -> None:
-    now = datetime.now(timezone.utc).timestamp()
+    now = datetime.now(UTC).timestamp()
     expires = datetime.fromisoformat(snapshot["expires_at"]).timestamp()
     if expires <= now:
         raise CheckpointError("missing_or_expired")
@@ -126,7 +126,7 @@ async def load(workspace_id: str, token: str | None) -> dict[str, Any]:
         if not isinstance(snapshot, dict) or snapshot.get("workspace_id") != workspace_id:
             raise CheckpointError("missing_or_expired")
         expires = datetime.fromisoformat(snapshot["expires_at"])
-        if expires.tzinfo is None or expires <= datetime.now(timezone.utc):
+        if expires.tzinfo is None or expires <= datetime.now(UTC):
             raise CheckpointError("missing_or_expired")
         if snapshot.get("version") != VERSION:
             raise CheckpointError("incompatible")

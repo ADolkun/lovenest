@@ -1,7 +1,7 @@
 """Synthetic source overlap, application, replay and authorization boundaries."""
 
 import uuid
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -48,7 +48,7 @@ def observation(ref="csv-row-Q", *, source="csv", quantity="12", price="7", exec
         event_date=date(2025, 2, 3),
         time_precision="second",
         event_time_raw="2025-02-03T10:11:12+00:00",
-        event_at=datetime(2025, 2, 3, 10, 11, 12, tzinfo=timezone.utc),
+        event_at=datetime(2025, 2, 3, 10, 11, 12, tzinfo=UTC),
         settlement_status="settled",
         provider_status="completed",
         account_external_id="portfolio-A",
@@ -471,7 +471,7 @@ async def test_reviewed_opening_boundary_allows_later_distinct_acquisitions(sess
     )
     assert applied.imported == 1
     later = observation("later-acquisition", quantity="3", execution="later-execution")
-    later.event_date, later.event_at = date(2025, 3, 3), datetime(2025, 3, 3, tzinfo=timezone.utc)
+    later.event_date, later.event_at = date(2025, 3, 3), datetime(2025, 3, 3, tzinfo=UTC)
     later.event_time_raw = later.event_at.isoformat()
     preview = await service.preview_evidence(session, test_workspace.id, wallet.id, [later])
     record = next(r for r in preview.records if r.observation_ref == "later-acquisition")

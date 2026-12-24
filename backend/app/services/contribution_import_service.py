@@ -13,7 +13,6 @@ import io
 import uuid
 from collections import Counter
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Optional
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -94,7 +93,7 @@ _ACCOUNT_CANDIDATES = (
 )
 
 
-def _account_column(headers: list[str], mapping: dict[str, str]) -> Optional[str]:
+def _account_column(headers: list[str], mapping: dict[str, str]) -> str | None:
     """The account header, if the file has one the required columns did not
     already claim."""
     index = _header_index(headers)
@@ -142,7 +141,7 @@ def _crosses_boundary(action: str) -> bool:
 
 
 def parse_history_csv(
-    content: bytes, date_format: Optional[str] = None
+    content: bytes, date_format: str | None = None
 ) -> tuple[list[str], list[ContributionImportRow], list[ContributionImportSkip]]:
     """Read an account history into the rows that cross the boundary, plus the
     rows that do not and why."""
@@ -218,7 +217,7 @@ def _accounts_in(matched: list[ContributionImportRow]) -> list[str]:
 def _narrow_to_account(
     matched: list[ContributionImportRow],
     skipped: list[ContributionImportSkip],
-    account: Optional[str],
+    account: str | None,
 ) -> list[ContributionImportRow]:
     """Keep only the rows belonging to the account being imported.
 
@@ -332,8 +331,8 @@ async def preview(
     content: bytes,
     *,
     group_id: uuid.UUID,
-    account: Optional[str] = None,
-    date_format: Optional[str] = None,
+    account: str | None = None,
+    date_format: str | None = None,
 ) -> ContributionImportPreview:
     """What importing this file would do, without doing any of it."""
     await contribution_service._require_group(session, group_id, workspace_id)
@@ -371,9 +370,9 @@ async def import_contributions(
     content: bytes,
     *,
     group_id: uuid.UUID,
-    account: Optional[str] = None,
-    filename: Optional[str] = None,
-    date_format: Optional[str] = None,
+    account: str | None = None,
+    filename: str | None = None,
+    date_format: str | None = None,
 ) -> ContributionImportResult:
     """Write the file's contributions to one wallet, once."""
     await contribution_service._require_group(session, group_id, workspace_id)

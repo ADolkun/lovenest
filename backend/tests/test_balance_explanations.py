@@ -1,7 +1,7 @@
 """Synthetic producer -> persisted observation -> account/wallet API contracts."""
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 
@@ -26,7 +26,7 @@ from app.services.connection_service import (
     _upsert_asset_value_for_today,
 )
 
-T0 = datetime(2024, 2, 3, 12, tzinfo=timezone.utc)
+T0 = datetime(2024, 2, 3, 12, tzinfo=UTC)
 
 
 async def _portfolio(session, user, workspace, *, balance="120", values=("70", "20")):

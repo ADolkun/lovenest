@@ -1,7 +1,7 @@
 """Reviewing accounts before the first import on connect (issue #53)."""
 
 import uuid
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 
@@ -168,7 +168,7 @@ async def test_reconnect_does_not_reset_the_allowlist(session: AsyncSession, tes
         credentials={"token": "old"},
         status="active",
         settings={"account_allowlist": ["acc-1"], "reviewed_account_ids": ["acc-1", "acc-2"]},
-        created_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
     )
     session.add(connection)
     await session.commit()

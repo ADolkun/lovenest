@@ -9,7 +9,6 @@ promise that nothing here adjusts a basis.
 import uuid
 from datetime import date
 from decimal import Decimal
-from typing import Optional
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -56,10 +55,10 @@ def _elsewhere(when: date, wallet: str = "ROTH IRA", treatment: str = "roth") ->
 def _assess(
     acquisitions: list[dict],
     *,
-    asset_type: Optional[str] = "stock",
+    asset_type: str | None = "stock",
     reportable: bool = True,
     at_loss: bool = True,
-    holdings: Optional[list[dict]] = None,
+    holdings: list[dict] | None = None,
 ) -> dict:
     return assess(
         asset_type=asset_type,

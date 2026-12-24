@@ -4,7 +4,7 @@ import asyncio
 import copy
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -470,7 +470,7 @@ async def test_inclusive_ties_unknown_time_out_of_order_and_page_cap(monkeypatch
         payloads={"tie": transaction([]), "unknown": transaction([])},
     )
     install(monkeypatch, rpc)
-    moment = datetime.fromtimestamp(STAMP, timezone.utc)
+    moment = datetime.fromtimestamp(STAMP, UTC)
     result = await collect(since=moment, until=moment)
     assert set(result["transactions"]) == {"solana:tie", "solana:unknown"}
     assert result["streams"][OWNER]["unknown_timestamps"] == 1
@@ -559,7 +559,7 @@ async def test_resume_rejects_source_window_owner_and_inventory_changes(monkeypa
     with pytest.raises(ValueError, match="changed"):
         await history.collect_solana_history(OWNER, source_identity="another-source", state=archive)
     with pytest.raises(ValueError, match="changed"):
-        await collect(state=archive, since=datetime.fromtimestamp(STAMP, timezone.utc))
+        await collect(state=archive, since=datetime.fromtimestamp(STAMP, UTC))
     with pytest.raises(ValueError, match="reviewed"):
         await collect(supplied_accounts=[{"address": "unreviewed", "owner": OWNER}])
     with pytest.raises(ValueError, match="inventory changed"):
@@ -711,7 +711,7 @@ async def test_source_clock_disagreement_is_not_requested_interval_evidence(monk
     payload["blockTime"] = STAMP + 10
     rpc = RPC(pages={(OWNER, None): [signature("tx")]}, payloads={"tx": payload})
     install(monkeypatch, rpc)
-    stamp = datetime.fromtimestamp(STAMP, timezone.utc)
+    stamp = datetime.fromtimestamp(STAMP, UTC)
     archive = await collect(since=stamp, until=stamp)
     version = archive["transactions"]["solana:tx"]["versions"][0]
     assert version["in_requested_window"] is None

@@ -1,7 +1,7 @@
 """Synthetic inventory qualification: reported observations never rewrite history."""
 
 import uuid
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal, localcontext
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -28,7 +28,7 @@ IDENTITY = {"chain": "solana", "token_address": "native", "provider_asset_id": "
 
 
 async def _portfolio(session, user, workspace, quantity="0", ledger=True):
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     connection = BankConnection(
         id=uuid.uuid4(),
         user_id=user.id,
@@ -363,7 +363,7 @@ async def test_reportability_and_workspace_boundaries(session, test_user, test_w
 )
 async def test_exact_api_qualification_preserves_decimal_precision_and_written_sign(asset_type, kind, quantity):
     wid, aid, cid, gid = [uuid.uuid4() for _ in range(4)]
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     asset = Asset(
         id=aid,
         workspace_id=wid,

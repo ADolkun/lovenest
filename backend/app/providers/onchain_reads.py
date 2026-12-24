@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from app.providers.base import ProviderRateLimited
@@ -53,7 +53,7 @@ class TraceReads:
         self.history = histories.setdefault(
             window,
             {
-                "fetched_at": datetime.now(timezone.utc).isoformat(),
+                "fetched_at": datetime.now(UTC).isoformat(),
                 "pages": {},
                 "payloads": {},
             },
@@ -92,7 +92,7 @@ class TraceReads:
             raise
         self.responses[key] = payload
         if valid(payload):
-            entry = {"payload": payload, "fetched_at": datetime.now(timezone.utc).isoformat()}
+            entry = {"payload": payload, "fetched_at": datetime.now(UTC).isoformat()}
             size = len(json.dumps(entry, separators=(",", ":")).encode())
             used = self.state.get("bytes", 0)
             if used + size > MAX_READ_BYTES or (transaction and len(cache) >= MAX_TRANSACTION_READS):

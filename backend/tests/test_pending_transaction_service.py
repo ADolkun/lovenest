@@ -1,7 +1,7 @@
 """Synthetic pending lifecycle cases, including real sync orchestration."""
 
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -25,7 +25,7 @@ from tests.test_connection_service import (
     _patch_sync_helpers,
 )
 
-NOW = datetime(2026, 10, 10, 12, tzinfo=timezone.utc)
+NOW = datetime(2026, 10, 10, 12, tzinfo=UTC)
 DAY = date(2026, 9, 20)
 
 
@@ -34,7 +34,7 @@ def coverage(observed=NOW, start=date(2026, 9, 1), end=date(2026, 11, 1)):
 
 
 def incoming(key="hold", amount="100", status="pending", day=DAY):
-    epoch = int(datetime.combine(day, datetime.min.time(), timezone.utc).timestamp())
+    epoch = int(datetime.combine(day, datetime.min.time(), UTC).timestamp())
     return TransactionData(
         external_id=key,
         description="Sample merchant",
@@ -377,7 +377,7 @@ async def test_complete_but_stale_snapshot_advances_cursor_without_cleanup(
     session, pending_case, test_user, test_workspace
 ):
     conn, account, hold = pending_case
-    previous_sync = datetime.now(timezone.utc) - timedelta(days=10)
+    previous_sync = datetime.now(UTC) - timedelta(days=10)
     conn.last_sync_at = previous_sync
     for key, pair in [("orphan", None), ("paired", uuid.uuid4())]:
         session.add(
@@ -405,7 +405,7 @@ async def test_complete_but_stale_snapshot_advances_cursor_without_cleanup(
     provider.transaction_coverage = {}
     provider.incomplete_account_ids = set()
     await _sync(session, conn, test_user, test_workspace, provider)
-    assert conn.last_sync_at.replace(tzinfo=timezone.utc) > previous_sync
+    assert conn.last_sync_at.replace(tzinfo=UTC) > previous_sync
     assert await session.scalar(select(Transaction).where(Transaction.external_id == "orphan"))
     assert not hold.is_ignored and hold.sync_metadata is None
 

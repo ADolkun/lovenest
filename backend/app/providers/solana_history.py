@@ -15,7 +15,7 @@ import hashlib
 import json
 import time
 from asyncio import CancelledError
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -879,7 +879,7 @@ async def collect_solana_history(
         if digest not in archive["payloads"]:
             archive["payloads"][digest] = {
                 **raw,
-                "retrieved_at": datetime.now(timezone.utc).isoformat(),
+                "retrieved_at": datetime.now(UTC).isoformat(),
                 "source_identity": source_identity,
                 "bytes": size,
             }

@@ -1,7 +1,7 @@
 """Per-connection account allowlist enforcement during sync (issue #49)."""
 
 import uuid
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 
@@ -34,7 +34,7 @@ async def _make_connection(
         credentials={"token": "fake"},
         status="active",
         settings=settings,
-        created_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
     )
     session.add(conn)
     await session.commit()

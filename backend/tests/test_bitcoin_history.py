@@ -6,7 +6,7 @@ import hashlib
 import json
 import time
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, cast
 
@@ -629,7 +629,7 @@ async def test_page_cap_request_budget_and_inclusive_time_bounds_keep_tail(monke
     rpc = Esplora({f"/address/{OWNER}/txs/chain": page})
     install(monkeypatch, rpc)
     monkeypatch.setattr(history, "MAX_HISTORY_PAGES", 1)
-    bound = datetime.fromtimestamp(STAMP, timezone.utc)
+    bound = datetime.fromtimestamp(STAMP, UTC)
     archive = await collect(since=bound, until=bound)
     assert len(archive["transactions"]) == 25
     assert all(current(archive, f"row-{i}")["in_requested_window"] is True for i in range(25))

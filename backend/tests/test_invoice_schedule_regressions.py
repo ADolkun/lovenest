@@ -1,7 +1,7 @@
 """Calendar and attribution regressions found while integrating recurring invoices."""
 
 import uuid
-from datetime import date, datetime, timezone, tzinfo
+from datetime import UTC, date, datetime, tzinfo
 from typing import Self
 
 import pytest
@@ -20,7 +20,7 @@ from tests.clock_helpers import instant_in
 @pytest.fixture
 def frozen_clock(monkeypatch):
     class FixedDatetime(datetime):
-        instant = datetime(2026, 10, 5, 1, tzinfo=timezone.utc)
+        instant = datetime(2026, 10, 5, 1, tzinfo=UTC)
 
         @classmethod
         def now(cls, tz: tzinfo | None = None) -> Self:
@@ -34,8 +34,8 @@ def frozen_clock(monkeypatch):
 @pytest.mark.parametrize(
     "zone,instant,local_day",
     [
-        ("America/Los_Angeles", datetime(2026, 10, 5, 1, tzinfo=timezone.utc), date(2026, 10, 4)),
-        ("Asia/Tokyo", datetime(2026, 10, 4, 23, tzinfo=timezone.utc), date(2026, 10, 5)),
+        ("America/Los_Angeles", datetime(2026, 10, 5, 1, tzinfo=UTC), date(2026, 10, 4)),
+        ("Asia/Tokyo", datetime(2026, 10, 4, 23, tzinfo=UTC), date(2026, 10, 5)),
     ],
 )
 async def test_schedule_creation_keeps_the_workspace_first_period(
@@ -69,8 +69,8 @@ async def test_schedule_creation_keeps_the_workspace_first_period(
 @pytest.mark.parametrize(
     "zone,instant,expected_count",
     [
-        ("America/Los_Angeles", datetime(2026, 10, 5, 1, tzinfo=timezone.utc), 0),
-        ("Asia/Tokyo", datetime(2026, 10, 4, 23, tzinfo=timezone.utc), 1),
+        ("America/Los_Angeles", datetime(2026, 10, 5, 1, tzinfo=UTC), 0),
+        ("Asia/Tokyo", datetime(2026, 10, 4, 23, tzinfo=UTC), 1),
     ],
 )
 async def test_schedule_worker_uses_each_workspace_calendar(

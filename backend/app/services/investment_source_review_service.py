@@ -1,7 +1,7 @@
 """Document unequal source facts; explicitly correct only an independent acquisition."""
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal, localcontext
 
 from fastapi import HTTPException
@@ -595,7 +595,7 @@ async def confirm_review(session, workspace_id, user_id, data):
                         "preview_digest": preview.preview_digest,
                     },
                     created_by=user_id,
-                    created_at=datetime.now(timezone.utc),
+                    created_at=datetime.now(UTC),
                 )
             )
             await session.commit()

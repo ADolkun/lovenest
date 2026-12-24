@@ -4,7 +4,7 @@ import asyncio
 import json
 import time
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 import httpx
@@ -221,7 +221,7 @@ async def test_continuation_pages_from_cursor_without_refreshing_the_head():
         patch.object(onchain, "SOLANA_SIGNATURE_PAGE", 3),
         patch.object(onchain, "SOLANA_HISTORY_MAX_PAGES", 1),
     ):
-        bound = datetime.fromtimestamp(JAN23, timezone.utc)
+        bound = datetime.fromtimestamp(JAN23, UTC)
         first = await onchain.transfers(SOL, A, limit=25, until=bound, read_state=state)
         assert not first.items and first.resumable
         second = await onchain.transfers(SOL, A, limit=25, until=bound, read_state=state)
@@ -512,7 +512,7 @@ async def test_total_page_and_window_caps_do_not_offer_ineffective_continuation(
         patch.object(onchain_reads, "MAX_HISTORY_PAGES", 1),
         patch.object(onchain_reads, "MAX_HISTORY_WINDOWS", 1),
     ):
-        bound = datetime.fromtimestamp(JAN23 - 1, timezone.utc)
+        bound = datetime.fromtimestamp(JAN23 - 1, UTC)
         first = await onchain.transfers(SOL, A, limit=25, until=bound, read_state=state)
         second = await onchain.transfers(SOL, A, limit=25, until=bound, read_state=state)
         assert not first.resumable and not second.resumable

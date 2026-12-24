@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -294,7 +294,7 @@ async def test_the_window_is_applied_before_the_per_transaction_fetch():
         fetched.append(body["params"][0])
         return httpx.Response(200, json={"result": _tx(JAN23, {A: -1_000_000_000, B: 1_000_000_000}), "id": 1})
 
-    since = datetime.fromtimestamp(JAN23 - 60, tz=timezone.utc)
+    since = datetime.fromtimestamp(JAN23 - 60, tz=UTC)
     with _settings(), _patched_client(handler):
         await onchain.transfers(SOL, A, limit=25, since=since)
     assert fetched == ["new"]
@@ -335,7 +335,7 @@ async def test_a_busy_wallet_spread_over_months_is_still_a_wallet_and_gets_follo
         signatures={A: rows},
         txs={row["signature"]: _tx(row["blockTime"], {A: -(10**9), B: 10**9}) for row in rows},
     )
-    since = datetime.fromtimestamp(JAN23 - 3600, tz=timezone.utc)
+    since = datetime.fromtimestamp(JAN23 - 3600, tz=UTC)
     with _settings(), _patched_client(handler):
         page = await onchain.transfers(SOL, A, limit=25, since=since)
     assert page.saturated is None
@@ -349,7 +349,7 @@ async def test_a_page_that_never_reached_the_window_says_so_instead_of_reporting
     count = onchain.SOLANA_SIGNATURE_PAGE * (onchain.SOLANA_HISTORY_MAX_PAGES + 1)
     rows = [_sig(f"s{i}", JAN23 + (count - i) * 86400) for i in range(count)]
     handler = _solana_handler(signatures={A: rows})
-    until = datetime.fromtimestamp(JAN23, tz=timezone.utc)
+    until = datetime.fromtimestamp(JAN23, tz=UTC)
     with _settings(), _patched_client(handler):
         page = await onchain.transfers(SOL, A, limit=25, until=until)
     assert not page.complete and page.items == []
@@ -377,7 +377,7 @@ def _blockscout_item(*, sender: str, recipient: str, value: str, at: int, **extr
     """One Blockscout row: parties are objects and the instant is ISO-8601."""
     return {
         "hash": "0xdead",
-        "timestamp": datetime.fromtimestamp(at, tz=timezone.utc).isoformat().replace("+00:00", "Z"),
+        "timestamp": datetime.fromtimestamp(at, tz=UTC).isoformat().replace("+00:00", "Z"),
         "from": {"hash": sender},
         "to": {"hash": recipient},
         "value": value,
@@ -930,7 +930,7 @@ async def test_bitcoin_paging_stops_once_it_has_reached_past_the_window():
         requested.append(request.url.path)
         return inner(request)
 
-    since = datetime.fromtimestamp(JAN23 - 30 * 3600, tz=timezone.utc)
+    since = datetime.fromtimestamp(JAN23 - 30 * 3600, tz=UTC)
     with _settings(), _patched_client(handler):
         page = await onchain.transfers(BTC, BTC_A, limit=50, since=since)
     # Two pages reach back 50 hours, past a 30-hour floor. A third would be
@@ -1524,7 +1524,7 @@ async def test_a_capped_window_keeps_the_transfers_nearest_the_arrival_not_the_n
         "sweep": _tx(arrival + 120, {A: -16_797_112_111, B: 16_797_112_111}),
     }
     handler = _solana_handler(signatures={A: rows}, txs=txs)
-    since = datetime.fromtimestamp(arrival, tz=timezone.utc)
+    since = datetime.fromtimestamp(arrival, tz=UTC)
     with _settings(), _patched_client(handler):
         page = await onchain.transfers(SOL, A, limit=1, since=since)
     [transfer] = page.items
@@ -1700,7 +1700,7 @@ async def test_a_naive_window_is_read_as_utc_not_as_the_server_s_local_time():
             )
         return httpx.Response(200, json={"result": {"value": 0}, "id": 1})
 
-    naive = datetime.fromtimestamp(JAN23 - 3600, tz=timezone.utc).replace(tzinfo=None)
+    naive = datetime.fromtimestamp(JAN23 - 3600, tz=UTC).replace(tzinfo=None)
     with _settings(), _patched_client(handler):
         await onchain_trace.trace("solana", A, max_hops=1, since=naive)
     # Only the signature inside the UTC window was worth fetching. Read in a

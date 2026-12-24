@@ -1,7 +1,7 @@
 import uuid
 from datetime import date as _date
 from decimal import Decimal
-from typing import Literal, Optional
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -22,9 +22,9 @@ class AssetContributionBase(BaseModel):
     date: _date
     #: CONTEXT.md's Tax Year, which is not always `date.year`. Defaults to
     #: `date.year` when the caller does not say.
-    tax_year: Optional[int] = Field(default=None, ge=1900, le=2200)
-    vested_on: Optional[_date] = None
-    notes: Optional[str] = Field(default=None, max_length=500)
+    tax_year: int | None = Field(default=None, ge=1900, le=2200)
+    vested_on: _date | None = None
+    notes: str | None = Field(default=None, max_length=500)
 
     @model_validator(mode="after")
     def _reject_combinations_that_mean_nothing(self):
@@ -42,14 +42,14 @@ class AssetContributionCreate(AssetContributionBase):
 class AssetContributionUpdate(BaseModel):
     #: Refiling a movement under the wallet it actually belongs to. Authorized
     #: against the caller's workspace like any other wallet reference.
-    group_id: Optional[uuid.UUID] = None
-    kind: Optional[ContributionKind] = None
-    party: Optional[ContributionParty] = None
-    amount: Optional[Decimal] = Field(default=None, gt=Decimal(0))
-    date: Optional[_date] = None
-    tax_year: Optional[int] = Field(default=None, ge=1900, le=2200)
-    vested_on: Optional[_date] = None
-    notes: Optional[str] = Field(default=None, max_length=500)
+    group_id: uuid.UUID | None = None
+    kind: ContributionKind | None = None
+    party: ContributionParty | None = None
+    amount: Decimal | None = Field(default=None, gt=Decimal(0))
+    date: _date | None = None
+    tax_year: int | None = Field(default=None, ge=1900, le=2200)
+    vested_on: _date | None = None
+    notes: str | None = Field(default=None, max_length=500)
 
 
 class AssetContributionRead(BaseModel):
@@ -60,12 +60,12 @@ class AssetContributionRead(BaseModel):
     amount: float
     date: _date
     tax_year: int
-    vested_on: Optional[_date] = None
+    vested_on: _date | None = None
     #: Derived, never stored: whether `vested_on` has arrived. A stored flag
     #: would be wrong the morning after it was written.
     is_vested: bool = True
     source: str = "manual"
-    notes: Optional[str] = None
+    notes: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -97,12 +97,12 @@ class ContributionSummaryRead(BaseModel):
     #: Wallet value now minus every dollar paid in (vested or not) less what
     #: was taken out, so a balance that rose only because money was deposited
     #: shows no gain. Null where the wallet's value is unknown.
-    return_net_of_contributions: Optional[float] = None
-    current_value: Optional[float] = None
+    return_net_of_contributions: float | None = None
+    current_value: float | None = None
     #: What every figure here is denominated in: a contribution is recorded in
     #: the currency of the wallet it was paid into, so the comparison is made
     #: there rather than in whatever currency the reader happens to display.
     #: Null where the wallet has no single currency, and then `current_value`
     #: and `return_net_of_contributions` are null too.
-    currency: Optional[str] = None
+    currency: str | None = None
     years: list[ContributionYearRead] = []

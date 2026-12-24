@@ -1,5 +1,4 @@
 import uuid
-from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -66,7 +65,7 @@ async def delete_reimbursement(
 @router.get("/reimbursement-candidates", response_model=list[ReimbursementCandidate])
 async def list_reimbursement_candidates(
     transaction_id: uuid.UUID,
-    q: Optional[str] = Query(None, description="Search description or payee, ignoring the date window"),
+    q: str | None = Query(None, description="Search description or payee, ignoring the date window"),
     limit: int = Query(20, ge=1, le=100),
     ctx: WorkspaceContext = Depends(current_workspace),
     session: AsyncSession = Depends(get_async_session),

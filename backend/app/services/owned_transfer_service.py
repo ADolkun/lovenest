@@ -4,7 +4,7 @@ import hashlib
 import json
 import uuid
 from copy import deepcopy
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal, localcontext
 from typing import Any, Literal, overload
 
@@ -56,11 +56,11 @@ def _digest(value):
 
 
 def _now():
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _aware(value):
-    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
 
 
 async def lock_workspace(session, workspace_id):

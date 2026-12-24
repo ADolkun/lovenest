@@ -1,7 +1,7 @@
 """Explain existing balances without repairing or converting financial records."""
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from sqlalchemy import and_, false, or_, select
@@ -24,8 +24,8 @@ def _timestamp(value) -> datetime | None:
         return None
     # Stored database clocks are UTC; source strings must declare their zone.
     if parsed.tzinfo is None:
-        return parsed.replace(tzinfo=timezone.utc) if isinstance(value, datetime) else None
-    return parsed.astimezone(timezone.utc)
+        return parsed.replace(tzinfo=UTC) if isinstance(value, datetime) else None
+    return parsed.astimezone(UTC)
 
 
 def _number(value) -> float | None:

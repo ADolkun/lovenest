@@ -21,7 +21,6 @@ the Realised Gain the ledger reports. See Lovenest ADR 0003.
 import uuid
 from datetime import date
 from decimal import Decimal, InvalidOperation, localcontext
-from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -123,7 +122,7 @@ def _split_lots(open_lots: list[dict], tx: AssetTransaction) -> list[dict]:
     return split
 
 
-def build_lots(transactions: list[AssetTransaction], *, as_of: date, asset_type: Optional[str] = None) -> dict:
+def build_lots(transactions: list[AssetTransaction], *, as_of: date, asset_type: str | None = None) -> dict:
     """Replay a Holding's ledger → its open Lots and its realised gain by
     holding period.
 
@@ -488,8 +487,8 @@ async def asset_tax_lots(
     asset_id: uuid.UUID,
     workspace_id: uuid.UUID,
     *,
-    as_of: Optional[date] = None,
-) -> Optional[dict]:
+    as_of: date | None = None,
+) -> dict | None:
     """The Lots of one Holding, with tax character only where it has one.
 
     A Holding in a wallet that is not Taxable reports `tax_character: false` and

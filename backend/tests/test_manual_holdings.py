@@ -9,7 +9,7 @@ figure says when it was entered.
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -239,7 +239,7 @@ async def test_a_hand_set_value_reports_when_it_was_entered(session: AsyncSessio
     read = await asset_service.get_asset(session, claim.id, test_workspace.id)
     assert read is not None
     # The asset read exposes the UTC zone of the database entry clock.
-    assert read.value_updated_at == recorded.recorded_at.replace(tzinfo=timezone.utc)
+    assert read.value_updated_at == recorded.recorded_at.replace(tzinfo=UTC)
 
 
 @pytest.mark.asyncio
@@ -285,14 +285,14 @@ async def test_the_newest_row_wins_when_two_share_a_date(session: AsyncSession, 
         amount=Decimal("100"),
         date=today,
         source="sync",
-        recorded_at=datetime(2020, 1, 1, tzinfo=timezone.utc),
+        recorded_at=datetime(2020, 1, 1, tzinfo=UTC),
     )
     fresh = AssetValue(
         asset_id=asset.id,
         amount=Decimal("4200"),
         date=today,
         source="sync",
-        recorded_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        recorded_at=datetime(2026, 1, 1, tzinfo=UTC),
     )
     session.add_all([stale, fresh])
     await session.commit()

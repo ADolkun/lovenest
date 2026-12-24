@@ -1,7 +1,7 @@
 """Native history coverage: synthetic pages only, no network or account data."""
 
 from dataclasses import asdict
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -27,7 +27,7 @@ from tests.test_providers_onchain import (
 
 pytestmark = pytest.mark.asyncio
 DAY = 86400
-AT = datetime.fromtimestamp(JAN23, timezone.utc)
+AT = datetime.fromtimestamp(JAN23, UTC)
 
 
 async def _solana(pages, txs=None, **window):
@@ -211,8 +211,8 @@ async def test_epoch_zero_and_naive_dates_are_utc_and_inclusive():
     epoch = datetime(1970, 1, 1)
     result, _ = await _solana([rows], _payloads(rows), since=epoch, until=epoch)
     assert result.coverage is not None
-    assert result.complete and result.items[0].occurred_at == epoch.replace(tzinfo=timezone.utc)
-    assert result.coverage.requested_since == result.coverage.requested_until == epoch.replace(tzinfo=timezone.utc)
+    assert result.complete and result.items[0].occurred_at == epoch.replace(tzinfo=UTC)
+    assert result.coverage.requested_since == result.coverage.requested_until == epoch.replace(tzinfo=UTC)
 
 
 async def test_inverted_provider_window_rejects_before_rpc():

@@ -7,7 +7,7 @@ import re
 import time
 import uuid
 from collections import deque
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -607,7 +607,7 @@ async def continue_investigation(session, workspace_id, request):
         ):
             raise history._error(413, "history_storage_limit", "Producer exceeded its reserved evidence allowance")
         row.payload, row.size_bytes, row.revision = retained, len(encoded), hashlib.sha256(encoded).hexdigest()
-        row.updated_at = datetime.now(timezone.utc)
+        row.updated_at = datetime.now(UTC)
         await session.commit()
         result = await preview_investigation(session, workspace_id, canonical)
         result.evidence = {
@@ -957,7 +957,7 @@ async def review_bridge(session, workspace_id, user_id, request):
         review.update(
             review_id=_digest(review),
             reviewed_by=str(user_id),
-            reviewed_at=datetime.now(timezone.utc).isoformat(),
+            reviewed_at=datetime.now(UTC).isoformat(),
             decision="reviewed_relationship",
             current_validation="required_on_read",
         )
@@ -977,7 +977,7 @@ async def review_bridge(session, workspace_id, user_id, request):
             payload,
             len(encoded),
             hashlib.sha256(encoded).hexdigest(),
-            datetime.now(timezone.utc),
+            datetime.now(UTC),
         )
         await session.commit()
         return {**candidate, "status": "confirmed", "review_id": review["review_id"], "revision": row.revision}

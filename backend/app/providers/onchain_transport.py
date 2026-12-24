@@ -9,7 +9,7 @@ import random
 import time
 import uuid
 from dataclasses import dataclass
-from datetime import timezone
+from datetime import UTC
 from email.utils import parsedate_to_datetime
 from typing import Any
 
@@ -122,7 +122,7 @@ def _retry_after(header: str | None) -> tuple[float | None, bool]:
         moment = parsedate_to_datetime(value)
         if moment.tzinfo is None:
             # Obsolete HTTP-date asctime syntax has no explicit GMT suffix.
-            moment = moment.replace(tzinfo=timezone.utc)
+            moment = moment.replace(tzinfo=UTC)
         delay = max(0.0, moment.timestamp() - time.time())
     except TypeError, ValueError, OverflowError:
         return None, False

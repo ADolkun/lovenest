@@ -19,9 +19,9 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any, Literal, Optional
+from typing import Any, Literal
 
 from app.providers.base import ProviderNotConfiguredError, ProviderRateLimited
 from app.providers.onchain import (
@@ -69,14 +69,14 @@ TERMINAL_RATE_LIMITED = "rate_limited"
 
 @dataclass(frozen=True)
 class TraceWindow:
-    since: Optional[datetime] = None
-    until: Optional[datetime] = None
+    since: datetime | None = None
+    until: datetime | None = None
 
 
 @dataclass(frozen=True)
 class UnfinishedWindow:
-    since: Optional[datetime]
-    until: Optional[datetime]
+    since: datetime | None
+    until: datetime | None
     reason: str
 
 
@@ -87,11 +87,11 @@ class TraceNode:
     address: str
     depth: int
     symbol: str
-    balance: Optional[Decimal] = None
-    balance_observed_at: Optional[datetime] = None
-    terminal_reason: Optional[str] = None
+    balance: Decimal | None = None
+    balance_observed_at: datetime | None = None
+    terminal_reason: str | None = None
     effective_window: TraceWindow = field(default_factory=TraceWindow)
-    coverage: Optional[TransferCoverage] = None
+    coverage: TransferCoverage | None = None
     window_coverages: list[TransferCoverage] = field(default_factory=list)
     unfinished_windows: list[UnfinishedWindow] = field(default_factory=list)
     stop_reasons: list[str] = field(default_factory=list)
@@ -113,7 +113,7 @@ class TraceEdge:
 class TraceInterruption:
     code: Literal["deadline_exceeded", "upstream_rate_limited"]
     phase: Literal["history", "balances"]
-    retry_after_seconds: Optional[int] = None
+    retry_after_seconds: int | None = None
 
 
 @dataclass
@@ -123,7 +123,7 @@ class TraceResult:
     nodes: list[TraceNode] = field(default_factory=list)
     edges: list[TraceEdge] = field(default_factory=list)
     truncated: bool = False
-    interruption: Optional[TraceInterruption] = None
+    interruption: TraceInterruption | None = None
     scope: Literal["native_coin"] = "native_coin"
     root_window: TraceWindow = field(default_factory=TraceWindow)
 
@@ -136,10 +136,10 @@ class TraceResult:
 class _Pending:
     address: str
     depth: int
-    since: Optional[datetime]
-    until: Optional[datetime]
+    since: datetime | None
+    until: datetime | None
     done: bool = False
-    coverage: Optional[TransferCoverage] = None
+    coverage: TransferCoverage | None = None
     reasons: list[str] = field(default_factory=list)
     has_items: bool = False
 
@@ -148,7 +148,7 @@ class _Pending:
 class TraceState:
     """The actual bounded frontier and completed observations, never a replay recipe."""
 
-    result: Optional[TraceResult] = None
+    result: TraceResult | None = None
     work: list[_Pending] = field(default_factory=list)
     reads: dict[str, Any] = field(default_factory=dict)
     expanded: list[str] = field(default_factory=list)
@@ -173,7 +173,7 @@ def resolve_chain(chain_key: str) -> Chain:
     return chain
 
 
-def _as_utc(moment: Optional[datetime]) -> Optional[datetime]:
+def _as_utc(moment: datetime | None) -> datetime | None:
     """Read a naive timestamp as UTC rather than as the server's local time.
 
     The window is what makes a trace a claim about *this* money, and a server
@@ -183,7 +183,7 @@ def _as_utc(moment: Optional[datetime]) -> Optional[datetime]:
     if moment is None:
         return None
     try:
-        return moment.replace(tzinfo=moment.tzinfo or timezone.utc).astimezone(timezone.utc)
+        return moment.replace(tzinfo=moment.tzinfo or UTC).astimezone(UTC)
     except (OverflowError, ValueError) as exc:
         raise ValueError("Date is outside the supported UTC range.") from exc
 
@@ -195,10 +195,10 @@ async def trace(
     direction: Direction = "out",
     max_hops: int = 3,
     max_branches: int = 3,
-    min_amount: Optional[Decimal] = None,
-    since: Optional[datetime] = None,
-    until: Optional[datetime] = None,
-    state: Optional[TraceState] = None,
+    min_amount: Decimal | None = None,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    state: TraceState | None = None,
 ) -> TraceResult:
     """Continue a bounded frontier, preserving selected edges and read observations.
 
@@ -243,7 +243,7 @@ async def trace(
     # Work added for a converging, already-seen address waits for explicit
     # continuation. This preserves the original once-per-address request bound.
     queue = [work for work in state.work if not work.done]
-    current: Optional[_Pending] = None
+    current: _Pending | None = None
     consumed = False
     phase: Literal["history", "balances"] = "history"
     deadline = time.monotonic() + TIME_BUDGET_SECONDS
@@ -303,7 +303,7 @@ async def trace(
                     _check_deadline(deadline)
                     node.balance = balance
                     if balance is not None:
-                        node.balance_observed_at = datetime.now(timezone.utc)
+                        node.balance_observed_at = datetime.now(UTC)
     except OnchainDeadlineExceeded:
         result.interruption = TraceInterruption("deadline_exceeded", phase)
     except TimeoutError:
@@ -504,7 +504,7 @@ def _pick(
     address: str,
     direction: Direction,
     branches: int,
-    min_amount: Optional[Decimal],
+    min_amount: Decimal | None,
 ) -> tuple[list[Transfer], int]:
     """The transfers worth following: right way, big enough, largest first."""
     candidates = [
@@ -549,9 +549,7 @@ def _check_deadline(deadline: float) -> None:
         raise OnchainDeadlineExceeded()
 
 
-async def _balance_or_none(
-    chain: Chain, address: str, client, *, deadline: Optional[float] = None
-) -> Optional[Decimal]:
+async def _balance_or_none(chain: Chain, address: str, client, *, deadline: float | None = None) -> Decimal | None:
     """A node's balance is context, not the answer — never fail the trace for it."""
     try:
         return await native_balance(chain, address, client=client, deadline=deadline)

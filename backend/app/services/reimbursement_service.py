@@ -13,7 +13,7 @@ from collections import defaultdict
 from collections.abc import Collection
 from datetime import timedelta
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
-from typing import Any, Optional
+from typing import Any
 
 from sqlalchemy import and_, case, delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -82,7 +82,7 @@ async def _eligibility_flags(session: AsyncSession, transaction_ids: list[uuid.U
     return {row.id: row for row in result.all()}
 
 
-def _ineligibility(tx: Transaction, flags: Any) -> Optional[str]:
+def _ineligibility(tx: Transaction, flags: Any) -> str | None:
     """Why this row can't take part in a link, phrased to follow "it"."""
     if tx.status != "posted":
         return "is still pending. Link it once it posts."
@@ -373,7 +373,7 @@ async def reimbursement_candidates(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     credit_id: uuid.UUID,
-    q: Optional[str] = None,
+    q: str | None = None,
     limit: int = 20,
 ) -> list[tuple[Transaction, Decimal, Decimal]]:
     """Expenses this credit could repay, best guesses first, each with what is

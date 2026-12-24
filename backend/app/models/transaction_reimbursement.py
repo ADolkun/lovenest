@@ -7,7 +7,7 @@ takes the linked part out of both rows in their own months.
 """
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Numeric, UniqueConstraint
@@ -40,4 +40,4 @@ class TransactionReimbursement(Base):
     )
     # In the currency both rows share; linking across currencies is refused.
     amount: Mapped[Decimal] = mapped_column(Numeric(precision=15, scale=2))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC))

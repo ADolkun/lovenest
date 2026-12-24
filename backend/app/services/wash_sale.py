@@ -17,7 +17,6 @@ adjusted basis is reported (#47, Out of Scope).
 import uuid
 from datetime import date, timedelta
 from decimal import Decimal
-from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -55,7 +54,7 @@ COVERED_ASSET_TYPES = frozenset({"stock", "etf", "fund", "investment", OPTION_TY
 UNRECOVERABLE_TAX_TREATMENTS = frozenset({"roth", "traditional", "hsa"})
 
 
-def is_covered(asset_type: Optional[str]) -> bool:
+def is_covered(asset_type: str | None) -> bool:
     return (asset_type or "") in COVERED_ASSET_TYPES
 
 
@@ -68,7 +67,7 @@ def in_window(acquired: date, sell_date: date) -> bool:
     return start <= acquired <= end
 
 
-def is_unrecoverable(tax_treatment: Optional[str]) -> bool:
+def is_unrecoverable(tax_treatment: str | None) -> bool:
     return (tax_treatment or "") in UNRECOVERABLE_TAX_TREATMENTS
 
 
@@ -86,7 +85,7 @@ def _in_todays_units(buy: AssetTransaction, splits: list[AssetTransaction]) -> D
 
 def assess(
     *,
-    asset_type: Optional[str],
+    asset_type: str | None,
     reportable: bool,
     at_loss: bool,
     sell_date: date,
@@ -159,9 +158,9 @@ async def wash_sale_exposure(
     asset_id: uuid.UUID,
     workspace_id: uuid.UUID,
     *,
-    sell_date: Optional[date] = None,
-    price: Optional[Decimal] = None,
-) -> Optional[dict]:
+    sell_date: date | None = None,
+    price: Decimal | None = None,
+) -> dict | None:
     """Wash Sale exposure of selling this Holding on `sell_date` at `price`.
 
     The candidate price defaults to the last quote, and the sale counts as a

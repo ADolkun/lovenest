@@ -1,7 +1,7 @@
 """Core ledger and preview checks complement the separately owned API/PG tests."""
 
 import uuid
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
@@ -40,7 +40,7 @@ def transaction(kind, quantity, price=None, *, day=1, movement=None):
         price=Decimal(price) if price is not None else None,
         fee=Decimal(0),
         date=date(2025, 1, day),
-        created_at=datetime(2025, 1, day, tzinfo=timezone.utc),
+        created_at=datetime(2025, 1, day, tzinfo=UTC),
         movement=movement,
     )
 

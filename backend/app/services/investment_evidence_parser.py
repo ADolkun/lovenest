@@ -4,7 +4,7 @@ import csv
 import hashlib
 import io
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any, Literal
 
@@ -45,7 +45,7 @@ def evidence_time(raw: str | None, formats=(), zone: str | None = None) -> tuple
         else "minute"
     )
     if parsed.tzinfo is None and zone in {"UTC", "GMT", "Z"}:
-        parsed = parsed.replace(tzinfo=timezone.utc)
+        parsed = parsed.replace(tzinfo=UTC)
     if parsed.utcoffset() is None:
         result["timezone"] = zone
         return result, ["unresolved_timezone"]
@@ -231,7 +231,7 @@ def parse_observations_csv(
     digest = hashlib.sha256(content).hexdigest()
     unmapped = [header for header in headers if header not in taken]
     observations, errors = [], []
-    observed_at = datetime.now(timezone.utc)
+    observed_at = datetime.now(UTC)
     for index, row in enumerate(rows, 2):
         if not any(value for value in row.values()):
             continue

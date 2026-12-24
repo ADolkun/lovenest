@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -869,13 +869,13 @@ async def test_buys_and_sells_become_trades_with_a_derived_unit_price():
     assert (buy.quantity, buy.price, buy.occurred_at) == (
         Decimal("20"),
         Decimal("2.5"),
-        datetime(2024, 3, 4, 18, 30, tzinfo=timezone.utc),
+        datetime(2024, 3, 4, 18, 30, tzinfo=UTC),
     )
     # A sell reports both sides negative; the ledger stores magnitudes.
     assert (sell.quantity, sell.price, sell.occurred_at) == (
         Decimal("5"),
         Decimal("4"),
-        datetime(2025, 1, 2, 0, 15, tzinfo=timezone.utc),
+        datetime(2025, 1, 2, 0, 15, tzinfo=UTC),
     )
     assert (buy.notes, sell.notes) == (None, None)
 
@@ -1602,7 +1602,7 @@ async def test_a_local_timestamp_is_converted_to_utc():
     with _patched_client(_history_handler(accounts, history)):
         trades = await provider.get_trades(_credentials(private_pem))
 
-    assert trades[0].occurred_at == datetime(2024, 3, 5, 3, 30, tzinfo=timezone.utc)
+    assert trades[0].occurred_at == datetime(2024, 3, 5, 3, 30, tzinfo=UTC)
 
 
 # ----- misc contract ----------------------------------------------------------

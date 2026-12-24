@@ -1,6 +1,6 @@
 import logging
 from dataclasses import asdict
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
@@ -196,7 +196,7 @@ async def trace_address(
     http_response.headers["Cache-Control"] = "no-store"
     canonical = _canonical_request(payload)
     workspace_id = str(ctx.id)
-    started_at = datetime.now(timezone.utc)
+    started_at = datetime.now(UTC)
     expires_at = started_at + timedelta(seconds=checkpoints.TTL_SECONDS)
     state = onchain_trace.TraceState()
     if payload.continuation_token is not None:
@@ -255,7 +255,7 @@ async def trace_address(
         request=canonical,
         workspace_id=ctx.id,
         started_at=started_at,
-        retrieved_at=datetime.now(timezone.utc),
+        retrieved_at=datetime.now(UTC),
         continuation=TraceContinuationRead(
             status="unavailable" if state.reads.get("limited") else ("available" if state.resumable else "not_needed"),
             token=checkpoints.new_token(),

@@ -3,7 +3,7 @@
 import copy
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -483,7 +483,7 @@ async def test_inclusive_ties_unknown_time_and_uint256(monkeypatch):
     rpc = RPC({TX: bundle(logs=[transfer(0, 2**255)])})
     rpc.overrides["eth_call"] = None
     install(monkeypatch, rpc)
-    instant = datetime.fromtimestamp(STAMP + 10, timezone.utc)
+    instant = datetime.fromtimestamp(STAMP + 10, UTC)
     archive = await collect(since=instant, until=instant)
     assert current(archive)["in_requested_window"] is True
     assert any(leg["raw_units"] == str(2**255) for leg in current(archive)["legs"])
@@ -962,9 +962,7 @@ async def test_unordered_index_rows_and_unknown_time_preserve_inclusive_boundari
         "next_page_params": None,
     }
     install(monkeypatch, rpc, policies={"ethereum": policy()})
-    result = await collect(
-        since=datetime.fromtimestamp(STAMP + 9, timezone.utc), until=datetime.fromtimestamp(STAMP + 10, timezone.utc)
-    )
+    result = await collect(since=datetime.fromtimestamp(STAMP + 9, UTC), until=datetime.fromtimestamp(STAMP + 10, UTC))
     assert set(result["transactions"]) == {"ethereum:" + TX, "ethereum:" + INTERNAL_TX}
     assert (
         current(result)["in_requested_window"] is True and current(result, INTERNAL_TX)["in_requested_window"] is True

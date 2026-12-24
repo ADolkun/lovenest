@@ -1,6 +1,6 @@
 """Coverage and convergence through the real tracer with synthetic RPC evidence."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -25,7 +25,7 @@ pytestmark = pytest.mark.asyncio
 
 
 def moment(offset=0):
-    return datetime.fromtimestamp(JAN23 + offset, timezone.utc)
+    return datetime.fromtimestamp(JAN23 + offset, UTC)
 
 
 def history(moves):

@@ -10,9 +10,8 @@ authority for quantity and cost basis.
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Optional
 
 import pytest
 import pytest_asyncio
@@ -40,7 +39,7 @@ class _MockProvider(BankProvider):
 
     _holdings: list[HoldingData] = []
     _trades: list[TradeData] = []
-    _raise: Optional[Exception] = None
+    _raise: Exception | None = None
 
     @property
     def name(self) -> str:
@@ -91,7 +90,7 @@ async def connection(session: AsyncSession, test_user: User) -> BankConnection:
         institution_name="Mock Exchange",
         credentials={"key": "x"},
         status="active",
-        created_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
     )
     session.add(conn)
     await session.commit()
@@ -129,7 +128,7 @@ def _trade(
         kind=kind,
         quantity=Decimal(quantity),
         price=Decimal(price),
-        occurred_at=datetime(when.year, when.month, when.day, hour, minute, tzinfo=timezone.utc),
+        occurred_at=datetime(when.year, when.month, when.day, hour, minute, tzinfo=UTC),
         notes=notes,
     )
 

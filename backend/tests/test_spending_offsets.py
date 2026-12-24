@@ -7,7 +7,7 @@ bar are checked against one another as well as against the rule.
 
 import importlib.util
 import uuid
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -81,7 +81,7 @@ async def _txn(
         source="manual",
         currency="BRL",
         status="posted",
-        created_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
     )
     session.add(txn)
     await session.commit()

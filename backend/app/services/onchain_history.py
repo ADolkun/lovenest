@@ -4,7 +4,7 @@ import copy
 import hashlib
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal, localcontext
 from typing import Any
 
@@ -83,12 +83,12 @@ def _instant(value):
     if value is None:
         return None
     if isinstance(value, (int, float)):
-        return datetime.fromtimestamp(value, timezone.utc)
-    return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
+        return datetime.fromtimestamp(value, UTC)
+    return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(UTC)
 
 
 def _db_time(value):
-    return value.replace(tzinfo=timezone.utc) if value.utcoffset() is None else value.astimezone(timezone.utc)
+    return value.replace(tzinfo=UTC) if value.utcoffset() is None else value.astimezone(UTC)
 
 
 def current_versions(archive):
@@ -753,7 +753,7 @@ async def collect_history(session, workspace_id, user_id, request: HistoryReques
                 "history_restart_required",
                 "Saved source, decoder, anchor or inventory changed; restart explicitly",
             ) from exc
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         evidence.setdefault(
             "ownership_assertion",
             {

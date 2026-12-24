@@ -14,7 +14,7 @@ import hashlib
 import json
 import re
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from app.providers import onchain
@@ -93,7 +93,7 @@ def _moment(value: Any) -> datetime | None:
     if number is None:
         return None
     try:
-        return datetime.fromtimestamp(number, timezone.utc)
+        return datetime.fromtimestamp(number, UTC)
     except ValueError, OverflowError, OSError:
         return None
 
@@ -104,7 +104,7 @@ def _index_time(row: dict) -> datetime | None:
         return instant
     try:
         instant = datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00"))
-        return instant.replace(tzinfo=timezone.utc) if instant.tzinfo is None else instant.astimezone(timezone.utc)
+        return instant.replace(tzinfo=UTC) if instant.tzinfo is None else instant.astimezone(UTC)
     except ValueError:
         return None
 
@@ -649,7 +649,7 @@ class _Reads:
                 **raw,
                 "source_identity": archive["source_identity"],
                 "source": source,
-                "retrieved_at": datetime.now(timezone.utc).isoformat(),
+                "retrieved_at": datetime.now(UTC).isoformat(),
                 "bytes": size,
             }
             archive["bytes"] += size
@@ -824,9 +824,9 @@ async def collect_evm_history(
     if chain not in _NETWORKS or _hex(owner, 20) is None:
         raise ValueError("Unsupported EVM network or address")
     owner = owner.lower()
-    since = since.replace(tzinfo=timezone.utc) if since and since.tzinfo is None else since
-    until = until.replace(tzinfo=timezone.utc) if until and until.tzinfo is None else until
-    since, until = since.astimezone(timezone.utc) if since else None, until.astimezone(timezone.utc) if until else None
+    since = since.replace(tzinfo=UTC) if since and since.tzinfo is None else since
+    until = until.replace(tzinfo=UTC) if until and until.tzinfo is None else until
+    since, until = since.astimezone(UTC) if since else None, until.astimezone(UTC) if until else None
     if (
         (since and until and since > until)
         or _uint(start_block, 64) is None

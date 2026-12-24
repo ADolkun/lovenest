@@ -25,7 +25,6 @@ this module inert on the holdings that already exist.
 import re
 from datetime import date
 from decimal import Decimal
-from typing import Optional
 
 OPTION_TYPE = "option"
 
@@ -45,21 +44,21 @@ _TAIL = 15
 _OCC = re.compile(r"^[A-Z][A-Z0-9]{0,5}\d{6}[CP]\d{8}$")
 
 
-def is_option_symbol(ticker: Optional[str]) -> bool:
+def is_option_symbol(ticker: str | None) -> bool:
     return bool(ticker) and _OCC.match(ticker.strip().upper()) is not None
 
 
-def is_option(asset_type: Optional[str]) -> bool:
+def is_option(asset_type: str | None) -> bool:
     return asset_type == OPTION_TYPE
 
 
-def multiplier_for(asset_type: Optional[str]) -> Decimal:
+def multiplier_for(asset_type: str | None) -> Decimal:
     """Shares a unit of this asset class represents. One, unless it is a
     contract — the reason every existing holding is untouched by this."""
     return CONTRACT_MULTIPLIER if is_option(asset_type) else Decimal("1")
 
 
-def _parsed(symbol: Optional[str]) -> Optional[tuple[str, date, str, Decimal]]:
+def _parsed(symbol: str | None) -> tuple[str, date, str, Decimal] | None:
     """Root, expiry, right and strike, or None when this is not a contract.
 
     One narrowing point. Every accessor below is a projection of this tuple
@@ -80,22 +79,22 @@ def _parsed(symbol: Optional[str]) -> Optional[tuple[str, date, str, Decimal]]:
     )
 
 
-def underlying_of(symbol: Optional[str]) -> Optional[str]:
+def underlying_of(symbol: str | None) -> str | None:
     parsed = _parsed(symbol)
     return parsed[0] if parsed else None
 
 
-def expiry_of(symbol: Optional[str]) -> Optional[date]:
+def expiry_of(symbol: str | None) -> date | None:
     parsed = _parsed(symbol)
     return parsed[1] if parsed else None
 
 
-def strike_of(symbol: Optional[str]) -> Optional[Decimal]:
+def strike_of(symbol: str | None) -> Decimal | None:
     parsed = _parsed(symbol)
     return parsed[3] if parsed else None
 
 
-def describe(symbol: Optional[str]) -> Optional[str]:
+def describe(symbol: str | None) -> str | None:
     """`NVDA250117C00140000` -> `NVDA 1/17/2025 Call $140.00`.
 
     Byte-identical to the Description column Robinhood exports, thousands

@@ -3,7 +3,7 @@
 import asyncio
 import json
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any, Literal
@@ -31,7 +31,7 @@ from app.services import onchain_investigation as research
 from tests.test_investment_timeline import _financial_state
 from tests.test_onchain_history_api import A, B, connected_context, rpc_fixture
 
-STAMP = datetime(2025, 2, 3, 12, tzinfo=timezone.utc)
+STAMP = datetime(2025, 2, 3, 12, tzinfo=UTC)
 
 
 def event(identifier, minute, legs, *, mechanics=None):
@@ -939,7 +939,7 @@ async def test_exchange_acquisition_conversion_owned_move_and_external_payment_a
         source_account_id="exchange-account",
         source_local_id="buy-10",
         source_locator="synthetic/exchange/buy-10",
-        event_at=datetime.fromtimestamp(stamp - 60, timezone.utc),
+        event_at=datetime.fromtimestamp(stamp - 60, UTC),
         time_precision="second",
         provider_status="completed",
         settlement_status="settled",
@@ -961,7 +961,7 @@ async def test_exchange_acquisition_conversion_owned_move_and_external_payment_a
         "withdraw-6",
         "synthetic/exchange/withdraw-6",
     )
-    withdrawal.event_at = datetime.fromtimestamp(stamp, timezone.utc)
+    withdrawal.event_at = datetime.fromtimestamp(stamp, UTC)
     withdrawal.legs = [
         EvidenceLegInput(
             key="withdraw-6",

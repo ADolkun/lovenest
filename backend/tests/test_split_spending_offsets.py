@@ -8,7 +8,7 @@ the breakdown instead of vanishing.
 """
 
 import uuid
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
@@ -85,7 +85,7 @@ async def _txn(
         source="manual",
         currency="BRL",
         status=status,
-        created_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
     )
     session.add(txn)
     await session.commit()

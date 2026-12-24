@@ -28,11 +28,12 @@ import json
 import logging
 import re
 import time
+from collections.abc import AsyncGenerator, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any, AsyncGenerator, Iterable, Optional, TypeIs
+from typing import Any, TypeIs
 
 import httpx
 
@@ -138,7 +139,7 @@ _B58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 _BECH32_CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
 
 
-def _base58check_payload(address: str) -> Optional[bytes]:
+def _base58check_payload(address: str) -> bytes | None:
     """Decode a base58check string, or None when its checksum does not hold."""
     number = 0
     for char in address:
@@ -167,7 +168,7 @@ def _bech32_polymod(values: list[int]) -> int:
     return checksum
 
 
-def _witness_program(values: list[int]) -> Optional[bytes]:
+def _witness_program(values: list[int]) -> bytes | None:
     """Regroup the 5-bit data section into bytes, or None if it does not divide.
 
     Leftover bits are only legal as zero padding, and fewer than eight of them.
@@ -255,8 +256,8 @@ class Chain:
     symbol: str
     decimals: int
     default_rpc_url: str
-    explorer_chain_id: Optional[int] = None
-    token_index_url: Optional[str] = None
+    explorer_chain_id: int | None = None
+    token_index_url: str | None = None
 
 
 CHAINS: dict[str, Chain] = {
@@ -392,7 +393,7 @@ class TransferCoverage:
 
     requested_since: datetime | None = None
     requested_until: datetime | None = None
-    fetched_at: datetime | None = field(default_factory=lambda: datetime.now(timezone.utc))
+    fetched_at: datetime | None = field(default_factory=lambda: datetime.now(UTC))
     observed_oldest: datetime | None = None
     observed_newest: datetime | None = None
     examined_oldest: datetime | None = None
@@ -474,7 +475,7 @@ class Transfers:
     """
 
     items: list[Transfer]
-    saturated: Optional[str] = None
+    saturated: str | None = None
     trimmed: bool = False
     unreadable: int = 0
     coverage: TransferCoverage | None = None
@@ -508,7 +509,7 @@ class TokenHolding:
     contract: str  # SPL mint, or ERC-20 contract address
     symbol: str
     quantity: Decimal
-    usd_price: Optional[Decimal]
+    usd_price: Decimal | None
     trusted: bool
 
     @property
@@ -553,7 +554,7 @@ class HoldingsObservation:
     completed_at: float
 
 
-def detect_chain(address: str) -> Optional[Chain]:
+def detect_chain(address: str) -> Chain | None:
     """Guess the network from the address shape.
 
     A bare EVM address resolves to Ethereum because the same bytes are a valid
@@ -640,7 +641,7 @@ def _is_decimal_digits(value: object) -> TypeIs[str | int]:
     )
 
 
-def _scale(raw: Any, decimals: int) -> Optional[Decimal]:
+def _scale(raw: Any, decimals: int) -> Decimal | None:
     """Base units to whole coins, or None when the node sent something else.
 
     ``scaleb`` rather than division: a wei-denominated balance has more
@@ -725,7 +726,7 @@ async def _json_rpc(
     method: str,
     params: list[Any],
     *,
-    client: Optional[httpx.AsyncClient] = None,
+    client: httpx.AsyncClient | None = None,
     deadline: float | None = None,
 ) -> Any:
     """One JSON-RPC call, with a node's failure modes mapped to ours."""
@@ -748,9 +749,9 @@ async def native_balance(
     chain: Chain,
     address: str,
     *,
-    client: Optional[httpx.AsyncClient] = None,
+    client: httpx.AsyncClient | None = None,
     deadline: float | None = None,
-) -> Optional[Decimal]:
+) -> Decimal | None:
     """Native-coin balance in whole coins, or None when the node won't say."""
     _check_deadline(deadline)
     if chain.kind == "bitcoin":
@@ -763,7 +764,7 @@ async def native_balance(
     return _scale(raw, chain.decimals) if raw is not None else None
 
 
-def _within(timestamp: float, since: Optional[datetime], until: Optional[datetime]) -> bool:
+def _within(timestamp: float, since: datetime | None, until: datetime | None) -> bool:
     if since is not None and timestamp < since.timestamp():
         return False
     return until is None or timestamp <= until.timestamp()
@@ -774,7 +775,7 @@ def _history_time(raw: Any) -> datetime | None:
     if isinstance(raw, bool) or not isinstance(raw, (int, str)):
         return None
     try:
-        return datetime.fromtimestamp(int(raw), tz=timezone.utc)
+        return datetime.fromtimestamp(int(raw), tz=UTC)
     except ValueError, OverflowError, OSError:
         return None
 
@@ -787,7 +788,7 @@ def _solana_error_is_valid(row: dict) -> bool:
     return error is None or (isinstance(error, (dict, str)) and bool(error))
 
 
-def _closest_to_horizon(rows: list, limit: int, since: Optional[datetime]) -> list:
+def _closest_to_horizon(rows: list, limit: int, since: datetime | None) -> list:
     """Keep the ``limit`` rows nearest the window's anchor, newest-first order kept.
 
     Both history sources page newest-first, so a naive head slice keeps an
@@ -806,7 +807,7 @@ def _closest_to_horizon(rows: list, limit: int, since: Optional[datetime]) -> li
     return rows[-limit:] if since is not None else rows[:limit]
 
 
-def _saturation(timestamps: list[int], page_size: int, since: Optional[datetime]) -> Optional[str]:
+def _saturation(timestamps: list[int], page_size: int, since: datetime | None) -> str | None:
     """Why a page of history cannot answer, or None when it can.
 
     Only a page that came back full is suspect — a short page is the whole
@@ -829,9 +830,9 @@ async def transfers(
     address: str,
     *,
     limit: int,
-    since: Optional[datetime] = None,
-    until: Optional[datetime] = None,
-    client: Optional[httpx.AsyncClient] = None,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    client: httpx.AsyncClient | None = None,
     deadline: float | None = None,
     read_state: dict[str, Any] | None = None,
 ) -> Transfers:
@@ -843,10 +844,10 @@ async def transfers(
     will not walk past one has no use for it, and fetching it anyway costs a
     request per transaction for an answer already known to be discarded.
     """
-    since = since.replace(tzinfo=timezone.utc) if since is not None and since.tzinfo is None else since
-    until = until.replace(tzinfo=timezone.utc) if until is not None and until.tzinfo is None else until
-    since = since.astimezone(timezone.utc) if since is not None else None
-    until = until.astimezone(timezone.utc) if until is not None else None
+    since = since.replace(tzinfo=UTC) if since is not None and since.tzinfo is None else since
+    until = until.replace(tzinfo=UTC) if until is not None and until.tzinfo is None else until
+    since = since.astimezone(UTC) if since is not None else None
+    until = until.astimezone(UTC) if until is not None else None
     if since is not None and until is not None and since > until:
         raise ValueError("since must be before or equal to until")
     address = normalize_address(chain, address)
@@ -919,9 +920,7 @@ def _read_identity(
         source = f"{ETHERSCAN_V2_URL}:{key}" if key else str(chain.token_index_url)
     source = chain.key + ":" + hashlib.sha256(source.encode()).hexdigest()
     bounds = [
-        moment.replace(tzinfo=moment.tzinfo or timezone.utc).astimezone(timezone.utc).isoformat()
-        if moment is not None
-        else None
+        moment.replace(tzinfo=moment.tzinfo or UTC).astimezone(UTC).isoformat() if moment is not None else None
         for moment in (since, until)
     ]
     return source, json.dumps([source, normalize_address(chain, address), limit, *bounds])
@@ -976,9 +975,9 @@ async def _solana_transfers(
     address: str,
     *,
     limit: int,
-    since: Optional[datetime],
-    until: Optional[datetime],
-    client: Optional[httpx.AsyncClient],
+    since: datetime | None,
+    until: datetime | None,
+    client: httpx.AsyncClient | None,
     deadline: float | None = None,
     reads: TraceReads | None = None,
 ) -> Transfers:
@@ -1248,7 +1247,7 @@ def _solana_payload_valid(tx: Any) -> bool:
     )
 
 
-def _solana_deltas(chain: Chain, address: str, signature: str, tx: Any) -> Optional[list[Transfer]]:
+def _solana_deltas(chain: Chain, address: str, signature: str, tx: Any) -> list[Transfer] | None:
     """Attribute one transaction's lamport movement to a counterparty.
 
     Returns ``[]`` when the transaction genuinely did not move this address's
@@ -1326,9 +1325,9 @@ async def _evm_transfers(
     address: str,
     *,
     limit: int,
-    since: Optional[datetime],
-    until: Optional[datetime],
-    client: Optional[httpx.AsyncClient],
+    since: datetime | None,
+    until: datetime | None,
+    client: httpx.AsyncClient | None,
     deadline: float | None = None,
     reads: TraceReads | None = None,
 ) -> Transfers:
@@ -1396,13 +1395,13 @@ async def _evm_transfers(
 async def _evm_history(
     chain: Chain,
     address: str,
-    since: Optional[datetime],
-    client: Optional[httpx.AsyncClient],
+    since: datetime | None,
+    client: httpx.AsyncClient | None,
     *,
     until: datetime | None = None,
     deadline: float | None = None,
     reads: TraceReads | None = None,
-) -> tuple[list[dict], Optional[str], bool, TransferCoverage]:
+) -> tuple[list[dict], str | None, bool, TransferCoverage]:
     """Both native-history lists in Etherscan's row shape, and how they fall short.
 
     Etherscan is preferred when a key is set: one request reaches a thousand
@@ -1416,7 +1415,7 @@ async def _evm_history(
     """
     api_key = get_settings().etherscan_api_key
     rows: list[dict] = []
-    saturated: Optional[str] = None
+    saturated: str | None = None
     streams: list[TransferCoverage] = []
     trimmed = False
     if api_key:
@@ -1518,13 +1517,13 @@ async def _blockscout_history(
     index: str,
     address: str,
     path: str,
-    since: Optional[datetime],
-    client: Optional[httpx.AsyncClient],
+    since: datetime | None,
+    client: httpx.AsyncClient | None,
     *,
     deadline: float | None = None,
     coverage: TransferCoverage | None = None,
     reads: TraceReads | None = None,
-) -> tuple[list[dict], Optional[str], bool]:
+) -> tuple[list[dict], str | None, bool]:
     """One Blockscout list, paged, in Etherscan's row shape.
 
     The instance arrives already resolved, because the caller is the one that
@@ -1545,8 +1544,8 @@ async def _blockscout_history(
     """
     url = f"{index}/api/v2/addresses/{address}/{path}"
     rows: list[dict] = []
-    params: Optional[dict] = None
-    verdict: Optional[str] = None
+    params: dict | None = None
+    verdict: str | None = None
     coverage = coverage if coverage is not None else TransferCoverage(since)
     previous_time: int | None = None
     page_limit = reads.page_limit(path, BLOCKSCOUT_HISTORY_MAX_PAGES) if reads else BLOCKSCOUT_HISTORY_MAX_PAGES
@@ -1655,7 +1654,7 @@ async def _blockscout_history(
     return rows, verdict, True
 
 
-def _blockscout_row(item: Any) -> Optional[dict]:
+def _blockscout_row(item: Any) -> dict | None:
     """One Blockscout entry as an Etherscan row, or None when it cannot be one.
 
     A transaction still in the mempool has no timestamp, and a trace can say
@@ -1670,7 +1669,7 @@ def _blockscout_row(item: Any) -> Optional[dict]:
         occurred = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
     except ValueError, OverflowError:
         return None
-    occurred = occurred.replace(tzinfo=timezone.utc) if occurred.tzinfo is None else occurred
+    occurred = occurred.replace(tzinfo=UTC) if occurred.tzinfo is None else occurred
     parties: dict[str, Any] = {}
     for side in ("from", "to"):
         raw = item.get(side)
@@ -1702,7 +1701,7 @@ async def _etherscan_page(
     address: str,
     action: str,
     api_key: str,
-    client: Optional[httpx.AsyncClient],
+    client: httpx.AsyncClient | None,
     *,
     deadline: float | None = None,
     coverage: TransferCoverage | None = None,
@@ -1781,9 +1780,9 @@ async def _etherscan_page(
 async def _get_json(
     url: str,
     label: str,
-    client: Optional[httpx.AsyncClient],
+    client: httpx.AsyncClient | None,
     *,
-    params: Optional[dict] = None,
+    params: dict | None = None,
     endpoint: str | None = None,
     deadline: float | None = None,
 ) -> Any:
@@ -1794,9 +1793,7 @@ async def _get_json(
     return await _request_json("GET", url, label, client, endpoint=endpoint or url, deadline=deadline, params=params)
 
 
-async def _esplora(
-    chain: Chain, path: str, client: Optional[httpx.AsyncClient], *, deadline: float | None = None
-) -> Any:
+async def _esplora(chain: Chain, path: str, client: httpx.AsyncClient | None, *, deadline: float | None = None) -> Any:
     endpoint = rpc_url(chain).rstrip("/")
     return await _get_json(f"{endpoint}{path}", "Bitcoin indexer", client, endpoint=endpoint, deadline=deadline)
 
@@ -1812,9 +1809,9 @@ async def _bitcoin_balance(
     chain: Chain,
     address: str,
     *,
-    client: Optional[httpx.AsyncClient],
+    client: httpx.AsyncClient | None,
     deadline: float | None = None,
-) -> Optional[Decimal]:
+) -> Decimal | None:
     """Sum the address's unspent outputs, confirmed and pending alike.
 
     Bitcoin has no balance field to read — an address is worth what its
@@ -1837,8 +1834,8 @@ async def _bitcoin_balance(
 async def _bitcoin_history(
     chain: Chain,
     address: str,
-    since: Optional[datetime],
-    client: Optional[httpx.AsyncClient],
+    since: datetime | None,
+    client: httpx.AsyncClient | None,
     *,
     deadline: float | None = None,
     coverage: TransferCoverage | None = None,
@@ -1854,7 +1851,7 @@ async def _bitcoin_history(
     a cut-off history may not say "nothing moved".
     """
     rows: list[dict] = []
-    cursor: Optional[str] = None
+    cursor: str | None = None
     coverage = coverage if coverage is not None else TransferCoverage(since)
     seen_cursors: set[str] = set()
     seen_transactions: set[str] = set()
@@ -1938,7 +1935,7 @@ async def _bitcoin_history(
     return rows, False
 
 
-def _bitcoin_time(tx: dict) -> Optional[datetime]:
+def _bitcoin_time(tx: dict) -> datetime | None:
     """The observed block time; an unconfirmed/unknown time stays unknown."""
     status = tx.get("status")
     if not isinstance(status, dict) or status.get("confirmed") is not True:
@@ -1983,7 +1980,7 @@ def _bitcoin_deltas(chain: Chain, tx: dict, address: str) -> list[Transfer]:
     spent = sum(value for owner, value in inputs if owner == address)
     received = sum(value for owner, value in outputs if owner == address)
 
-    def _transfer(sender: str, recipient: str, sats: int) -> Optional[Transfer]:
+    def _transfer(sender: str, recipient: str, sats: int) -> Transfer | None:
         amount = _scale(sats, chain.decimals)
         if amount is None or amount <= 0:
             return None
@@ -2015,9 +2012,9 @@ async def _bitcoin_transfers(
     address: str,
     *,
     limit: int,
-    since: Optional[datetime],
-    until: Optional[datetime],
-    client: Optional[httpx.AsyncClient],
+    since: datetime | None,
+    until: datetime | None,
+    client: httpx.AsyncClient | None,
     deadline: float | None = None,
     reads: TraceReads | None = None,
 ) -> Transfers:
@@ -2107,7 +2104,7 @@ async def token_holdings(
     chain: Chain,
     address: str,
     *,
-    client: Optional[httpx.AsyncClient] = None,
+    client: httpx.AsyncClient | None = None,
     budget: TokenReadBudget | None = None,
 ) -> TokenRead:
     """Priced positions, ranked only after verification, with explicit gaps."""
@@ -2125,7 +2122,7 @@ async def token_holdings(
     return found
 
 
-def _parsed_token_account(entry: Any) -> Optional[tuple[str, Decimal]]:
+def _parsed_token_account(entry: Any) -> tuple[str, Decimal] | None:
     """A token account's mint and balance, or None when the node sent a shape we don't know."""
     if not isinstance(entry, dict):
         return None
@@ -2159,7 +2156,7 @@ def _parsed_token_account(entry: Any) -> Optional[tuple[str, Decimal]]:
 async def _solana_token_holdings(
     chain: Chain,
     address: str,
-    client: Optional[httpx.AsyncClient],
+    client: httpx.AsyncClient | None,
     *,
     budget: TokenReadBudget,
 ) -> TokenRead:
@@ -2214,7 +2211,7 @@ async def _solana_token_holdings(
 
 async def _jupiter_tokens(
     mints: list[str],
-    client: Optional[httpx.AsyncClient],
+    client: httpx.AsyncClient | None,
     *,
     budget: TokenReadBudget,
 ) -> tuple[dict[str, dict], set[str]]:
@@ -2283,7 +2280,7 @@ async def _jupiter_tokens(
 async def _evm_token_holdings(
     chain: Chain,
     address: str,
-    client: Optional[httpx.AsyncClient],
+    client: httpx.AsyncClient | None,
     *,
     budget: TokenReadBudget,
 ) -> TokenRead:
@@ -2356,7 +2353,7 @@ async def _evm_token_holdings(
     return found
 
 
-def _decimal_or_none(raw: Any) -> Optional[Decimal]:
+def _decimal_or_none(raw: Any) -> Decimal | None:
     if raw is None or isinstance(raw, bool):
         return None
     try:
@@ -2478,7 +2475,7 @@ class OnChainProvider(BankProvider):
         """A bounded observation; omissions protect their address's old assets."""
         watched = self._watched(credentials)
         budget = TokenReadBudget(time.monotonic() + ONCHAIN_SYNC_SECONDS)
-        observed_at = datetime.now(timezone.utc).isoformat()
+        observed_at = datetime.now(UTC).isoformat()
         self.holdings_observation = None
         try:
             async with asyncio.timeout(max(0, budget.deadline - time.monotonic())):
@@ -2536,7 +2533,7 @@ class OnChainProvider(BankProvider):
         client: httpx.AsyncClient,
         *,
         deadline: float,
-    ) -> Optional[HoldingData]:
+    ) -> HoldingData | None:
         """The address's native-coin position, valued at Coinbase's spot.
 
         Missing quantity or a missing price for a nonzero quantity leaves this

@@ -1,7 +1,7 @@
 """Pure extension of the asset ledger for reviewed, non-sale movements."""
 
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal, localcontext
 from graphlib import TopologicalSorter
 from heapq import heappop, heappush
@@ -13,9 +13,9 @@ KINDS = {"move_in", "move_out", "fee"}
 
 def ordered(transactions):
     def key(tx):
-        instant = tx.created_at or datetime.min.replace(tzinfo=timezone.utc)
+        instant = tx.created_at or datetime.min.replace(tzinfo=UTC)
         if instant.tzinfo is None:
-            instant = instant.replace(tzinfo=timezone.utc)
+            instant = instant.replace(tzinfo=UTC)
         return tx.date, instant, str(tx.id or "")
 
     rows = sorted(transactions, key=key)

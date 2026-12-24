@@ -1,6 +1,6 @@
 """Owned history admission. Exported source quantities remain decimal strings."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID
 
@@ -46,7 +46,7 @@ class HistoryRequest(BaseModel):
         if value is not None:
             if value.utcoffset() is None:
                 raise ValueError("History bounds require an explicit timezone")
-            return value.astimezone(timezone.utc)
+            return value.astimezone(UTC)
         return value
 
     @model_validator(mode="after")

@@ -36,9 +36,9 @@ import logging
 import secrets
 import time
 from collections import Counter
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal, DivisionByZero, InvalidOperation
-from typing import Any, Optional
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
@@ -199,7 +199,7 @@ def _classify_transaction(raw_type: Any) -> str:
     return TX_CLASSES.get(str(raw_type or "").strip().lower(), TX_UNKNOWN)
 
 
-def _trade_notes(tx_type: str, tx_class: str) -> Optional[str]:
+def _trade_notes(tx_type: str, tx_class: str) -> str | None:
     """The vendor's own word for the row, where "buy" or "sell" loses it.
 
     See ``TradeData.notes``. A plain buy or sell needs none: the kind already
@@ -212,7 +212,7 @@ def _trade_notes(tx_type: str, tx_class: str) -> Optional[str]:
     return f"Coinbase {tx_type}"
 
 
-def _legacy_income_name(raw: dict) -> Optional[str]:
+def _legacy_income_name(raw: dict) -> str | None:
     """Name an old reward that Coinbase filed as a generic ``send``.
 
     Generic incoming sends remain transfers: their displayed USD value is not
@@ -330,7 +330,7 @@ def _rows(payload: Any, key: str = "data") -> list[dict]:
     return [row for row in rows if isinstance(row, dict)]
 
 
-def _utc_timestamp(value: Any) -> Optional[datetime]:
+def _utc_timestamp(value: Any) -> datetime | None:
     """A v2 timestamp in UTC, or None when it isn't one.
 
     UTC rather than the user's own zone: it is what Coinbase states, and an
@@ -344,8 +344,8 @@ def _utc_timestamp(value: Any) -> Optional[datetime]:
     except ValueError:
         return None
     if parsed.tzinfo is None:
-        return parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(timezone.utc)
+        return parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
 
 
 class CoinbaseProvider(BankProvider):
@@ -386,8 +386,8 @@ class CoinbaseProvider(BankProvider):
         self,
         path: str,
         *,
-        credentials: Optional[dict] = None,
-        params: Optional[dict] = None,
+        credentials: dict | None = None,
+        params: dict | None = None,
     ) -> dict:
         """One signed (or public) GET, with Coinbase's failure modes mapped.
 
@@ -460,7 +460,7 @@ class CoinbaseProvider(BankProvider):
         credentials: dict[str, Any] = {
             "key_name": key_name,
             "private_key_enc": encrypt(private_key) or private_key,
-            "connected_at": datetime.now(timezone.utc).isoformat(),
+            "connected_at": datetime.now(UTC).isoformat(),
         }
         portfolio_uuid = await self._assert_read_only(credentials)
         accounts = await self.get_accounts(credentials)
@@ -532,7 +532,7 @@ class CoinbaseProvider(BankProvider):
         return isinstance(currency, dict) and currency.get("type") == "fiat"
 
     @staticmethod
-    def _asset_code(raw: dict) -> Optional[str]:
+    def _asset_code(raw: dict) -> str | None:
         currency = raw.get("currency")
         if isinstance(currency, dict):
             return _ticker(currency.get("code"))
@@ -639,7 +639,7 @@ class CoinbaseProvider(BankProvider):
     @classmethod
     def _crypto_positions(
         cls, raw_accounts: list[dict], prices: dict[str, Decimal]
-    ) -> list[tuple[dict, str, Decimal, Optional[Decimal]]]:
+    ) -> list[tuple[dict, str, Decimal, Decimal | None]]:
         """(wallet, asset code, quantity, USD unit price) per crypto wallet.
 
         Shared by ``get_accounts`` and ``get_holdings`` so the account balance
@@ -652,7 +652,7 @@ class CoinbaseProvider(BankProvider):
         whatever the price turns out to be, and is kept so a fully-sold
         position stays on the books instead of being archived.
         """
-        positions: list[tuple[dict, str, Decimal, Optional[Decimal]]] = []
+        positions: list[tuple[dict, str, Decimal, Decimal | None]] = []
         for raw in raw_accounts:
             if not str(raw.get("id") or "") or cls._is_fiat(raw):
                 continue
@@ -711,8 +711,8 @@ class CoinbaseProvider(BankProvider):
         self,
         code: str,
         day: date,
-        cache: dict[tuple[str, date], Optional[Decimal]],
-    ) -> Optional[Decimal]:
+        cache: dict[tuple[str, date], Decimal | None],
+    ) -> Decimal | None:
         """What one unit of ``code`` was worth in USD on ``day``, or None.
 
         The spot table is public, so a backfill costs a request and no key.
@@ -757,11 +757,11 @@ class CoinbaseProvider(BankProvider):
         self,
         raw: dict,
         quantity: Decimal,
-        code: Optional[str],
+        code: str | None,
         when: datetime,
         tx_class: str,
-        spot: dict[tuple[str, date], Optional[Decimal]],
-    ) -> Optional[Decimal]:
+        spot: dict[tuple[str, date], Decimal | None],
+    ) -> Decimal | None:
         """What one unit cost in USD on this row, or None if nothing can say.
 
         ``native_amount`` is the fiat total including the fee, which is what
@@ -812,8 +812,8 @@ class CoinbaseProvider(BankProvider):
         holding_external_id: str,
         tx_type: str,
         tx_class: str,
-        spot: dict[tuple[str, date], Optional[Decimal]],
-    ) -> Optional[TradeData]:
+        spot: dict[tuple[str, date], Decimal | None],
+    ) -> TradeData | None:
         """Map one classified transaction to a ledger entry, or None.
 
         Direction is the sign of the quantity, never the type and never
@@ -905,11 +905,11 @@ class CoinbaseProvider(BankProvider):
         trades: list[TradeData] = []
         observations: list[EvidenceObservationInput] = []
         unknown_types: Counter[str] = Counter()
-        spot: dict[tuple[str, date], Optional[Decimal]] = {}
+        spot: dict[tuple[str, date], Decimal | None] = {}
         left_off = 0
         raw_accounts = await self._walk_accounts(credentials)
         portfolio_id = self._portfolio_id([a for a in raw_accounts if str(a.get("id") or "")])
-        observed_at = datetime.now(timezone.utc)
+        observed_at = datetime.now(UTC)
         for raw_account in raw_accounts:
             account_id = str(raw_account.get("id") or "")
             if not account_id or self._is_fiat(raw_account):
@@ -1117,7 +1117,7 @@ class CoinbaseProvider(BankProvider):
         self,
         credentials: dict,
         account_external_id: str,
-        since: Optional[date] = None,
+        since: date | None = None,
         payee_source: str = "auto",
     ) -> list[TransactionData]:
         """No cash transactions.

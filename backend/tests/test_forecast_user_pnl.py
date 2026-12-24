@@ -7,7 +7,7 @@ every projected figure, not just in the posted ones.
 """
 
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -88,7 +88,7 @@ async def _txn(
         currency="BRL",
         status=status,
         transfer_pair_id=transfer_pair_id,
-        created_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
     )
     session.add(txn)
     await session.commit()

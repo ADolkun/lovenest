@@ -6,7 +6,7 @@ ignore it only after repeated complete, fresh observations of its date window.
 """
 
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import String, cast, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,7 +24,7 @@ def _instant(value: object) -> datetime | None:
         return None
     try:
         result = datetime.fromisoformat(value)
-        return result.astimezone(timezone.utc) if result.tzinfo else None
+        return result.astimezone(UTC) if result.tzinfo else None
     except ValueError:
         return None
 
@@ -46,7 +46,7 @@ def _source_date(transaction: Transaction) -> date | None:
         try:
             value = raw.get(key)
             if value is not None and not isinstance(value, bool) and int(value) > 0:
-                return datetime.fromtimestamp(int(value), timezone.utc).date()
+                return datetime.fromtimestamp(int(value), UTC).date()
         except ValueError, TypeError, OverflowError, OSError:
             pass
     return None
@@ -176,9 +176,7 @@ async def reconcile_pending(
             ):
                 ignored = False
                 state["pending_ignore_owned"] = False
-                state["pending_restored_at"] = (
-                    coverage.observed_at if coverage else datetime.now(timezone.utc)
-                ).isoformat()
+                state["pending_restored_at"] = (coverage.observed_at if coverage else datetime.now(UTC)).isoformat()
             # Positive presence interrupts a disappearance streak, even when
             # other rows/pages are missing. It never erases the audit history.
             state.pop("pending_missing_since", None)

@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Context, Decimal, localcontext
 from fractions import Fraction
 from typing import cast
@@ -1112,7 +1112,7 @@ async def _retain(session, workspace_id, group_id, connection_id, observations, 
         )
         if row is None:
             payload = observation.model_dump(mode="json")
-            payload["observed_at"] = payload["observed_at"] or datetime.now(timezone.utc).isoformat()
+            payload["observed_at"] = payload["observed_at"] or datetime.now(UTC).isoformat()
             row = InvestmentObservation(
                 workspace_id=workspace_id,
                 group_id=group_id,
@@ -1255,7 +1255,7 @@ async def _link(session, workspace_id, user_id, row, item, decision, group_id, l
                     InvestmentLeg.source_leg_key == "ledger",
                 )
             )
-            target.asset_transaction_id, target.applied_at = tx.id, tx.created_at or datetime.now(timezone.utc)
+            target.asset_transaction_id, target.applied_at = tx.id, tx.created_at or datetime.now(UTC)
         target_item = EvidenceLegInput.model_validate(target.payload)
         source = _input(await session.get(InvestmentObservation, target.observation_id))
         target_row = await session.get(InvestmentObservation, target.observation_id)
@@ -1462,7 +1462,7 @@ async def _apply(
         source="import",
         external_id=item.execution_id,
         import_id=log.id if log else None,
-        created_at=observation.event_at or datetime.now(timezone.utc),
+        created_at=observation.event_at or datetime.now(UTC),
         notes=f"{INCOME_AT_RECEIPT_NOTE + '; ' if observation.source_kind == 'primary_activity' and item.classification == 'income' else ''}{observation.provider} {item.classification}; reviewed source evidence"[
             :500
         ],
@@ -1484,7 +1484,7 @@ async def _apply(
         ).all()
     )
     asset_transaction_service._raise_if_oversell(existing, asset_type=asset.type)
-    own.asset_id, own.asset_transaction_id, own.applied_at = asset.id, tx.id, datetime.now(timezone.utc)
+    own.asset_id, own.asset_transaction_id, own.applied_at = asset.id, tx.id, datetime.now(UTC)
     if opening_boundary:
         event = await session.get(InvestmentEvent, own.event_id)
         event.opening_boundary = opening_boundary.model_dump(mode="json")
@@ -1640,7 +1640,7 @@ async def reverse_link(session, workspace_id, link_id, expected_revision, *, ope
         return preview
     if preview.revision != expected_revision:
         raise HTTPException(409, "Evidence changed; refresh the preview before unlinking")
-    link.reversed_at = datetime.now(timezone.utc)
+    link.reversed_at = datetime.now(UTC)
     await session.commit()
     return await preview_evidence(session, workspace_id, observation.group_id, opening_boundary=opening_boundary)
 
@@ -1740,7 +1740,7 @@ async def undo_evidence_import(session, workspace_id, log):
             leg.asset_transaction_id = None
         await session.delete(tx)
     for link in links:
-        link.reversed_at = link.reversed_at or datetime.now(timezone.utc)
+        link.reversed_at = link.reversed_at or datetime.now(UTC)
     await session.flush()
     for asset in assets.values():
         remaining = await session.scalar(
@@ -1850,7 +1850,7 @@ async def sync_evidence(session, connection, observations, trades, holdings, syn
                     if already_bound is None:
                         own.asset_id = asset.id
                         own.asset_transaction_id = existing.id
-                        own.applied_at = existing.created_at or datetime.now(timezone.utc)
+                        own.applied_at = existing.created_at or datetime.now(UTC)
                     elif already_bound.id != own.id:
                         prior = _input(await session.get(InvestmentObservation, already_bound.observation_id))
                         compatible = _status_progression(prior, observation) or (
@@ -1931,7 +1931,7 @@ async def sync_evidence(session, connection, observations, trades, holdings, syn
             )
             session.add(tx)
             await session.flush()
-            own.asset_id, own.asset_transaction_id, own.applied_at = asset.id, tx.id, datetime.now(timezone.utc)
+            own.asset_id, own.asset_transaction_id, own.applied_at = asset.id, tx.id, datetime.now(UTC)
             touched[asset.id] = asset
             written_families.add(family_key)
         await session.flush()

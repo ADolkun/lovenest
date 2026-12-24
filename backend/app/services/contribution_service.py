@@ -9,9 +9,10 @@ database to be wrong in an interesting way.
 import re
 import uuid
 from collections import defaultdict
+from collections.abc import Iterable
 from datetime import date as _date
 from decimal import Decimal
-from typing import Iterable, Optional, cast
+from typing import cast
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -89,7 +90,7 @@ def _normalize(action: str) -> str:
     return _NORMALIZE.sub(" ", (action or "").lower()).strip()
 
 
-def classify_flow(action: str, amount: Optional[Decimal]) -> Optional[str]:
+def classify_flow(action: str, amount: Decimal | None) -> str | None:
     """What a history row's action text and amount mean: `"contribution"`,
     `"distribution"`, or `None` for a row that does not cross the boundary.
 
@@ -138,7 +139,7 @@ def tax_year_for(action: str, when: _date) -> int:
 # ---------------------------------------------------------------------------
 
 
-def is_vested(vested_on: Optional[_date], as_of: _date) -> bool:
+def is_vested(vested_on: _date | None, as_of: _date) -> bool:
     """Whether employer money has become the user's.
 
     A null `vested_on` is vested: an absent restriction is no restriction, and
@@ -159,7 +160,7 @@ def summarise(
     rows: Iterable,
     *,
     as_of: _date,
-    current_value: Optional[Decimal] = None,
+    current_value: Decimal | None = None,
 ) -> dict:
     """Net Contribution for one wallet, and the parts it is made of.
 
@@ -238,7 +239,7 @@ def withdrawable_basis(rows: Iterable, *, as_of: _date) -> Decimal:
 # ---------------------------------------------------------------------------
 
 
-async def _treatments_by_group(session: AsyncSession, workspace_id: uuid.UUID) -> dict[uuid.UUID, Optional[str]]:
+async def _treatments_by_group(session: AsyncSession, workspace_id: uuid.UUID) -> dict[uuid.UUID, str | None]:
     return {
         group_id: treatment
         for group_id, treatment in (
@@ -269,8 +270,8 @@ async def _load(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     *,
-    group_id: Optional[uuid.UUID] = None,
-    tax_year: Optional[int] = None,
+    group_id: uuid.UUID | None = None,
+    tax_year: int | None = None,
 ) -> list[AssetContribution]:
     query = select(AssetContribution).where(AssetContribution.workspace_id == workspace_id)
     if group_id is not None:
@@ -285,8 +286,8 @@ async def list_contributions(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     *,
-    group_id: Optional[uuid.UUID] = None,
-    tax_year: Optional[int] = None,
+    group_id: uuid.UUID | None = None,
+    tax_year: int | None = None,
     as_of: _date,
 ) -> list[AssetContributionRead]:
     rows = await _load(session, workspace_id, group_id=group_id, tax_year=tax_year)
@@ -338,7 +339,7 @@ async def update_contribution(
     data: AssetContributionUpdate,
     *,
     as_of: _date,
-) -> Optional[AssetContributionRead]:
+) -> AssetContributionRead | None:
     row = await session.get(AssetContribution, contribution_id)
     if row is None or row.workspace_id != workspace_id:
         return None
@@ -430,14 +431,14 @@ async def summaries(
 
 async def _currencies_by_group(
     session: AsyncSession, workspace_id: uuid.UUID, user_id: uuid.UUID
-) -> dict[uuid.UUID, Optional[str]]:
+) -> dict[uuid.UUID, str | None]:
     return {g.id: g.currency for g in await asset_group_service.get_groups(session, workspace_id, user_id)}
 
 
 async def _to_primary(
     session: AsyncSession,
     amount: Decimal,
-    currency: Optional[str],
+    currency: str | None,
     primary_currency: str,
 ) -> Decimal:
     """A wallet's figure in the currency the projection runs in.
