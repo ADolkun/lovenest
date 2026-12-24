@@ -148,6 +148,8 @@ async def explain_balance(
         detail.refresh_observed_at = _timestamp(refresh.get("observed_at"))
         count = refresh.get("unreadable_count")
         detail.unreadable_count = count if type(count) is int and count >= 0 else None
+        count = refresh.get("unpriced_count")
+        detail.unpriced_count = count if type(count) is int and count >= 0 else None
         if detail.refresh_status in {"error", "sync_error"}:
             detail.reason_codes.append("refresh_failed")
         elif detail.refresh_status == "disconnected":
@@ -210,9 +212,7 @@ async def explain_balance(
             set(refresh.get("reasons") or [])
             & {
                 "native_unavailable",
-                "untrusted_price",
                 "time_budget",
-                "token_position_limit",
                 "token_inventory_unavailable",
                 "token_inventory_unreadable",
                 "token_price_unavailable",

@@ -12,10 +12,27 @@ from unittest.mock import patch
 
 import httpx
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.providers import onchain
-from app.providers.onchain import CHAINS
-from tests.test_providers_onchain import EVM, _patched_client, _settings
+from app.models.user import User
+from app.models.workspace import Workspace
+from app.providers import onchain, register_provider
+from app.providers.base import PartialHoldings
+from app.providers.onchain import CHAINS, SOLANA_TOKEN_PROGRAMS, OnChainProvider
+from app.services import account_service
+from app.services.connection_service import sync_connection
+from tests.test_onchain_holdings_sync import _assets, _connection
+from tests.test_providers_onchain import (
+    EVM,
+    MINT_A,
+    MINT_B,
+    A,
+    _jupiter_row,
+    _patched_client,
+    _settings,
+    _token_account,
+    _token_handler,
+)
 
 ETHEREUM = CHAINS["ethereum"]
 BASE = CHAINS["base"]
@@ -130,7 +147,8 @@ def _aggregate_answer(balances: list[int | None]) -> str:
     bodies = [
         word(0) + word(64) + word(0) if raw is None else word(1) + word(64) + word(32) + word(raw) for raw in balances
     ]
-    offsets, position = [], len(bodies) * 32
+    offsets: list[str] = []
+    position = len(bodies) * 32
     for body in bodies:
         offsets.append(word(position))
         position += len(body) // 2
@@ -262,3 +280,81 @@ async def test_balances_are_asked_in_batches() -> None:
     with _settings(), _patched_client(chain):
         await onchain.token_holdings(BASE, EVM)
     assert sorted(chain.asked) == [1, 500, 500]
+
+
+def _solana_wallet(*mints: str, known: dict[str, bool]) -> Callable[[httpx.Request], httpx.Response]:
+    """One whole coin of each mint; Jupiter knows those in ``known``, vouched or not."""
+    return _token_handler(
+        accounts={SOLANA_TOKEN_PROGRAMS[0]: [_token_account(mint, "1000000", 6) for mint in mints]},
+        jupiter=[_jupiter_row(mint, f"S{mint[:6]}", "2", vouched) for mint, vouched in known.items()],
+        native=10**9,
+    )
+
+
+async def test_a_wallet_with_a_token_nobody_prices_counts_as_synced(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+) -> None:
+    register_provider("onchain", OnChainProvider)
+    conn = await _connection(session, test_user, test_workspace)
+    handler = _solana_wallet(MINT_A, MINT_B, known={MINT_A: True})
+
+    with (
+        _settings(),
+        _patched_client(handler),
+        patch.object(onchain, "usd_spot_prices", return_value={"SOL": Decimal("100")}),
+    ):
+        synced, _, _ = await sync_connection(session, conn.id, test_workspace.id, test_user.id)
+
+    assert synced.status == "active"
+    [account] = await account_service.get_accounts(session, test_workspace.id)
+    assert account["balance_explanation"].amount == 102
+    assert account["balance_explanation"].coverage == "complete"
+    assert account["balance_explanation"].unpriced_count == 1
+    unknown = (await _assets(session, conn))[f"solana:{A}:{MINT_B}"]
+    assert unknown.name == "NNNN…NNNN · Solana AAAA…AAAA"
+    assert unknown.ticker is None
+    assert unknown.units == 1
+    assert not unknown.is_archived
+
+
+async def test_the_cap_leaves_out_only_unvouched_tokens_and_keeps_their_old_assets() -> None:
+    limit = onchain.MAX_TOKENS_PER_ADDRESS
+    vouched = {f"good{i}z".ljust(44, "9"): True for i in range(limit + 1)}
+    junk = {f"junk{i}z".ljust(44, "9"): False for i in range(limit + 3)}
+    mints = vouched | junk
+    provider = OnChainProvider()
+
+    with (
+        _settings(),
+        _patched_client(_solana_wallet(*mints, known=mints)),
+        patch.object(onchain, "usd_spot_prices", return_value={"SOL": Decimal("100")}),
+        pytest.raises(PartialHoldings) as raised,
+    ):
+        await provider.get_holdings({"addresses": [f"solana:{A}"]})
+
+    listed = {h.external_id.rpartition(":")[2] for h in raised.value.holdings}
+    assert listed >= set(vouched)
+    assert len(listed & set(junk)) == limit
+    assert set(raised.value.unreadable) == {f"solana:{A}:{mint}" for mint in set(junk) - listed}
+    assert provider.holdings_observation is not None
+    assert provider.holdings_observation["complete"] is True
+    assert provider.holdings_observation["unreadable_count"] == 0
+    assert provider.holdings_observation["unpriced_count"] == limit + 3
+
+
+async def test_a_contract_that_answers_no_balance_keeps_its_asset_and_is_not_a_gap() -> None:
+    chain = _Chain({USDC: 1_000_000, BROKEN: None}, prices={USDC: ("1", 0.99)})
+    provider = OnChainProvider()
+
+    with (
+        _settings(),
+        _patched_client(chain),
+        patch.object(onchain, "usd_spot_prices", return_value={"ETH": Decimal("2000")}),
+        pytest.raises(PartialHoldings) as raised,
+    ):
+        await provider.get_holdings({"addresses": [f"base:{EVM}"]})
+
+    assert raised.value.unreadable == [f"base:{EVM}:{BROKEN}"]
+    assert provider.holdings_observation is not None
+    assert provider.holdings_observation["complete"] is True
+    assert provider.holdings_observation["unpriced_count"] == 0

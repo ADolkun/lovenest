@@ -44,6 +44,7 @@ class BalanceExplanation(BaseModel):
     reason_codes: list[str] = Field(default_factory=list)
     unreadable_count: int | None = None
     omitted_count: int | None = None
+    unpriced_count: int | None = None
     holdings: list[BalanceHolding] = Field(default_factory=list)
     holdings_value: float | None = None
     holdings_currency: str | None = None

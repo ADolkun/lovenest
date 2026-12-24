@@ -1412,7 +1412,7 @@
         "description": "Add one or more public wallet addresses. Securo reads their balances and history; it can never move anything.",
         "tokenLabel": "Wallet addresses",
         "tokenPlaceholder": "solana:7xKX…\nbitcoin:bc1q…\nethereum:0x1f9…\n# a comment line is ignored",
-        "tokenHelp": "One address per line. Prefix a line with the chain and a colon — bitcoin:, solana:, ethereum:, base:, polygon: — when the address alone is ambiguous, and start a line with # to leave a note. Each address brings its native coin plus any tokens it holds (SPL on Solana, ERC-20 on the EVM chains). Paste public addresses only: this connection is watch-only, and Securo never asks for a private key or a seed phrase.",
+        "tokenHelp": "One address per line. Prefix a line with the chain and a colon — bitcoin:, solana:, ethereum:, base:, polygon: — when the address alone is ambiguous, and start a line with # to leave a note. Each address brings its native coin plus its tokens: SPL on Solana, and on Ethereum, Base and Polygon only ERC-20 tokens on CoinGecko's public list are seen. Paste public addresses only: this connection is watch-only, and Securo never asks for a private key or a seed phrase.",
         "connect": "Watch addresses"
       },
       "reconnectTitle": "Reconnect with a fresh token",
@@ -4764,6 +4764,7 @@
     "openConnection": "Review connection",
     "reviewAssociation": "Review account association",
     "omitted": "{{count}} contributors could not be read or were omitted.",
+    "unpriced": "Positions without a trusted price, not counted in the total: {{count}}.",
     "accountAggregate": "Account aggregate",
     "aggregatePartial": "Known subtotal · account values only",
     "aggregateHint": "Account values only. Foreign currencies without a verified conversion are excluded.",

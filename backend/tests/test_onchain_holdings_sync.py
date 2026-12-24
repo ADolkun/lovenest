@@ -14,7 +14,6 @@ from decimal import Decimal
 from unittest.mock import patch
 
 import httpx
-
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession

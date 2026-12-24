@@ -7,6 +7,7 @@ touches the network and no address in this file is anybody's wallet.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -994,7 +995,12 @@ def _jupiter_row(mint: str, symbol: str, price, verified: bool) -> dict:
     }
 
 
-def _token_handler(*, accounts=None, jupiter=None, native=0):
+def _token_handler(
+    *,
+    accounts: dict[str, list[dict[str, object]]] | None = None,
+    jupiter: list[dict[str, object]] | None = None,
+    native: int = 0,
+) -> Callable[[httpx.Request], httpx.Response]:
     """Route SPL account reads and Jupiter lookups at once.
 
     ``accounts`` is keyed by token program so a test can put a mint in the
@@ -1052,8 +1058,7 @@ async def test_several_token_accounts_for_one_mint_are_one_position() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_mint_with_no_market_is_not_a_position() -> None:
-    """The spam filter. A years-old address holds thousands of these."""
+async def test_a_mint_with_no_market_is_listed_after_the_priced_ones() -> None:
     original, _ = onchain.SOLANA_TOKEN_PROGRAMS
     handler = _token_handler(
         accounts={original: [_token_account(MINT_A, "1000000", 6), _token_account(MINT_B, "9" * 12, 6)]},
@@ -1061,7 +1066,7 @@ async def test_a_mint_with_no_market_is_not_a_position() -> None:
     )
     with _settings(), _patched_client(handler):
         held = (await onchain.token_holdings(SOL, A)).items
-    assert [t.symbol for t in held] == ["REAL"]
+    assert [(t.symbol, t.usd_price) for t in held] == [("REAL", Decimal("0.5")), ("AIRDROP", None)]
 
 
 @pytest.mark.asyncio
@@ -1093,8 +1098,8 @@ async def test_an_unvouched_token_is_listed_with_its_quantity_and_never_valued()
     # The refused quote stays inspectable rather than vanishing.
     assert token.metadata is not None
     observation = token.metadata.pop("onchain_observation")
-    assert observation["complete"] is False
-    assert observation["reasons"] == ["untrusted_price"]
+    assert observation["complete"] is True
+    assert observation["reasons"] == []
     assert observation["observed_at"]
     assert token.metadata == {
         "chain": "solana",
@@ -1115,7 +1120,7 @@ async def test_tokens_are_ranked_by_value_so_the_cap_discards_the_tail() -> None
     handler = _token_handler(
         accounts={original: [_token_account(m, "1000000", 6) for m in mints]},
         # Ascending price, so the richest are the last few minted.
-        jupiter=[_jupiter_row(m, f"T{i}", str(i + 1), True) for i, m in enumerate(mints)],
+        jupiter=[_jupiter_row(m, f"T{i}", str(i + 1), False) for i, m in enumerate(mints)],
     )
     with _settings(), _patched_client(handler):
         held = (await onchain.token_holdings(SOL, A)).items

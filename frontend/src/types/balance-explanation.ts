@@ -18,6 +18,7 @@ export interface BalanceExplanation {
   reason_codes: string[]
   unreadable_count: number | null
   omitted_count?: number | null
+  unpriced_count?: number | null
   holdings: BalanceHolding[]
   holdings_value: number | null
   holdings_currency: string | null
