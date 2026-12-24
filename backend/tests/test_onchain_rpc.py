@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 import uuid
+from dataclasses import replace
 from email.utils import formatdate
 from types import SimpleNamespace
 from typing import Never
@@ -81,7 +82,9 @@ def clocked_rpc(monkeypatch):
 async def _balance(handler, *, deadline=45):
     with _settings(onchain_rpc_urls={"solana": "https://synthetic.invalid/rpc"}):
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            return await onchain.native_balance(onchain.CHAINS["solana"], A, client=client, deadline=deadline)
+            # One node only: these tests are about how a single node is retried.
+            chain = replace(onchain.CHAINS["solana"], default_rpc_urls=())
+            return await onchain.native_balance(chain, A, client=client, deadline=deadline)
 
 
 @pytest.mark.asyncio

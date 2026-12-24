@@ -28,7 +28,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import AsyncGenerator, Iterable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime
@@ -58,6 +58,9 @@ from app.providers.onchain_transport import OnchainRateLimited as OnchainRateLim
 logger = logging.getLogger(__name__)
 
 ONCHAIN_HTTP_TIMEOUT = 30.0
+# Shorter where another node can answer instead: a hanging one must not use up
+# the whole observation's budget.
+NODE_TIMEOUT_SECONDS = 10.0
 # Public nodes answer a burst and then 429 for a moment. A trace is dozens of
 # requests, so treating the first 429 as fatal would fail nearly every trace
 # run against a default endpoint. Retries are few and the backoff short: this
@@ -255,9 +258,13 @@ class Chain:
     display_name: str
     symbol: str
     decimals: int
-    default_rpc_url: str
+    default_rpc_urls: tuple[str, ...]
     explorer_chain_id: int | None = None
     token_index_url: str | None = None
+
+    @property
+    def default_rpc_url(self) -> str:
+        return self.default_rpc_urls[0]
 
 
 CHAINS: dict[str, Chain] = {
@@ -267,7 +274,7 @@ CHAINS: dict[str, Chain] = {
         display_name="Solana",
         symbol="SOL",
         decimals=9,
-        default_rpc_url="https://api.mainnet-beta.solana.com",
+        default_rpc_urls=("https://api.mainnet-beta.solana.com", "https://solana-rpc.publicnode.com"),
     ),
     "bitcoin": Chain(
         key="bitcoin",
@@ -280,7 +287,7 @@ CHAINS: dict[str, Chain] = {
         # index whichever way it is reached. Blockstream runs the reference
         # instance keyless; mempool.space speaks the same routes, so
         # ONCHAIN_RPC_URLS can point at it or at a self-hosted Esplora.
-        default_rpc_url="https://blockstream.info/api",
+        default_rpc_urls=("https://blockstream.info/api", "https://mempool.space/api"),
     ),
     "ethereum": Chain(
         key="ethereum",
@@ -288,7 +295,11 @@ CHAINS: dict[str, Chain] = {
         display_name="Ethereum",
         symbol="ETH",
         decimals=18,
-        default_rpc_url="https://eth.llamarpc.com",
+        default_rpc_urls=(
+            "https://cloudflare-eth.com",
+            "https://ethereum-rpc.publicnode.com",
+            "https://eth.llamarpc.com",
+        ),
         explorer_chain_id=1,
         token_index_url="https://eth.blockscout.com",
     ),
@@ -298,7 +309,7 @@ CHAINS: dict[str, Chain] = {
         display_name="Base",
         symbol="ETH",
         decimals=18,
-        default_rpc_url="https://mainnet.base.org",
+        default_rpc_urls=("https://mainnet.base.org", "https://base-rpc.publicnode.com", "https://base.drpc.org"),
         explorer_chain_id=8453,
         token_index_url="https://base.blockscout.com",
     ),
@@ -308,7 +319,11 @@ CHAINS: dict[str, Chain] = {
         display_name="Polygon",
         symbol="POL",
         decimals=18,
-        default_rpc_url="https://polygon-rpc.com",
+        default_rpc_urls=(
+            "https://rpc.sentio.xyz/matic",
+            "https://1rpc.io/matic",
+            "https://polygon-bor-rpc.publicnode.com",
+        ),
         explorer_chain_id=137,
         token_index_url="https://polygon.blockscout.com",
     ),
@@ -320,8 +335,15 @@ CHAINS: dict[str, Chain] = {
 ACCOUNT_EXTERNAL_ID = "onchain:wallets"
 
 
+def rpc_urls(chain: Chain) -> list[str]:
+    """The deployment's own node first, then the built-in ones."""
+    configured = get_settings().onchain_rpc_urls.get(chain.key)
+    return list(dict.fromkeys(url for url in (configured, *chain.default_rpc_urls) if url))
+
+
 def rpc_url(chain: Chain) -> str:
-    return get_settings().onchain_rpc_urls.get(chain.key) or chain.default_rpc_url
+    """The one node a history or trace stays on: its cursors and archives name their source."""
+    return rpc_urls(chain)[0]
 
 
 def address_is_valid(chain: Chain, address: str) -> bool:
@@ -544,6 +566,7 @@ class TokenReadBudget:
     batches_remaining: int = field(default_factory=lambda: MAX_JUPITER_BATCHES)
     prices: dict[str, dict[str, Any]] = field(default_factory=dict)
     batches_read: int = 0
+    failed_nodes: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -690,6 +713,7 @@ async def _request_json(
     json_body: dict[str, Any] | None = None,
     params: dict[str, Any] | None = None,
     rpc: bool = False,
+    timeout: float | None = None,
 ) -> JsonValue:
     _check_deadline(deadline)
     if client is None:
@@ -704,6 +728,7 @@ async def _request_json(
                 json_body=json_body,
                 params=params,
                 rpc=rpc,
+                timeout=timeout,
             )
     return await request_json(
         client,
@@ -714,7 +739,7 @@ async def _request_json(
         deadline=deadline,
         attempts=RPC_RETRY_ATTEMPTS,
         backoff=RPC_RETRY_BACKOFF_SECONDS,
-        timeout=ONCHAIN_HTTP_TIMEOUT,
+        timeout=timeout or ONCHAIN_HTTP_TIMEOUT,
         concurrency=TX_FETCH_CONCURRENCY,
         json_body=json_body,
         params=params,
@@ -729,10 +754,12 @@ async def _json_rpc(
     *,
     client: httpx.AsyncClient | None = None,
     deadline: float | None = None,
+    url: str | None = None,
+    timeout: float | None = None,
 ) -> JsonValue:
     """One JSON-RPC call, with a node's failure modes mapped to ours."""
     body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
-    endpoint = rpc_url(chain)
+    endpoint = url or rpc_url(chain)
     payload = await _request_json(
         "POST",
         endpoint,
@@ -742,8 +769,31 @@ async def _json_rpc(
         deadline=deadline,
         json_body=body,
         rpc=True,
+        timeout=timeout,
     )
     return payload.get("result") if isinstance(payload, dict) else None
+
+
+async def _from_any_node[T](chain: Chain, read: Callable[[str], Awaitable[T | None]], failed: set[str]) -> T | None:
+    """The first node's usable answer; a gap only when none has one.
+
+    ``read`` returns None for an answer it cannot use. Raises the last error,
+    or returns None when every node answered unusably. ``failed`` sends the
+    nodes that already failed to the back of the line.
+    """
+    error: Exception | None = None
+    for url in sorted(rpc_urls(chain), key=lambda node: node in failed):
+        try:
+            value = await read(url)
+        except (RuntimeError, ProviderRateLimited) as exc:
+            error = exc
+        else:
+            if value is not None:
+                return value
+        failed.add(url)
+    if error:
+        raise error
+    return None
 
 
 async def native_balance(
@@ -752,17 +802,23 @@ async def native_balance(
     *,
     client: httpx.AsyncClient | None = None,
     deadline: float | None = None,
+    failed_nodes: set[str] | None = None,
 ) -> Decimal | None:
-    """Native-coin balance in whole coins, or None when the node won't say."""
+    """Native-coin balance in whole coins, or None when no node will say."""
     _check_deadline(deadline)
-    if chain.kind == "bitcoin":
-        return await _bitcoin_balance(chain, address, client=client, deadline=deadline)
-    if chain.kind == "solana":
-        result = await _json_rpc(chain, "getBalance", [address], client=client, deadline=deadline)
-        raw = result.get("value") if isinstance(result, dict) else None
-    else:
-        raw = await _json_rpc(chain, "eth_getBalance", [address, "latest"], client=client, deadline=deadline)
-    return _scale(raw, chain.decimals) if raw is not None else None
+    method, params = ("getBalance", [address]) if chain.kind == "solana" else ("eth_getBalance", [address, "latest"])
+
+    async def read(url: str) -> Decimal | None:
+        if chain.kind == "bitcoin":
+            return await _bitcoin_balance(chain, address, url, client=client, deadline=deadline)
+        result = await _json_rpc(
+            chain, method, params, client=client, deadline=deadline, url=url, timeout=NODE_TIMEOUT_SECONDS
+        )
+        if chain.kind == "solana":
+            result = result.get("value") if isinstance(result, dict) else None
+        return _scale(result, chain.decimals) if result is not None else None
+
+    return await _from_any_node(chain, read, set() if failed_nodes is None else failed_nodes)
 
 
 def _within(timestamp: float, since: datetime | None, until: datetime | None) -> bool:
@@ -1813,6 +1869,7 @@ def _sats(raw: object) -> int:
 async def _bitcoin_balance(
     chain: Chain,
     address: str,
+    node: str,
     *,
     client: httpx.AsyncClient | None,
     deadline: float | None = None,
@@ -1825,8 +1882,17 @@ async def _bitcoin_balance(
     but not confirmed is money already gone, and reporting it as still held
     would overstate net worth for as long as the block takes.
     """
-    payload = await _esplora(chain, f"/address/{address}", client, deadline=deadline)
-    if not isinstance(payload, dict):
+    node = node.rstrip("/")
+    payload = await _request_json(
+        "GET",
+        f"{node}/address/{address}",
+        "Bitcoin indexer",
+        client,
+        endpoint=node,
+        deadline=deadline,
+        timeout=NODE_TIMEOUT_SECONDS,
+    )
+    if not isinstance(payload, dict) or not isinstance(payload.get("chain_stats"), dict):
         return None
     total = 0
     for key in ("chain_stats", "mempool_stats"):
@@ -2158,6 +2224,34 @@ def _parsed_token_account(entry: object) -> tuple[str, Decimal] | None:
     return mint, quantity
 
 
+async def _solana_token_accounts(
+    chain: Chain,
+    address: str,
+    program: str,
+    client: httpx.AsyncClient | None,
+    *,
+    budget: TokenReadBudget,
+) -> list[tuple[str, Decimal]] | None:
+    async def read(url: str) -> list[tuple[str, Decimal]] | None:
+        result = await _json_rpc(
+            chain,
+            "getTokenAccountsByOwner",
+            [address, {"programId": program}, {"encoding": "jsonParsed"}],
+            client=client,
+            deadline=budget.deadline,
+            url=url,
+            timeout=NODE_TIMEOUT_SECONDS,
+        )
+        entries = result.get("value") if isinstance(result, dict) else None
+        if not isinstance(entries, list):
+            return None
+        accounts = [_parsed_token_account(entry) for entry in entries]
+        known = [account for account in accounts if account is not None]
+        return known if len(known) == len(accounts) else None
+
+    return await _from_any_node(chain, read, budget.failed_nodes)
+
+
 async def _solana_token_holdings(
     chain: Chain,
     address: str,
@@ -2173,21 +2267,10 @@ async def _solana_token_holdings(
     """
     quantities: dict[str, Decimal] = {}
     for program in SOLANA_TOKEN_PROGRAMS:
-        result = await _json_rpc(
-            chain,
-            "getTokenAccountsByOwner",
-            [address, {"programId": program}, {"encoding": "jsonParsed"}],
-            client=client,
-            deadline=budget.deadline,
-        )
-        entries = result.get("value") if isinstance(result, dict) else None
-        if not isinstance(entries, list):
+        accounts = await _solana_token_accounts(chain, address, program, client, budget=budget)
+        if accounts is None:
             return TokenRead(reasons={"token_inventory_unreadable"})
-        for entry in entries:
-            parsed = _parsed_token_account(entry)
-            if parsed is None:
-                return TokenRead(reasons={"token_inventory_unreadable"})
-            mint, quantity = parsed
+        for mint, quantity in accounts:
             if quantity > 0:
                 # One wallet can hold several accounts for the same mint, and
                 # the position is their sum, not whichever came back last.
@@ -2469,7 +2552,7 @@ class OnChainProvider(BankProvider):
             **credentials,
             "addresses": sorted(entry.external_id for entry in watched),
             "sources": sorted(
-                (entry.chain.key, rpc_url(entry.chain), entry.chain.token_index_url) for entry in watched
+                (entry.chain.key, rpc_urls(entry.chain), entry.chain.token_index_url) for entry in watched
             ),
             "jupiter": JUPITER_TOKEN_URL,
         }
@@ -2495,7 +2578,7 @@ class OnChainProvider(BankProvider):
             for entry in watched:
                 entry_reasons: set[str] = set()
                 try:
-                    native = await self._native_holding(entry, prices, client, deadline=budget.deadline)
+                    native = await self._native_holding(entry, prices, client, budget=budget)
                     if native is not None:
                         holdings.append(native)
                 except OnchainDeadlineExceeded:
@@ -2537,7 +2620,7 @@ class OnChainProvider(BankProvider):
         prices: dict[str, Decimal],
         client: httpx.AsyncClient,
         *,
-        deadline: float,
+        budget: TokenReadBudget,
     ) -> HoldingData | None:
         """The address's native-coin position, valued at Coinbase's spot.
 
@@ -2546,7 +2629,9 @@ class OnChainProvider(BankProvider):
         while protecting the native position from the archive sweep. A known
         zero quantity needs no price to establish a zero value.
         """
-        quantity = await native_balance(entry.chain, entry.address, client=client, deadline=deadline)
+        quantity = await native_balance(
+            entry.chain, entry.address, client=client, deadline=budget.deadline, failed_nodes=budget.failed_nodes
+        )
         if quantity is None:
             raise RuntimeError(f"No balance returned for {entry.external_id}")
         price = prices.get(entry.chain.symbol)
