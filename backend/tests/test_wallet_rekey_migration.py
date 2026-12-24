@@ -62,7 +62,7 @@ async def _connection(session: AsyncSession, user: User, workspace: Workspace) -
     return conn
 
 
-def _account(user: User, workspace: Workspace, conn, external_id: str, name: str) -> Account:
+def _account(user: User, workspace: Workspace, conn: BankConnection, external_id: str, name: str) -> Account:
     return Account(
         id=uuid.uuid4(),
         user_id=user.id,
@@ -76,7 +76,9 @@ def _account(user: User, workspace: Workspace, conn, external_id: str, name: str
     )
 
 
-def _fork_era_wallet(user: User, workspace: Workspace, conn, external_id: str, name: str, tax_treatment) -> AssetGroup:
+def _fork_era_wallet(
+    user: User, workspace: Workspace, conn: BankConnection, external_id: str, name: str, tax_treatment: str
+) -> AssetGroup:
     """A wallet as the fork's own `_wallet_for_account` wrote it: bare key."""
     return AssetGroup(
         id=uuid.uuid4(),
@@ -90,7 +92,14 @@ def _fork_era_wallet(user: User, workspace: Workspace, conn, external_id: str, n
     )
 
 
-def _holding_row(user: User, workspace: Workspace, conn, group_id, external_id: str, account_external_id) -> Asset:
+def _holding_row(
+    user: User,
+    workspace: Workspace,
+    conn: BankConnection,
+    group_id: uuid.UUID,
+    external_id: str,
+    account_external_id: str | None,
+) -> Asset:
     return Asset(
         id=uuid.uuid4(),
         user_id=user.id,
@@ -107,7 +116,7 @@ def _holding_row(user: User, workspace: Workspace, conn, group_id, external_id: 
     )
 
 
-def _payload(external_id: str, account_external_id) -> HoldingData:
+def _payload(external_id: str, account_external_id: str | None) -> HoldingData:
     return HoldingData(
         external_id=external_id,
         name=external_id,
@@ -118,7 +127,7 @@ def _payload(external_id: str, account_external_id) -> HoldingData:
     )
 
 
-async def _sync(session: AsyncSession, user: User, conn, holdings) -> None:
+async def _sync(session: AsyncSession, user: User, conn: BankConnection, holdings: list[HoldingData]) -> None:
     provider = AsyncMock()
     provider.get_holdings.return_value = holdings
     with patch("app.services.connection_service.get_provider", return_value=provider):
@@ -136,7 +145,7 @@ async def _wallets_by_name(session: AsyncSession, workspace: Workspace) -> dict[
     return {g.name: g for g in rows.scalars().all()}
 
 
-async def _two_retirement_wallets(session: AsyncSession, test_user: User, test_workspace):
+async def _two_retirement_wallets(session: AsyncSession, test_user: User, test_workspace: Workspace) -> BankConnection:
     conn = await _connection(session, test_user, test_workspace)
     session.add_all(
         [

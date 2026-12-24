@@ -90,7 +90,7 @@ async def _txn(
     return txn
 
 
-async def _spending(session: AsyncSession, workspace_id, user_id: uuid.UUID) -> dict[str | None, float]:
+async def _spending(session: AsyncSession, workspace_id: uuid.UUID, user_id: uuid.UUID) -> dict[str | None, float]:
     rows = await get_spending_by_category(session, workspace_id, user_id, month=MONTH)
     return {row.category_name: row.total for row in rows}
 

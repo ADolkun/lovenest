@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any, Callable
+from typing import Any
 from unittest.mock import patch
 
 import httpx
@@ -70,7 +72,7 @@ def _credentials(private_pem: str) -> dict[str, Any]:
     return {"key_name": KEY_NAME, "private_key_enc": encrypt(private_pem)}
 
 
-def _patched_client(handler):
+def _patched_client(handler: Callable[[httpx.Request], httpx.Response]) -> AbstractContextManager[object]:
     """Point CoinbaseProvider._client at a MockTransport."""
 
     transport = httpx.MockTransport(handler)
@@ -278,7 +280,7 @@ def test_parse_api_key_accepts_legacy_field_names() -> None:
         json.dumps({"name": KEY_NAME, "privateKey": "not-a-pem"}),
     ],
 )
-def test_parse_api_key_rejects_malformed_input(raw) -> None:
+def test_parse_api_key_rejects_malformed_input(raw: str) -> None:
     with pytest.raises(ValueError):
         _parse_api_key(raw)
 
@@ -662,7 +664,7 @@ async def test_unpriced_asset_with_a_balance_is_dropped() -> None:
         {},
     ],
 )
-async def test_malformed_rate_payloads_drop_the_holding_rather_than_raise(rates) -> None:
+async def test_malformed_rate_payloads_drop_the_holding_rather_than_raise(rates: dict[str, Any]) -> None:
     private_pem, _ = _generate_key()
     pages = [_page([_account("a1", "XRP", "10")])]
 
@@ -733,7 +735,7 @@ async def test_non_json_success_response_is_reported() -> None:
         {"data": [{"id": "a1", "balance": "malformed", "currency": "malformed"}]},
     ],
 )
-async def test_malformed_account_payloads_do_not_raise(payload) -> None:
+async def test_malformed_account_payloads_do_not_raise(payload: dict[str, Any]) -> None:
     private_pem, _ = _generate_key()
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -1144,7 +1146,7 @@ async def test_fiat_wallet_history_is_not_a_trade() -> None:
         _transaction("tx", "buy", "1", "0"),
     ],
 )
-async def test_rows_that_state_no_recordable_trade_are_skipped(row) -> None:
+async def test_rows_that_state_no_recordable_trade_are_skipped(row: dict[str, Any]) -> None:
     private_pem, _ = _generate_key()
     accounts = [_account("a1", "XRP", "10")]
 
@@ -1202,7 +1204,7 @@ VENDOR_TX_TYPES = {
 
 
 @pytest.mark.parametrize(("tx_type", "tx_class"), sorted(VENDOR_TX_TYPES.items()))
-def test_every_type_the_vendor_enumerates_means_what_it_says(tx_type: str, tx_class) -> None:
+def test_every_type_the_vendor_enumerates_means_what_it_says(tx_type: str, tx_class: str) -> None:
     """`tx` is the only one left unknown, and the vendor names it that itself."""
     assert _classify_transaction(tx_type) == tx_class
 
