@@ -64,8 +64,8 @@ from app.providers.onchain_erc20 import (
 )
 from app.providers.onchain_reads import MAX_HISTORY_PAGES, ReadPending, TraceReads, interruption_code
 from app.providers.onchain_transport import JsonValue, request_json
-from app.providers.onchain_transport import OnchainDeadlineExceeded as OnchainDeadlineExceeded
-from app.providers.onchain_transport import OnchainRateLimited as OnchainRateLimited
+from app.providers.onchain_transport import OnchainDeadlineExceeded as OnchainDeadlineExceeded  # noqa: PLC0414 -- explicit re-export: other modules import it from here
+from app.providers.onchain_transport import OnchainRateLimited as OnchainRateLimited  # noqa: PLC0414 -- explicit re-export: other modules import it from here
 
 logger = logging.getLogger(__name__)
 
@@ -126,7 +126,7 @@ SOLANA_TOKEN_PROGRAMS = (
 # index. Jupiter's is keyless, answers in one batched call, and — decisively —
 # prices by mint rather than by symbol, so a token *claiming* to be USDC is
 # quoted as the worthless thing it is instead of at a dollar.
-JUPITER_TOKEN_URL = "https://lite-api.jup.ag/tokens/v2/search"
+JUPITER_TOKEN_URL = "https://lite-api.jup.ag/tokens/v2/search"  # noqa: S105 -- a token list's public address, not a password
 JUPITER_QUERY_BATCH = 50
 # A normal 25-address connection can price one batch per address. Spammed
 # addresses get at most two; the whole observation gets 25 logical batches
@@ -313,7 +313,7 @@ CHAINS: dict[str, Chain] = {
             "https://eth.llamarpc.com",
         ),
         explorer_chain_id=1,
-        token_index_url="https://eth.blockscout.com",
+        token_index_url="https://eth.blockscout.com",  # noqa: S106 -- a public token list address, not a password
         erc20_list_url="https://tokens.coingecko.com/ethereum/all.json",
     ),
     "base": Chain(
@@ -324,7 +324,7 @@ CHAINS: dict[str, Chain] = {
         decimals=18,
         default_rpc_urls=("https://mainnet.base.org", "https://base-rpc.publicnode.com", "https://base.drpc.org"),
         explorer_chain_id=8453,
-        token_index_url="https://base.blockscout.com",
+        token_index_url="https://base.blockscout.com",  # noqa: S106 -- a public token list address, not a password
         erc20_list_url="https://tokens.coingecko.com/base/all.json",
     ),
     "polygon": Chain(
@@ -339,7 +339,7 @@ CHAINS: dict[str, Chain] = {
             "https://polygon-bor-rpc.publicnode.com",
         ),
         explorer_chain_id=137,
-        token_index_url="https://polygon.blockscout.com",
+        token_index_url="https://polygon.blockscout.com",  # noqa: S106 -- a public token list address, not a password
         erc20_list_url="https://tokens.coingecko.com/polygon-pos/all.json",
     ),
 }
@@ -1732,7 +1732,7 @@ def _blockscout_row(item: object) -> dict[str, Any] | None:
     if not isinstance(stamp, str):
         return None
     try:
-        occurred = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        occurred = datetime.fromisoformat(stamp.replace("Z", "+00:00"))  # noqa: FURB162 -- a date-only stamp ending in Z parses differently without it
     except ValueError, OverflowError:
         return None
     occurred = occurred.replace(tzinfo=UTC) if occurred.tzinfo is None else occurred

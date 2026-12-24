@@ -72,7 +72,7 @@ def _asset(item: dict[str, Any], source: TimelineSource, holding: Asset | None =
     chain = item.get("chain") or explicit.get("chain") or metadata.get("chain")
     token = item.get("token_address") or explicit.get("token_address") or metadata.get("token_contract")
     if not token and chain and metadata.get("watch_only") and not metadata.get("token_contract"):
-        token = "native"
+        token = "native"  # noqa: S105 -- the marker for a native coin, not a password
     program = item.get("token_program") or explicit.get("token_program") or metadata.get("token_program")
     asset_id = str(holding.id) if holding else str(item["asset_id"]) if item.get("asset_id") else None
     known = {
@@ -84,8 +84,8 @@ def _asset(item: dict[str, Any], source: TimelineSource, holding: Asset | None =
     }
     if any(item.get(key) and value and item[key] != value for key, value in known.items()):
         asset_id = None
-    if chain and token and (chain != "solana" or token == "native" or program):
-        identity, status = ["chain", chain, token, program if token != "native" else None], "canonical"
+    if chain and token and (chain != "solana" or token == "native" or program):  # noqa: S105 -- the marker for a native coin, not a password
+        identity, status = ["chain", chain, token, program if token != "native" else None], "canonical"  # noqa: S105 -- the marker for a native coin, not a password
     elif not chain and (item.get("isin") or explicit.get("isin")):
         identity, status = ["isin", item.get("isin") or explicit["isin"]], "canonical"
     elif not chain and (item.get("provider_asset_id") or explicit.get("provider_asset_id")):

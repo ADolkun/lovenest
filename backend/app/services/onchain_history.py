@@ -102,7 +102,7 @@ def _instant(value: float | str | None) -> datetime | None:
         return None
     if isinstance(value, (int, float)):
         return datetime.fromtimestamp(value, UTC)
-    return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(UTC)
+    return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(UTC)  # noqa: FURB162 -- a date-only stamp ending in Z parses differently without it
 
 
 def _db_time(value: datetime) -> datetime:

@@ -1880,7 +1880,6 @@ async def sync_evidence(
     The caller owns the connection lock and transaction, and retains the
     existing snapshot reconciliation after this function returns.
     """
-
     touched: dict[uuid.UUID, Asset] = {}
     grouped: dict[uuid.UUID, list[EvidenceObservationInput]] = {}
     for observation in observations:

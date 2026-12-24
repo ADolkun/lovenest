@@ -413,7 +413,6 @@ def _quantity_qualification(
     Agreement supports this quantity equation only. Neither a collection receipt
     nor matching quantities establishes current ownership or complete tax history.
     """
-
     reasons = {"lifetime_history_unverified"}
     metadata = asset.external_metadata or {}
     observation = metadata.get("provider_quantity_observation")
@@ -520,7 +519,6 @@ async def asset_tax_lots(
     treatment to gate on, so it falls into the same silent branch as a
     Tax-Advantaged one while meaning something else entirely.
     """
-
     await owned_transfer_service.prepare_replay(session, workspace_id, if_movements=True)
     row = (
         await session.execute(

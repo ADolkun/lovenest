@@ -1025,9 +1025,9 @@ async def review_recovery(
         raise
 
 
-def export_recovery(package: RecoveryPackage, format: Literal["json", "csv"], filters: dict[str, Any]) -> str:
+def export_recovery(package: RecoveryPackage, file_format: Literal["json", "csv"], filters: dict[str, Any]) -> str:
     payload: dict[str, Any] = {"schema_version": 1, "filters": filters, "package": package.model_dump(mode="json")}
-    if format == "json":
+    if file_format == "json":
         return json.dumps(payload, ensure_ascii=False, indent=2)
     output = io.StringIO(newline="")
     writer = csv.writer(output)

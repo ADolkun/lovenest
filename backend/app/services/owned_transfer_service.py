@@ -83,7 +83,6 @@ async def lock_workspace(session: AsyncSession, workspace_id: uuid.UUID) -> None
     already own its connection, so transfer writers use NOWAIT rather than wait
     in an inverted order; the caller gets a retryable conflict, not a deadlock.
     """
-
     try:
         # ponytail: all workspace connections serialize investment writes;
         # narrow to affected closures if contention matters.

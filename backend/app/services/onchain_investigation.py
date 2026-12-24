@@ -492,7 +492,6 @@ def _completed_frontier(
     frontier: dict[str, Any],
 ) -> bool:
     """Reuse completed compatible reads without moving another root's writer binding."""
-
     decoder = (
         bitcoin_history
         if frontier["chain"] == "bitcoin"

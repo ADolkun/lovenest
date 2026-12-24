@@ -114,7 +114,7 @@ def _index_time(row: dict[str, Any]) -> datetime | None:
     if instant is not None or not isinstance(row.get("timestamp"), str):
         return instant
     try:
-        instant = datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00"))
+        instant = datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00"))  # noqa: FURB162 -- a date-only stamp ending in Z parses differently without it
         return instant.replace(tzinfo=UTC) if instant.tzinfo is None else instant.astimezone(UTC)
     except ValueError:
         return None

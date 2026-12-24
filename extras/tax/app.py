@@ -14,6 +14,7 @@ import urllib.request
 from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager
 from datetime import date, timedelta
+from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
 
 import tax_engine
@@ -40,8 +41,8 @@ BASE_PATH = "/" + os.environ.get("BASE_PATH", "/tax").strip("/")
 BASE_HREF = BASE_PATH if BASE_PATH.endswith("/") else BASE_PATH + "/"
 
 YTD_START = "2026-01-01"
-HERE = os.path.dirname(os.path.abspath(__file__))
-INDEX_HTML = os.path.join(HERE, "index.html")
+HERE = Path(__file__).absolute().parent
+INDEX_HTML = HERE / "index.html"
 
 # Tag matched in transaction notes free-text. Captures the full tag including
 # any subtag, e.g. "#ded", "#ded-charity", "#ded-salt". The trailing lookahead
@@ -119,7 +120,7 @@ def _counts_as_user_pnl_sql(t: str, a: str, c: str) -> str:
         {c}.is_ignored = false
         AND ({c}.treat_as_transfer = false OR ({a}.type = 'credit_card' AND {t}.type = 'credit'))
     ))
-)"""
+)"""  # noqa: S608 -- this module's SQL only; values are bound
 
 
 _CARD_PAYMENT_SQL = _card_payment_sql("t", "a")
@@ -155,7 +156,7 @@ _LINKS_JOIN = f"""
           AND {_link_side_counts_sql("o", "oa", "oc")}
           AND {_link_side_counts_sql("t", "a", "c")}
     ) linked ON true
-"""
+"""  # noqa: S608 -- this module's SQL only; values are bound
 
 # A link records how much of one row repaid another, so each side counts only
 # for the part no link explains.
@@ -165,12 +166,12 @@ _PNL_AMOUNT_SQL = """(
 )"""
 
 app = FastAPI(title="Lovenest — Tax & Planning")
-app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
+app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
 
 def _ytd_end() -> str:
     """Exclusive upper bound that advances daily in the configured timezone."""
-    return min(date.today() + timedelta(days=1), date(2027, 1, 1)).isoformat()
+    return min(date.today() + timedelta(days=1), date(2027, 1, 1)).isoformat()  # noqa: DTZ011 -- the day in the TZ set
 
 
 @contextmanager
@@ -213,7 +214,7 @@ def _workspace_clause(table_alias: str, workspace_id: str) -> tuple[str, dict[st
 
 @app.get("/")
 def index() -> HTMLResponse:
-    with open(INDEX_HTML, encoding="utf-8") as fh:
+    with INDEX_HTML.open(encoding="utf-8") as fh:
         html = fh.read()
     return HTMLResponse(
         html.replace("{{BASE_HREF}}", BASE_HREF),
@@ -248,9 +249,9 @@ def require_auth(
     }
     # The ledger queries trust X-Workspace-Id, so the backend must confirm the
     # caller belongs to it whether or not an allowlist is configured.
-    request = urllib.request.Request(f"{BACKEND_URL}/api/workspaces/current", headers=headers)
+    request = urllib.request.Request(f"{BACKEND_URL}/api/workspaces/current", headers=headers)  # noqa: S310 -- the URL starts with the operator's BACKEND_URL
     try:
-        with urllib.request.urlopen(request, timeout=5) as response:
+        with urllib.request.urlopen(request, timeout=5) as response:  # noqa: S310 -- the URL starts with the operator's BACKEND_URL
             if response.status != 200:
                 raise HTTPException(status_code=401, detail="Invalid Lovenest session")
     except urllib.error.HTTPError as exc:
@@ -350,6 +351,7 @@ def writeoffs(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[st
     try:
         with db_conn() as conn, conn.cursor() as cur:
             cur.execute(
+                # pyrefly: ignore[bad-argument-type] -- assembled from this module's literals only
                 f"""
                 SELECT c.name, t.date, t.description, {signed_amount}
                 FROM transactions t
@@ -365,7 +367,7 @@ def writeoffs(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[st
                   AND g.name = 'Business / Schedule C'
                   {ws_sql}
                 ORDER BY c.name, t.date DESC
-            """,
+            """,  # noqa: S608 -- this module's SQL only; values are bound
                 params,
             )
             schedule_c = _net_groups(
@@ -379,6 +381,7 @@ def writeoffs(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[st
 
             # Tags live as free text in notes, so they are extracted in Python.
             cur.execute(
+                # pyrefly: ignore[bad-argument-type] -- assembled from this module's literals only
                 f"""
                 SELECT t.notes, t.date, t.description, {signed_amount}
                 FROM transactions t
@@ -393,7 +396,7 @@ def writeoffs(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[st
                   AND t.notes ILIKE '%%#ded%%'
                   {ws_sql}
                 ORDER BY t.date DESC
-            """,
+            """,  # noqa: S608 -- this module's SQL only; values are bound
                 params,
             )
             tagged: list[tuple[str, float, dict[str, str]]] = []
@@ -432,9 +435,9 @@ def _reportable_gain(auth: dict[str, str]) -> dict[str, Any]:
     """
     url = f"{BACKEND_URL}/api/assets/reportable-gain?start={YTD_START}&end={_ytd_end()}"
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers=auth), timeout=5) as response:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=auth), timeout=5) as response:  # noqa: S310 -- the URL starts with the operator's BACKEND_URL
             data = json.load(response)
-        result = {
+        result: dict[str, Any] = {
             key: float(data[key]) if data.get(key) is not None else None
             for key in ("reportable_gain", "non_reportable_gain")
         }
@@ -479,7 +482,7 @@ def _reportable_income(auth: dict[str, str]) -> dict[str, Any]:
     """
     url = f"{BACKEND_URL}/api/assets/reportable-income?start={YTD_START}&end={_ytd_end()}"
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers=auth), timeout=5) as response:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=auth), timeout=5) as response:  # noqa: S310 -- the URL starts with the operator's BACKEND_URL
             data = json.load(response)
         return {
             "ordinary_dividends": float(data.get("ordinary_dividends") or 0.0),
@@ -502,7 +505,7 @@ def _projection_feed(auth: dict[str, str]) -> dict[str, Any]:
     """
     url = f"{BACKEND_URL}/api/assets/projection-feed"
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers=auth), timeout=5) as response:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=auth), timeout=5) as response:  # noqa: S310 -- the URL starts with the operator's BACKEND_URL
             data = json.load(response)
         if not isinstance(data, dict):
             raise ValueError("unexpected payload")  # noqa: TRY004 -- the except below catches ValueError
@@ -540,7 +543,7 @@ def prefill(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[str,
     period they turn on is not in any description — so the user's own figure
     stands.
     """
-    result = {
+    result: dict[str, Any] = {
         "year": 2026,
         "total_income": 0.0,
         "interest_income": 0.0,
@@ -575,11 +578,13 @@ def prefill(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[str,
                   AND t.date >= %(start)s
                   AND t.date < %(end)s
                   {ws_sql}
-            """
+            """  # noqa: S608 -- this module's SQL only; values are bound
             cur.execute(
+                # pyrefly: ignore[bad-argument-type] -- assembled from this module's literals only
                 income_sql,
                 {"start": YTD_START, "end": _ytd_end(), **ws_params, **_LEDGER_PARAMS},
             )
+            # pyrefly: ignore[unsupported-operation] -- an aggregate without GROUP BY returns one row
             result["total_income"] = round(cur.fetchone()[0], 2)
 
             interest_sql = f"""
@@ -593,8 +598,10 @@ def prefill(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[str,
                   AND t.date < %(end)s
                   AND t.description ILIKE '%%interest%%'
                   {ws_sql}
-            """
+            """  # noqa: S608 -- this module's SQL only; values are bound
+            # pyrefly: ignore[bad-argument-type] -- assembled from this module's literals only
             cur.execute(interest_sql, {"start": YTD_START, "end": _ytd_end(), **ws_params})
+            # pyrefly: ignore[unsupported-operation] -- an aggregate without GROUP BY returns one row
             result["interest_income"] = round(cur.fetchone()[0], 2)
 
     except Exception:

@@ -38,7 +38,7 @@ def evidence_time(
     except ValueError:
         for fmt in formats:
             try:
-                parsed = datetime.strptime(value, fmt)
+                parsed = datetime.strptime(value, fmt)  # noqa: DTZ007 -- a stamp without a zone is kept as one, not read as an instant
                 break
             except ValueError:
                 continue
@@ -167,7 +167,6 @@ def parse_observations_csv(
     Empty mappings explicitly unmap a field. The returned mapping and unused
     headers let a person correct a valid but wrongly detected mapping too.
     """
-
     validated_kind = TypeAdapter(
         Literal[
             "primary_activity",

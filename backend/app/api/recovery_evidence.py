@@ -79,7 +79,7 @@ async def review_recovery(
 
 @router.get("/export")
 async def export_recovery(
-    format: Literal["json", "csv"],
+    format: Literal["json", "csv"],  # noqa: A002 -- the name of the query parameter
     scope: dict[str, Any] = Depends(filters),
     expected_revision: str | None = None,
     ctx: WorkspaceContext = Depends(current_workspace),
