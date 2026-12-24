@@ -97,7 +97,8 @@ async def test_postgres_exact_correction_concurrent_apply_key_collision_and_reve
 
     results = await asyncio.wait_for(asyncio.gather(apply_once(confirm), apply_once(confirm)), timeout=15)
     assert any(not isinstance(result, Exception) for result in results)
-    for result in results:
+    for outcome in results:
+        result = outcome
         if isinstance(result, HTTPException):
             assert result.status_code == 409
             assert error_code(result) == "investment_busy"
@@ -132,7 +133,8 @@ async def test_postgres_exact_correction_concurrent_apply_key_collision_and_reve
             request=reverse, expected_revision=preview.revision, preview_digest=preview.preview_digest
         )
     results = await asyncio.wait_for(asyncio.gather(apply_once(data), apply_once(data)), timeout=15)
-    for result in results:
+    for outcome in results:
+        result = outcome
         if isinstance(result, HTTPException):
             assert result.status_code == 409
             result = await apply_once(data)

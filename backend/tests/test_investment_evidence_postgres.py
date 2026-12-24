@@ -65,7 +65,8 @@ async def test_concurrent_apply_is_once_and_decimal_roundtrip_is_exact(
     results = await asyncio.wait_for(asyncio.gather(confirm(), confirm(), return_exceptions=True), timeout=10)
     assert any(not isinstance(result, BaseException) for result in results), results
     completed = []
-    for result in results:
+    for outcome in results:
+        result = outcome
         if isinstance(result, BaseException):
             assert isinstance(result, HTTPException)
             assert isinstance(result.detail, dict)

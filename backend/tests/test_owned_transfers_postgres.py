@@ -140,7 +140,8 @@ async def test_same_confirmation_race_has_one_pair_of_committed_movements(transf
     results = await race_confirmations(v, [request, request])
     assert any(not isinstance(result, HTTPException) for result in results), results
     transfers = []
-    for result in results:
+    for outcome in results:
+        result = outcome
         if isinstance(result, HTTPException):
             assert result.status_code == 409
             assert error_code(result) == "investment_busy"
@@ -226,7 +227,8 @@ async def test_parallel_reversal_is_idempotent_and_returns_all_units(transfer_pg
                 task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
     completed = []
-    for result in results:
+    for outcome in results:
+        result = outcome
         if isinstance(result, HTTPException):
             assert isinstance(result.detail, dict)
             assert result.status_code == 409

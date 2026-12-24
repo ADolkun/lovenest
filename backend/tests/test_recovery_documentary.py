@@ -81,11 +81,11 @@ async def test_partial_documentary_link_preserves_exact_sources_and_strict_finan
     response = await post_review(v, saved, financial)
     assert response.status_code == 422
     assert "Receipt lineage" in response.text
-    for format in ("json", "csv"):
+    for export_format in ("json", "csv"):
         response = await v.client.get(
             f"{RECOVERY}/export",
             headers=v.headers,
-            params={"group_id": str(v.b.group_id), "format": format, "expected_revision": saved["revision"]},
+            params={"group_id": str(v.b.group_id), "format": export_format, "expected_revision": saved["revision"]},
         )
         assert response.status_code == 200
         assert exact in response.text
@@ -281,12 +281,12 @@ async def test_manual_association_wallet_identity_viewer_and_source_requalificat
     await v.session.commit()
     result = await post_review(v, saved, {**value, "key": "viewer"})
     assert result.status_code == 403
-    for format in ("json", "csv"):
+    for export_format in ("json", "csv"):
         result = await v.client.get(
-            f"{RECOVERY}/export", headers=v.headers, params={"group_id": str(v.b.group_id), "format": format}
+            f"{RECOVERY}/export", headers=v.headers, params={"group_id": str(v.b.group_id), "format": export_format}
         )
         assert result.status_code == 200
-        if format == "csv":
+        if export_format == "csv":
             rows = [json.loads(row["payload_json"]) for row in csv.DictReader(io.StringIO(result.text))]
             assert any(row.get("associated_holding") for row in rows)
 
@@ -364,8 +364,8 @@ async def test_retained_holding_program_change_qualifies_list_and_exports(
     assert saved["revision"] != old_revision
     assert saved["reviews"] == []
     projections = [saved["entries"][0]]
-    for format in ("json", "csv"):
-        params = {"group_id": str(v.b.group_id), "format": format}
+    for export_format in ("json", "csv"):
+        params = {"group_id": str(v.b.group_id), "format": export_format}
         stale = await v.client.get(
             f"{RECOVERY}/export", headers=v.headers, params={**params, "expected_revision": old_revision}
         )
@@ -374,7 +374,7 @@ async def test_retained_holding_program_change_qualifies_list_and_exports(
             f"{RECOVERY}/export", headers=v.headers, params={**params, "expected_revision": saved["revision"]}
         )
         assert response.status_code == 200
-        if format == "json":
+        if export_format == "json":
             projections.append(response.json()["package"]["entries"][0])
         else:
             projections.append(

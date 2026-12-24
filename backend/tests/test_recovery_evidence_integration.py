@@ -596,7 +596,7 @@ async def test_exact_filtered_json_csv_exports_replay_and_append_only_review(tra
     assert len(filtered["entries"]) == 1
     assert len(filtered["reviews"]) == 2
     exported = {}
-    for format in ("json", "csv"):
+    for export_format in ("json", "csv"):
         response = await v.client.get(
             f"{RECOVERY}/export",
             headers=v.headers,
@@ -604,12 +604,12 @@ async def test_exact_filtered_json_csv_exports_replay_and_append_only_review(tra
                 "group_id": str(v.b.group_id),
                 "case_key": "synthetic-recovery",
                 "expected_revision": filtered["revision"],
-                "format": format,
+                "format": export_format,
             },
         )
         assert response.status_code == 200, response.text
         assert "attachment" in response.headers["content-disposition"]
-        exported[format] = response
+        exported[export_format] = response
         assert exact in response.text
         assert "unrelated" not in response.text
     decoded = exported["json"].json()
