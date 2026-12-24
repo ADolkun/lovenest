@@ -2,3 +2,5 @@
 a758f9a4411c442faafc80eacd706c30ad3c9ba2
 # style: use the Python 3.14 forms in our own files
 fc93e150ce4c461a1353576052e7e88949851a97
+# style: split compound asserts and annotate functions that return nothing
+b6bb059431f09238f5bbcbe6fe9c9f82775a2f9b
