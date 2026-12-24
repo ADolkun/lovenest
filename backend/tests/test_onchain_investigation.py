@@ -38,7 +38,9 @@ from tests.test_onchain_history_api import A, B, connected_context, rpc_fixture
 STAMP = datetime(2025, 2, 3, 12, tzinfo=UTC)
 
 
-def event(identifier, minute, legs, *, mechanics=None) -> TimelineEvent:
+def event(
+    identifier: str, minute: int, legs: list[TimelineLeg], *, mechanics: list[dict[str, Any]] | None = None
+) -> TimelineEvent:
     when = TimelineTime(event_at=STAMP + timedelta(minutes=minute), time_precision="second")
     source = TimelineSource(
         source_id="source-" + identifier,
@@ -66,13 +68,13 @@ def event(identifier, minute, legs, *, mechanics=None) -> TimelineEvent:
 
 
 def leg(
-    identifier,
-    asset,
+    identifier: str,
+    asset: str,
     quantity: str,
     source: str,
-    destination,
+    destination: str,
     direction: Literal["in", "out", "unknown"] = "out",
-    **kwargs,
+    **kwargs: Any,
 ) -> TimelineLeg:
     return TimelineLeg(
         key=identifier,
@@ -259,7 +261,7 @@ async def test_external_cancel_drains_and_preserves_successful_payloads(monkeypa
     entered = asyncio.Event()
     stopped = asyncio.Event()
 
-    async def rpc(*args, **kwargs):
+    async def rpc(*args: Any, **kwargs: Any) -> dict[str, Any] | None:
         method = kwargs["json_body"]["method"]
         calls.append(method)
         kwargs["budget"].consume()
@@ -295,17 +297,17 @@ async def test_external_cancel_drains_and_preserves_successful_payloads(monkeypa
 
 
 def bridge_observation(
-    reference,
-    role,
-    group_chain,
-    transaction_ref,
+    reference: str,
+    role: str,
+    group_chain: str,
+    transaction_ref: str,
     source: str,
-    destination,
-    asset_key,
-    other_asset,
+    destination: str,
+    asset_key: str,
+    other_asset: str,
     *,
     quantity: str = "3",
-    fee="0",
+    fee: str = "0",
 ) -> EvidenceObservationInput:
     from app.schemas.investment_evidence import EvidenceLegInput, EvidenceObservationInput
 
@@ -538,7 +540,7 @@ async def test_changed_solana_anchor_invalidates_interpretation_without_backgrou
     archive = await collect()
     calls = []
 
-    async def changed(*args, **kwargs):
+    async def changed(*args: Any, **kwargs: Any) -> dict[str, Any]:
         calls.append(kwargs["json_body"]["method"])
         return {"result": {"blockhash": "reorganized-anchor"}}
 
@@ -553,7 +555,7 @@ async def test_changed_solana_anchor_invalidates_interpretation_without_backgrou
 @pytest.mark.parametrize("sponsored", [True, False])
 async def test_actual_solana_wrap_swap_outputs_cross_assets_inside_one_transaction(
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     session: AsyncSession,
     test_workspace: Workspace,
     test_user: User,
@@ -749,7 +751,7 @@ async def test_shared_attempt_and_byte_limits_keep_completed_siblings(monkeypatc
 
 
 def test_chain_and_internal_execution_fingerprints_are_independently_qualified() -> None:
-    def archive(chain: str, trace=None):
+    def archive(chain: str, trace: str | None = None) -> dict[str, Any]:
         version = {"version_id": "version", "payload_digest": "payload", "evidence_fingerprint": "same-body"}
         if trace:
             version["internal_evidence_fingerprint"] = trace
@@ -771,7 +773,7 @@ async def test_postgres_two_external_resumes_converge_once(
 ) -> None:
     from fastapi import HTTPException
 
-    from app.schemas.onchain_investigation import InvestigationContinue
+    from app.schemas.onchain_investigation import InvestigationContinue, InvestigationRead
 
     async with postgres_sessions() as session:
         user = User(email="synthetic-investigation@example.invalid", hashed_password="synthetic-unused")
@@ -806,7 +808,7 @@ async def test_postgres_two_external_resumes_converge_once(
             frontier_key=preview.frontier[0]["key"],
         )
 
-    async def resume():
+    async def resume() -> InvestigationRead | int:
         async with postgres_sessions() as session:
             try:
                 return await research.continue_investigation(session, workspace_id, request)
@@ -828,12 +830,12 @@ async def test_postgres_two_external_resumes_converge_once(
 )
 async def test_exchange_acquisition_conversion_owned_move_and_external_payment_api(  # noqa: PLR0915 -- one scenario; its asserts were split, not added
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     session: AsyncSession,
     test_workspace: Workspace,
     test_user: User,
     monkeypatch: pytest.MonkeyPatch,
-    acquisition_known: tuple[bool, bool],
+    acquisition_known: tuple[bool, bool] | bool,
 ) -> None:
     acquisition_known, sponsored = (
         acquisition_known if isinstance(acquisition_known, tuple) else (acquisition_known, True)
@@ -1197,7 +1199,7 @@ def test_converging_paths_keep_overlapping_effective_window_provenance() -> None
 @pytest.mark.parametrize("kind", ["plain", "fee", "hook", "confidential"])
 async def test_token_2022_archive_timeline_and_continuation_boundary(
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     session: AsyncSession,
     test_workspace: Workspace,
     test_user: User,
@@ -1277,7 +1279,7 @@ async def test_token_2022_archive_timeline_and_continuation_boundary(
 
 
 def test_indexed_known_path_fields_conflict_only_on_overlapping_facts() -> None:
-    def archive(owner: str, fields):
+    def archive(owner: str, fields: dict[str, str]) -> dict[str, Any]:
         return {
             "chain": "ethereum",
             "owner": owner,
@@ -1379,7 +1381,7 @@ async def test_nested_external_conflict_qualifies_event_source_and_export(
 @pytest.mark.parametrize("later_anchor", [False, True])
 async def test_bitcoin_api_navigates_retained_grandchild_without_financial_changes(
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     session: AsyncSession,
     test_workspace: Workspace,
     test_user: User,
@@ -1462,7 +1464,7 @@ async def test_bitcoin_api_navigates_retained_grandchild_without_financial_chang
 
     from app.providers.bitcoin_history import decode_bitcoin_transaction
 
-    row = await session.get(InvestmentHistoryCollection, uuid.UUID(saved["collection_id"]))
+    row = await session.get_one(InvestmentHistoryCollection, uuid.UUID(saved["collection_id"]))
     payload = copy.deepcopy(row.payload)
     duplicate = copy.deepcopy(next(iter(payload["investigations"].values())))
     archive = duplicate["archive"]
@@ -1572,7 +1574,7 @@ async def test_saved_external_evidence_reused_from_second_owned_start(
         assert response.status_code == 200, response.text
     events = (await client.get("/api/assets/timeline", headers=auth_headers)).json()["events"]
 
-    def selection(reference):
+    def selection(reference: str) -> dict[str, Any]:
         event = next(event for event in events if any(leg["transaction_ref"] == reference for leg in event["legs"]))
         leg = next(leg for leg in event["legs"] if leg["classification"] != "fee")
         return {"event_id": event["event_id"], "leg_id": leg["leg_id"], "direction": "out", "max_hops": 6}
@@ -1672,7 +1674,9 @@ def test_completed_frontier_requires_compatible_source_scope_and_explicit_comple
 
 
 @pytest.mark.parametrize(("direction", "start", "end"), [("out", 0, 5), ("in", 15, 20)])
-def test_outside_window_start_has_context_but_no_continuation(direction: str, start: int, end: int) -> None:
+def test_outside_window_start_has_context_but_no_continuation(
+    direction: Literal["in", "out"], start: int, end: int
+) -> None:
     root = event("root", 10, [leg("selected", "SOL", "1", "owner", "external")])
     result = research.walk_evidence(
         {root.event_id: root},
@@ -1692,7 +1696,9 @@ def test_outside_window_start_has_context_but_no_continuation(direction: str, st
 
 @pytest.mark.parametrize("direction", ["in", "out"])
 @pytest.mark.parametrize("addressless", [False, True])
-def test_bitcoin_trail_uses_exact_outpoints_through_pooled_transaction(direction: str, addressless: bool) -> None:
+def test_bitcoin_trail_uses_exact_outpoints_through_pooled_transaction(
+    direction: Literal["in", "out"], addressless: bool
+) -> None:
     from tests.test_bitcoin_history import OWNER, decode, output, spend, transaction
 
     address = None if addressless else "external-A"
