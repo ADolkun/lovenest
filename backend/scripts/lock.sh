@@ -13,7 +13,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # renovate: datasource=pypi depName=uv
-uvx uv@0.13.15 lock "$@"
+uvx uv@0.14.0 lock "$@"
 
 # The stack-intel library capture records the locked dist versions of the
 # packages that build routes (fastapi-users), and CI runs `capture --check`,
