@@ -124,5 +124,13 @@ select = [
     # Stable correctness checks; avoid a mechanical style-only rewrite.
     "B006", "B012", "B016", "B019", "B020", "B022", "B026", "B029", "B033", "B034",
     "PLE",
+    # "Today" is app_today(), in the workspace's zone, not the server's (ADR 0009).
+    "DTZ005", "DTZ011",
 ]
 ignore = ["E711", "E712"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests build dates around the machine's clock on purpose.
+"tests/**" = ["DTZ005", "DTZ011"]
+# A seeding script with no workspace; its dates are synthetic.
+"scripts/seed_perf.py" = ["DTZ011"]
