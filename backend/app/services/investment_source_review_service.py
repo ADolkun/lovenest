@@ -2,36 +2,44 @@
 
 import json
 import uuid
+from collections.abc import Collection, Iterable
 from datetime import UTC, datetime
 from decimal import Decimal, localcontext
+from typing import Any, cast
 from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.asset import Asset
 from app.models.asset_transaction import AssetTransaction
-from app.models.investment_evidence import InvestmentSourceReview
+from app.models.investment_evidence import InvestmentLeg, InvestmentObservation, InvestmentSourceReview
 from app.models.owned_transfer import InvestmentMovementApplication
 from app.models.recovery_evidence import InvestmentRecoveryEntry, InvestmentRecoveryReview
 from app.models.workspace import Workspace
-from app.schemas.investment_evidence import EvidenceLegInput, EvidenceTarget
+from app.schemas.investment_evidence import EvidenceLegInput, EvidenceObservationInput, EvidenceTarget
 from app.schemas.investment_source_review import (
+    SourceReviewConfirm,
     SourceReviewLeg,
     SourceReviewPackage,
     SourceReviewPreview,
     SourceReviewRead,
     SourceReviewRequest,
+    SourceSemantics,
 )
+from app.schemas.investment_timeline import TimelineEvent
 from app.services import asset_transaction_service as ledger
 from app.services import investment_evidence_service as evidence
 
+_SourceFacts = tuple[InvestmentObservation, EvidenceObservationInput, InvestmentLeg, EvidenceLegInput]
 
-def _json(value):
+
+def _json(value: dict[str, Any]) -> dict[str, Any]:
     return json.loads(json.dumps(value, default=str))
 
 
-async def review_rows(session: AsyncSession, workspace_id: uuid.UUID):
+async def review_rows(session: AsyncSession, workspace_id: uuid.UUID) -> list[InvestmentSourceReview]:
     return list(
         (
             await session.scalars(
@@ -46,18 +54,23 @@ async def review_rows(session: AsyncSession, workspace_id: uuid.UUID):
     )
 
 
-def correction_claims(rows):
+def correction_claims(rows: Collection[InvestmentSourceReview]) -> list[dict[str, Any]]:
     # A reversal restores values, not permission to apply the source again.
     return [row.payload for row in rows if row.payload["request"]["action"] == "correct"]
 
 
-def active_corrections(rows):
+def active_corrections(rows: Collection[InvestmentSourceReview]) -> list[InvestmentSourceReview]:
     superseded = {row.supersedes_id for row in rows if row.supersedes_id}
     return [row for row in rows if row.id not in superseded and row.payload["request"]["action"] == "correct"]
 
 
 async def guard_corrected_transactions(
-    session: AsyncSession, workspace_id: uuid.UUID, asset_ids, transaction_ids=(), *, deleting_scope=False
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    asset_ids: Iterable[UUID],
+    transaction_ids: Iterable[UUID] = (),
+    *,
+    deleting_scope: bool = False,
 ) -> None:
     rows = await review_rows(session, workspace_id)
     ids = {str(value) for value in transaction_ids}
@@ -70,11 +83,13 @@ async def guard_corrected_transactions(
         raise HTTPException(409, "Reverse the active source correction before editing, deleting or undoing this entry")
 
 
-async def _load(session: AsyncSession, workspace_id: uuid.UUID, group_id, *, lock=False):
+async def _load(
+    session: AsyncSession, workspace_id: uuid.UUID, group_id: UUID, *, lock: bool = False
+) -> dict[str, Any]:
     group, cid = await evidence._scope(session, workspace_id, group_id, lock=lock)
     observations, events, legs, links, assets, transactions = await evidence._state(session, workspace_id, group_id)
     rows = await review_rows(session, workspace_id)
-    dependencies = {}
+    dependencies: dict[str, list[Any]] = {}
     for name, model in (
         ("movements", InvestmentMovementApplication),
         ("recovery_entries", InvestmentRecoveryEntry),
@@ -87,7 +102,7 @@ async def _load(session: AsyncSession, workspace_id: uuid.UUID, group_id, *, loc
                 )
             ).all()
         )
-    collections = {
+    collections: dict[str, list[Any]] = {
         "observations": observations,
         "events": events,
         "legs": legs,
@@ -110,7 +125,7 @@ async def _load(session: AsyncSession, workspace_id: uuid.UUID, group_id, *, loc
             },
         }
     )
-    workspace = await session.get(Workspace, workspace_id)
+    workspace = await session.get_one(Workspace, workspace_id)
     target = EvidenceTarget(
         workspace_id=workspace_id,
         workspace_name=workspace.name,
@@ -121,7 +136,7 @@ async def _load(session: AsyncSession, workspace_id: uuid.UUID, group_id, *, loc
     return {**collections, "group": group, "connection_id": cid, "revision": revision, "target": target}
 
 
-def _package(state) -> SourceReviewPackage:
+def _package(state: dict[str, Any]) -> SourceReviewPackage:
     return SourceReviewPackage(
         revision=state["revision"],
         target=state["target"],
@@ -149,11 +164,16 @@ def _package(state) -> SourceReviewPackage:
     )
 
 
-async def list_reviews(session: AsyncSession, workspace_id: uuid.UUID, group_id):
+async def list_reviews(session: AsyncSession, workspace_id: uuid.UUID, group_id: UUID) -> SourceReviewPackage:
     return _package(await _load(session, workspace_id, group_id))
 
 
-def attach_timeline_reviews(state, events, details, displayed_leg_ids) -> None:
+def attach_timeline_reviews(
+    state: dict[str, Any],
+    events: dict[str, TimelineEvent],
+    details: dict[str, dict[str, Any]],
+    displayed_leg_ids: dict[UUID, str | None],
+) -> None:
     """Expose the current financial entry alongside, never over, original facts."""
     rows = list(state.get("source_reviews", {}).values())
     for row in rows:
@@ -185,7 +205,7 @@ def attach_timeline_reviews(state, events, details, displayed_leg_ids) -> None:
                     leg.applied_entry = current
 
 
-def _facts(state, identifier: UUID):
+def _facts(state: dict[str, Any], identifier: UUID) -> _SourceFacts:
     leg = next((row for row in state["legs"] if row.id == identifier), None)
     if leg is None:
         raise HTTPException(404, "Source leg is unavailable in the selected wallet")
@@ -195,7 +215,7 @@ def _facts(state, identifier: UUID):
     return row, evidence._input(row), leg, EvidenceLegInput.model_validate(leg.payload)
 
 
-def _review(state, identifier: UUID, action: str):
+def _review(state: dict[str, Any], identifier: UUID, action: str) -> InvestmentSourceReview:
     row = next((row for row in state["reviews"] if row.id == identifier and row.group_id == state["group"].id), None)
     if row is None:
         raise HTTPException(404, "Source review is unavailable in the selected wallet")
@@ -206,7 +226,7 @@ def _review(state, identifier: UUID, action: str):
     return row
 
 
-def _owners(state, leg):
+def _owners(state: dict[str, Any], leg: InvestmentLeg) -> list[InvestmentLeg]:
     inputs = {str(row.id): evidence._input(row) for row in state["observations"]}
     families, conflicting = evidence._source_families(
         inputs, {str(row.id): row.identity_key for row in state["observations"]}
@@ -221,7 +241,7 @@ def _owners(state, leg):
     ]
 
 
-def _image(tx):
+def _image(tx: AssetTransaction) -> dict[str, Any]:
     return _json(
         {
             key: getattr(tx, key)
@@ -243,9 +263,11 @@ def _image(tx):
     )
 
 
-def _association(state, request):
-    left = _facts(state, request.source_leg_id)
-    right = _facts(state, request.target_leg_id)
+def _association(
+    state: dict[str, Any], request: SourceReviewRequest
+) -> tuple[_SourceFacts, _SourceFacts, list[dict[str, Any]]]:
+    left = _facts(state, cast("UUID", request.source_leg_id))
+    right = _facts(state, cast("UUID", request.target_leg_id))
     a, b = left[3], right[3]
     if left[0].id == right[0].id:
         raise HTTPException(422, "Choose two distinct source observations")
@@ -263,8 +285,11 @@ def _association(state, request):
         and left[1].source_account_id != right[1].source_account_id
     ):
         raise HTTPException(422, "Source provider or account identity conflicts")
-    sources = []
-    for facts, semantics in ((left, request.source_semantics), (right, request.target_semantics)):
+    sources: list[dict[str, Any]] = []
+    for facts, semantics in (
+        (left, cast("SourceSemantics", request.source_semantics)),
+        (right, cast("SourceSemantics", request.target_semantics)),
+    ):
         row, observation, leg, item = facts
         sources.append(
             {
@@ -281,7 +306,7 @@ def _association(state, request):
     return left, right, sources
 
 
-def _dependencies(state, asset, tx) -> list[str]:
+def _dependencies(state: dict[str, Any], asset: Asset, tx: AssetTransaction) -> list[str]:
     # ponytail: reject any disposal/movement on this holding; lot-specific dependency proofs can narrow this later.
     reasons = []
     # A split disposes of nothing and moves no units: `_recompute` scales a
@@ -303,7 +328,9 @@ def _dependencies(state, asset, tx) -> list[str]:
     return reasons
 
 
-def _replacement(observation, item, semantics, asset):
+def _replacement(
+    observation: EvidenceObservationInput, item: EvidenceLegInput, semantics: SourceSemantics, asset: Asset
+) -> tuple[dict[str, str] | None, list[str]]:
     reasons = []
     if observation.source_kind != "primary_activity" or item.classification != "buy" or item.direction != "in":
         reasons.append("only_primary_acquisition_supported")
@@ -346,7 +373,7 @@ def _replacement(observation, item, semantics, asset):
     if reasons:
         return None, reasons
     price = amount if field == "unit_price" else amount / item.quantity
-    fee = Decimal(0) if inclusive else item.fee
+    fee = Decimal(0) if inclusive else cast("Decimal", item.fee)
     if (
         evidence.asset_import_service._to_ledger_scale(item.quantity) != item.quantity
         or evidence.asset_import_service._to_ledger_scale(price) != price
@@ -362,9 +389,17 @@ def _replacement(observation, item, semantics, asset):
     return {"quantity": str(item.quantity), "price": str(price), "fee": str(fee)}, []
 
 
-def _financial_effects(state, tx, replacement, asset, *, fee_treatment, source_fee):
+def _financial_effects(
+    state: dict[str, Any],
+    tx: AssetTransaction,
+    replacement: dict[str, str],
+    asset: Asset,
+    *,
+    fee_treatment: str,
+    source_fee: str | None,
+) -> dict[str, Any]:
     before = _image(tx)
-    after = {
+    after: dict[str, Any] = {
         **before,
         **{key: format(Decimal(value), ".2f" if key == "fee" else ".18f") for key, value in replacement.items()},
     }
@@ -410,18 +445,24 @@ def _financial_effects(state, tx, replacement, asset, *, fee_treatment, source_f
     )
 
 
-def _preview(state, request) -> SourceReviewPreview:
-    blockers, sources = [], []
-    effects = {"ledger_rows_added": 0, "units_delta": "0", "cost_delta": "0", "financial_ownership_changed": False}
+def _preview(state: dict[str, Any], request: SourceReviewRequest) -> SourceReviewPreview:
+    blockers: list[str] = []
+    sources: list[dict[str, Any]] = []
+    effects: dict[str, Any] = {
+        "ledger_rows_added": 0,
+        "units_delta": "0",
+        "cost_delta": "0",
+        "financial_ownership_changed": False,
+    }
     if request.action == "associate":
         _, _, sources = _association(state, request)
     elif request.action == "revoke":
-        association = _review(state, request.review_id, "associate")
+        association = _review(state, cast("UUID", request.review_id), "associate")
         sources = association.payload["sources"]
     else:
         asset = replacement = fee_treatment = source_fee = None
         if request.action == "correct":
-            association = _review(state, request.review_id, "associate")
+            association = _review(state, cast("UUID", request.review_id), "associate")
             declaration = SourceReviewRequest.model_validate(association.payload["request"])
             assert declaration.source_semantics is not None
             left, right, sources = _association(state, declaration)
@@ -482,7 +523,7 @@ def _preview(state, request) -> SourceReviewPreview:
                     or (source.event_at and target.event_at and source.event_at.date() != target.event_at.date())
                 ):
                     blockers.append("cross_date_correction_unsupported")
-                replacement, reasons = _replacement(source, item, declaration.source_semantics, asset)
+                replacement, reasons = _replacement(source, item, declaration.source_semantics, cast("Asset", asset))
                 blockers.extend(reasons)
                 fee_treatment = (
                     "included_no_additional_fee"
@@ -491,7 +532,7 @@ def _preview(state, request) -> SourceReviewPreview:
                 )
                 source_fee = str(item.fee) if item.fee is not None else None
         else:
-            original = _review(state, request.review_id, "correct")
+            original = _review(state, cast("UUID", request.review_id), "correct")
             sources = original.payload["sources"]
             tx = next(
                 (row for row in state["transactions"] if str(row.id) == original.payload["effects"]["after"]["id"]),
@@ -514,10 +555,15 @@ def _preview(state, request) -> SourceReviewPreview:
         if tx:
             if tx.kind != "buy" or tx.movement or tx.price is None or tx.fee is None:
                 blockers.append("supported_canonical_buy_required")
-            blockers.extend(_dependencies(state, asset, tx))
+            blockers.extend(_dependencies(state, cast("Asset", asset), tx))
             if not blockers and replacement is not None:
                 effects = _financial_effects(
-                    state, tx, replacement, asset, fee_treatment=fee_treatment, source_fee=source_fee
+                    state,
+                    tx,
+                    replacement,
+                    cast("Asset", asset),
+                    fee_treatment=cast("str", fee_treatment),
+                    source_fee=source_fee,
                 )
                 cache = effects["cache_after"]
                 if (
@@ -549,13 +595,17 @@ def _preview(state, request) -> SourceReviewPreview:
     )
 
 
-async def preview_review(session: AsyncSession, workspace_id: uuid.UUID, request):
+async def preview_review(
+    session: AsyncSession, workspace_id: uuid.UUID, request: SourceReviewRequest
+) -> SourceReviewPreview:
     state = await _load(session, workspace_id, request.group_id)
     with localcontext(prec=512):
         return _preview(state, request)
 
 
-async def confirm_review(session: AsyncSession, workspace_id: uuid.UUID, user_id: uuid.UUID, data):
+async def confirm_review(
+    session: AsyncSession, workspace_id: uuid.UUID, user_id: uuid.UUID, data: SourceReviewConfirm
+) -> SourceReviewPackage:
     try:
         request = data.request
         state = await _load(session, workspace_id, request.group_id, lock=True)

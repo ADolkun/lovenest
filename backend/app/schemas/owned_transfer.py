@@ -48,12 +48,12 @@ class LotSelection(Contract):
 
     @field_validator("quantity", mode="before")
     @classmethod
-    def exact(cls, value):
+    def parse_exact(cls, value: object) -> object:
         return EvidenceLegInput.exact_decimal(value)
 
     @field_validator("quantity")
     @classmethod
-    def positive(cls, value):
+    def positive(cls, value: Decimal) -> Decimal:
         if value <= 0:
             raise ValueError("Selected quantity must be positive")
         return value
