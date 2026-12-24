@@ -18,7 +18,7 @@ from app.models.transaction import Transaction
 from app.models.user import User
 from app.models.workspace import Workspace
 from app.providers.base import AccountData, ConnectionData, HoldingData, TransactionData
-from app.services.connection_service import handle_oauth_callback, sync_connection
+from app.services.connection_service import SyncOutcome, handle_oauth_callback, sync_connection
 
 
 async def _make_connection(
@@ -90,14 +90,18 @@ def _fake_provider(
     provider.get_holdings = AsyncMock(return_value=list(holdings or []))
     provider.get_bills = AsyncMock(return_value=[])
 
-    async def _get_transactions(credentials, account_external_id, since=None, payee_source="auto"):
+    async def _get_transactions(
+        credentials: dict[str, Any], account_external_id: str, since: date | None = None, payee_source: str = "auto"
+    ) -> list[TransactionData]:
         return list(by_account.get(account_external_id, []))
 
     provider.get_transactions = AsyncMock(side_effect=_get_transactions)
     return provider
 
 
-async def _sync(session: AsyncSession, connection: BankConnection, workspace: Workspace, user: User, provider):
+async def _sync(
+    session: AsyncSession, connection: BankConnection, workspace: Workspace, user: User, provider: AsyncMock
+) -> tuple[BankConnection, int, SyncOutcome]:
     with (
         patch("app.services.connection_service.get_provider", return_value=provider),
         patch("app.services.connection_service.detect_transfer_pairs", new_callable=AsyncMock),

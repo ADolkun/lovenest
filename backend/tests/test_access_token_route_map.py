@@ -12,10 +12,11 @@ After a deliberate change, regenerate the list and review its diff:
 """
 
 import os
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
-from fastapi.routing import iter_route_contexts
-from starlette.routing import Mount, WebSocketRoute
+from fastapi.routing import RouteContext, iter_route_contexts
+from starlette.routing import BaseRoute, Mount, WebSocketRoute
 
 from app.core.access_token_scopes import required_scope
 from app.main import app
@@ -23,7 +24,7 @@ from app.main import app
 ROUTES = Path(__file__).with_name("access_token_routes.txt")
 
 
-def _routes(routes, prefix: str = ""):
+def _routes(routes: Sequence[BaseRoute | RouteContext], prefix: str = "") -> Iterator[tuple[str, str]]:
     """(method, path) for every route the app serves, walking included
     routers and mounts.
 
