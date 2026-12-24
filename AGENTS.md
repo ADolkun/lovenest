@@ -40,7 +40,7 @@ git push -u origin HEAD
 gh pr create --repo ADolkun/lovenest --base lovenest --head sync-main-into-lovenest-YYYYMMDD
 ```
 
-Merge upstream-sync PRs with a merge commit, not squash/rebase.
+Merge upstream-sync PRs with a merge commit, not squash/rebase. When the `check` group refuses new upstream code, fix it, or list it with a reason in that check's allowlist or an inline disable.
 
 ## Knowledge Authority & Routing
 

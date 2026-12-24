@@ -266,6 +266,7 @@ export function ReconciliationQueue({ canWrite }: { canWrite: boolean }) {
                       onClick={(e) => e.stopPropagation()}
                     >
                       <Button
+                        aria-label={t('reconciliation.queue.accept')}
                         size="sm"
                         variant="outline"
                         className="h-8 gap-1"

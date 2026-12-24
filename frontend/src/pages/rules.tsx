@@ -441,6 +441,7 @@ export default function RulesPage() {
                   }}
                 />
                 <Button
+                  aria-label={t('rules.export')}
                   variant="outline"
                   size="sm"
                   className="gap-1.5 h-8"
@@ -451,6 +452,7 @@ export default function RulesPage() {
                   <span className="hidden sm:inline">{t('rules.export')}</span>
                 </Button>
                 <Button
+                  aria-label={t('rules.import')}
                   variant="outline"
                   size="sm"
                   className="gap-1.5 h-8"
@@ -461,6 +463,7 @@ export default function RulesPage() {
                   <span className="hidden sm:inline">{t('rules.import')}</span>
                 </Button>
                 <Button
+                  aria-label={t('rules.packs')}
                   variant="outline"
                   size="sm"
                   className="gap-1.5 h-8"
@@ -470,6 +473,7 @@ export default function RulesPage() {
                   <span className="hidden sm:inline">{t('rules.packs')}</span>
                 </Button>
                 <Button
+                  aria-label={t('rules.resetAndReapplyAll', 'Reset and reapply')}
                   variant="outline"
                   size="sm"
                   className="gap-1.5 h-8"
@@ -483,7 +487,7 @@ export default function RulesPage() {
                   <RefreshCw size={12} />
                   <span className="hidden sm:inline">{t('rules.resetAndReapplyAll', 'Reset and reapply')}</span>
                 </Button>
-                <Button size="sm" className="gap-1.5 h-8" onClick={openCreate}>
+                <Button aria-label={t('rules.add')} size="sm" className="gap-1.5 h-8" onClick={openCreate}>
                   <Plus size={13} /> <span className="hidden sm:inline">{t('rules.add')}</span>
                 </Button>
               </div>

@@ -1192,6 +1192,7 @@ export default function AccountDetailPage() {
           )}
           {hasFilters && (
             <Button
+              aria-label={t('transactions.clearFilters')}
               variant="ghost"
               size="sm"
               className="text-muted-foreground hover:text-foreground min-h-[44px] min-w-[44px] px-3 shrink-0"

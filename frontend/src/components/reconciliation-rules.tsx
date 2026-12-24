@@ -1279,6 +1279,7 @@ export function ReconciliationRules({ canWrite }: { canWrite: boolean }) {
                 heading above it says. */}
             <div className="flex items-center gap-1.5 shrink-0">
               <Button
+                aria-label={t('rules.export')}
                 size="sm"
                 variant="outline"
                 className="gap-1.5 h-8"
@@ -1290,6 +1291,7 @@ export function ReconciliationRules({ canWrite }: { canWrite: boolean }) {
               </Button>
               {canWrite && (
                 <Button
+                  aria-label={t('rules.import')}
                   size="sm"
                   variant="outline"
                   className="gap-1.5 h-8"
@@ -1307,6 +1309,7 @@ export function ReconciliationRules({ canWrite }: { canWrite: boolean }) {
                 // Last and solid, the same place, shape and word as on
                 // the categorization card above.
                 <Button
+                  aria-label={t('rules.add')}
                   size="sm"
                   className="gap-1.5 h-8"
                   onClick={() => setEditing({ node: group.node, rule: null })}
