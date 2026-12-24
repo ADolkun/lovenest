@@ -1156,18 +1156,16 @@ async def collect_evm_history(
         )
         if not any(item["version_id"] == version["version_id"] for item in transaction["versions"]):
             transaction["versions"].append(version)
-        if (
-            previous
-            and (
-                indexed_changed
-                or previous.get("evidence_fingerprint") != version["evidence_fingerprint"]
-                or (
-                    previous.get("internal_evidence_fingerprint")
-                    and version.get("internal_evidence_fingerprint")
-                    and previous["internal_evidence_fingerprint"] != version["internal_evidence_fingerprint"]
-                )
+        if previous and (
+            indexed_changed
+            or previous.get("evidence_fingerprint") != version["evidence_fingerprint"]
+            or (
+                previous.get("internal_evidence_fingerprint")
+                and version.get("internal_evidence_fingerprint")
+                and previous["internal_evidence_fingerprint"] != version["internal_evidence_fingerprint"]
             )
-        ) or (previous and previous["settlement"] == "settled" and version["settlement"] != "settled"):
+            or (previous["settlement"] == "settled" and version["settlement"] != "settled")
+        ):
             transaction["revision_status"] = "conflicting_or_reorganized"
             transaction["canonical_version"] = None
         elif transaction.get("revision_status") == "conflicting_or_reorganized":

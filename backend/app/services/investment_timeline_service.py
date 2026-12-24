@@ -680,7 +680,7 @@ async def _project(session, workspace_id):
                     **{key: row.request[key] for key in ("since", "until") if row.request.get(key)},
                 }
             )
-            event.reason_codes.extend((transaction.get("retrieval_gap") and [transaction["retrieval_gap"]]) or [])
+            event.reason_codes.extend([transaction["retrieval_gap"]] if transaction.get("retrieval_gap") else [])
             if transaction.get("revision_status") in {"conflicting_or_reorganized", "cross_collection_conflict"} or (
                 transaction.get("versions") and not transaction.get("canonical_version")
             ):

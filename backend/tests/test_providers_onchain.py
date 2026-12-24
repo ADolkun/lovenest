@@ -1307,7 +1307,6 @@ async def test_an_address_the_node_cannot_answer_for_fails_the_sync_rather_than_
 @pytest.mark.asyncio
 async def test_a_token_index_outage_fails_the_sync_rather_than_emptying_the_wallet() -> None:
     """Same rule for the token half: an unreachable index is not a liquidation."""
-    _original, _ = onchain.SOLANA_TOKEN_PROGRAMS
 
     def handler(request):
         if "jup.ag" in request.url.host:
