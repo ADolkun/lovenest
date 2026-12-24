@@ -12,6 +12,7 @@ import pytest
 from httpx._models import Response
 
 from app.providers import onchain, onchain_reads
+from app.providers.onchain_transport import JsonValue
 from tests.test_providers_onchain import (
     BASE,
     BTC,
@@ -48,7 +49,7 @@ async def test_successful_sibling_survives_and_only_failed_payload_is_retried(fa
         txs={"synthetic-good": good, "synthetic-bad": _tx(JAN23, {A: -2 * COIN, B: 2 * COIN})},
     )
 
-    async def handler(request: httpx.Request):
+    async def handler(request: httpx.Request) -> Response:
         body = json.loads(request.content)
         method, identity = body["method"], body["params"][0]
         calls[method, identity] += 1
@@ -117,7 +118,7 @@ async def test_cancellation_retains_completed_read_and_starts_no_later_batch(ext
     started = asyncio.Event()
     pending = 0
 
-    async def handler(request: httpx.Request):
+    async def handler(request: httpx.Request) -> Response | None:
         nonlocal pending
         body = json.loads(request.content)
         calls.append((body["method"], body["params"][0]))
@@ -174,7 +175,7 @@ async def test_exhausted_throttle_cancels_inflight_and_does_not_start_next_group
     started = asyncio.Event()
     blocked = 0
 
-    async def handler(request: httpx.Request):
+    async def handler(request: httpx.Request) -> Response | None:
         nonlocal blocked
         body = json.loads(request.content)
         key = body["params"][0]
@@ -309,10 +310,10 @@ async def test_inline_history_retains_completed_page_or_stream_on_later_failure(
 async def test_replay_keeps_useful_mixed_rows_and_their_explicit_gap(source: str) -> None:
     state = {}
     good_returned = asyncio.Event()
-    calls = Counter()
+    calls: Counter[str | tuple[str, str]] = Counter()
     recipient = "0x" + "cd" * 20
 
-    async def handler(request: httpx.Request):
+    async def handler(request: httpx.Request) -> Response:
         if source == "solana":
             body = json.loads(request.content)
             method, identity = body["method"], body["params"][0]
@@ -435,7 +436,7 @@ async def test_replay_keeps_useful_mixed_rows_and_their_explicit_gap(source: str
     ],
 )
 async def test_etherscan_empty_response_reuse_matches_decoder_across_serialized_continue(
-    payload, accepted: bool
+    payload: JsonValue, accepted: bool
 ) -> None:
     state = {}
     calls = Counter()

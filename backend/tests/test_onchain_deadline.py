@@ -81,7 +81,7 @@ async def test_blocked_reads_stop_at_the_deadline_and_leave_no_payload_tasks(sta
         txs={"synthetic-blocked": _tx(JAN23, {A: -(10**9), B: 10**9})},
     )
 
-    async def handler(request: httpx.Request):
+    async def handler(request: httpx.Request) -> Response | None:
         nonlocal pending, cancelled
         method = json.loads(request.content)["method"]
         calls.append(method)
@@ -142,7 +142,7 @@ async def test_one_failed_payload_cancels_and_drains_its_siblings() -> None:
     release = asyncio.Event()
     pending: set[asyncio.Task[object]] = set()
 
-    async def handler(request: httpx.Request):
+    async def handler(request: httpx.Request) -> Response:
         body = json.loads(request.content)
         if body["method"] == "getSignaturesForAddress":
             return httpx.Response(
@@ -184,7 +184,7 @@ async def test_external_cancellation_propagates_and_cleans_up_all_payloads() -> 
     started = asyncio.Event()
     pending = 0
 
-    async def handler(request: httpx.Request):
+    async def handler(request: httpx.Request) -> Response | None:
         nonlocal pending
         method = json.loads(request.content)["method"]
         if method == "getSignaturesForAddress":
@@ -225,7 +225,7 @@ async def test_retry_sleep_crossing_the_trace_deadline_is_cancelled() -> None:
     cancelled = 0
     attempts = []
 
-    async def blocked_sleep(seconds) -> None:
+    async def blocked_sleep(seconds: float) -> None:
         nonlocal cancelled
         try:
             await asyncio.Event().wait()
