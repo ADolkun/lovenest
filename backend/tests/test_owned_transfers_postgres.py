@@ -4,32 +4,36 @@ import asyncio
 from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 import pytest_asyncio
 from fastapi import HTTPException
 from sqlalchemy import event, select
+from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import Mapper
 
 from app.models.asset import Asset
 from app.models.asset_transaction import AssetTransaction
-from app.models.bank_connection import BankConnection
 from app.models.owned_transfer import InvestmentMovementApplication, InvestmentOwnedTransfer
 from app.models.user import User
 from app.models.workspace import Workspace
+from app.schemas.asset import AssetRead
 from app.schemas.owned_transfer import (
     MovementConfirmRequest,
     MovementPreviewRequest,
     OwnershipCreate,
     TransferConfirmRequest,
     TransferPreviewRequest,
+    TransferRead,
 )
 from tests.http_errors import error_code
 from tests.test_owned_transfers_integration import add_acquisition, make_holding, pair, retain_movement
 
 
 @pytest_asyncio.fixture
-async def transfer_pg_context(postgres_sessions: async_sessionmaker[AsyncSession]):
+async def transfer_pg_context(postgres_sessions: async_sessionmaker[AsyncSession]) -> SimpleNamespace:
     from app.services import owned_transfer_service as service
 
     async with postgres_sessions() as session:
@@ -73,13 +77,13 @@ async def transfer_pg_context(postgres_sessions: async_sessionmaker[AsyncSession
         return v
 
 
-async def pg_request(v, destination, reference, quantity: str = "6"):
+async def pg_request(v: SimpleNamespace, destination: Asset, reference: str, quantity: str = "6") -> dict[str, Any]:
     async with v.sessions() as session:
         scoped = SimpleNamespace(**vars(v), session=session)
         return await pair(scoped, v.a, destination, quantity=quantity, reference=reference)
 
 
-async def reviewed(v, request):
+async def reviewed(v: SimpleNamespace, request: dict[str, Any]) -> TransferConfirmRequest:
     from app.services import owned_transfer_service as service
 
     async with v.sessions() as session:
@@ -97,13 +101,15 @@ async def reviewed(v, request):
         return TransferConfirmRequest.model_validate({**request, "expected_revision": preview.revision})
 
 
-async def race_confirmations(v, requests):
+async def race_confirmations(
+    v: SimpleNamespace, requests: list[TransferConfirmRequest]
+) -> list[TransferRead | HTTPException]:
     from app.services import owned_transfer_service as service
 
     start = asyncio.Event()
     ready = [asyncio.Event() for _ in requests]
 
-    async def confirm(data, index):
+    async def confirm(data: TransferConfirmRequest, index: int) -> TransferRead | HTTPException:
         async with v.sessions() as session:
             ready[index].set()
             await start.wait()
@@ -124,7 +130,7 @@ async def race_confirmations(v, requests):
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def test_same_confirmation_race_has_one_pair_of_committed_movements(transfer_pg_context) -> None:
+async def test_same_confirmation_race_has_one_pair_of_committed_movements(transfer_pg_context: SimpleNamespace) -> None:
     from app.services import owned_transfer_service as service
 
     v = transfer_pg_context
@@ -148,7 +154,9 @@ async def test_same_confirmation_race_has_one_pair_of_committed_movements(transf
         assert (a.units, b.units) == (Decimal("7"), Decimal("3"))
 
 
-async def test_distinct_transfers_cannot_concurrently_consume_the_same_source_units(transfer_pg_context) -> None:
+async def test_distinct_transfers_cannot_concurrently_consume_the_same_source_units(
+    transfer_pg_context: SimpleNamespace,
+) -> None:
     v = transfer_pg_context
     requests = [await pg_request(v, v.b, "synthetic-out-A"), await pg_request(v, v.c, "synthetic-out-B")]
     results = await race_confirmations(v, [await reviewed(v, request) for request in requests])
@@ -165,13 +173,15 @@ async def test_distinct_transfers_cannot_concurrently_consume_the_same_source_un
         assert len(list(await session.scalars(select(InvestmentMovementApplication)))) == 2
 
 
-async def test_second_leg_database_failure_rolls_back_reservations_both_ledgers_and_caches(transfer_pg_context) -> None:
+async def test_second_leg_database_failure_rolls_back_reservations_both_ledgers_and_caches(
+    transfer_pg_context: SimpleNamespace,
+) -> None:
     from app.services import owned_transfer_service as service
 
     v = transfer_pg_context
     request = await reviewed(v, await pg_request(v, v.b, "synthetic-rollback", "3"))
 
-    def fail_destination(mapper, connection: BankConnection, target) -> None:
+    def fail_destination(mapper: Mapper[AssetTransaction], connection: Connection, target: AssetTransaction) -> None:
         if target.asset_id == v.b.id:
             raise RuntimeError("synthetic destination insert failure")
 
@@ -193,7 +203,7 @@ async def test_second_leg_database_failure_rolls_back_reservations_both_ledgers_
         assert result.status == "confirmed"
 
 
-async def test_parallel_reversal_is_idempotent_and_returns_all_units(transfer_pg_context) -> None:
+async def test_parallel_reversal_is_idempotent_and_returns_all_units(transfer_pg_context: SimpleNamespace) -> None:
     from app.services import owned_transfer_service as service
 
     v = transfer_pg_context
@@ -201,7 +211,7 @@ async def test_parallel_reversal_is_idempotent_and_returns_all_units(transfer_pg
     async with v.sessions() as session:
         confirmed = await service.confirm_transfer(session, v.workspace.id, v.user.id, request)
 
-    async def reverse():
+    async def reverse() -> TransferRead:
         async with v.sessions() as session:
             return await service.reverse_transfer(session, v.workspace.id, confirmed.id, confirmed.revision)
 
@@ -234,7 +244,9 @@ async def test_parallel_reversal_is_idempotent_and_returns_all_units(transfer_pg
         assert all(application.reversed_at is not None for application in applications)
 
 
-async def test_postgres_exact_principal_fee_partial_basis_zero_and_unknown_roundtrip(transfer_pg_context) -> None:
+async def test_postgres_exact_principal_fee_partial_basis_zero_and_unknown_roundtrip(
+    transfer_pg_context: SimpleNamespace,
+) -> None:
     from app.services import owned_transfer_service as service
 
     v = transfer_pg_context
@@ -254,6 +266,7 @@ async def test_postgres_exact_principal_fee_partial_basis_zero_and_unknown_round
             fee_payer=v.addresses[v.a.id],
             fee_semantics="separate",
         )
+        assert fee is not None
         body = request.model_dump(mode="json", exclude={"expected_revision"})
         body["fees"] = [
             {
@@ -315,6 +328,7 @@ async def test_postgres_exact_principal_fee_partial_basis_zero_and_unknown_round
             destination=v.addresses[v.c.id],
             when="2025-02-04T12:00:00+00:00",
         )
+        assert unknown is not None
         request = MovementPreviewRequest(
             leg_id=unknown.id, asset_id=v.c.id, ownership_id=v.ownership[v.c.id], reason="Reviewed unknown acquisition"
         )
@@ -340,7 +354,7 @@ async def test_postgres_exact_principal_fee_partial_basis_zero_and_unknown_round
         assert unknown_lot["acquired"] is None
 
 
-async def test_confirmation_and_manual_sale_share_inventory_lock(transfer_pg_context) -> None:
+async def test_confirmation_and_manual_sale_share_inventory_lock(transfer_pg_context: SimpleNamespace) -> None:
     from app.schemas.asset import AssetTransactionCreate
     from app.services import asset_transaction_service, owned_transfer_service
 
@@ -348,12 +362,12 @@ async def test_confirmation_and_manual_sale_share_inventory_lock(transfer_pg_con
     request = await reviewed(v, await pg_request(v, v.b, "synthetic-confirm-vs-sale", "6"))
     start = asyncio.Event()
 
-    async def confirm():
+    async def confirm() -> TransferRead | HTTPException:
         async with v.sessions() as session:
             await start.wait()
             return await owned_transfer_service.confirm_transfer(session, v.workspace.id, v.user.id, request)
 
-    async def sell():
+    async def sell() -> AssetRead | None:
         async with v.sessions() as session:
             await start.wait()
             return await asset_transaction_service.add_transaction(
@@ -389,7 +403,9 @@ async def test_confirmation_and_manual_sale_share_inventory_lock(transfer_pg_con
         assert (a.units, b.units) == ((Decimal("4"), Decimal("6")) if transfers else (Decimal("2"), Decimal("0")))
 
 
-async def test_reversal_failure_restores_both_applications_and_lot_allocations(transfer_pg_context) -> None:
+async def test_reversal_failure_restores_both_applications_and_lot_allocations(
+    transfer_pg_context: SimpleNamespace,
+) -> None:
     from app.services import owned_transfer_service as service
 
     v = transfer_pg_context
@@ -397,7 +413,7 @@ async def test_reversal_failure_restores_both_applications_and_lot_allocations(t
     async with v.sessions() as session:
         original = await service.confirm_transfer(session, v.workspace.id, v.user.id, request)
 
-    def fail_destination(mapper, connection: BankConnection, target) -> None:
+    def fail_destination(mapper: Mapper[AssetTransaction], connection: Connection, target: AssetTransaction) -> None:
         if target.asset_id == v.b.id:
             raise RuntimeError("synthetic destination reversal failure")
 
