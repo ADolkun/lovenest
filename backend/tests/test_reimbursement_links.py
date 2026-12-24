@@ -1440,7 +1440,7 @@ async def test_postgres_cascade_and_reporting(postgres_sessions) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "leave, side",
+    ("leave", "side"),
     [
         (_transfer_category, "credit"),
         (_category_turned_ignored, "expense"),

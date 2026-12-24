@@ -43,7 +43,8 @@ async def contribution_summary(
     session: AsyncSession = Depends(get_async_session),
 ):
     """Net Contribution per wallet, with the employer and vesting split and the
-    per-year totals annual limits are measured against."""
+    per-year totals annual limits are measured against.
+    """
     return await contribution_service.summaries(session, ctx.workspace.id, ctx.user_id, as_of=app_today())
 
 

@@ -505,7 +505,7 @@ def qualify_archive(archive, peers):
                 row.update(known_settled_change=_quantity(subtotal, 8), known_settled_change_raw_units=str(subtotal))
         for row in qualified.get("reconciliation", []):
             row.update(status="unknown", expected_closing=None, discrepancy=None)
-            row["reasons"] = sorted(set(row.get("reasons", []) + ["cross_collection_conflict"]))
+            row["reasons"] = sorted({*row.get("reasons", []), "cross_collection_conflict"})
     for retained in qualified.get("investigations", {}).values():
         retained["archive"] = qualify_archive(retained["archive"], [(None, archive), *peers])
     return qualified
@@ -642,17 +642,16 @@ async def read_history(session, workspace_id, collection_id):
 
 async def list_history(session, workspace_id, connection_id=None):
     query = select(InvestmentHistoryCollection).where(InvestmentHistoryCollection.workspace_id == workspace_id)
-    if connection_id:
-        if (
-            await session.scalar(
-                select(BankConnection.id).where(
-                    BankConnection.id == connection_id,
-                    BankConnection.workspace_id == workspace_id,
-                )
+    if connection_id and (
+        await session.scalar(
+            select(BankConnection.id).where(
+                BankConnection.id == connection_id,
+                BankConnection.workspace_id == workspace_id,
             )
-            is None
-        ):
-            raise _error(404, "history_context_unavailable", "Connected wallet not found")
+        )
+        is None
+    ):
+        raise _error(404, "history_context_unavailable", "Connected wallet not found")
     rows = (await session.scalars(query.order_by(InvestmentHistoryCollection.updated_at.desc()).limit(100))).all()
     conflicts = _transaction_conflicts([(row.id, row.payload) for row in rows])
     return [

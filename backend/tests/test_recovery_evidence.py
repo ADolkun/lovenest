@@ -369,7 +369,7 @@ async def test_model_own_status_qualifies_readiness_and_replay(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "kind,status",
+    ("kind", "status"),
     [("account_mapping", "conflict"), ("lot_mapping", "missing"), ("accounting_assumption", "unverified")],
 )
 async def test_omitted_input_controls_block_until_supported_supersession(
@@ -409,7 +409,7 @@ async def test_omitted_input_controls_block_until_supported_supersession(
 async def test_models_exclude_other_outputs_and_unrelated_controls_but_detect_explicit_cycles(
     session, test_workspace, test_user, wallet
 ) -> None:
-    row, model = await modeled_inputs(session, test_workspace, test_user, wallet)
+    _row, model = await modeled_inputs(session, test_workspace, test_user, wallet)
     package = await retain(session, test_workspace, test_user, wallet, [entry("unrelated", "platform_ledger")])
     unrelated = next(item for item in package.entries if item.key == "unrelated")
     conflict = assertion("unrelated-conflict", unrelated, assertion_kind="account_mapping", assertion_status="conflict")

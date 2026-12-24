@@ -109,7 +109,8 @@ def _ineligibility(tx: Transaction, flags: Any) -> str | None:
 
 async def linked_totals(session: AsyncSession, transaction_ids: list[uuid.UUID]) -> dict[uuid.UUID, Decimal]:
     """Sum of link amounts per row, whichever side of the link it is on.
-    Rows without links are absent."""
+    Rows without links are absent.
+    """
     if not transaction_ids:
         return {}
     wanted = set(transaction_ids)
@@ -136,7 +137,8 @@ async def linked_totals(session: AsyncSession, transaction_ids: list[uuid.UUID])
 async def lock_rows(session: AsyncSession, transaction_ids: list[uuid.UUID]) -> None:
     """Hold these rows until commit, so a link edit can't land between a
     caller's check and its write. Id order, as `replace_reimbursements`
-    takes them, so the two can't deadlock."""
+    takes them, so the two can't deadlock.
+    """
     if not transaction_ids:
         return
     await session.execute(
@@ -146,7 +148,8 @@ async def lock_rows(session: AsyncSession, transaction_ids: list[uuid.UUID]) -> 
 
 async def ensure_unlinked(session: AsyncSession, transaction_ids: list[uuid.UUID], message: str) -> None:
     """Refuse when any of these rows is linked, and keep them unlinked until
-    the caller commits."""
+    the caller commits.
+    """
     await lock_rows(session, transaction_ids)
     if await linked_totals(session, transaction_ids):
         raise ReimbursementError(message)
@@ -159,7 +162,8 @@ async def links_for_transactions(
     whole page, so the transaction list never turns into an N+1.
 
     `in_effect` is whether reporting applies the link right now, which it
-    does only while both rows count (`reimbursement_link_side_counts`)."""
+    does only while both rows count (`reimbursement_link_side_counts`).
+    """
     if not transaction_ids:
         return {}
     links: dict[uuid.UUID, list[dict[str, Any]]] = defaultdict(list)
@@ -377,7 +381,8 @@ async def reimbursement_candidates(
     limit: int = 20,
 ) -> list[tuple[Transaction, Decimal, Decimal]]:
     """Expenses this credit could repay, best guesses first, each with what is
-    still unclaimed by other credits and what this credit already links."""
+    still unclaimed by other credits and what this credit already links.
+    """
     credit = await session.scalar(
         select(Transaction).where(Transaction.id == credit_id, Transaction.workspace_id == workspace_id)
     )

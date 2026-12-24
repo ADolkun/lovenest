@@ -546,7 +546,7 @@ def _node_id(chain: Chain, address: str) -> str:
 
 def _check_deadline(deadline: float) -> None:
     if time.monotonic() >= deadline:
-        raise OnchainDeadlineExceeded()
+        raise OnchainDeadlineExceeded
 
 
 async def _balance_or_none(chain: Chain, address: str, client, *, deadline: float | None = None) -> Decimal | None:

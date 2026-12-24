@@ -24,7 +24,8 @@ TRANSACTIONS = [
 
 def matches(conditions_op, conditions, *, magnitude: bool, monkeypatch) -> list:
     """Indexes of TRANSACTIONS the rule matches, under the old magnitude
-    comparison or the current signed one."""
+    comparison or the current signed one.
+    """
     with monkeypatch.context() as patch:
         if magnitude:
             patch.setattr(rule_engine, "_signed_amount", lambda tx, raw: rule_engine._to_decimal(raw))

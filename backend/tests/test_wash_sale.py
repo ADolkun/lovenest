@@ -374,7 +374,8 @@ async def test_buys_either_side_of_a_split_are_reported_in_todays_units(
 ) -> None:
     """A buy before a 1 -> 2 split and one after it are counted in the units
     the holdings hold now, so the two can be compared with each other and with
-    the shares being sold. A split is neither a sale nor an acquisition."""
+    the shares being sold. A split is neither a sale nor an acquisition.
+    """
     taxable = await _wallet(session, test_user, test_workspace, "Individual", "taxable")
     ira = await _wallet(session, test_user, test_workspace, "ROTH IRA", "roth")
     selling = await _holding(
@@ -426,7 +427,8 @@ async def test_a_synced_holding_in_the_generic_bucket_is_covered(
     session: AsyncSession, test_workspace, test_user: User
 ) -> None:
     """Every provider-synced holding is created as `investment`, so this is the
-    shape the warning has to reach in practice."""
+    shape the warning has to reach in practice.
+    """
     taxable = await _wallet(session, test_user, test_workspace, "Individual", "taxable")
     ira = await _wallet(session, test_user, test_workspace, "ROTH IRA", "roth")
     selling = await _holding(
@@ -585,7 +587,8 @@ async def test_a_contract_above_its_premium_is_not_a_loss(
 ) -> None:
     """Average Price is per contract where a quote is per share, so the two
     only compare once the quote is scaled. Unscaled, $5.00 reads as far below
-    a $400.00 average and every profitable contract warns."""
+    a $400.00 average and every profitable contract warns.
+    """
     taxable = await _wallet(session, test_user, test_workspace, "Individual", "taxable")
     holding = await _holding(
         session,
@@ -612,7 +615,8 @@ async def test_buying_a_written_contract_back_dearer_is_the_loss(
     session: AsyncSession, test_workspace, test_user: User
 ) -> None:
     """A written contract is closed by buying it back, so it loses when the
-    buy-back costs more than the premium it was opened for."""
+    buy-back costs more than the premium it was opened for.
+    """
     taxable = await _wallet(session, test_user, test_workspace, "Individual", "taxable")
     holding = await _holding(
         session,

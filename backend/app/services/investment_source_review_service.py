@@ -423,7 +423,7 @@ def _preview(state, request):
             assert declaration.source_semantics is not None
             left, right, sources = _association(state, declaration)
             source_row, source, source_leg, item = left
-            target_row, target, target_leg, _ = right
+            _target_row, target, target_leg, _ = right
             if sources != association.payload["sources"]:
                 blockers.append("association_source_or_mapping_changed")
             if not declaration.same_execution_reviewed:

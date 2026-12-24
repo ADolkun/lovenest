@@ -299,7 +299,8 @@ def test_missing_credentials_raise_session_expired() -> None:
 
 def test_plaintext_key_is_still_readable() -> None:
     """Mirrors the write path: `encrypt` returns None without a usable secret
-    key, and the connect flow then stores the PEM as-is."""
+    key, and the connect flow then stores the PEM as-is.
+    """
     private_pem, _ = _generate_key()
     assert CoinbaseProvider._key_pair({"key_name": KEY_NAME, "private_key": private_pem}) == (KEY_NAME, private_pem)
 
@@ -418,9 +419,8 @@ async def test_key_without_read_only_scope_is_rejected(permissions, expected_fra
     handler = _routing_handler([_page([])], permissions=permissions)
 
     provider = CoinbaseProvider()
-    with _patched_client(handler):
-        with pytest.raises(ProviderUserActionRequired) as exc:
-            await provider.handle_oauth_callback(_key_file(private_pem))
+    with _patched_client(handler), pytest.raises(ProviderUserActionRequired) as exc:
+        await provider.handle_oauth_callback(_key_file(private_pem))
 
     assert exc.value.code == "credentials_not_read_only"
     assert expected_fragment in str(exc.value)
@@ -696,9 +696,8 @@ async def test_auth_failures_ask_the_user_to_reconnect(status) -> None:
         return httpx.Response(status, json={"errors": [{"id": "unauthorized"}]})
 
     provider = CoinbaseProvider()
-    with _patched_client(handler):
-        with pytest.raises(ProviderUserActionRequired) as exc:
-            await provider.get_accounts(_credentials(private_pem))
+    with _patched_client(handler), pytest.raises(ProviderUserActionRequired) as exc:
+        await provider.get_accounts(_credentials(private_pem))
 
     assert exc.value.code == "credentials_invalid"
 
@@ -711,9 +710,8 @@ async def test_rate_limit_surfaces_as_provider_rate_limited() -> None:
         return httpx.Response(429, json={"errors": [{"id": "rate_limit_exceeded"}]})
 
     provider = CoinbaseProvider()
-    with _patched_client(handler):
-        with pytest.raises(ProviderRateLimited):
-            await provider.get_accounts(_credentials(private_pem))
+    with _patched_client(handler), pytest.raises(ProviderRateLimited):
+        await provider.get_accounts(_credentials(private_pem))
 
 
 @pytest.mark.asyncio
@@ -724,9 +722,8 @@ async def test_server_error_propagates() -> None:
         return httpx.Response(500, text="internal error")
 
     provider = CoinbaseProvider()
-    with _patched_client(handler):
-        with pytest.raises(httpx.HTTPStatusError):
-            await provider.get_accounts(_credentials(private_pem))
+    with _patched_client(handler), pytest.raises(httpx.HTTPStatusError):
+        await provider.get_accounts(_credentials(private_pem))
 
 
 @pytest.mark.asyncio
@@ -737,9 +734,8 @@ async def test_non_json_success_response_is_reported() -> None:
         return httpx.Response(200, text="<html>maintenance</html>")
 
     provider = CoinbaseProvider()
-    with _patched_client(handler):
-        with pytest.raises(RuntimeError, match="non-JSON"):
-            await provider.get_accounts(_credentials(private_pem))
+    with _patched_client(handler), pytest.raises(RuntimeError, match="non-JSON"):
+        await provider.get_accounts(_credentials(private_pem))
 
 
 @pytest.mark.asyncio
@@ -1059,9 +1055,8 @@ async def test_an_error_mid_pagination_raises_rather_than_truncating() -> None:
     }
 
     provider = CoinbaseProvider()
-    with _patched_client(_history_handler(accounts, history, fail_after=1)):
-        with pytest.raises(httpx.HTTPStatusError):
-            await provider.get_trades(_credentials(private_pem))
+    with _patched_client(_history_handler(accounts, history, fail_after=1)), pytest.raises(httpx.HTTPStatusError):
+        await provider.get_trades(_credentials(private_pem))
 
 
 @pytest.mark.asyncio
@@ -1227,7 +1222,7 @@ VENDOR_TX_TYPES = {
 }
 
 
-@pytest.mark.parametrize("tx_type, tx_class", sorted(VENDOR_TX_TYPES.items()))
+@pytest.mark.parametrize(("tx_type", "tx_class"), sorted(VENDOR_TX_TYPES.items()))
 def test_every_type_the_vendor_enumerates_means_what_it_says(tx_type, tx_class) -> None:
     """`tx` is the only one left unknown, and the vendor names it that itself."""
     assert _classify_transaction(tx_type) == tx_class
@@ -1459,7 +1454,8 @@ async def test_a_disposal_is_never_priced_from_the_spot_table(caplog) -> None:
 @pytest.mark.asyncio
 async def test_income_stated_in_another_currency_is_still_valued_at_the_day() -> None:
     """A reward has no execution price to lose, so the currency it failed to
-    state a USD value in makes no difference to what it was worth."""
+    state a USD value in makes no difference to what it was worth.
+    """
     private_pem, _ = _generate_key()
     accounts = [_account("a1", "XRP", "10")]
     history = {
@@ -1518,7 +1514,8 @@ async def test_the_backfill_is_asked_once_per_asset_and_day() -> None:
 async def test_a_clawback_is_not_a_disposal_at_the_day_it_lands() -> None:
     """A clawback rescinds income; it is priced by the row that takes the
     units back, which for a year-old reward would book that year of
-    appreciation as a realised gain on units nobody sold."""
+    appreciation as a realised gain on units nobody sold.
+    """
     private_pem, _ = _generate_key()
     accounts = [_account("a1", "XRP", "0")]
     history = {
@@ -1546,7 +1543,8 @@ async def test_past_the_lookup_cap_the_backfill_stops_asking_and_keeps_the_rest(
     """Refusing the whole history instead would discard every row that needed
     no lookup at all, and skip the recompute `_sync_trades` runs every sync —
     leaving a holding whose quantity is today's and whose basis is last
-    sync's."""
+    sync's.
+    """
     private_pem, _ = _generate_key()
     accounts = [_account("a1", "XRP", "10")]
     rows = [_transaction("tx-buy", "buy", "10", "25.00")] + [
@@ -1574,7 +1572,8 @@ async def test_past_the_lookup_cap_the_backfill_stops_asking_and_keeps_the_rest(
 @pytest.mark.asyncio
 async def test_a_spot_lookup_failing_for_any_other_reason_raises() -> None:
     """A rate limit is not "this asset has no price"; a half-priced history is
-    the confidently wrong cost basis `get_trades` promises never to return."""
+    the confidently wrong cost basis `get_trades` promises never to return.
+    """
     private_pem, _ = _generate_key()
     accounts = [_account("a1", "XRP", "10")]
     history = {"a1": [_tx_page([_transaction("tx-1", "staking_reward", "4", "0")])]}
@@ -1587,9 +1586,8 @@ async def test_a_spot_lookup_failing_for_any_other_reason_raises() -> None:
         return httpx.Response(200, json=history["a1"][0])
 
     provider = CoinbaseProvider()
-    with _patched_client(handler):
-        with pytest.raises(httpx.HTTPStatusError):
-            await provider.get_trades(_credentials(private_pem))
+    with _patched_client(handler), pytest.raises(httpx.HTTPStatusError):
+        await provider.get_trades(_credentials(private_pem))
 
 
 @pytest.mark.asyncio

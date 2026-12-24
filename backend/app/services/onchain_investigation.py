@@ -323,7 +323,7 @@ def research_events(row, state, *, events=None):
             event_id = "research:" + _digest([str(row.workspace_id), archive.get("chain"), transaction_key])
             event = events.setdefault(event_id, timeline._new_event(event_id))
             event.reason_codes = sorted(
-                set(event.reason_codes + ["external_ownership_and_allocation_unknown", *archive.get("gaps", [])])
+                {*event.reason_codes, "external_ownership_and_allocation_unknown", *archive.get("gaps", [])}
             )
             legs = {leg.leg_id: leg for leg in event.legs}
             if transaction.get("versions") and transaction.get("canonical_version") is None:
@@ -649,9 +649,8 @@ async def read_research_source(session, workspace_id, source_id, *, event_id=Non
         raise HTTPException(404, "Source unavailable in this collection")
     events, details = research_events(row, state)
     source = details.get(source_id)
-    if (
-        source is None
-        or event_id
+    if source is None or (
+        event_id
         and not any(
             event.event_id == event_id and any(s.source_id == source_id for s in event.sources)
             for event in events.values()
@@ -766,8 +765,7 @@ def _bridge_candidates(state, events):
         if (
             not _qualified(leg)
             or leg.direction != "out"
-            or receiving
-            and (not _qualified(receiving) or receiving.direction != "in")
+            or (receiving and (not _qualified(receiving) or receiving.direction != "in"))
         ):
             reasons.append("bridge_execution_or_settlement_unknown")
         if receiving and (
@@ -789,7 +787,7 @@ def _bridge_candidates(state, events):
             reasons.append("bridge_independent_execution_evidence_unknown")
         elif source.source_locator and source.source_locator == destination.source_locator:
             reasons.append("bridge_duplicated_attestation")
-        if leg.quantity is None or receiving and receiving.quantity is None:
+        if leg.quantity is None or (receiving and receiving.quantity is None):
             reasons.append("bridge_quantity_unknown")
         fees = _bridge_fees(event, leg)
         destination_fees = _bridge_fees(target, receiving) if target else None

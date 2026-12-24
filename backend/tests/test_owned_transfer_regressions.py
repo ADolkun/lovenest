@@ -112,7 +112,7 @@ async def test_conflicting_source_version_invalidates_original_and_blocks_new_mo
 
 
 @pytest.mark.parametrize(
-    "writer,next_writer", [("economic", "movement"), ("movement", "movement"), ("movement", "economic")]
+    ("writer", "next_writer"), [("economic", "movement"), ("movement", "movement"), ("movement", "economic")]
 )
 @pytest.mark.parametrize("reverse_first", [False, True])
 async def test_conflicting_source_cannot_bypass_either_writer_or_reversal(
@@ -390,7 +390,7 @@ async def test_ordinary_provider_trades_keep_dust_tolerant_basis(transfer_pg_con
 
 
 @pytest.mark.parametrize(
-    "settled,snapshot",
+    ("settled", "snapshot"),
     [
         (True, "7"),
         (True, "6.999999999999999999"),

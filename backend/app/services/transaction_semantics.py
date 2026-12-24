@@ -212,5 +212,5 @@ def is_compatible_non_card_transfer(
     if provider == "cash_reward":
         descriptions = {first.strip().upper(), second.strip().upper()}
         apple_account = "APPLE CASH" in f"{first_account_name} {second_account_name}".upper()
-        return apple_account and (descriptions == {"DEPOSIT"} or descriptions == {"DEPOSIT", "DAILY CASH ADJUSTMENT"})
+        return apple_account and (descriptions in ({"DEPOSIT"}, {"DEPOSIT", "DAILY CASH ADJUSTMENT"}))
     return has_matching_transfer_reference(first, second)

@@ -13,7 +13,8 @@ class ReimbursementAllocationInput(BaseModel):
 
 class ReimbursementAllocationsUpdate(BaseModel):
     """The whole set of expenses a credit repays. Replaces what was there;
-    an empty list unlinks the credit from everything."""
+    an empty list unlinks the credit from everything.
+    """
 
     allocations: list[ReimbursementAllocationInput]
 

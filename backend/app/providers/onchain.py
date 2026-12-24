@@ -854,14 +854,14 @@ async def transfers(
     source, window = _read_identity(chain, address, limit, since, until)
     reads = TraceReads(read_state if read_state is not None else {}, chain.key, source, window)
     reader = {"solana": _solana_transfers, "bitcoin": _bitcoin_transfers}.get(chain.kind, _evm_transfers)
-    arguments: dict[str, Any] = dict(
-        limit=limit,
-        since=since,
-        until=until,
-        client=client,
-        deadline=deadline,
-        reads=reads,
-    )
+    arguments: dict[str, Any] = {
+        "limit": limit,
+        "since": since,
+        "until": until,
+        "client": client,
+        "deadline": deadline,
+        "reads": reads,
+    }
     error: BaseException | None = None
     try:
         _check_deadline(deadline)
@@ -1692,7 +1692,7 @@ def _etherscan_empty(payload: Any) -> bool:
         isinstance(payload, dict)
         and str(payload.get("status")) == "0"
         and any(str(payload.get(key, "")).strip().lower() == "no transactions found" for key in ("message", "result"))
-        and (result is None or result == [] or result == "No transactions found")
+        and (result is None or result in ([], "No transactions found"))
     )
 
 
@@ -1742,7 +1742,8 @@ async def _etherscan_page(
             lambda value: (
                 isinstance(value, dict)
                 and (
-                    str(value.get("status")) == "1" and isinstance(value.get("result"), list) or _etherscan_empty(value)
+                    (str(value.get("status")) == "1" and isinstance(value.get("result"), list))
+                    or _etherscan_empty(value)
                 )
             ),
         )

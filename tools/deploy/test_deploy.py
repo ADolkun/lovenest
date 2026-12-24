@@ -203,9 +203,8 @@ class ReadinessProbeTests(unittest.TestCase):
                     ):
                         headers["Location"] = frontend_url + urllib.parse.urlsplit(request.full_url).path
                         status = 308
-                elif host != "tax-planner":
-                    if not public_healthy:
-                        raise urllib.error.URLError("public endpoint unavailable")
+                elif host != "tax-planner" and not public_healthy:
+                    raise urllib.error.URLError("public endpoint unavailable")
                 response = urllib.response.addinfourl(io.BytesIO(b"fixture"), headers, request.full_url, status)
                 response.msg = "OK" if status == 200 else "Permanent Redirect"
                 return response
@@ -415,7 +414,7 @@ printf 'complete\n'
         self.assertNotIn("\x1b", body)
 
     def test_lost_terminal_sizing_keeps_parent_completion_plain(self) -> None:
-        text, chunks = self.animation(resize=True, width=0)
+        _text, chunks = self.animation(resize=True, width=0)
         later = b"".join(chunk for elapsed, chunk in chunks if elapsed >= 0.9).decode()
         self.assertIn("Build images", later)
         self.assertIn("OK", later)

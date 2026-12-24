@@ -147,7 +147,8 @@ def test_a_file_without_an_amount_column_names_what_is_missing() -> None:
 
 def test_a_thousands_separator_is_not_a_decimal_point() -> None:
     """`7,000` is seven thousand dollars. Read as `7.000` it becomes seven,
-    and a deposit the feature exists to recognise is off by 1000x."""
+    and a deposit the feature exists to recognise is off by 1000x.
+    """
     _headers, matched, _skipped = parse_history_csv(
         _history(_row("03/14/2025", "CASH CONTRIBUTION CURRENT YEAR", '"7,000"'))
     )
@@ -166,7 +167,8 @@ def test_a_decimal_comma_is_still_a_decimal_comma() -> None:
 
 def test_a_broker_that_calls_it_acct_still_gets_the_refusal() -> None:
     """The account column is what makes the multi-account refusal possible;
-    a spelling we do not know means a merge nobody is told about."""
+    a spelling we do not know means a merge nobody is told about.
+    """
     header = "Run Date,Acct,Action,Amount"
     body = (
         "03/14/2025,ROTH IRA,CASH CONTRIBUTION CURRENT YEAR,6535.95\n"
@@ -179,7 +181,8 @@ def test_a_broker_that_calls_it_acct_still_gets_the_refusal() -> None:
 
 def test_a_balance_column_is_not_mistaken_for_the_account() -> None:
     """A looser match would read a different value on every row and refuse a
-    single-account file as though it covered forty."""
+    single-account file as though it covered forty.
+    """
     header = "Run Date,Action,Amount,Account Balance"
     body = (
         "03/14/2025,CASH CONTRIBUTION CURRENT YEAR,6535.95,11000.00\n"
@@ -192,7 +195,8 @@ def test_a_balance_column_is_not_mistaken_for_the_account() -> None:
 
 def test_a_row_the_file_names_no_account_for_is_not_merged_in() -> None:
     """In a file covering several accounts, whose an unattributed row is
-    cannot be read — and merging it is the guess this refuses to make."""
+    cannot be read — and merging it is the guess this refuses to make.
+    """
     _headers, matched, skipped = parse_history_csv(
         _history(
             _row("03/14/2025", "CASH CONTRIBUTION CURRENT YEAR", "6535.95"),
@@ -215,7 +219,8 @@ def test_a_row_the_file_names_no_account_for_is_not_merged_in() -> None:
 async def wallet(session: AsyncSession, test_user, test_workspace) -> uuid.UUID:
     """A wallet in the test workspace. Only its id is ever needed, and holding
     the instance would mean touching an expired object after the API's own
-    session has committed underneath this one."""
+    session has committed underneath this one.
+    """
     group = AssetGroup(
         id=uuid.uuid4(),
         user_id=test_user.id,
@@ -246,7 +251,8 @@ _TWO_ACCOUNT_HISTORY = _history(
 @pytest.mark.asyncio
 async def test_a_file_covering_two_accounts_asks_rather_than_merging(client, auth_headers, wallet) -> None:
     """The preview names the accounts instead of guessing between them, so the
-    panel can offer the choice without scraping it out of an error."""
+    panel can offer the choice without scraping it out of an error.
+    """
     response = await client.post(
         "/api/contributions/import/preview",
         headers=auth_headers,
@@ -265,7 +271,8 @@ async def test_importing_a_two_account_file_without_choosing_is_refused(client, 
     """An import writes into one Wallet. Filing the brokerage account's
     transfers under an IRA would put them against the wrong annual limit and
     the wrong withdrawable basis, so the write path refuses where the preview
-    only asks."""
+    only asks.
+    """
     response = await client.post(
         "/api/contributions/import",
         headers=auth_headers,
@@ -369,7 +376,8 @@ async def test_import_writes_the_contributions_and_can_be_undone(client, auth_he
 async def test_the_same_amount_for_two_tax_years_is_two_contributions(client, auth_headers, session, wallet) -> None:
     """Between January and April 15 a wallet takes an identical amount on the
     same day for two different years. `tax_year` is the only thing telling
-    them apart, so it has to be in the duplicate key."""
+    them apart, so it has to be in the duplicate key.
+    """
     prior = _history(_row("04/01/2026", "CASH CONTRIBUTION PRIOR YEAR", "7000.00"))
     current = _history(_row("04/01/2026", "CASH CONTRIBUTION CURRENT YEAR", "7000.00"))
 

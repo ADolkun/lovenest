@@ -32,7 +32,7 @@ def frozen_clock(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "zone,instant,local_day",
+    ("zone", "instant", "local_day"),
     [
         ("America/Los_Angeles", datetime(2026, 10, 5, 1, tzinfo=UTC), date(2026, 10, 4)),
         ("Asia/Tokyo", datetime(2026, 10, 4, 23, tzinfo=UTC), date(2026, 10, 5)),
@@ -67,7 +67,7 @@ async def test_schedule_creation_keeps_the_workspace_first_period(
 
 
 @pytest.mark.parametrize(
-    "zone,instant,expected_count",
+    ("zone", "instant", "expected_count"),
     [
         ("America/Los_Angeles", datetime(2026, 10, 5, 1, tzinfo=UTC), 0),
         ("Asia/Tokyo", datetime(2026, 10, 4, 23, tzinfo=UTC), 1),
@@ -102,7 +102,7 @@ async def test_schedule_worker_uses_each_workspace_calendar(
 
 
 @pytest.mark.parametrize(
-    "cached_zone,saved_zone,expected_count",
+    ("cached_zone", "saved_zone", "expected_count"),
     [("UTC", "America/Los_Angeles", 0), ("America/Los_Angeles", "UTC", 1)],
 )
 async def test_schedule_worker_reads_past_a_stale_application_timezone(

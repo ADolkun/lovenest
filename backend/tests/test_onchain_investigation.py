@@ -437,7 +437,7 @@ async def test_imported_bridge_review_is_reachable_bidirectional_version_qualifi
 
 
 @pytest.mark.parametrize(
-    "change,reason",
+    ("change", "reason"),
     [
         ("pending", "bridge_execution_or_settlement_unknown"),
         ("fee", "bridge_fee_unknown"),
@@ -794,7 +794,7 @@ async def test_exchange_acquisition_conversion_owned_move_and_external_payment_a
     from app.schemas.investment_evidence import EvidenceLegInput, EvidenceObservationInput
     from tests.test_solana_history import RPC, TOKEN, balance, instruction, signature, transaction
 
-    connection, _, group = await connected_context(session, test_workspace.id, test_user.id)
+    connection, _, _group = await connected_context(session, test_workspace.id, test_user.id)
     connection.credentials = {"addresses": ["solana:" + A, "solana:" + B]}
     exchange = AssetGroup(workspace_id=test_workspace.id, user_id=test_user.id, name="Synthetic Exchange")
     session.add(exchange)
@@ -1083,7 +1083,7 @@ async def test_bridge_candidate_limit_applies_after_selected_event_filter(monkey
 
 
 @pytest.mark.parametrize(
-    "field,value",
+    ("field", "value"),
     [
         ("quantity", Decimal("900")),
         ("settlement_status", "provisional"),
@@ -1216,7 +1216,7 @@ async def test_token_2022_archive_timeline_and_continuation_boundary(
             )
     else:
         assert not preview.json()["frontier"]
-        assert principal is None or principal["quantity"] is None and principal["interpretation"] == "unresolved"
+        assert principal is None or (principal["quantity"] is None and principal["interpretation"] == "unresolved")
         assert "unsupported_token_extension_or_instruction" in current["reason_codes"]
 
 
@@ -1595,7 +1595,7 @@ def test_completed_frontier_requires_compatible_source_scope_and_explicit_comple
     assert research._completed_frontier({"archives": {"peer": peer}}, root, request, frontier) is (changed is None)
 
 
-@pytest.mark.parametrize("direction,start,end", [("out", 0, 5), ("in", 15, 20)])
+@pytest.mark.parametrize(("direction", "start", "end"), [("out", 0, 5), ("in", 15, 20)])
 def test_outside_window_start_has_context_but_no_continuation(direction, start, end) -> None:
     root = event("root", 10, [leg("selected", "SOL", "1", "owner", "external")])
     result = research.walk_evidence(

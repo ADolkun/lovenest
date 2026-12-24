@@ -90,7 +90,7 @@ async def _portfolio(session, user, workspace, quantity="0", ledger=True):
 
 
 @pytest.mark.parametrize(
-    "reported,status",
+    ("reported", "status"),
     [
         ("0", "mismatch"),
         (None, "not_comparable"),
@@ -138,7 +138,7 @@ async def test_quantity_comparison_preserves_historical_lots_and_does_not_write(
 
 
 @pytest.mark.parametrize(
-    "case,reason",
+    ("case", "reason"),
     [
         ("archived", "holding_archived"),
         ("closed", "holding_closed"),
@@ -347,7 +347,7 @@ async def test_sparse_quantity_and_failed_refresh_preserve_position_but_invalida
 
 @pytest.mark.parametrize("treatment", ["roth", "traditional", "hsa", "other", None])
 async def test_reportability_and_workspace_boundaries(session, test_user, test_workspace, treatment) -> None:
-    connection, group, asset = await _portfolio(session, test_user, test_workspace, "10")
+    _connection, group, asset = await _portfolio(session, test_user, test_workspace, "10")
     if treatment is None:
         asset.group_id = None
     else:
@@ -362,7 +362,7 @@ async def test_reportability_and_workspace_boundaries(session, test_user, test_w
 
 
 @pytest.mark.parametrize(
-    "asset_type,kind,quantity",
+    ("asset_type", "kind", "quantity"),
     [
         ("crypto", "buy", "12345678901234567890.123456789012345678"),
         ("option", "sell", "-2"),

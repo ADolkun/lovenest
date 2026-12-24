@@ -95,7 +95,7 @@ class Esplora:
         else:
             result = None
         if callable(result):
-            result = cast(Callable[[], Any], result)()
+            result = cast("Callable[[], Any]", result)()
             if asyncio.iscoroutine(result):
                 result = await result
         if isinstance(result, BaseException):
@@ -268,7 +268,7 @@ async def test_prevout_lookup_preserves_source_and_resume_does_not_duplicate(mon
 
 @pytest.mark.parametrize("recovered", [False, True])
 @pytest.mark.parametrize(
-    "field,changed", [("value", 2000), ("scriptpubkey", "52"), ("scriptpubkey_address", "external-A")]
+    ("field", "changed"), [("value", 2000), ("scriptpubkey", "52"), ("scriptpubkey_address", "external-A")]
 )
 async def test_known_prevout_conflicts_qualify_local_and_peer_archives(monkeypatch, recovered, field, changed) -> None:
     from app.services import onchain_history as shared
@@ -419,7 +419,7 @@ async def test_cross_archive_settled_spends_never_qualify(monkeypatch, peer_owne
 
 @pytest.mark.parametrize("placement", ["local", "peer", "nested"])
 @pytest.mark.parametrize(
-    "field,changed", [("value", 2000), ("scriptpubkey", "52"), ("scriptpubkey_address", "external")]
+    ("field", "changed"), [("value", 2000), ("scriptpubkey", "52"), ("scriptpubkey_address", "external")]
 )
 async def test_retained_parent_output_conflicts_with_child_prevout(monkeypatch, placement, field, changed) -> None:
     from app.services import onchain_history as shared
@@ -645,7 +645,7 @@ async def test_page_cap_request_budget_and_inclusive_time_bounds_keep_tail(monke
 
 
 @pytest.mark.parametrize(
-    "page,reason",
+    ("page", "reason"),
     [(None, "malformed_page"), ([None], "malformed_page"), (RuntimeError("private endpoint"), "provider_unavailable")],
 )
 async def test_unreadable_stream_is_not_empty_complete(monkeypatch, page, reason) -> None:

@@ -261,11 +261,15 @@ async def test_later_signature_page_error_keeps_earlier_evidence_and_gap() -> No
 
 
 async def test_etherscan_permanent_error_is_not_empty_history() -> None:
-    with patch.object(
-        onchain, "_get_json", AsyncMock(return_value={"status": "0", "message": "NOTOK", "result": "Invalid API Key"})
+    with (
+        patch.object(
+            onchain,
+            "_get_json",
+            AsyncMock(return_value={"status": "0", "message": "NOTOK", "result": "Invalid API Key"}),
+        ),
+        pytest.raises(RuntimeError, match="unexpected payload"),
     ):
-        with pytest.raises(RuntimeError, match="unexpected payload"):
-            await onchain._etherscan_page(BASE, EVM, "txlist", "synthetic", None)
+        await onchain._etherscan_page(BASE, EVM, "txlist", "synthetic", None)
 
 
 async def test_etherscan_one_unfinished_stream_keeps_aggregate_partial() -> None:
@@ -376,7 +380,7 @@ async def test_blockscout_disorder_keeps_later_evidence_without_false_boundary(o
 
 
 @pytest.mark.parametrize(
-    "second,following,complete",
+    ("second", "following", "complete"),
     [
         ([0, -2], None, True),
         ([0, -2], {"block_number": 1}, True),
@@ -592,7 +596,7 @@ async def test_bitcoin_unsupported_party_cannot_prove_no_movement(party) -> None
     assert [t.reference for t in result.items] == ["good"]
 
 
-@pytest.mark.parametrize("value,complete", [(0, True), (1, False), (None, False), ("0", False), (False, False)])
+@pytest.mark.parametrize(("value", "complete"), [(0, True), (1, False), (None, False), ("0", False), (False, False)])
 async def test_bitcoin_payment_with_zero_value_op_return_keeps_its_native_transfer(value, complete) -> None:
     row = _btc_tx("payment-with-data", JAN23, [(BTC_A, COIN)], [(BTC_B, COIN)])
     row["vout"].append(

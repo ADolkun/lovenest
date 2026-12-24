@@ -196,7 +196,8 @@ async def test_category_statement(session, test_user, test_workspace, month_of_c
 
 async def test_cashflow_forecast_burn(session, test_workspace, month_of_cases) -> None:
     """The burn is the spending of the 90 days before the reference date,
-    which hold only this month."""
+    which hold only this month.
+    """
     forecast = await generate_cashflow_forecast(
         session,
         test_workspace.id,
@@ -209,7 +210,8 @@ async def test_cashflow_forecast_burn(session, test_workspace, month_of_cases) -
 
 async def test_the_statement_and_burn_queries_run_on_postgresql(postgres_sessions) -> None:
     """SQLite accepts correlated subqueries PostgreSQL may refuse under
-    GROUP BY; plan both queries there."""
+    GROUP BY; plan both queries there.
+    """
     from sqlalchemy import select
 
     from app.services.recurring_detector_service import pnl_transaction_amounts
@@ -236,7 +238,8 @@ SPLIT_EXPENSES = {"payer": 45.0, "member": 30.0, "bystander": 90.0, "outsider": 
 async def _shared_workspace_split(session: AsyncSession, creator: str = "payer") -> dict:
     """Seed the split in a group `creator` ("payer" or "member") made, so
     that seat holds the group's self-member; return {seat: (user_id,
-    workspace_id)} and the shared workspace's Dining category under "dining"."""
+    workspace_id)} and the shared workspace's Dining category under "dining".
+    """
 
     def user(name):
         return User(

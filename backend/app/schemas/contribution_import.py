@@ -37,7 +37,8 @@ class ContributionImportSkip(BaseModel):
 class ContributionImportWarning(BaseModel):
     """A warning as a code, not a sentence: the panel is translated into ten
     languages and English prose from the server would be the only part that
-    is not."""
+    is not.
+    """
 
     code: str  # no_rows | duplicates | choose_account
     count: int = 0

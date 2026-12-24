@@ -214,7 +214,7 @@ async def test_token_only_closed_supplied_zero_unpriced_inventory_and_replay(mon
     ]
     assert replayed["transactions"] == archive["transactions"]
     assert all(
-        "getTokenAccountsByOwner" != call[0] or call[1][1]["programId"] in onchain.SOLANA_TOKEN_PROGRAMS
+        call[0] != "getTokenAccountsByOwner" or call[1][1]["programId"] in onchain.SOLANA_TOKEN_PROGRAMS
         for call in rpc.calls
     )
 

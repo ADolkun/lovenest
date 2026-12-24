@@ -162,7 +162,7 @@ def test_lot_selection_refuses_inexact_nonfinite_or_nonpositive_units(quantity) 
         LotSelection(lot_id="synthetic-lot", quantity=quantity)
 
 
-@pytest.mark.parametrize("direction,role", [("in", "principal"), ("out", "principal"), ("out", "network_fee")])
+@pytest.mark.parametrize(("direction", "role"), [("in", "principal"), ("out", "principal"), ("out", "network_fee")])
 async def test_movement_preview_exposes_exact_effects_without_writes(transfers, direction, role) -> None:
     v = transfers
     address, external = v.addresses[v.a.id], "D" * 44
@@ -255,7 +255,7 @@ async def test_reviewed_same_day_acquisition_order_is_recorded_and_replayed(tran
     assert rejected.status_code == 409
 
 
-@pytest.mark.parametrize("reversed,legacy_key", [(False, False), (True, False), (False, True), (True, True)])
+@pytest.mark.parametrize(("reversed", "legacy_key"), [(False, False), (True, False), (False, True), (True, True)])
 async def test_physical_receipt_and_tombstone_cannot_credit_another_group(transfers, reversed, legacy_key) -> None:
     v = transfers
     first = await confirm_transfer(v, await select_lots(v, await pair(v, v.a, v.b)))
@@ -389,7 +389,7 @@ async def test_account_only_owned_fee_requires_separate_recorded_application(tra
     assert Decimal(effect(applied, v.a)["quantity"]) == Decimal("6.98")
 
 
-@pytest.mark.parametrize("direction,role", [("in", "principal"), ("out", "principal"), ("out", "network_fee")])
+@pytest.mark.parametrize(("direction", "role"), [("in", "principal"), ("out", "principal"), ("out", "network_fee")])
 async def test_standalone_movement_cannot_corrupt_option_contract_replay(transfers, direction, role) -> None:
     v = transfers
     v.a.type = "option"
@@ -463,7 +463,7 @@ async def test_nonmovement_classification_cannot_use_quantity_writer(transfers, 
     assert leg.applied_at is None
 
 
-@pytest.mark.parametrize("undo,alias", [(False, False), (True, False), (False, True), (True, True)])
+@pytest.mark.parametrize(("undo", "alias"), [(False, False), (True, False), (False, True), (True, True)])
 async def test_economic_application_or_undo_cannot_be_reapplied_as_movement(transfers, undo, alias) -> None:
     v = transfers
     v.b.external_metadata = {"evidence_asset_identity": {"chain": "solana", "token_address": "native"}}
@@ -634,7 +634,8 @@ async def _split(v, asset, on=date(2025, 1, 20)) -> None:
 
 async def test_a_movement_on_a_holding_with_a_split_is_refused_not_replayed(transfers) -> None:
     """`movement_replay` has no split rule, so a movement after a split is
-    refused with a reason rather than replayed through a ledger it cannot read."""
+    refused with a reason rather than replayed through a ledger it cannot read.
+    """
     v = transfers
     await _split(v, v.a)
     outgoing = await retain_movement(
@@ -714,7 +715,8 @@ async def test_a_fee_paid_from_a_holding_with_a_split_is_refused_not_replayed(tr
 
 def test_replaying_a_holding_with_a_split_is_a_422_not_a_500() -> None:
     """Every replay of a holding, including the recovery sale-lot check, goes
-    through `replay_holding`; `movement_replay` itself has no split rule."""
+    through `replay_holding`; `movement_replay` itself has no split rule.
+    """
     asset_id = uuid.uuid4()
     buy, sell = transaction("buy", "4", "10"), transaction("sell", "4", "12", day=3)
     split = transaction("split", "0", day=2)

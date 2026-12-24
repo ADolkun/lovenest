@@ -392,7 +392,7 @@ async def test_budget_response_identifies_whether_history_or_only_balance_contex
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "since,until",
+    ("since", "until"),
     [
         ("2025-01-24T00:00:00", "2025-01-23T00:00:00Z"),
         ("2025-01-23T01:00:00+01:00", "2025-01-22T23:59:59.999999Z"),
@@ -416,7 +416,7 @@ async def test_inverted_trace_dates_are_rejected_before_the_service(client, auth
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "since,until",
+    ("since", "until"),
     [
         ("2025-01-23T23:00:08", "2025-01-23T23:00:08Z"),
         ("2025-01-24T01:00:08+02:00", "2025-01-23T15:00:08-08:00"),
@@ -489,7 +489,7 @@ async def test_provider_service_and_api_preserve_partial_native_evidence(client,
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("pooled,reason", [(False, "provider_page_limit"), (True, "high_activity")])
+@pytest.mark.parametrize(("pooled", "reason"), [(False, "provider_page_limit"), (True, "high_activity")])
 async def test_api_keeps_cursor_and_unreached_or_high_activity_history_facts(
     client, auth_headers, pooled, reason
 ) -> None:

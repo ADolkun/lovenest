@@ -74,7 +74,8 @@ def is_unrecoverable(tax_treatment: str | None) -> bool:
 def _in_todays_units(buy: AssetTransaction, splits: list[AssetTransaction]) -> Decimal:
     """A buy's quantity in the units its Holding counts today: scaled through
     every split of that Holding after it. A split applies before the trades on
-    its own date, so a buy that day is already in the new units."""
+    its own date, so a buy that day is already in the new units.
+    """
     quantity = _d(buy.quantity)
     for split in splits:
         if split.asset_id == buy.asset_id and split.date > buy.date:

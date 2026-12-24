@@ -181,7 +181,7 @@ def _asset_identity(item):
 def _movement_reasons(state, leg_id):
     if leg_id in state["reason_cache"]:
         return list(state["reason_cache"][leg_id])
-    leg, observation, item = _facts(state, leg_id)
+    _leg, observation, item = _facts(state, leg_id)
     source = observation.payload
     reasons = []
     if str(observation.id) in state["conflicting_observations"]:
@@ -502,7 +502,7 @@ def _prefix(state, asset_id, leg_id, ordering_reviewed=False):
         if tx.asset_id != asset_id or not when or tx.date.isoformat() > when:
             continue
         if tx.date.isoformat() == when:
-            if not instant or tx.source in {"manual", "import"} and not tx.movement:
+            if not instant or (tx.source in {"manual", "import"} and not tx.movement):
                 ambiguous = True
                 if not ordering_reviewed:
                     continue
@@ -627,7 +627,8 @@ def _lot_read(asset_id, lot):
 
 def replay_holding(state, asset_id):
     """`movement_replay` of one holding, refused with `split_in_ledger` (422)
-    rather than replayed through a split it has no rule for."""
+    rather than replayed through a split it has no rule for.
+    """
     if _has_split(state, asset_id):
         raise _error(
             422,
@@ -829,9 +830,7 @@ def _preview_transfer_exact(state, data):
         old = _application(state, leg_id)
         if old and old.reversed_at:
             reasons.append("application_reversed")
-        if old and any(
-            t.out_application_id == old.id or t.in_application_id == old.id for t in state["transfers"].values()
-        ):
+        if old and any(old.id in (t.out_application_id, t.in_application_id) for t in state["transfers"].values()):
             reasons.append("movement_already_linked")
         if old and _dependencies(state, [old]):
             reasons.append("dependent_movement_conflict")

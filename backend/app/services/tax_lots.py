@@ -242,7 +242,8 @@ def _split_to_cents(total: Decimal, long_part: Decimal) -> tuple[float, float]:
     """Round a gain and its long half to cents, then take the short half as
     what is left — so the two parts still add up to the whole after rounding.
     Rounding each half on its own loses a cent on any 50/50 split of an odd
-    number of them, which is the invariant Lovenest ADR 0003 rests on."""
+    number of them, which is the invariant Lovenest ADR 0003 rests on.
+    """
     whole = _money(total)
     long_cents = _money(long_part)
     return long_cents, round(whole - long_cents, 2)

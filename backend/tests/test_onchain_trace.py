@@ -40,7 +40,7 @@ def history(moves):
 
 
 @pytest.mark.parametrize(
-    "direction,moves,first,later",
+    ("direction", "moves", "first", "later"),
     [
         (
             "out",
@@ -153,7 +153,7 @@ async def test_equal_candidate_order_has_the_same_branch_and_completeness() -> N
     assert not results[0].complete
 
 
-@pytest.mark.parametrize("cap,reason", [("hops", "max_hops"), ("nodes", "node_limit")])
+@pytest.mark.parametrize(("cap", "reason"), [("hops", "max_hops"), ("nodes", "node_limit")])
 async def test_unread_children_keep_their_effective_windows_at_each_traversal_cap(cap, reason) -> None:
     with (
         _settings(),
@@ -202,7 +202,7 @@ async def test_legacy_metadata_absence_never_becomes_confirmed_empty_history() -
 
 
 @pytest.mark.parametrize(
-    "error,reason",
+    ("error", "reason"),
     [
         (OnchainDeadlineExceeded(), "time_budget"),
         (ProviderRateLimited("synthetic throttle"), "upstream_rate_limited"),
@@ -259,7 +259,7 @@ async def test_payload_cap_is_not_counted_as_branch_omission() -> None:
 
 
 @pytest.mark.parametrize(
-    "signatures,terminal,complete",
+    ("signatures", "terminal", "complete"),
     [
         ([], "no_movement", True),
         ([_sig("missing", JAN23)], "partial", False),

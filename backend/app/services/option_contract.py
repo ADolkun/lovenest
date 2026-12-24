@@ -54,7 +54,8 @@ def is_option(asset_type: str | None) -> bool:
 
 def multiplier_for(asset_type: str | None) -> Decimal:
     """Shares a unit of this asset class represents. One, unless it is a
-    contract — the reason every existing holding is untouched by this."""
+    contract — the reason every existing holding is untouched by this.
+    """
     return CONTRACT_MULTIPLIER if is_option(asset_type) else Decimal("1")
 
 

@@ -95,7 +95,8 @@ _ACCOUNT_CANDIDATES = (
 
 def _account_column(headers: list[str], mapping: dict[str, str]) -> str | None:
     """The account header, if the file has one the required columns did not
-    already claim."""
+    already claim.
+    """
     index = _header_index(headers)
     claimed = set(mapping.values())
     for candidate in _ACCOUNT_CANDIDATES:
@@ -144,7 +145,8 @@ def parse_history_csv(
     content: bytes, date_format: str | None = None
 ) -> tuple[list[str], list[ContributionImportRow], list[ContributionImportSkip]]:
     """Read an account history into the rows that cross the boundary, plus the
-    rows that do not and why."""
+    rows that do not and why.
+    """
     text = _decode(content)
     rows = list(csv.reader(io.StringIO(text), dialect=_sniff_csv_dialect(text)))
     header_at, headers, mapping = _find_header(rows)

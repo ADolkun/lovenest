@@ -21,7 +21,7 @@ from app.services import contribution_service as cs
 
 
 @pytest.mark.parametrize(
-    "action,amount,expected",
+    ("action", "amount", "expected"),
     [
         ("CASH CONTRIBUTION CURRENT YEAR (Cash)", Decimal("1000"), "contribution"),
         ("Electronic Funds Transfer Received (Cash)", Decimal("2500"), "contribution"),
@@ -35,7 +35,7 @@ def test_money_crossing_the_boundary_is_classified(action, amount, expected) -> 
 
 
 @pytest.mark.parametrize(
-    "action,amount",
+    ("action", "amount"),
     [
         # A dividend is growth, and it says "received" — the collision the
         # internal list exists for.
@@ -55,13 +55,15 @@ def test_money_that_never_left_the_account_is_not_a_flow(action, amount) -> None
 
 def test_a_sell_is_not_a_distribution() -> None:
     """CONTEXT.md: selling converts a Holding to Liquid Cash inside the
-    account; only a Distribution removes money from it."""
+    account; only a Distribution removes money from it.
+    """
     assert cs.classify_flow("YOU SOLD TESLA INC COM (TSLA) (Cash)", Decimal("9000")) is None
 
 
 def test_the_two_sides_of_one_transfer_are_read_from_the_sign_not_the_wording() -> None:
     """One real transfer is filed in both accounts, and both rows say
-    "CONTRIBUTION". Reading the word would book two deposits for one."""
+    "CONTRIBUTION". Reading the word would book two deposits for one.
+    """
     paying_out = "TRANSFERRED TO VS 000-000000-1 CURRENT CONTRIBUTION (Cash)"
     receiving = "CASH CONTRIBUTION CURRENT YEAR (Cash)"
     assert cs.classify_flow(paying_out, Decimal("-6500")) == "distribution"
@@ -85,7 +87,8 @@ def test_employer_money_is_told_apart_from_the_users_own() -> None:
 
 def test_a_contribution_designated_for_the_prior_year_counts_against_that_year() -> None:
     """An IRA contribution paid in April may be designated for the year
-    before, and the annual limit it consumes is that year's."""
+    before, and the annual limit it consumes is that year's.
+    """
     paid = date(2026, 4, 10)
     assert cs.tax_year_for("CASH CONTRIBUTION PRIOR YEAR", paid) == 2025
     assert cs.tax_year_for("CASH CONTRIBUTION CURRENT YEAR", paid) == 2026
@@ -100,7 +103,8 @@ TODAY = date(2026, 8, 25)
 
 def _row(kind, amount, *, party="self", when=None, tax_year=None, vested_on=None):
     """An unpersisted stand-in for AssetContribution — `summarise` reads
-    attributes, not a session."""
+    attributes, not a session.
+    """
     when = when or date(2026, 3, 1)
     return type(
         "Row",
@@ -193,7 +197,8 @@ def test_money_vests_on_its_vesting_day_not_the_day_after() -> None:
 
 def test_employer_money_with_no_vesting_date_is_the_users_own() -> None:
     """An absent restriction is no restriction — an immediately-vested
-    safe-harbour match has no date to record."""
+    safe-harbour match has no date to record.
+    """
     summary = cs.summarise([_row("contribution", 5000, party="employer")], as_of=TODAY)
     assert summary["employer_vested"] == 5000.0
     assert summary["net"] == 5000.0
@@ -219,7 +224,8 @@ def test_totals_are_tracked_per_year() -> None:
 
 def test_a_prior_year_total_lands_in_the_year_it_counts_against() -> None:
     """A figure typed today for a year that predates provider coverage is
-    still that year's progress against its limit."""
+    still that year's progress against its limit.
+    """
     summary = cs.summarise([_row("contribution", 5500, when=TODAY, tax_year=2019)], as_of=TODAY)
     assert [y["tax_year"] for y in summary["years"]] == [2019]
     assert summary["years"][0]["own"] == 5500.0
@@ -228,7 +234,8 @@ def test_a_prior_year_total_lands_in_the_year_it_counts_against() -> None:
 def test_an_annual_total_counts_employer_money_gross_because_a_limit_does() -> None:
     """A limit is measured on money paid in; vesting has nothing to do with
     it. So a year's row and the wallet's own-money figure disagree while any
-    employer money is unvested, on purpose."""
+    employer money is unvested, on purpose.
+    """
     unvested = _row("contribution", 5000, party="employer", vested_on=date(2027, 6, 1))
     summary = cs.summarise([_row("contribution", 7000), unvested], as_of=TODAY)
     assert summary["years"][0]["employer"] == 5000.0
@@ -238,7 +245,8 @@ def test_an_annual_total_counts_employer_money_gross_because_a_limit_does() -> N
 
 def test_withdrawable_basis_never_goes_below_nothing() -> None:
     """Distributions can only take back money that went in, so an
-    over-distributed wallet has an empty basis, not a negative one."""
+    over-distributed wallet has an empty basis, not a negative one.
+    """
     rows = [_row("contribution", 1000), _row("distribution", 4000)]
     assert cs.summarise(rows, as_of=TODAY)["net"] == -3000.0
     assert cs.withdrawable_basis(rows, as_of=TODAY) == Decimal("0")
@@ -252,6 +260,7 @@ def test_no_rows_is_every_figure_at_zero() -> None:
 
 def test_cents_survive_a_long_run_of_rows() -> None:
     """Decimal end to end: a hundred rows of a third of a cent must not drift
-    into a figure the user can see is wrong."""
+    into a figure the user can see is wrong.
+    """
     rows = [_row("contribution", "0.01") for _ in range(1000)]
     assert cs.summarise(rows, as_of=TODAY)["net"] == 10.0

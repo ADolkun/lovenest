@@ -68,7 +68,8 @@ async def test_a_refresh_does_not_rewrite_a_hand_set_value_as_its_own(
 ) -> None:
     """Even where a quote does exist, today's hand-set row is not the row the
     refresh overwrites — it writes its own alongside and leaves the user's
-    figure with its `manual` provenance intact."""
+    figure with its `manual` provenance intact.
+    """
     provider = FakeMarketProvider({"AAPL": _quote("AAPL", 180.0)})
     created = await asset_service.create_asset(
         session,
@@ -114,7 +115,8 @@ async def test_a_hand_valued_holding_cannot_be_created_with_a_ticker(
 ) -> None:
     """`USA` is a Solana memecoin and a New York closed-end equity fund. A
     ticker the refresh resolves invites it to quote the wrong one over the
-    user's figure, so it is refused outright."""
+    user's figure, so it is refused outright.
+    """
     with pytest.raises(HTTPException) as exc:
         await _claim(
             session,
@@ -133,7 +135,8 @@ async def test_a_symbol_nothing_quotes_stays_a_label(session: AsyncSession, test
     """The rule is about resolvability, not about tickers. An unlisted token
     keeps the symbol its exchange used — which is what
     `asset_import_service._new_holding` already does for an unpriced order,
-    and the API must not disagree with the importer."""
+    and the API must not disagree with the importer.
+    """
     holding = await _claim(
         session,
         test_workspace,
@@ -232,7 +235,8 @@ async def test_a_hand_set_value_reports_when_it_was_entered(
     session: AsyncSession, test_user: User, test_workspace
 ) -> None:
     """The day a figure is *about* is not the day it was typed: a balance
-    entered today for last month must still read as entered today."""
+    entered today for last month must still read as entered today.
+    """
     claim = await _claim(session, test_workspace, test_user)
     last_month = date.today() - timedelta(days=30)
 
@@ -254,7 +258,8 @@ async def test_re_entering_a_day_corrects_it_rather_than_doubling_it(
     session: AsyncSession, test_user: User, test_workspace
 ) -> None:
     """One hand-set figure per day. A second entry is the user correcting
-    themselves, and the freshness stamp moves with it."""
+    themselves, and the freshness stamp moves with it.
+    """
     claim = await _claim(session, test_workspace, test_user)
     today = date.today()
 
@@ -284,7 +289,8 @@ async def test_the_newest_row_wins_when_two_share_a_date(
 ) -> None:
     """Regression: the tiebreak used to be `ORDER BY id DESC` on a random
     UUID4, so which of two same-day rows read as current was a coin flip that
-    could land differently on the next request."""
+    could land differently on the next request.
+    """
     claim = await _claim(session, test_workspace, test_user)
     asset = await session.get(Asset, claim.id)
     assert asset is not None

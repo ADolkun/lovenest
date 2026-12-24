@@ -267,7 +267,7 @@ async def test_archive_zero_legs_segmentation_and_missing_payload_preserve_event
     test_user,
     monkeypatch,
 ) -> None:
-    connection, _, group = await connected_context(session, test_workspace.id, test_user.id)
+    connection, _, _group = await connected_context(session, test_workspace.id, test_user.id)
     rpc_fixture(monkeypatch)
     response = await client.post(
         "/api/onchain/history",

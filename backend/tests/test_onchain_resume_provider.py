@@ -271,7 +271,7 @@ async def test_inline_history_retains_completed_page_or_stream_on_later_failure(
                 )
             return httpx.Response(200, json={"status": "1", "result": []}) if recovered else httpx.Response(503)
         if source == "blockscout":
-            if request.url.path.endswith("internal-transactions") or recovered and request.url.params:
+            if request.url.path.endswith("internal-transactions") or (recovered and request.url.params):
                 return httpx.Response(200, json={"items": [], "next_page_params": None})
             if request.url.params:
                 return httpx.Response(503)
@@ -393,7 +393,7 @@ async def test_replay_keeps_useful_mixed_rows_and_their_explicit_gap(source) -> 
 
 
 @pytest.mark.parametrize(
-    "payload,accepted",
+    ("payload", "accepted"),
     [
         pytest.param({"status": "1", "result": []}, True, id="success-empty-list"),
         pytest.param({"status": 1, "result": []}, True, id="numeric-success-empty-list"),

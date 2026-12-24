@@ -335,7 +335,7 @@ async def test_posted_to_pending_manual_override_survives_sync(
 
 
 @pytest.mark.parametrize(
-    "field,value",
+    ("field", "value"),
     [
         ("amount", Decimal("80")),
         ("date", DAY + timedelta(days=1)),

@@ -844,7 +844,7 @@ async def collect_solana_history(
         if key in visited_reads:
             return visited_reads[key]
         if time.monotonic() >= deadline:
-            raise OnchainDeadlineExceeded()
+            raise OnchainDeadlineExceeded
         response = await request_json(
             client,
             "POST",
@@ -1090,7 +1090,7 @@ async def collect_solana_history(
                         address = entry["pubkey"]
                         info = entry["account"]["data"]["parsed"]["info"]
                         if not isinstance(address, str) or info.get("owner") != owner:
-                            raise ValueError()
+                            raise ValueError
                         mapping = {
                             "owner": owner,
                             "slot": context_slot,

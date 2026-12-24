@@ -390,7 +390,7 @@ async def test_dependent_source_mutations_fail_without_partial_changes(transfers
 
 
 @pytest.mark.parametrize(
-    "field,value",
+    ("field", "value"),
     [
         ("chain", "ethereum"),
         ("token_address", "synthetic-other-mint"),
@@ -433,7 +433,7 @@ async def test_incomplete_or_conflicting_identity_cannot_move_units(transfers, f
 
 
 @pytest.mark.parametrize(
-    "provider,network,settlement",
+    ("provider", "network", "settlement"),
     [
         ("completed", "confirmed", "pending"),
         ("completed", "processed", "settled"),

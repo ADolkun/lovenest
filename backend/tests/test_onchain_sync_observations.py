@@ -90,7 +90,7 @@ async def test_actual_sync_reads_accounts_and_holdings_once_and_next_sync_is_fre
             "spot": 1,
             "getBalance": 2,
             "jupiter": 1,
-            **{program: 2 for program in onchain.SOLANA_TOKEN_PROGRAMS},
+            **dict.fromkeys(onchain.SOLANA_TOKEN_PROGRAMS, 2),
         }
     )
     [account] = (await session.execute(select(Account).where(Account.connection_id == conn.id))).scalars().all()
@@ -250,9 +250,8 @@ async def test_observation_jupiter_budget_is_shared_by_all_addresses(monkeypatch
     monkeypatch.setattr(onchain, "MAX_JUPITER_BATCHES", 3)
     mints = {f"synthetic-mint-{i:04}": ("1000000", f"T{i}", True) for i in range(101)}
     provider = OnChainProvider()
-    with _settings(), _clients(_counting_wallet(counts, mints=mints)):
-        with pytest.raises(PartialHoldings) as raised:
-            await provider.get_holdings({"addresses": [f"solana:{A}", f"solana:{B}"]})
+    with _settings(), _clients(_counting_wallet(counts, mints=mints)), pytest.raises(PartialHoldings) as raised:
+        await provider.get_holdings({"addresses": [f"solana:{A}", f"solana:{B}"]})
     assert counts["jupiter"] == 3
     assert counts["getBalance"] == 2
     assert len(raised.value.unreadable) >= 2
@@ -311,9 +310,8 @@ async def test_deadline_retains_completed_address_and_starts_no_later_requests(c
             clock.now = onchain.ONCHAIN_SYNC_SECONDS + 1
         return response
 
-    with _settings(), _clients(handler):
-        with pytest.raises(PartialHoldings) as raised:
-            await OnChainProvider().get_holdings({"addresses": [f"solana:{A}", f"solana:{B}"]})
+    with _settings(), _clients(handler), pytest.raises(PartialHoldings) as raised:
+        await OnChainProvider().get_holdings({"addresses": [f"solana:{A}", f"solana:{B}"]})
     assert counts["getBalance"] == 1
     assert counts["jupiter"] == 1
     assert raised.value.unreadable
@@ -346,7 +344,7 @@ async def test_cancelled_observation_is_not_reused() -> None:
     assert counts["spot"] == counts["jupiter"] == counts["getBalance"] == 1
 
 
-@pytest.mark.parametrize("header,delay", [("10", 10), (None, 1.5), ("invalid", 1.5)])
+@pytest.mark.parametrize(("header", "delay"), [("10", 10), (None, 1.5), ("invalid", 1.5)])
 @pytest.mark.parametrize("exhausted", [False, True])
 async def test_jupiter_retries_use_shared_cooldown_and_reuse_the_result(
     clocked_rpc,
@@ -448,9 +446,9 @@ async def test_long_jupiter_cooldown_stops_without_waiting_past_observation_dead
             "_redis_client",
             lambda: coordinator,
         ),
+        pytest.raises(PartialHoldings) as raised,
     ):
-        with pytest.raises(PartialHoldings) as raised:
-            await OnChainProvider().get_holdings({"addresses": [f"solana:{A}"]})
+        await OnChainProvider().get_holdings({"addresses": [f"solana:{A}"]})
     assert attempts == [0]
     assert coordinator.cooldown_until == 120
     assert clock.now < onchain.ONCHAIN_SYNC_SECONDS

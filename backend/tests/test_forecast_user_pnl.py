@@ -213,7 +213,7 @@ async def _card_refund_in_transfer_category(session, user, workspace) -> dict:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "build, posted_figures",
+    ("build", "posted_figures"),
     [
         (_unpaired_transfer_leg, (0, 40)),
         (_card_payment, (0, 0)),

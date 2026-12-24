@@ -30,7 +30,7 @@ pytestmark = pytest.mark.asyncio
 
 
 @pytest.mark.parametrize(
-    "direction,moves",
+    ("direction", "moves"),
     [
         (
             "out",

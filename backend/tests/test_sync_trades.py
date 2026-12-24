@@ -290,7 +290,8 @@ async def test_a_sync_reporting_no_trades_still_reconciles_the_ledger(
     session: AsyncSession, test_user: User, connection: BankConnection
 ) -> None:
     """The holdings pass stomps `units` on every sync, so the replay runs on
-    every sync — including one where the provider hands back nothing new."""
+    every sync — including one where the provider hands back nothing new.
+    """
     _MockProvider._holdings = [_holding(quantity="20")]
     _MockProvider._trades = [_trade("tx-1")]
     await _sync(session, test_user.id, connection)
@@ -410,7 +411,8 @@ async def test_a_hand_set_sell_date_survives_the_replay(
     session: AsyncSession, test_user: User, connection: BankConnection
 ) -> None:
     """`_sync_holdings` declines to value a holding the user marked sold; the
-    trade sync must not undo the marking itself."""
+    trade sync must not undo the marking itself.
+    """
     _MockProvider._holdings = [_holding(quantity="20")]
     _MockProvider._trades = [_trade("tx-1")]
     await _sync(session, test_user.id, connection)

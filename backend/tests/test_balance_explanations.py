@@ -157,7 +157,7 @@ async def test_same_contract_from_account_list_detail_and_wallet(
 
 
 @pytest.mark.parametrize(
-    "balance,values,expected,coverage",
+    ("balance", "values", "expected", "coverage"),
     [
         ("0", ("0", "0"), 0, "complete"),
         ("120", (None, None), None, "unavailable"),
@@ -192,7 +192,7 @@ async def test_unknown_zero_and_nonnegative_residual(
 
 
 @pytest.mark.parametrize(
-    "change,reason",
+    ("change", "reason"),
     [
         ("time", "observation_time_mismatch"),
         ("unknown_time", "observation_time_unknown"),
@@ -446,7 +446,8 @@ async def test_manual_balance_with_an_unconverted_foreign_row_is_partial(
 ) -> None:
     """A foreign row without a converted amount counts as zero in the manual
     balance (#1302), so the balance does not cover everything — in the
-    account's read and in the wallet linked to it alike."""
+    account's read and in the wallet linked to it alike.
+    """
     from datetime import date
 
     from app.models.transaction import Transaction
@@ -633,7 +634,7 @@ async def test_unknown_source_currency_is_not_the_provider_fallback(
 
 @pytest.mark.parametrize("sync_assets", [False, True])
 @pytest.mark.parametrize(
-    "source_balance,expected_amount", [(None, None), ("", None), ("invalid", None), ("0", 0), ("120", 120)]
+    ("source_balance", "expected_amount"), [(None, None), ("", None), ("invalid", None), ("0", 0), ("120", 120)]
 )
 async def test_real_sync_invalid_balance_without_successful_holdings(
     session, test_user, test_workspace, sync_assets, source_balance, expected_amount

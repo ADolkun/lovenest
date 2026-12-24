@@ -1135,7 +1135,8 @@ def project_retirement(inp: dict) -> dict:
 
     def _gross_withdraw(source: float, net_needed: float, taxed: bool, penalized: bool):
         """Gross up a withdrawal so the after-tax/after-penalty net covers the
-        need. Returns (net_delivered, tax, penalty, remaining_source)."""
+        need. Returns (net_delivered, tax, penalty, remaining_source).
+        """
         denom = 1.0 - (eff if taxed else 0.0) - (penalty if penalized else 0.0)
         gross = min(net_needed / denom, source)
         return gross * denom, gross * (eff if taxed else 0.0), gross * (penalty if penalized else 0.0), source - gross

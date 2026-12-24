@@ -40,7 +40,7 @@ def _tx(kind: str, qty: str, price: str, d: date, fee: str = "0") -> AssetTransa
     )
 
 
-@pytest.mark.parametrize("acquired,period", [("2023-01-01", "long"), ("2025-01-01", "short"), (None, None)])
+@pytest.mark.parametrize(("acquired", "period"), [("2023-01-01", "long"), ("2025-01-01", "short"), (None, None)])
 @pytest.mark.parametrize("sold", [False, True])
 def test_movement_period_totals_and_gains_preserve_exact_quantities(acquired, period, sold) -> None:
     quantity = "12345678901234567890.123456789012345678"
@@ -316,7 +316,8 @@ def test_the_contract_split_still_sums_back_to_the_ledgers_realised_gain() -> No
 
 def test_a_written_contract_held_over_a_year_is_still_short_term() -> None:
     """IRC §1234: gain or loss on a written option is short-term however long
-    the contract was open. Thirteen months would otherwise read as long."""
+    the contract was open. Thirteen months would otherwise read as long.
+    """
     ledger = [
         _tx("sell", "1", "4.00", date(2025, 1, 2)),
         _tx("buy", "1", "1.00", date(2026, 2, 2)),
@@ -347,7 +348,8 @@ def test_a_written_contract_still_open_never_counts_down_to_long() -> None:
 
 def test_a_bought_contract_held_over_a_year_is_long_term() -> None:
     """The §1234 rule is about the written side only, so a contract that was
-    bought ages exactly as a share does."""
+    bought ages exactly as a share does.
+    """
     pos = build_lots(
         [
             _tx("buy", "1", "1.00", date(2025, 1, 2)),
@@ -431,7 +433,8 @@ def test_a_split_on_the_day_of_a_trade_comes_before_it() -> None:
 def test_a_reverse_split_that_rounds_neither_creates_nor_loses_units() -> None:
     """Each lot rounded down on its own would leave the lots short of the
     ledger's own rounding of the whole position, and a later sale of
-    everything would find units FIFO cannot reach."""
+    everything would find units FIFO cannot reach.
+    """
     ledger = [
         _tx("buy", "5", "30", date(2025, 1, 2)),
         _tx("buy", "5", "30", date(2025, 1, 3)),

@@ -31,7 +31,14 @@ def filters(
     state: State | AssertionStatus | None = None,
     q: Annotated[str | None, Query(max_length=500)] = None,
 ):
-    return dict(group_id=group_id, case_key=case_key, round_key=round_key, role=role, relation_state=state, q=q)
+    return {
+        "group_id": group_id,
+        "case_key": case_key,
+        "round_key": round_key,
+        "role": role,
+        "relation_state": state,
+        "q": q,
+    }
 
 
 @router.get("", response_model=RecoveryPackage)

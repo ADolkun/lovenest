@@ -378,7 +378,7 @@ async def test_conflicting_total_and_valued_withdrawal_are_retained_without_inve
     stored = await _upload(
         v,
         [
-            _csv_row("bad-total", **{"Quantity": "10", "Price": "8.2", "Subtotal": "82", "Total": "84", "Fee": "3"}),
+            _csv_row("bad-total", Quantity="10", Price="8.2", Subtotal="82", Total="84", Fee="3"),
             _csv_row("withdrawal", **{"Kind": "Withdrawal", "Price": "", "Fee": "", "Market Value": "84"}),
         ],
     )
@@ -404,7 +404,7 @@ async def test_secondary_lot_or_workpaper_http_import_never_adds_inventory(venue
 
 
 async def test_unknown_fee_blocks_a_reported_price_but_preserves_null_fee(venue) -> None:
-    stored = await _upload(venue, [_csv_row(**{"Fee": ""})])
+    stored = await _upload(venue, [_csv_row(Fee="")])
     record = _record(stored["evidence"], "csv-row-Q")
     assert record["application_status"] == "blocked"
     assert "unknown_fee" in record["reason_codes"]
@@ -497,8 +497,8 @@ async def test_csv_clock_precision_and_independent_statuses_roundtrip_through_st
                 "date-only",
                 **{"Date": "2026-01-02", "Kind": "Withdrawal", "Source Workspace": "Untrusted historical label"},
             ),
-            _csv_row("naive-time", **{"Date": "2026-01-02T12:00:00.123456789", "Kind": "Withdrawal"}),
-            _csv_row("offset-time", **{"Date": "2026-01-02T12:00:00.123456789+02:30", "Kind": "Withdrawal"}),
+            _csv_row("naive-time", Date="2026-01-02T12:00:00.123456789", Kind="Withdrawal"),
+            _csv_row("offset-time", Date="2026-01-02T12:00:00.123456789+02:30", Kind="Withdrawal"),
             _csv_row("unconfirmed", **{"Network Status": "unconfirmed", "Kind": "Withdrawal"}),
         ],
     )
@@ -620,7 +620,7 @@ async def test_opening_lots_require_and_persist_server_review_boundary(venue) ->
 async def test_tax_workpaper_classification_conflict_is_visible_even_when_quantity_matches(venue) -> None:
     v = venue
     await _sync(v)
-    stored = await _upload(v, [_csv_row("workpaper", **{"Kind": "Reward"})], source_kind="tax_workpaper")
+    stored = await _upload(v, [_csv_row("workpaper", Kind="Reward")], source_kind="tax_workpaper")
     record = _record(stored["evidence"], "workpaper")
     assert record["match_status"] == "conflicting"
     assert "classification" in record["conflicting_fields"]

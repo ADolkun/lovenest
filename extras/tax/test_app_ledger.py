@@ -67,7 +67,8 @@ class CardPaymentMarkersTest(unittest.TestCase):
     @unittest.skipUnless(SEMANTICS.exists(), "backend source not checked out")
     def test_markers_match_the_backend(self) -> None:
         """A repayment the backend recognizes but this app does not would be
-        taxed as income."""
+        taxed as income.
+        """
         tree = ast.parse(SEMANTICS.read_text())
         backend = {
             node.targets[0].id: ast.literal_eval(node.value)
@@ -185,7 +186,8 @@ class LedgerQueryTest(unittest.TestCase):
 
     def test_a_link_counts_only_while_both_rows_are_in_user_pnl(self) -> None:
         """Lovenest ADR 0012: a link whose other row left user P&L, or sits on a closed
-        account, moves nothing, so the credit is income in full again."""
+        account, moves nothing, so the credit is income in full again.
+        """
         moves = self._row("categories", name="Moves", treat_as_transfer=True)
         hidden = self._row("categories", name="Hidden", is_ignored=True)
         closed = self._row("accounts", type="checking", is_closed=True)
@@ -207,7 +209,8 @@ class LedgerQueryTest(unittest.TestCase):
 
     def test_writeoffs_keep_the_full_expense_when_its_link_is_inert(self) -> None:
         """Both directions: a repaying credit out of user P&L, and a deductible
-        expense user P&L leaves out, each leave the other row whole."""
+        expense user P&L leaves out, each leave the other row whole.
+        """
         moves = self._row("categories", name="Moves", treat_as_transfer=True)
         flight = self._txn("debit", 200, self.travel)
         self._link(self._txn("credit", 200, is_ignored=True), flight, 200)
@@ -246,7 +249,8 @@ class LedgerQueryTest(unittest.TestCase):
 
     def test_writeoffs_keep_rows_user_pnl_leaves_out(self) -> None:
         """The category or tag is the user saying a row is deductible; P&L's
-        reasons for dropping a row are about reporting, not tax."""
+        reasons for dropping a row are about reporting, not tax.
+        """
         transfers = self._row("categories", name="Internal Transfers", treat_as_transfer=True)
         self._txn("debit", 42.50, transfers, notes="CoinLedger #ded", date="2026-04-07")
         self._txn("debit", 42.49, transfers, notes="CoinLedger #ded", date="2026-04-07")

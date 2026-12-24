@@ -202,7 +202,8 @@ async def test_a_viewer_may_read_the_figures_but_not_change_them(client, auth_he
 @pytest.mark.asyncio
 async def test_a_movement_can_be_refiled_under_another_wallet(client, auth_headers) -> None:
     """The dialog offers the wallet select; the payload has to be honoured, or
-    correcting a mis-filed contribution silently does nothing."""
+    correcting a mis-filed contribution silently does nothing.
+    """
     first = await _wallet(client, auth_headers, "Roth IRA", tax_treatment="roth")
     second = await _wallet(client, auth_headers, "401(k)", tax_treatment="traditional")
     row = (await _contribute(client, auth_headers, first, amount=7000)).json()
@@ -240,7 +241,8 @@ async def test_the_summary_reports_the_wallets_own_currency(client, auth_headers
     of the wallet it was paid into. Comparing it against a balance converted
     to the reader's display currency would subtract euros from dollars, and
     two members of one workspace would read different returns off the same
-    rows."""
+    rows.
+    """
     wallet = await _wallet(client, auth_headers, "Roth IRA", tax_treatment="roth")
     await _contribute(client, auth_headers, wallet, amount=7000)
 
@@ -255,7 +257,7 @@ async def test_the_summary_reports_the_wallets_own_currency(client, auth_headers
 
 
 @pytest.mark.parametrize(
-    "prices,expected_value",
+    ("prices", "expected_value"),
     [
         ([None], None),
         ([None, Decimal("25")], None),
@@ -345,7 +347,8 @@ async def test_a_holding_with_no_fx_rate_still_reports_return_in_its_wallets_cur
 @pytest.mark.asyncio
 async def test_the_feed_uses_the_key_names_the_projection_already_reads(client, auth_headers) -> None:
     """The sidecar's engine reads a plain dict; a renamed key is silently
-    read as zero, so the contract is the names themselves."""
+    read as zero, so the contract is the names themselves.
+    """
     feed = (await client.get("/api/assets/projection-feed", headers=auth_headers)).json()
     for key in (
         "trad_401k",
@@ -378,7 +381,8 @@ async def test_the_feed_buckets_wallets_by_tax_character(client, auth_headers) -
 @pytest.mark.asyncio
 async def test_a_bucket_with_no_wallet_is_not_claimed_as_live(client, auth_headers) -> None:
     """The zero is this application's, not the user's. Claiming it would
-    overwrite a real HSA balance they typed into the planner with 0."""
+    overwrite a real HSA balance they typed into the planner with 0.
+    """
     await _wallet(client, auth_headers, "Roth IRA", tax_treatment="roth")
 
     feed = (await client.get("/api/assets/projection-feed", headers=auth_headers)).json()
@@ -401,7 +405,7 @@ async def test_a_tracked_bucket_holding_nothing_is_still_claimed(client, auth_he
 
 
 @pytest.mark.parametrize(
-    "treatment,balance_key,annual_key",
+    ("treatment", "balance_key", "annual_key"),
     [
         ("roth", "roth_ira", "annual_roth"),
         ("traditional", "trad_401k", "annual_trad_401k"),

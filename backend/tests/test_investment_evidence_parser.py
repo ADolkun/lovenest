@@ -46,7 +46,7 @@ def test_a_withdrawal_value_is_neither_acquisition_basis_nor_funding() -> None:
 
 
 @pytest.mark.parametrize(
-    "header,field",
+    ("header", "field"),
     [
         ("USD Value", "valuation_amount"),
         ("Native Amount", "valuation_amount"),
@@ -64,7 +64,7 @@ def test_legacy_value_aliases_do_not_masquerade_as_acquisition_basis(header, fie
 
 
 @pytest.mark.parametrize(
-    "raw,precision,reason",
+    ("raw", "precision", "reason"),
     [
         ("2026-01-02", "date", None),
         ("2026-01-02T12:30:40", "second", "unresolved_timezone"),

@@ -1,6 +1,7 @@
 """Access tokens against Lovenest's own routes: the tax and evidence routes
 under /api/assets stay closed whatever the scope, and undoing an import needs
-the scope of what the undo removes, not only `transactions:write`."""
+the scope of what the undo removes, not only `transactions:write`.
+"""
 
 import uuid
 
@@ -50,7 +51,7 @@ async def _log(session: AsyncSession, workspace, user, entity: str) -> ImportLog
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "entity,scopes,allowed",
+    ("entity", "scopes", "allowed"),
     [
         ("asset_orders", ["transactions:write"], False),
         ("asset_orders", ["transactions:write", "assets:write"], True),
@@ -85,7 +86,8 @@ async def test_an_assets_token_neither_sets_nor_reads_a_wallets_tax_treatment(
     auth_headers: dict,
 ) -> None:
     """The treatment decides what the tax planner counts, and the tax routes
-    are closed to tokens; managing wallets otherwise stays open."""
+    are closed to tokens; managing wallets otherwise stays open.
+    """
     group = (
         await client.post(
             "/api/asset-groups",

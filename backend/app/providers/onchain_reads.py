@@ -84,7 +84,7 @@ class TraceReads:
         if key in self.responses:
             return self.responses[key]
         if self.replay or self.state.get("limited"):
-            raise ReadPending()
+            raise ReadPending
         try:
             payload = await fetch()
         except BaseException as exc:

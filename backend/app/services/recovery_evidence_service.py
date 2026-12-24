@@ -127,7 +127,7 @@ def _application(state, row, role):
             reason_codes=reasons,
         )
     if not movements.physical_movement_key(state["legs"][row.leg_id].payload):
-        reasons = sorted(set(reasons + ["offchain_receipt_application_unsupported"]))
+        reasons = sorted({*reasons, "offchain_receipt_application_unsupported"})
     return RecoveryApplication(
         leg_id=row.leg_id, status="unsupported" if reasons else "unapplied", reason_codes=reasons
     )
@@ -208,15 +208,18 @@ def _holding_read(state, source_group_id, observation, leg_key):
     if leg.token_program and identity.get("token_program") and leg.token_program != identity["token_program"]:
         reasons.append("holding_identity_conflict:token_program")
     verified = bool(
-        leg.isin
-        and leg.isin == asset.isin
-        or leg.chain
-        and leg.chain == identity.get("chain")
-        and leg.token_address
-        and leg.token_address == identity.get("token_address")
-        or leg.provider_asset_id
-        and leg.provider_asset_id == identity.get("provider_asset_id")
-        and observation.provider == asset.source
+        (leg.isin and leg.isin == asset.isin)
+        or (
+            leg.chain
+            and leg.chain == identity.get("chain")
+            and leg.token_address
+            and leg.token_address == identity.get("token_address")
+        )
+        or (
+            leg.provider_asset_id
+            and leg.provider_asset_id == identity.get("provider_asset_id")
+            and observation.provider == asset.source
+        )
     )
     if not verified or "unverified_holding_identity" in conflicts:
         reasons.append("holding_identity_unverified")
@@ -406,12 +409,9 @@ def _project(state, workspace_id, group_id, *, case_key=None, round_key=None, ro
         if state["recovery_entries"][identifier].group_id != group_id:
             continue
         if (
-            case_key is not None
-            and item.case_key != case_key
-            or round_key is not None
-            and item.round_key != round_key
-            or role is not None
-            and item.role != role
+            (case_key is not None and item.case_key != case_key)
+            or (round_key is not None and item.round_key != round_key)
+            or (role is not None and item.role != role)
         ):
             continue
         related_reviews = [
@@ -715,10 +715,8 @@ def _validate_review(state, group_id, data, seen=None) -> None:
                 (target, destination_application.asset_id),
             ):
                 part = EvidenceLegInput.model_validate(state["legs"][candidate.leg_id].payload)
-                if (
-                    part.asset_id
-                    and part.asset_id != asset_id
-                    or evidence._holding_conflicts(part, state["assets"][asset_id])
+                if (part.asset_id and part.asset_id != asset_id) or evidence._holding_conflicts(
+                    part, state["assets"][asset_id]
                 ):
                     raise HTTPException(422, "Owned transfer asset does not support this relationship")
     if data.kind != "relation" or target is None:
@@ -768,15 +766,9 @@ def _validate_review(state, group_id, data, seen=None) -> None:
                 raise HTTPException(422, "Notice and equity statement require the same explicit round and round asset")
         else:
             strong_match = bool(
-                a.isin
-                and a.isin == b.isin
-                or a.chain
-                and a.chain == b.chain
-                and a.token_address
-                and a.token_address == b.token_address
-                or a.provider_asset_id
-                and a.provider_asset_id == b.provider_asset_id
-                and a_provider == b_provider
+                (a.isin and a.isin == b.isin)
+                or (a.chain and a.chain == b.chain and a.token_address and a.token_address == b.token_address)
+                or (a.provider_asset_id and a.provider_asset_id == b.provider_asset_id and a_provider == b_provider)
             )
             identity_conflict = any(
                 getattr(a, field) and getattr(b, field) and getattr(a, field) != getattr(b, field)
@@ -844,8 +836,7 @@ def _validate_review(state, group_id, data, seen=None) -> None:
                 or not consumed
                 or any(
                     lot.get("source_leg_id") != str(receipt.leg_id)
-                    or data.owned_transfer_id
-                    and str(data.owned_transfer_id) not in lot.get("lineage", [])
+                    or (data.owned_transfer_id and str(data.owned_transfer_id) not in lot.get("lineage", []))
                     for lot in consumed
                 )
             ):

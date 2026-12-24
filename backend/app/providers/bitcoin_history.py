@@ -733,7 +733,7 @@ class _BitcoinCollection:
 
     async def read(self, client, path, *, fresh=False):
         if time.monotonic() >= self.deadline:
-            raise OnchainDeadlineExceeded()
+            raise OnchainDeadlineExceeded
         if not fresh and path in self.reads:
             return self.reads[path]
         response = await request_json(
@@ -940,10 +940,7 @@ class _BitcoinCollection:
             or transaction["conflicting_prevout_fields"]
             or any("prevout_conflict" in item["gaps"] for item in transaction["versions"])
             or "transaction_wire_identity_mismatch" in version["gaps"]
-        ):
-            transaction["canonical_version"] = None
-            transaction["revision_status"] = "conflicting_or_reorganized"
-        elif version["confirmation_status"] == "reorged":
+        ) or version["confirmation_status"] == "reorged":
             transaction["canonical_version"] = None
             transaction["revision_status"] = "conflicting_or_reorganized"
         elif (

@@ -311,7 +311,7 @@ async def test_request_key_collision_and_stale_preview_fail_without_a_write(sess
 
 
 @pytest.mark.parametrize(
-    "change,blocker",
+    ("change", "blocker"),
     [
         ({"field": "valuation_amount", "meaning": "valuation"}, "supported_execution_amount_required"),
         ({"field": "unit_price", "meaning": "execution_unit_price"}, "reported_execution_price_required"),
@@ -402,7 +402,7 @@ async def test_quantity_correction_lots_and_timeline_use_current_entry_with_orig
 
 
 @pytest.mark.parametrize(
-    "correction_case,blocker",
+    ("correction_case", "blocker"),
     [
         ({"quantity": "7"}, "ledger_scale_loss"),
         ({"total": "120000000000000"}, "holding_cache_range_exceeded"),

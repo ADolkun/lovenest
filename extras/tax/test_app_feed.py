@@ -41,7 +41,8 @@ class ReportableGainFeedTest(unittest.TestCase):
 
     def test_asks_the_gated_backend_endpoint_for_the_ytd_window(self) -> None:
         """The gate lives in the backend, so this app must not compute gains
-        itself — it may only read the endpoint that applies the allowlist."""
+        itself — it may only read the endpoint that applies the allowlist.
+        """
         urlopen = _urlopen_returning({"reportable_gain": 1.0, "non_reportable_gain": 0.0})
         with mock.patch("urllib.request.urlopen", urlopen):
             app._reportable_gain(AUTH)
@@ -70,7 +71,8 @@ class ReportableIncomeFeedTest(unittest.TestCase):
     def test_asks_the_gated_backend_endpoint_for_the_ytd_window(self) -> None:
         """Same reason as the gain: the Taxable-Wallet allowlist lives in the
         backend, and a Roth dividend summed here is money the user is taxed on
-        and should not be."""
+        and should not be.
+        """
         urlopen = _urlopen_returning({"ordinary_dividends": 1.0})
         with mock.patch("urllib.request.urlopen", urlopen):
             app._reportable_income(AUTH)
@@ -94,7 +96,8 @@ class ReportableIncomeFeedTest(unittest.TestCase):
     def test_leaves_interest_to_the_estimators_own_query(self) -> None:
         """The backend figure covers income a description attributed to a
         Holding; the estimator's query covers every account including the
-        banks. Taking both would double-count where they overlap."""
+        banks. Taking both would double-count where they overlap.
+        """
         with mock.patch("urllib.request.urlopen", _urlopen_returning({"interest_income": 3.0})):
             self.assertNotIn("interest_income", app._reportable_income(AUTH))
 
@@ -139,7 +142,8 @@ class ProjectionFeedTest(unittest.TestCase):
 
     def test_forwards_the_engine_key_fields_unchanged(self) -> None:
         """The keys are the engine's input names, so any renaming here would
-        silently drop a balance from the projection."""
+        silently drop a balance from the projection.
+        """
         with mock.patch("urllib.request.urlopen", _urlopen_returning(FEED)):
             result = app._projection_feed(AUTH)
         for key in (
@@ -159,7 +163,8 @@ class ProjectionFeedTest(unittest.TestCase):
 
     def test_backend_failure_omits_the_balances_instead_of_zeroing_them(self) -> None:
         """A zero balance is an answer the projection would act on; absence is
-        the only honest report of a feed that never arrived."""
+        the only honest report of a feed that never arrived.
+        """
         with mock.patch("urllib.request.urlopen", side_effect=urllib.error.URLError("down")):
             result = app._projection_feed(AUTH)
         self.assertIn("projection_error", result)
@@ -196,9 +201,9 @@ class WorkspaceGateTest(unittest.TestCase):
         with (
             mock.patch.object(app, "HUB_WORKSPACE_ID", "ws-hub"),
             mock.patch.object(app, "INVESTMENT_WORKSPACE_ID", "ws-invest"),
+            self.assertRaises(HTTPException) as caught,
         ):
-            with self.assertRaises(HTTPException) as caught:
-                self._auth("ws-other")
+            self._auth("ws-other")
         self.assertEqual(caught.exception.status_code, 403)
 
     def test_unconfigured_sidecar_still_verifies_membership_of_the_workspace(self) -> None:
@@ -220,9 +225,9 @@ class WorkspaceGateTest(unittest.TestCase):
                 mock.patch.object(app, "HUB_WORKSPACE_ID", configured),
                 mock.patch.object(app, "INVESTMENT_WORKSPACE_ID", ""),
                 mock.patch("urllib.request.urlopen", side_effect=not_found),
+                self.assertRaises(HTTPException) as caught,
             ):
-                with self.assertRaises(HTTPException) as caught:
-                    app.require_auth(authorization="Bearer t", workspace_id="ws-hub")
+                app.require_auth(authorization="Bearer t", workspace_id="ws-hub")
             self.assertEqual(caught.exception.status_code, 403)
 
     def test_an_expired_session_is_unauthorized(self) -> None:
@@ -231,16 +236,17 @@ class WorkspaceGateTest(unittest.TestCase):
             mock.patch.object(app, "HUB_WORKSPACE_ID", ""),
             mock.patch.object(app, "INVESTMENT_WORKSPACE_ID", ""),
             mock.patch("urllib.request.urlopen", side_effect=expired),
+            self.assertRaises(HTTPException) as caught,
         ):
-            with self.assertRaises(HTTPException) as caught:
-                app.require_auth(authorization="Bearer t", workspace_id="ws-any")
+            app.require_auth(authorization="Bearer t", workspace_id="ws-any")
         self.assertEqual(caught.exception.status_code, 401)
 
 
 class WorkspaceClauseTest(unittest.TestCase):
     def test_scopes_to_the_caller_workspace_not_the_configured_one(self) -> None:
         """Membership was only verified for the workspace in the request, so
-        the ledger queries must not read from any other."""
+        the ledger queries must not read from any other.
+        """
         with (
             mock.patch.object(app, "HUB_WORKSPACE_ID", "ws-hub"),
             mock.patch.object(app, "INVESTMENT_WORKSPACE_ID", "ws-invest"),

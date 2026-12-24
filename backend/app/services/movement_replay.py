@@ -86,8 +86,8 @@ def _replay(transactions):
                 for index, lot in enumerate(fragments):
                     lot["quantity"] = Decimal(lot["quantity"])
                     invalid_roots = movement.get("invalid_root_transaction_ids", [])
-                    lot_valid = (
-                        basis_valid or bool(invalid_roots) and lot.get("root_transaction_id") not in invalid_roots
+                    lot_valid = basis_valid or (
+                        bool(invalid_roots) and lot.get("root_transaction_id") not in invalid_roots
                     )
                     lot["acquisition_cost"] = (
                         Decimal(lot["acquisition_cost"])

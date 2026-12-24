@@ -193,7 +193,8 @@ async def _dining_with_more_back_than_spent_and_a_viewer_share(
     user_id,
 ) -> Category:
     """The user's own Dining rows net to -30; their share of a friend's dinner
-    filed under the same category is 40."""
+    filed under the same category is 40.
+    """
     checking = await _account(session, user_id)
     dining = await _category(session, user_id, "Dining")
     await _txn(session, user_id, checking, "50", "debit", dining)
@@ -259,7 +260,8 @@ async def test_shared_refund_on_unshared_spend_still_counts_toward_owner(
     test_workspace,
 ) -> None:
     """The category nets to zero before split offsets, so it must not be
-    dropped before the friend's half of the refund is taken back out."""
+    dropped before the friend's half of the refund is taken back out.
+    """
     checking = await _account(session, test_user.id)
     hotel = await _category(session, test_user.id, "Hotel")
     group = await _group(session, test_user.id)
@@ -357,7 +359,8 @@ async def test_budget_keeps_owner_share_of_a_refund_that_nets_the_category_to_ze
     test_workspace,
 ) -> None:
     """The owner's own rows net Hotel to zero; the friend's half of the refund
-    is spend left with the owner, as this month and as the previous month."""
+    is spend left with the owner, as this month and as the previous month.
+    """
     checking = await _account(session, test_user.id)
     hotel = await _category(session, test_user.id, "Hotel")
     group = await _group(session, test_user.id)

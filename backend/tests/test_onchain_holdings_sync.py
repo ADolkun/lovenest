@@ -162,7 +162,8 @@ async def test_an_unvouched_token_is_stored_without_a_ticker_or_a_value(
     session: AsyncSession, test_user, test_workspace
 ) -> None:
     """A junk token calling itself USDC must not be filed as cash, and must not
-    consolidate with — or take the cost basis off — a real USDC position."""
+    consolidate with — or take the cost basis off — a real USDC position.
+    """
     conn = await _connection(session, test_user, test_workspace)
     handler = _wallet_handler(mints={MINT_A: ("9" * 12, "USDC", False)})
     with (
@@ -254,7 +255,8 @@ async def test_an_unreachable_chain_costs_only_its_own_addresses(
 
 async def test_the_provider_names_the_address_it_could_not_read(_no_backoff) -> None:
     """`get_accounts` must not raise on it either — it runs before holdings do,
-    outside the handler that keeps a failed sync from wiping values."""
+    outside the handler that keeps a failed sync from wiping values.
+    """
     credentials = {"addresses": [f"solana:{A}", f"base:{EVM}"]}
     handler = _two_chain_handler(mints={MINT_A: ("5000000", "USDC", True)}, evm_up=False)
     provider = OnChainProvider()

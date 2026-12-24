@@ -348,7 +348,7 @@ async def test_self_mint_burn_zero_approval_nft_and_unknown_decimals(monkeypatch
 
 
 @pytest.mark.parametrize(
-    "mutation,reason",
+    ("mutation", "reason"),
     [
         ("balance", "token_balance_log_mismatch"),
         ("code", "token_historical_semantics_unreviewed"),
@@ -371,7 +371,7 @@ async def test_token_events_never_force_exact_economics(monkeypatch, mutation, r
 
 
 @pytest.mark.parametrize(
-    "mutation,complete",
+    ("mutation", "complete"),
     [
         ("present", True),
         ("missing_l1", False),
@@ -595,7 +595,7 @@ async def test_101_logs_segment_losslessly_and_reconciliation_is_qualified(monke
 
 
 @pytest.mark.parametrize(
-    "formula,expected", [("pre_isthmus", 0), ("isthmus", 21002), ("jovian", 21000 * 1_000_000 * 100 + 2)]
+    ("formula", "expected"), [("pre_isthmus", 0), ("isthmus", 21002), ("jovian", 21000 * 1_000_000 * 100 + 2)]
 )
 def test_operator_fork_formulas_and_blob_fees(formula, expected) -> None:
     payload, config = bundle(logs=[]), policy()

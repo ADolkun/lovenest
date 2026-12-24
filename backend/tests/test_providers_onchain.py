@@ -226,9 +226,8 @@ async def test_a_momentary_throttle_is_ridden_out_rather_than_failing_the_trace(
 async def test_a_node_that_stays_throttled_raises_rather_than_reading_as_an_empty_wallet(
     _no_backoff,
 ) -> None:
-    with _settings(), _patched_client(lambda request: httpx.Response(429)):
-        with pytest.raises(ProviderRateLimited):
-            await onchain.native_balance(SOL, A)
+    with _settings(), _patched_client(lambda request: httpx.Response(429)), pytest.raises(ProviderRateLimited):
+        await onchain.native_balance(SOL, A)
 
 
 @pytest.mark.asyncio
@@ -236,9 +235,8 @@ async def test_an_rpc_error_payload_is_not_mistaken_for_a_result() -> None:
     def handler(request):
         return httpx.Response(200, json={"error": {"code": -32602, "message": "bad"}, "id": 1})
 
-    with _settings(), _patched_client(handler):
-        with pytest.raises(RuntimeError):
-            await onchain.native_balance(SOL, A)
+    with _settings(), _patched_client(handler), pytest.raises(RuntimeError):
+        await onchain.native_balance(SOL, A)
 
 
 # ----- Solana transfers -----------------------------------------------------
@@ -562,9 +560,8 @@ async def test_a_first_page_that_will_not_load_is_a_failure_not_an_empty_history
     def handler(request) -> Never:
         raise httpx.ReadTimeout("https://synthetic.invalid/secret-sentinel")
 
-    with _settings(), _patched_client(handler):
-        with pytest.raises(RuntimeError, match="request timed out") as error:
-            await onchain.transfers(BASE, EVM, limit=25)
+    with _settings(), _patched_client(handler), pytest.raises(RuntimeError, match="request timed out") as error:
+        await onchain.transfers(BASE, EVM, limit=25)
     assert "sentinel" not in str(error.value)
 
 
@@ -745,7 +742,7 @@ def _esplora_handler(*, stats=None, history=None):
 
 
 @pytest.mark.parametrize(
-    "address,valid,why",
+    ("address", "valid", "why"),
     [
         (BTC_A, True, "P2PKH"),
         ("3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy", True, "P2SH"),
@@ -1089,7 +1086,8 @@ async def test_a_mint_with_no_market_is_not_a_position() -> None:
 async def test_an_unvouched_token_is_listed_with_its_quantity_and_never_valued() -> None:
     """Minting a token and a pool is cheap, so an unvouched quote may not
     reach a net worth. Hiding the position would answer the user's question
-    with silence, so it is named and valued at nothing instead."""
+    with silence, so it is named and valued at nothing instead.
+    """
     original, _ = onchain.SOLANA_TOKEN_PROGRAMS
     handler = _token_handler(
         accounts={original: [_token_account(MINT_A, "1000000000", 6)]},
@@ -1172,7 +1170,8 @@ def _blockscout_row(symbol: str, value: str, rate, reputation: str, kind="ERC-20
 @pytest.mark.asyncio
 async def test_erc20_balances_need_no_explorer_key() -> None:
     """Blockscout answers where Etherscan's token endpoint is a paid tier, so
-    token balances work on a deployment that cannot trace EVM at all."""
+    token balances work on a deployment that cannot trace EVM at all.
+    """
     handler = _token_handler(blockscout=[_blockscout_row("USDC", str(3 * 10**18), 0.9999, "ok")])
     with _settings(etherscan_api_key=""), _patched_client(handler):
         [held] = (await onchain.token_holdings(BASE, EVM)).items
@@ -1300,15 +1299,15 @@ async def test_an_address_the_node_cannot_answer_for_fails_the_sync_rather_than_
         _settings(),
         _patched_client(handler),
         patch("app.providers.onchain.usd_spot_prices", fake_prices),
+        pytest.raises(Exception),
     ):
-        with pytest.raises(Exception):
-            await provider.get_holdings({"addresses": [f"solana:{A}"]})
+        await provider.get_holdings({"addresses": [f"solana:{A}"]})
 
 
 @pytest.mark.asyncio
 async def test_a_token_index_outage_fails_the_sync_rather_than_emptying_the_wallet() -> None:
     """Same rule for the token half: an unreachable index is not a liquidation."""
-    original, _ = onchain.SOLANA_TOKEN_PROGRAMS
+    _original, _ = onchain.SOLANA_TOKEN_PROGRAMS
 
     def handler(request):
         if "jup.ag" in request.url.host:
@@ -1322,9 +1321,9 @@ async def test_a_token_index_outage_fails_the_sync_rather_than_emptying_the_wall
         _settings(),
         _patched_client(handler),
         patch.object(onchain, "usd_spot_prices", return_value={"SOL": Decimal("100")}),
+        pytest.raises(Exception),
     ):
-        with pytest.raises(Exception):
-            await OnChainProvider().get_holdings({"addresses": [f"solana:{A}"]})
+        await OnChainProvider().get_holdings({"addresses": [f"solana:{A}"]})
 
 
 @pytest.mark.asyncio
@@ -1338,7 +1337,7 @@ async def test_an_unvouched_token_cannot_push_a_real_holding_out_of_the_payload(
     original, _ = onchain.SOLANA_TOKEN_PROGRAMS
     fakes = [f"fake{i}".ljust(44, "9") for i in range(onchain.MAX_TOKENS_PER_ADDRESS)]
     handler = _token_handler(
-        accounts={original: [_token_account(m, "1000000", 6) for m in fakes + [MINT_A]]},
+        accounts={original: [_token_account(m, "1000000", 6) for m in [*fakes, MINT_A]]},
         jupiter=[_jupiter_row(m, f"SCAM{i}", "1000000", False) for i, m in enumerate(fakes)]
         + [_jupiter_row(MINT_A, "USDC", "1", True)],
     )
@@ -1432,10 +1431,7 @@ async def test_a_trace_stops_at_a_pooled_address_and_says_why() -> None:
         if method == "getBalance":
             return httpx.Response(200, json={"result": {"value": 0}, "id": 1})
         if method == "getSignaturesForAddress":
-            if params[0] == B:
-                rows = _full_page(600, newest=JAN23 + 86400)
-            else:
-                rows = [_sig("a_out", JAN23)]
+            rows = _full_page(600, newest=JAN23 + 86400) if params[0] == B else [_sig("a_out", JAN23)]
             return httpx.Response(200, json={"result": rows, "id": 1})
         return httpx.Response(
             200,
@@ -1608,7 +1604,7 @@ async def test_a_dusted_wallet_is_never_reported_as_having_moved_nothing() -> No
     that was emptied.
     """
     dust = [_sig(f"d{i}", JAN23 + 100 + i) for i in range(30)]
-    rows = dust + [_sig("sweep", JAN23)]
+    rows = [*dust, _sig("sweep", JAN23)]
     txs = {r["signature"]: _tx(r["blockTime"], {A: 1_000, C: -1_000}) for r in dust}
     txs["sweep"] = _tx(JAN23, {A: -500_000_000_000, B: 500_000_000_000})
     handler = _solana_handler(signatures={A: rows}, txs=txs, balances={A: 0, B: 0, C: 0})
@@ -1636,9 +1632,9 @@ async def test_a_deployment_with_no_history_source_fails_the_whole_evm_trace() -
         _settings(),
         patch.dict(onchain.CHAINS, {"base": replace(BASE, token_index_url=None)}),
         _patched_client(lambda request: httpx.Response(200, json={})),
+        pytest.raises(ProviderNotConfiguredError),
     ):
-        with pytest.raises(ProviderNotConfiguredError):
-            await onchain_trace.trace("base", EVM, max_hops=2)
+        await onchain_trace.trace("base", EVM, max_hops=2)
 
 
 @pytest.mark.asyncio
@@ -1671,9 +1667,8 @@ async def test_a_throttle_partway_through_keeps_the_trail_it_already_walked(_no_
 
 @pytest.mark.asyncio
 async def test_a_throttled_node_fails_the_trace_rather_than_ending_the_trail(_no_backoff) -> None:
-    with _settings(), _patched_client(lambda request: httpx.Response(429)):
-        with pytest.raises(ProviderRateLimited):
-            await onchain_trace.trace("solana", A, max_hops=2)
+    with _settings(), _patched_client(lambda request: httpx.Response(429)), pytest.raises(ProviderRateLimited):
+        await onchain_trace.trace("solana", A, max_hops=2)
 
 
 @pytest.mark.asyncio
@@ -1684,9 +1679,8 @@ async def test_a_malformed_address_is_rejected_before_any_request() -> None:
         calls.append(1)
         return httpx.Response(200, json={"result": None, "id": 1})
 
-    with _settings(), _patched_client(handler):
-        with pytest.raises(ValueError):
-            await onchain_trace.trace("solana", "not-an-address")
+    with _settings(), _patched_client(handler), pytest.raises(ValueError):
+        await onchain_trace.trace("solana", "not-an-address")
     assert calls == []
 
 

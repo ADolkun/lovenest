@@ -86,7 +86,7 @@ async def _balance(handler, *, deadline=45):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "header,delay",
+    ("header", "delay"),
     [
         ("10", 10),
         ("1", 1),
@@ -126,7 +126,9 @@ async def test_retry_after_delays_the_actual_next_attempt(clocked_rpc, header, d
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("header,expected", [("120", 120), ("9" * 1000, 60)], ids=["long-valid", "numeric-overflow"])
+@pytest.mark.parametrize(
+    ("header", "expected"), [("120", 120), ("9" * 1000, 60)], ids=["long-valid", "numeric-overflow"]
+)
 async def test_excessive_guidance_stops_this_call_and_publishes_a_finite_cooldown(
     clocked_rpc,
     header,
@@ -183,7 +185,7 @@ async def test_missing_retry_guidance_uses_jitter_and_caps_large_backoff(clocked
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "code,message,retryable",
+    ("code", "message", "retryable"),
     [
         (429, "rate limited", True),
         (-32007, "Per-second request limit reached", True),

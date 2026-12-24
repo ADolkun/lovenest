@@ -254,8 +254,8 @@ def _to_read(row: AssetContribution, as_of: _date) -> AssetContributionRead:
     return AssetContributionRead(
         id=row.id,
         group_id=row.group_id,
-        kind=cast(ContributionKind, row.kind),
-        party=cast(ContributionParty, row.party),
+        kind=cast("ContributionKind", row.kind),
+        party=cast("ContributionParty", row.party),
         amount=float(_d(row.amount)),
         date=row.date,
         tax_year=row.tax_year,

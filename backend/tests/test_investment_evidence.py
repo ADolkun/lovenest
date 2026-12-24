@@ -246,7 +246,8 @@ async def test_group_and_asset_scope_and_stale_review_fail_closed(session, test_
 @pytest.mark.asyncio
 async def test_a_stock_split_is_not_evidence_of_an_outflow(session, test_workspace, test_user, wallet) -> None:
     """A split row carries no quantity and moves no units, so it must neither
-    stand in the pool as an "out" leg a sale could match nor be linkable."""
+    stand in the pool as an "out" leg a sale could match nor be linkable.
+    """
     asset = Asset(
         workspace_id=test_workspace.id,
         user_id=test_user.id,

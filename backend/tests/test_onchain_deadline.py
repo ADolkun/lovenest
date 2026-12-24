@@ -254,7 +254,7 @@ async def test_retry_sleep_crossing_the_trace_deadline_is_cancelled() -> None:
 
 
 @pytest.mark.parametrize(
-    "chain,address,explorer_key",
+    ("chain", "address", "explorer_key"),
     [
         ("base", EVM, ""),
         ("base", EVM, "synthetic-key"),

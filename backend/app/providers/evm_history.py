@@ -657,7 +657,7 @@ class _Reads:
 
     async def read(self, client, endpoint, method, params, *, rpc=True, source="rpc", url=None, private_params=None):
         if time.monotonic() >= self.deadline:
-            raise OnchainDeadlineExceeded()
+            raise OnchainDeadlineExceeded
         key = _digest({"source": source, "method": method, "params": params})
         if key in self.cache:
             return self.cache[key]
@@ -929,7 +929,7 @@ async def collect_evm_history(
             stream["gaps"].append("malformed_transaction_reference")
             return
         if time.monotonic() >= deadline:
-            raise OnchainDeadlineExceeded()
+            raise OnchainDeadlineExceeded
         # The full discovery page is retained before copying rows into pending
         # transaction metadata; its cursor stays put when this allowance stops.
         if len(json.dumps(archive).encode()) + len(json.dumps(row or log).encode()) + 18432 > total_bytes:
@@ -1156,18 +1156,18 @@ async def collect_evm_history(
         )
         if not any(item["version_id"] == version["version_id"] for item in transaction["versions"]):
             transaction["versions"].append(version)
-        if previous and (
-            indexed_changed
-            or previous.get("evidence_fingerprint") != version["evidence_fingerprint"]
-            or (
-                previous.get("internal_evidence_fingerprint")
-                and version.get("internal_evidence_fingerprint")
-                and previous["internal_evidence_fingerprint"] != version["internal_evidence_fingerprint"]
+        if (
+            previous
+            and (
+                indexed_changed
+                or previous.get("evidence_fingerprint") != version["evidence_fingerprint"]
+                or (
+                    previous.get("internal_evidence_fingerprint")
+                    and version.get("internal_evidence_fingerprint")
+                    and previous["internal_evidence_fingerprint"] != version["internal_evidence_fingerprint"]
+                )
             )
-        ):
-            transaction["revision_status"] = "conflicting_or_reorganized"
-            transaction["canonical_version"] = None
-        elif previous and previous["settlement"] == "settled" and version["settlement"] != "settled":
+        ) or (previous and previous["settlement"] == "settled" and version["settlement"] != "settled"):
             transaction["revision_status"] = "conflicting_or_reorganized"
             transaction["canonical_version"] = None
         elif transaction.get("revision_status") == "conflicting_or_reorganized":

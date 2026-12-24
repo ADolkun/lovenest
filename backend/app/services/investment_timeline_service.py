@@ -312,10 +312,12 @@ def _coverage(row, archive):
         last_successful_collection=history._db_time(row.updated_at) if axes.get("retrieval") == "complete" else None,
         **{key: axes.get(key, "unknown") for key in ("inventory", "retrieval", "interpretation", "settlement")},
         gaps=sorted(
-            set(
-                archive.get("gaps", [])
-                + ["historical_inventory_unresolved", "opening_balance_unknown", "basis_unknown"]
-            )
+            {
+                *archive.get("gaps", []),
+                "historical_inventory_unresolved",
+                "opening_balance_unknown",
+                "basis_unknown",
+            }
         ),
         streams=archive.get("streams", {}),
         source_url=f"/api/onchain/history/{row.id}",
@@ -560,7 +562,7 @@ async def _project(session, workspace_id):
                 for member in current_members:
                     for field, value in member.payload.items():
                         if value is not None and (
-                            item.get(field) is None or field == "unit_price_origin" and item.get(field) == "unknown"
+                            item.get(field) is None or (field == "unit_price_origin" and item.get(field) == "unknown")
                         ):
                             item[field] = value
                 _put_leg(
@@ -678,7 +680,7 @@ async def _project(session, workspace_id):
                     **{key: row.request[key] for key in ("since", "until") if row.request.get(key)},
                 }
             )
-            event.reason_codes.extend(transaction.get("retrieval_gap") and [transaction["retrieval_gap"]] or [])
+            event.reason_codes.extend((transaction.get("retrieval_gap") and [transaction["retrieval_gap"]]) or [])
             if transaction.get("revision_status") in {"conflicting_or_reorganized", "cross_collection_conflict"} or (
                 transaction.get("versions") and not transaction.get("canonical_version")
             ):
@@ -872,7 +874,7 @@ async def _project(session, workspace_id):
                     group_id=source.account.group_id,
                     connection_id=source.account.connection_id,
                     observed={"time_precision": source.time.time_precision},
-                    gaps=sorted(set(source_gaps + ["collection_interval_unknown", "opening_balance_unknown"])),
+                    gaps=sorted({*source_gaps, "collection_interval_unknown", "opening_balance_unknown"}),
                 )
                 event.coverage.append(cov)
                 coverage.append(cov)
@@ -1129,8 +1131,8 @@ async def list_timeline(
             canonical_asset_key is None
             or any(asset.canonical_asset_key == canonical_asset_key for asset in event.assets)
         )
-        and (source is None or any(item.source == source or item.provider == source for item in event.sources))
-        and (status is None or event.status == status or event.linkage == status)
+        and (source is None or any(source in (item.source, item.provider) for item in event.sources))
+        and (status is None or status in (event.status, event.linkage))
         and (kind is None or event.kind == kind)
         and (direction is None or any(leg.direction == direction for leg in event.legs))
         and _within_window(event, since, until)
@@ -1188,6 +1190,6 @@ async def get_timeline_source(session, workspace_id, source_id, *, group_id=None
         and (event_id is None or event.event_id == aliases.get(event_id, event_id))
     ]
     supporting = any(source_id in {part.source_id for part in event.sources} for event in scoped_events)
-    if source is None or not supporting and (event_id is not None or source.account.group_id not in groups):
+    if source is None or (not supporting and (event_id is not None or source.account.group_id not in groups)):
         raise HTTPException(404, "Source unavailable in this workspace")
     return TimelineSourceDetail(workspace_id=str(workspace_id), source=source, **details[source_id])

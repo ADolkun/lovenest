@@ -352,11 +352,7 @@ def _comparison_fields(left, item, right, other):
     if left.source_kind == "primary_activity" and right.source_kind == "primary_activity":
         if item.classification != other.classification:
             fields.append("classification")
-        if (
-            left.settlement_status != "unknown"
-            and right.settlement_status != "unknown"
-            and left.settlement_status != right.settlement_status
-        ):
+        if left.settlement_status != "unknown" and right.settlement_status not in ("unknown", left.settlement_status):
             fields.append("settlement_status")
         if item.execution_currency and other.execution_currency and item.execution_currency != other.execution_currency:
             fields.append("execution_currency")
@@ -735,7 +731,7 @@ async def preview_evidence(
                     and other.event_at is not None
                     and abs((observation.event_at - other.event_at).total_seconds()) <= 2
                     and any(
-                        part.direction != item.direction and part.direction != "unknown" and not _same_asset(item, part)
+                        part.direction not in (item.direction, "unknown") and not _same_asset(item, part)
                         for part in other.legs
                     )
                 )
@@ -1185,12 +1181,10 @@ async def _already_done(session, workspace_id, group_id, observations, decisions
         oid = aliases.get(decision.observation_ref)
         if oid is None:
             return False
-        if decision.action == "apply":
-            if not any(
-                part.observation_id == oid and part.source_leg_key == decision.leg_key and part.applied_at
-                for part in legs
-            ):
-                return False
+        if decision.action == "apply" and not any(
+            part.observation_id == oid and part.source_leg_key == decision.leg_key and part.applied_at for part in legs
+        ):
+            return False
         if decision.action == "link":
             existing = {
                 link.leg_id: link
@@ -1282,7 +1276,7 @@ async def _link(session, workspace_id, user_id, row, item, decision, group_id, l
             or _comparison_fields(observation, item, source, target_item)
         ):
             raise HTTPException(422, "Resolve conflicting source fields before confirming a link")
-        if observation.provider != source.provider and observation.provider != "csv" and source.source != "ledger":
+        if observation.provider not in (source.provider, "csv") and source.source != "ledger":
             raise HTTPException(422, "Provider identity conflicts")
         if source.source == observation.source and source.source_account_id != observation.source_account_id:
             raise HTTPException(422, "Source account identity conflicts")
@@ -1302,13 +1296,15 @@ async def _link(session, workspace_id, user_id, row, item, decision, group_id, l
                     continue
                 if field == "unit_price":
                     expected = sum(
-                        (Fraction(cast(Decimal, part.unit_price)) * Fraction(quantity) for part, quantity in parts),
+                        (Fraction(cast("Decimal", part.unit_price)) * Fraction(quantity) for part, quantity in parts),
                         Fraction(),
                     ) / Fraction(item.quantity)
                 else:
                     expected = sum(
                         (
-                            Fraction(getattr(part, field)) * Fraction(quantity) / Fraction(cast(Decimal, part.quantity))
+                            Fraction(getattr(part, field))
+                            * Fraction(quantity)
+                            / Fraction(cast("Decimal", part.quantity))
                             for part, quantity in parts
                         ),
                         Fraction(),

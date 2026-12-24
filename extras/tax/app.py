@@ -99,7 +99,8 @@ def _card_payment_sql(t, a) -> str:
 def _counts_as_user_pnl_sql(t, a, c) -> str:
     """`counts_as_user_pnl`: not a matched transfer, ignored, excluded, a card
     payment or a settlement, and not filed under an ignored or transfer-like
-    category, except that a card refund still counts under the latter."""
+    category, except that a card refund still counts under the latter.
+    """
     return f"""(
     NOT EXISTS (
         SELECT 1 FROM transactions {t}_pair
@@ -188,7 +189,8 @@ def db_conn():
 
 def _allowed_workspace_ids():
     """Workspaces this planner may be used from. Read at call time so a
-    redeploy-free config change (and tests) see the current value."""
+    redeploy-free config change (and tests) see the current value.
+    """
     return {w for w in (HUB_WORKSPACE_ID, INVESTMENT_WORKSPACE_ID) if w}
 
 
@@ -509,7 +511,8 @@ def _projection_feed(auth):
 def projection_prefill(auth=Depends(require_auth)):
     """Live figures for the projection form. Ages, rates, spend, conversions
     and banked HSA receipts are never in here — nothing in Lovenest knows
-    them, so they stay the user's assumptions."""
+    them, so they stay the user's assumptions.
+    """
     return _projection_feed(auth)
 
 

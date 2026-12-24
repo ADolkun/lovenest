@@ -684,7 +684,8 @@ async def test_lock_timeout_inside_a_callers_transaction_keeps_its_writes(
 ) -> None:
     """A plugin removal disconnects its banks inside its own transaction. A
     sync holding one of them fails only that disconnect: the caller's earlier
-    writes and its transaction survive, so it can decide what to do."""
+    writes and its transaction survive, so it can decide what to do.
+    """
     held = await _connection(session, test_user, test_workspace)
     other = await _connection(session, test_user, test_workspace)
     held_id, other_id, workspace_id = held.id, other.id, test_workspace.id
