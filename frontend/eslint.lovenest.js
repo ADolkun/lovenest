@@ -7,7 +7,7 @@ import betterTailwind from 'eslint-plugin-better-tailwindcss'
 import buttonHasName from './eslint-rules/button-has-name.js'
 
 // ESLint's cache notices a changed local rule only through the plugin's version.
-const version = createHash('sha1')
+const ruleHash = createHash('sha1')
   .update(readFileSync(new URL('./eslint-rules/button-has-name.js', import.meta.url)))
   .digest('hex')
 
@@ -15,7 +15,7 @@ export default [
   {
     files: ['**/*.{ts,tsx}'],
     plugins: {
-      lovenest: { meta: { name: 'lovenest', version }, rules: { 'button-has-name': buttonHasName } },
+      lovenest: { meta: { name: 'lovenest', version: ruleHash }, rules: { 'button-has-name': buttonHasName } },
     },
     rules: { 'lovenest/button-has-name': 'error' },
   },
