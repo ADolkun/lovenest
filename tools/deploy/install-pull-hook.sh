@@ -23,7 +23,7 @@ lefthook_via_hook() {
   [[ -n "$find" ]] || return 1
   (cd "$ROOT" && sh -c "$find"$'\n''call_lefthook "$@"' lefthook "$@")
 }
-lefthook_found() { lefthook_via_hook version 2>/dev/null | grep -Eq '^[0-9]+\.[0-9]+'; }
+lefthook_found() { lefthook_via_hook version 2>/dev/null | grep -E '^[0-9]+\.[0-9]+' >/dev/null; }
 # The merged config (lefthook.yml and lefthook-local.yml) has a post-merge job that
 # runs the guard and is not skipped.
 lefthook_runs_deploy() {

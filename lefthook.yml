@@ -1,14 +1,57 @@
 # lovenest's own git hooks. The root .pre-commit-config.yaml tracks upstream and
 # runs by hand. Hooks are per clone (its worktrees share them); once per clone:
 #
-#   uv tool install lefthook
-#   lefthook install
+#   uv run --locked --project tools lefthook install
 #
-# Skip a job for one git command with LEFTHOOK_EXCLUDE=<name>, every hook with
-# LEFTHOOK=0. Jobs print only when they fail, except doc-impact, which also
-# shows the doc references a commit changes.
+# Jobs print only when they fail, except doc-impact, which also shows the doc
+# references a commit changes. LEFTHOOK_EXCLUDE=sync-deps skips the installs.
 output: [failure, execution_out]
 glob_matcher: doublestar
+# lefthook comes from tools/uv.lock. The test lets a branch with no lefthook.yml
+# (main, an upstream fix) commit from a clone whose hooks are already installed.
+lefthook: test ! -f lefthook.yml || uv run --locked --project tools lefthook
+assert_lefthook_installed: true
+no_auto_install: true
+
+# The one list of checks: pre-push runs it here and the "Checks" job of
+# .github/workflows/lovenest-ci.yml runs it in CI.
+check:
+  parallel: true
+  jobs:
+    - name: ruff
+      run: tools/checks/in.sh backend ruff check .
+    - name: pyrefly
+      run: tools/checks/in.sh backend pyrefly check
+    - name: alembic-chain
+      run: tools/checks/in.sh backend python scripts/check_migration_chain.py
+    - name: eslint
+      run: tools/checks/in.sh frontend eslint . --max-warnings=0 --cache --cache-strategy content --cache-location node_modules/.cache/eslint/
+    - name: tsc
+      run: tools/checks/in.sh frontend npm run typecheck
+    - name: lock-backend
+      run: uv lock --check --project backend
+    - name: lock-tax
+      run: uv lock --check --project extras/tax
+    - name: lock-tools
+      run: uv lock --check --project tools
+    - name: lock-frontend
+      run: cd frontend && npm ci --dry-run --ignore-scripts --no-audit --no-fund
+    - name: doc-check
+      run: uvx -p 3.14 'stack-intel[locked]@latest' doc-check
+    # The fork's own workflows only: upstream's files are not ours to change, and
+    # they would fail. List a new fork-only workflow in both jobs below.
+    - name: zizmor
+      run: uv run --locked --project tools zizmor --quiet .github/workflows/lovenest-ci.yml .github/workflows/clean-pr-caches.yml .github/workflows/stack-intel.yml
+    - name: actionlint
+      run: SHELLCHECK_OPTS=--severity=warning uv run --locked --project tools actionlint -pyflakes= .github/workflows/lovenest-ci.yml .github/workflows/clean-pr-caches.yml .github/workflows/stack-intel.yml
+    - name: shellcheck
+      run: git ls-files -z --cached --others --exclude-standard -- 'tools/*.sh' | xargs -0 uv run --locked --project tools shellcheck -x -S warning
+
+pre-push:
+  jobs:
+    # Cleared because a linked worktree's hook hands them on, and jobs run git.
+    - name: check
+      run: env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE uv run --locked --project tools lefthook run check
 
 post-checkout:
   jobs:
@@ -31,6 +74,18 @@ post-rewrite:
 
 pre-commit:
   jobs:
+    # Staged files only, from the working tree. A merge or rebase stages files
+    # that were checked on their own branch.
+    - name: ruff
+      skip: [merge, rebase]
+      root: backend/
+      glob: "**/*.py"
+      run: ../tools/checks/in.sh backend ruff check --force-exclude {staged_files}
+    - name: eslint
+      skip: [merge, rebase]
+      root: frontend/
+      glob: "**/*.{ts,tsx}"
+      run: ../tools/checks/in.sh frontend eslint --max-warnings=0 --no-warn-ignored {staged_files}
     # Checks statically and starts the app only when the capture is stale. A
     # capture the commit would not hold (rewritten here, or left unstaged) fails
     # the commit: stage the file and commit again. CI's `capture --check` still

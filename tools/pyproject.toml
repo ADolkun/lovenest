@@ -1,0 +1,12 @@
+# The check tools, locked in tools/uv.lock. Kept apart from backend/ and frontend/
+# so that upstream's manifests and lock files stay untouched.
+[project]
+name = "lovenest-tools"
+version = "0"
+requires-python = ">=3.14"
+dependencies = [
+    "actionlint-py>=1.7.12.25",
+    "lefthook>=2.3.3",
+    "shellcheck-py>=0.12.0.1",
+    "zizmor>=1.33.1",
+]

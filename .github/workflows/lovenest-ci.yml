@@ -89,18 +89,6 @@ jobs:
         working-directory: .
         run: uvx -p 3.14 'stack-intel[locked]@latest' capture --check
 
-      - name: Lint with Ruff
-        run: uv run --no-sync ruff check .
-
-      # Upstream runs this in its own workflow, which only fires on `main`.
-      # This fork renumbers every upstream migration onto its own head, so the
-      # clash the guard exists for is more likely here, not less.
-      - name: Check the Alembic revision chain
-        run: uv run --no-sync python scripts/check_migration_chain.py
-
-      - name: Type check with pyrefly
-        run: uv run --no-sync pyrefly check
-
       - name: Check tax planner lock and tests
         working-directory: extras/tax
         run: |
@@ -212,9 +200,6 @@ jobs:
           path: ~/.npm
           key: ${{ steps.npm-cache.outputs.cache-primary-key }}
 
-      - name: Lint
-        run: npm run lint -- --max-warnings=0
-
       - name: Type check & build
         run: npm run build
 
@@ -282,6 +267,8 @@ jobs:
             /tools/deploy/
             /lefthook.yml
             /.env.example
+            /tools/pyproject.toml
+            /tools/uv.lock
             /docker-compose.prod.yml
             /backend/Dockerfile
           persist-credentials: false
@@ -295,15 +282,14 @@ jobs:
       # The deploy tests' real-lefthook checks are skipped without it.
       - name: Install lefthook
         run: |
-          uv tool install lefthook==2.3.1
-          uv tool dir --bin >> "$GITHUB_PATH"
+          uv sync --locked --project tools
 
       - name: Test sync-deps.sh
         run: python3 -I tools/dev/test_sync_deps.py
 
       - name: Test self-hosting setup and pull deployment
         env:
-          LOVENEST_TEST_LEFTHOOK: lefthook
+          LOVENEST_TEST_LEFTHOOK: ${{ github.workspace }}/tools/.venv/bin/lefthook
         run: python3 -I tools/deploy/test_deploy.py
 
   stack-intel-verify:
@@ -414,30 +400,53 @@ jobs:
         shell: bash
         run: helm template securo-test charts/securo | kubeconform -summary -strict
 
-  # The fork's own workflows only: upstream's files are not ours to change, and they
-  # would fail this audit. List a new fork-only workflow here when adding one.
-  workflow-audit:
-    name: Workflow audit
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+  # The `check` group of lefthook.yml, the same list the pre-push hook runs.
+  checks:
+    name: Checks
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: .github/workflows
           persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: backend/.python-version
 
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.15"
-          enable-cache: false
+          enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/lovenest' }}
+          cache-dependency-glob: |
+            backend/uv.lock
+            tools/uv.lock
 
-      # The token enables the online audits (impostor commits, known-vulnerable actions).
-      - name: Audit the fork's workflows
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+
+      - name: Restore the npm cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('frontend/package-lock.json') }}
+
+      - name: Install dependencies
+        run: |
+          (cd backend && uv sync --locked --group dev)
+          (cd frontend && npm ci --no-audit --no-fund)
+
+      # The token enables zizmor's online audits (impostor commits, known-vulnerable actions).
+      - name: Check
         env:
           GH_TOKEN: ${{ github.token }}
-        run: uvx zizmor@1.32.0 --quiet .github/workflows/lovenest-ci.yml .github/workflows/clean-pr-caches.yml .github/workflows/stack-intel.yml
+        run: uv run --locked --project tools lefthook run check
 
   # The one required check. A job skipped because its area did not change counts
   # as passing; a failed, cancelled or never-run job does not.
@@ -455,7 +464,7 @@ jobs:
       - stack-intel-verify
       - stack-intel-summary
       - helm
-      - workflow-audit
+      - checks
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions: {}

@@ -64,9 +64,10 @@ GITCONFIG = """\
 
 SYNC_BACKEND = "uv sync --locked @backend"
 SYNC_TAX = "uv sync --locked @tax"
+SYNC_TOOLS = "uv sync --locked @tools"
 NPM = "npm ci --no-audit --no-fund @frontend"
-EVERYTHING = [SYNC_BACKEND, SYNC_TAX, NPM]
-UV_ONLY = [SYNC_BACKEND, SYNC_TAX]
+EVERYTHING = [SYNC_BACKEND, SYNC_TAX, SYNC_TOOLS, NPM]
+UV_ONLY = [SYNC_BACKEND, SYNC_TAX, SYNC_TOOLS]
 
 Expect = Callable[[str, object, object], None]
 
@@ -128,7 +129,7 @@ def write_executable(path: Path, body: str) -> None:
 
 
 class Sandbox:
-    """A throwaway repo laid out like the dependency inputs: backend, extras/tax, frontend."""
+    """A throwaway repo laid out like the dependency inputs: backend, extras/tax, tools, frontend."""
 
     def __init__(self, tmp: Path, tools: Tools) -> None:
         self.tmp = tmp
@@ -140,6 +141,7 @@ class Sandbox:
         self.write(".gitignore", "node_modules/\n")
         self.write("backend/pyproject.toml", "")
         self.write("extras/tax/pyproject.toml", "")
+        self.write("tools/pyproject.toml", "")
         self.write("frontend/package.json", '{"name": "x"}\n')
         self.write("frontend/package-lock.json", '{"lockfileVersion": 3}\n')
         (self.root / "tools/dev").mkdir(parents=True)

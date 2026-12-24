@@ -114,7 +114,8 @@ tools/deploy/setup.sh
 
 For development, install the Python/Node tools and dependencies described below.
 The git hooks in `lefthook.yml` keep dependencies in sync after a checkout, merge or
-rebase and check the docs on commit and push:
+rebase, lint staged files before a commit and run the whole `check` group before a
+push. lefthook and the other check tools come from `tools/uv.lock`:
 
 A clone that had the earlier prek hooks must remove them first, before
 `lefthook install`: their config is gone, so they fail every commit and print an
@@ -122,10 +123,12 @@ error on every pull.
 
 ```bash
 prek uninstall -t pre-commit -t post-checkout -t post-merge -t post-rewrite  # only if prek's hooks were installed
-uv tool install lefthook
-lefthook install
 tools/dev/sync-deps.sh
+uv run --locked --project tools lefthook install
 ```
+
+`uv run --locked --project tools lefthook run check` runs what the push hook and
+CI's `Checks` job run.
 
 In Claude Code, trust the folder once: that enables the `stack-intel` MCP server and
 the hooks in `.claude/settings.json`.

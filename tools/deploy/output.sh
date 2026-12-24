@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Animated terminal activity with a plain fallback; never invent a percentage.
 # The caller sets log, starts SECONDS at zero, and reserves fd 3 for progress.
+# shellcheck disable=SC2154 # log is the caller's, as above
 output_init() {
   color_reset='' color_heading='' color_ok='' color_fail='' progress_animated=false
   if [[ -t 3 && "${TERM:-dumb}" != dumb && -z "${NO_COLOR+x}" && -z "${CI:-}" && "${LOVENEST_PROGRESS:-auto}" != plain ]]; then
@@ -100,6 +101,7 @@ progress_draw() {
 
 # Animate four times a second, but parse activity only once a second. Plain
 # output remains one real elapsed-time update every five seconds. No ETA.
+# shellcheck disable=SC2154 # child is assigned by the loop inside the trap string
 progress_watch() {
   # This is only a reader. Never inherit the deployer's EXIT cleanup in a child.
   trap - EXIT

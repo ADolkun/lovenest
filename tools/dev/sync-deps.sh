@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Brings a checkout's installed dependencies in line with its lockfiles:
-# backend/.venv and extras/tax/.venv (uv) and frontend/node_modules (npm).
+# backend/.venv, extras/tax/.venv and tools/.venv (uv) and frontend/node_modules (npm).
 #
 # Usage: tools/dev/sync-deps.sh [<git hook> [<its arguments>...]]
 #
@@ -37,7 +37,7 @@ fail() {
 }
 
 if command -v uv >/dev/null 2>&1; then
-  for dir in backend extras/tax; do
+  for dir in backend extras/tax tools; do
     (cd "$dir" && uv sync --locked) || fail "cd $dir && uv sync --locked"
   done
 else

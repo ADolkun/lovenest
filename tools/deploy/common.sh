@@ -117,6 +117,7 @@ stack_fingerprint() {
   printf '%s' "$managed_ids" | git -C "$ROOT" hash-object --stdin
 }
 
+# shellcheck disable=SC2154 # state is set by deploy.sh, which sources this file
 receipt_value() {
   local key value
   while IFS='=' read -r key value; do
@@ -127,11 +128,12 @@ receipt_value() {
 # Only a known successful, clean ancestor plus a narrow non-runtime allowlist
 # may skip. Unknown paths, old receipts, missing images, drift or failed attempts
 # fall back to a full deployment. Manual deploy.sh never takes this fast path.
+# shellcheck disable=SC2154 # if_needed, state, revision and config_before are deploy.sh's
 can_skip_deploy() {
-  local previous completed dirty saved_config current_images current_stack
+  local previous dirty saved_config current_images current_stack
   [[ "$if_needed" == true && -z "$status" && ! -e "$state/needs-deploy" \
     && -f "$state/last-success" && -f "$state/last-success-state" ]] || return 1
-  read -r previous completed dirty < "$state/last-success" || return 1
+  read -r previous _ dirty < "$state/last-success" || return 1
   [[ "$dirty" == dirty=false && "$(receipt_value schema)" == 1 \
     && "$(receipt_value revision)" == "$previous" ]] || return 1
   git -C "$ROOT" merge-base --is-ancestor "$previous" "$revision" || return 1
