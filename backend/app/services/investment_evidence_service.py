@@ -1002,7 +1002,7 @@ def _reconciliation(
             # Only fully compatible scoped families share a key. Preserve
             # source payloads; fill their identity gaps for grouping alone.
             family_identities[family_key] = tuple(
-                value if value is not None else prior for value, prior in zip(reported, known)
+                value if value is not None else prior for value, prior in zip(reported, known, strict=True)
             )
     scopes = {}
     by_record = {(record.observation_ref, record.leg_key): record for record in records}
@@ -1130,7 +1130,7 @@ def _reconciliation(
         closing = _sum_exact([opening, signed]) if opening is not None else None
         result.append(
             EvidenceReconciliation(
-                **dict(zip(identity_fields, identity)),
+                **dict(zip(identity_fields, identity, strict=True)),
                 opening_quantity=opening,
                 opening_assumption=boundary.assumption if boundary else "unknown",
                 opening_as_of=boundary.as_of if boundary else None,

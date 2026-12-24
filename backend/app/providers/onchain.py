@@ -1256,7 +1256,7 @@ async def _solana_transfers(
 
     found: list[Transfer] = []
     unreadable = 0
-    for row, tx in zip(wanted, fetched):
+    for row, tx in zip(wanted, fetched, strict=True):
         if tx is None:
             reason = reads.history["payloads"].get(row["signature"], "pending_payload") if reads else "missing_payload"
             if reason == "pending_payload":
@@ -1364,7 +1364,7 @@ def _solana_deltas(chain: Chain, address: str, signature: str, tx: object) -> li
     ):
         return None
     scale = Decimal(10) ** chain.decimals
-    deltas = {key: (Decimal(b) - Decimal(a)) / scale for key, a, b in zip(keys, pre, post)}
+    deltas = {key: (Decimal(b) - Decimal(a)) / scale for key, a, b in zip(keys, pre, post, strict=True)}
     mine = deltas.get(address)
     if mine is None:
         return None

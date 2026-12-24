@@ -278,7 +278,7 @@ def _ltcg_tax(ordinary_taxable: float, pref_income: float, a: dict[str, Any]) ->
 
 
 def _quarterly(required_annual: float, dates: list[Any], fractions: list[Any]) -> list[Any]:
-    return [{"due": d, "amount": _r2(required_annual * f)} for d, f in zip(dates, fractions)]
+    return [{"due": d, "amount": _r2(required_annual * f)} for d, f in zip(dates, fractions, strict=True)]
 
 
 def _safe_harbor_annual(
