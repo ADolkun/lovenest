@@ -21,6 +21,8 @@ PRICE_BATCH = 100
 PRICE_URL = "https://coins.llama.fi/prices/current"
 # DefiLlama's confidence is bimodal: liquid markets sit at 0.98 and above.
 MIN_PRICE_CONFIDENCE = 0.9
+# Polygon's native coin also answers balanceOf here, and is on the list.
+NATIVE_ALIASES = frozenset({"0x0000000000000000000000000000000000001010"})
 
 _WORD = 64
 _AGGREGATE3 = "0x82ad56cb"  # aggregate3((address,bool,bytes)[])
@@ -56,6 +58,7 @@ def parse_token_list(payload: object, chain_id: int) -> list[ListedToken] | None
             and symbol
             and type(decimals) is int
             and 0 <= decimals <= 255
+            and address.lower() not in NATIVE_ALIASES
         ):
             tokens[address.lower()] = ListedToken(address.lower(), symbol, decimals)
     return list(tokens.values()) or None

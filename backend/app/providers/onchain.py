@@ -63,6 +63,7 @@ from app.providers.onchain_erc20 import (
     parse_token_list,
 )
 from app.providers.onchain_reads import MAX_HISTORY_PAGES, ReadPending, TraceReads, interruption_code
+from app.providers.onchain_tickers import listed_ticker
 from app.providers.onchain_transport import JsonValue, request_json
 from app.providers.onchain_transport import OnchainDeadlineExceeded as OnchainDeadlineExceeded  # noqa: PLC0414 -- explicit re-export: other modules import it from here
 from app.providers.onchain_transport import OnchainRateLimited as OnchainRateLimited  # noqa: PLC0414 -- explicit re-export: other modules import it from here
@@ -2606,7 +2607,9 @@ class OnChainProvider(BankProvider):
         else:
             observation = await self._read(credentials)
         if observation.unreadable:
-            raise PartialHoldings(observation.holdings, observation.unreadable)
+            raise PartialHoldings(
+                observation.holdings, observation.unreadable, observation.metadata["unreadable_count"]
+            )
         return observation.holdings
 
     def _observation_key(self, credentials: dict[str, Any]) -> str:
@@ -2758,7 +2761,7 @@ class OnChainProvider(BankProvider):
                     # is also what `is_cash_equivalent_ticker` reads, so a junk
                     # "USDC" would be filed as cash. The name still shows the
                     # symbol; nothing keys on the name.
-                    ticker=token.symbol if token.trusted else None,
+                    ticker=listed_ticker(token.chain_key, token.contract, token.symbol) if token.trusted else None,
                     quantity=token.quantity,
                     unit_price=price,
                     current_value=token.quoted_value if token.trusted else Decimal("0"),
