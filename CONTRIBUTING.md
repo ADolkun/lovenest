@@ -140,9 +140,9 @@ A line you add must also pass ruff's `ALL`, pyrefly's `strict` preset and the ru
 in `.standards/`, less what `.standards/rules.toml` and `.standards.toml` leave off; `uv run --locked --project tools python .standards/new_lines.py`
 checks that alone.
 
-Python files only this fork has are also formatted at 120 columns (`uv run
---locked --project tools ruff format <file>`). Upstream's files keep their
-layout, and so do migrations up to 140, which have run. Old lines of files only
+Python files only this fork has are also formatted at 120 columns
+(`uv run --locked --project tools ruff format <file>`). Upstream's files keep
+their layout, and so do migrations up to 140, which have run. Old lines of files only
 this fork has, those migrations apart, are checked too; they may still miss the
 size rules in `.standards/rules.toml` and what `may_miss` in `.standards.toml`
 lists. A line you change meets every rule but those an `[[off]]` there names.
