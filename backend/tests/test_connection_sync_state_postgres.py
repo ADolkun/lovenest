@@ -976,7 +976,7 @@ async def test_parallel_imports_with_opposite_fx_dates_both_complete(
 
     provider.get_transactions.side_effect = transactions
     if operation == "promotion":
-        for connection_id, token in zip(connection_ids, ("first", "second")):
+        for connection_id, token in zip(connection_ids, ("first", "second"), strict=True):
             account = Account(
                 id=uuid.uuid4(),
                 user_id=user_id,
@@ -1050,7 +1050,7 @@ async def test_parallel_imports_with_opposite_fx_dates_both_complete(
                         workspace_id,
                         user_id,
                     )
-                    for import_session, connection_id in zip((first, second), connection_ids)
+                    for import_session, connection_id in zip((first, second), connection_ids, strict=True)
                 ]
             else:
                 imports = [
@@ -1062,7 +1062,7 @@ async def test_parallel_imports_with_opposite_fx_dates_both_complete(
                         provider_name="test",
                         sync_assets=False,
                     )
-                    for import_session, token in zip((first, second), ("first", "second"))
+                    for import_session, token in zip((first, second), ("first", "second"), strict=True)
                 ]
             results = await asyncio.wait_for(
                 asyncio.gather(*imports, return_exceptions=True),

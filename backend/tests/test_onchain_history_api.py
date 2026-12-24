@@ -541,7 +541,7 @@ async def test_high_decimal_token_keeps_raw_archive_and_qualifies_crosswalk_proj
                 "programId": collector.onchain.SOLANA_TOKEN_PROGRAMS[0],
                 "uiTokenAmount": {"amount": amount, "decimals": 200},
             }
-            for index, owner, amount in zip((2, 3), (A, "external"), amounts)
+            for index, owner, amount in zip((2, 3), (A, "external"), amounts, strict=True)
         ]
     response = await client.post(
         "/api/onchain/history",

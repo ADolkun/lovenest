@@ -58,7 +58,9 @@ async def transfer_pg_context(postgres_sessions: async_sessionmaker[AsyncSession
             ownership={},
             addresses={},
         )
-        for asset, address in zip([source, destination, second_destination], ["A" * 44, "B" * 44, "C" * 44]):
+        for asset, address in zip(
+            [source, destination, second_destination], ["A" * 44, "B" * 44, "C" * 44], strict=True
+        ):
             assert asset.group_id is not None
             ownership = await service.create_ownership(
                 session,

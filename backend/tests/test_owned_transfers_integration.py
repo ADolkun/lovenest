@@ -158,7 +158,7 @@ async def transfers(
         addresses={},
     )
     v.acquisition = await add_acquisition(session, v.a)
-    for asset, address in zip(assets, ["A" * 44, "B" * 44, "C" * 44]):
+    for asset, address in zip(assets, ["A" * 44, "B" * 44, "C" * 44], strict=True):
         v.addresses[asset.id] = address
         v.ownership[asset.id] = (await assert_ownership(v, asset, address))["id"]
     return v
@@ -207,7 +207,7 @@ async def select_lots(
         **request,
         "allocations": [
             {"lot_id": lot["lot_id"], "quantity": str(quantity)}
-            for lot, quantity in zip(lots, quantities)
+            for lot, quantity in zip(lots, quantities, strict=False)
             if Decimal(str(quantity)) > 0
         ],
     }
