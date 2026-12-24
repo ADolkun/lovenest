@@ -194,7 +194,9 @@ def test_a_wallet_holding_it_without_a_recent_buy_is_named_but_does_not_warn() -
     assert [w["wallet"] for w in result["wallets"]] == ["ROTH IRA"]
 
 
-async def _wallet(session: AsyncSession, test_user: User, test_workspace, name: str, treatment: str) -> AssetGroup:
+async def _wallet(
+    session: AsyncSession, test_user: User, test_workspace: Workspace, name: str, treatment: str
+) -> AssetGroup:
     wallet = AssetGroup(
         id=uuid.uuid4(),
         user_id=test_user.id,
@@ -214,8 +216,8 @@ async def _wallet(session: AsyncSession, test_user: User, test_workspace, name: 
 async def _holding(
     session: AsyncSession,
     test_user: User,
-    test_workspace,
-    group_id,
+    test_workspace: Workspace,
+    group_id: uuid.UUID | None,
     *,
     ticker: str,
     buys: list[tuple[str, date]],

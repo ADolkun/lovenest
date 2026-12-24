@@ -5,12 +5,13 @@ import uuid
 from collections.abc import AsyncIterator
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import pytest_asyncio
 from sqlalchemy import select, text
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.engine import Connection
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.models.rule import Rule
 from app.models.transaction import Transaction
@@ -47,7 +48,9 @@ def clean_db(postgres_sessions: async_sessionmaker[AsyncSession]) -> None:
     """The reused user fixture starts in a fresh per-test PostgreSQL schema."""
 
 
-def _matches(conditions_op: str, conditions, *, magnitude: bool, monkeypatch: pytest.MonkeyPatch) -> list[int]:
+def _matches(
+    conditions_op: str, conditions: list[dict[str, Any]], *, magnitude: bool, monkeypatch: pytest.MonkeyPatch
+) -> list[int]:
     with monkeypatch.context() as patch:
         if magnitude:
             patch.setattr(rule_engine, "_signed_amount", lambda tx, raw: rule_engine._to_decimal(raw))
@@ -55,24 +58,33 @@ def _matches(conditions_op: str, conditions, *, magnitude: bool, monkeypatch: py
 
 
 async def _run(session: AsyncSession, monkeypatch: pytest.MonkeyPatch, step: str) -> None:
-    schema = session.bind.get_execution_options()["schema_translate_map"][None]
+    schema = cast("AsyncEngine", session.bind).get_execution_options()["schema_translate_map"][None]
     conn = await session.connection()
     # The migration's raw SQL bypasses schema_translate_map.
     await conn.execute(text(f'SET LOCAL search_path TO "{schema}"'))
 
-    def run(sync_conn) -> None:
+    def run(sync_conn: Connection) -> None:
         monkeypatch.setattr(migration.op, "get_bind", lambda: sync_conn)
         getattr(migration, step)()
 
     await conn.run_sync(run)
 
 
-async def _conditions(session: AsyncSession, rule_id) -> list[Any]:
+async def _conditions(session: AsyncSession, rule_id: uuid.UUID) -> list[Any]:
     session.expire_all()
-    return await session.scalar(select(Rule.conditions).where(Rule.id == rule_id))
+    conditions = await session.scalar(select(Rule.conditions).where(Rule.id == rule_id))
+    assert conditions is not None
+    return conditions
 
 
-def _rule(user_id: uuid.UUID, workspace_id, conditions, *, conditions_op: str = "and", source: str = None) -> Rule:
+def _rule(
+    user_id: uuid.UUID,
+    workspace_id: uuid.UUID,
+    conditions: list[dict[str, Any]],
+    *,
+    conditions_op: str = "and",
+    source: str | None = None,
+) -> Rule:
     return Rule(
         id=uuid.uuid4(),
         user_id=user_id,

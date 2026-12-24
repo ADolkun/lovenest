@@ -10,6 +10,7 @@ authority for quantity and cost basis.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
@@ -83,7 +84,7 @@ class _MockProvider(BankProvider):
 
 
 @pytest.fixture(autouse=True)
-def _register_mock_provider():
+def _register_mock_provider() -> Iterator[None]:
     register_provider("mocktrades", _MockProvider)
     _MockProvider._holdings = []
     _MockProvider._trades = []

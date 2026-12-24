@@ -7,6 +7,7 @@ every projected figure, not just in the posted ones.
 """
 
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -102,7 +103,7 @@ def _next_month(day: date) -> date:
     return (day.replace(day=28) + timedelta(days=4)).replace(day=1)
 
 
-async def _projected(session: AsyncSession, workspace: Workspace, user: User, month) -> tuple[float, float]:
+async def _projected(session: AsyncSession, workspace: Workspace, user: User, month: date) -> tuple[float, float]:
     summary = await get_summary(session, workspace.id, user.id, month=month)
     return summary.projected_income_primary, summary.projected_expenses_primary
 
@@ -228,7 +229,7 @@ async def test_a_pending_row_counts_exactly_as_it_will_once_posted(
     session: AsyncSession,
     test_user: User,
     test_workspace: Workspace,
-    build,
+    build: Callable[[AsyncSession, User, Workspace], Awaitable[dict[str, Any]]],
     posted_figures: tuple[int, int],
 ) -> None:
     today = app_today()

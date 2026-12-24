@@ -4,9 +4,9 @@ import asyncio
 import json
 import uuid
 from collections import Counter
+from collections.abc import Callable, Coroutine, Generator
 from contextlib import contextmanager
 from decimal import Decimal
-from typing import Callable
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -17,15 +17,16 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account
+from app.models.bank_connection import BankConnection
 from app.models.user import User
 from app.models.workspace import Workspace
 from app.providers import onchain, register_provider
-from app.providers.base import PartialHoldings
+from app.providers.base import BankProvider, PartialHoldings
 from app.providers.coinbase import CoinbaseProvider
 from app.providers.onchain import OnChainProvider
 from app.services import connection_service
 from app.services.asset_group_service import get_group
-from app.services.connection_service import handle_oauth_callback, sync_connection
+from app.services.connection_service import _HoldingsFetch, handle_oauth_callback, sync_connection
 from tests import test_onchain_rpc
 from tests.test_onchain_holdings_sync import _assets, _connection, _wallet_handler
 from tests.test_onchain_rpc import FakeClock, FakeCoordination
@@ -44,17 +45,25 @@ clocked_rpc = test_onchain_rpc.clocked_rpc
 
 
 @contextmanager
-def _clients(handler):
+def _clients(
+    handler: Callable[[httpx.Request], Response] | Callable[[httpx.Request], Coroutine[None, None, Response]],
+) -> Generator[None]:
     """Fake Coinbase's real spot GET as well as every chain/index request."""
 
-    async def spot_client(self):
+    async def spot_client(self: CoinbaseProvider) -> httpx.AsyncClient:
         return httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="https://spot.synthetic.invalid")
 
     with _patched_client(handler), patch.object(CoinbaseProvider, "_client", spot_client):
         yield
 
 
-def _counting_wallet(counts, *, native=10**9, mints=None, index_status=200) -> Callable[[Request], Response]:
+def _counting_wallet(
+    counts: Counter[str],
+    *,
+    native: int = 10**9,
+    mints: dict[str, tuple[str, str, bool]] | None = None,
+    index_status: int = 200,
+) -> Callable[[Request], Response]:
     wallet = _wallet_handler(
         mints=mints if mints is not None else {MINT_A: ("5000000", "USDC", True)},
         native=native,
@@ -333,7 +342,7 @@ async def test_cancelled_observation_is_not_reused() -> None:
     counts = Counter()
     good = _counting_wallet(counts)
 
-    async def blocked(request: httpx.Request):
+    async def blocked(request: httpx.Request) -> Response:
         if "jup.ag" in request.url.host:
             started.set()
             await asyncio.Event().wait()
@@ -475,7 +484,7 @@ async def test_first_connect_retains_unknown_account_identity_and_review_selecti
     test_user: User,
     test_workspace: Workspace,
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     review_first: bool,
 ) -> None:
     register_provider("onchain", OnChainProvider)
@@ -602,9 +611,14 @@ async def test_expired_sync_observation_never_combines_old_account_with_fresh_ho
     def handler(request: httpx.Request) -> Response:
         return (before if clock.now == 0 else after)(request)
 
-    async def after_account_read(*args, **kwargs):
+    async def after_account_read(
+        db: AsyncSession,
+        connection: BankConnection,
+        credentials: dict[str, list[str]],
+        provider: BankProvider | None = None,
+    ) -> _HoldingsFetch:
         clock.now += onchain.HOLDINGS_REUSE_SECONDS + 1
-        return await original_fetch(*args, **kwargs)
+        return await original_fetch(db, connection, credentials, provider)
 
     with (
         _settings(),
