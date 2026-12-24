@@ -98,6 +98,7 @@ export function BalanceDetails({ account, wallets = [], holdings, holdingIds, ho
                 {!snapshotMismatch && detail.reconciliation === 'difference' && <p className="text-sm font-medium">{t('balanceExplanation.difference')}: <span className="tabular-nums">{money(detail.difference, detail.currency)}</span></p>}
                 {detail.reason_codes.length > 0 && <ul className="space-y-2 text-sm text-muted-foreground">{detail.reason_codes.map((reason) => <li key={reason}>{t(`balanceExplanation.reason.${reason}`, { defaultValue: t('balanceExplanation.reason.unknown') })}</li>)}</ul>}
                 {Math.max(detail.unreadable_count ?? 0, detail.omitted_count ?? 0) > 0 && <p className="text-sm text-warning-foreground">{t('balanceExplanation.omitted', { count: Math.max(detail.unreadable_count ?? 0, detail.omitted_count ?? 0) })}</p>}
+                {(detail.unpriced_count ?? 0) > 0 && <p className="text-sm text-muted-foreground">{t('balanceExplanation.unpriced', { count: detail.unpriced_count })}</p>}
               </>}
               {components.length > 0 && <div>
                 <h4 className="text-sm font-medium">{t('balanceExplanation.components')}</h4>

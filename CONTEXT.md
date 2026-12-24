@@ -215,16 +215,16 @@ a drawing of an address's neighbourhood: each hop inherits the previous
 transfer's instant as its horizon, because money cannot leave an address before
 it arrives there.
 
-**Vouched Token** — a non-native token whose identity the index that priced it
-also stands behind (Jupiter's `verified`, Blockscout's `reputation: ok`). Only a
-Vouched Token's price may move a total. Minting a token, a pool and a price is
-cheap, so an unvouched quote is treated as a claim rather than a fact: the
-position is still listed with its quantity and the quote that was refused, and
-counts as zero. Listing it, ranking it and valuing it are three different
-decisions: an unvouched quote may not order a vouched holding either, or minting
-tokens would let an attacker choose which of a user's real positions survive the
-per-address cap. An unvouched symbol also never becomes a ticker, which is what
-positions consolidate on.
+**Vouched Token** — a non-native token whose identity someone other than its
+minter stands behind: Jupiter's `verified` on Solana, a place on CoinGecko's
+token list on an EVM chain. Only a Vouched Token's price may move a total.
+Minting a token, a pool and a price is cheap, so an unvouched quote is treated
+as a claim rather than a fact: the position is still listed with its quantity and
+the quote that was refused, and counts as zero. Listing it, ranking it and
+valuing it are three different decisions: an unvouched token may not push a
+vouched holding out of the list, and an unvouched symbol never becomes a ticker,
+which is what positions consolidate on. A token with no trusted price is not a
+gap: a gap is only what could not be read.
 
 **Change Address** — on Bitcoin, the output a spend pays back to its own
 sender because a transaction must consume whole outputs. Where it returns to an

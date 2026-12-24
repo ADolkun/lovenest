@@ -150,7 +150,9 @@ empty history.
 
 EVM requests accept inclusive `start_block` and `end_block` as well as UTC
 bounds. Discovery uses configured Etherscan or Blockscout, with bounded RPC log
-ranges and retained cursors. Missing internal execution or receipts preserve
+ranges and retained cursors. Blockscout's public API currently refuses programs,
+so EVM transaction discovery needs `ETHERSCAN_API_KEY`
+([Lovenest ADR 0013](lovenest/adr/0013-a-wallet-is-read-from-the-chain.md)). Missing internal execution or receipts preserve
 successful sibling evidence and identify unavailable coverage. Native opening
 and closing balances are not manufactured. Token snapshots identify their
 actual end-of-block bounds, independently of the requested UTC interval.

@@ -271,10 +271,11 @@ async def test_observation_jupiter_budget_is_shared_by_all_addresses(monkeypatch
         await provider.get_holdings({"addresses": [f"solana:{A}", f"solana:{B}"]})
     assert counts["jupiter"] == 3
     assert counts["getBalance"] == 2
-    assert len(raised.value.unreadable) >= 2
+    # B's first hundred mints reuse A's quotes, so the third batch completes B.
+    assert raised.value.unreadable == [f"solana:{A}"]
 
 
-@pytest.mark.parametrize("kind", ["null_program", "malformed_quantity", "null_index", "missing_price"])
+@pytest.mark.parametrize("kind", ["null_program", "malformed_quantity", "null_index"])
 async def test_unknown_token_data_is_partial_and_never_a_complete_zero(kind: str) -> None:
     good = _counting_wallet(Counter())
 
@@ -282,8 +283,6 @@ async def test_unknown_token_data_is_partial_and_never_a_complete_zero(kind: str
         if "jup.ag" in request.url.host:
             if kind == "null_index":
                 return httpx.Response(200, json=None)
-            if kind == "missing_price":
-                return httpx.Response(200, json=[_jupiter_row(MINT_A, "USDC", None, True)])
         if request.method == "POST":
             method = json.loads(request.content)["method"]
             if method == "getTokenAccountsByOwner":
@@ -442,7 +441,8 @@ async def test_later_jupiter_batch_failure_keeps_successful_batch_and_coverage(
     assert len(batches) == 4
     assert len(set(batches)) == 2
     assert clock.now < onchain.ONCHAIN_SYNC_SECONDS
-    assert len(raised.value.holdings) == onchain.MAX_TOKENS_PER_ADDRESS + 1
+    # The native coin and the 50 mints of the answered batch.
+    assert len(raised.value.holdings) == onchain.JUPITER_QUERY_BATCH + 1
     assert raised.value.unreadable
     assert all(holding.metadata for holding in raised.value.holdings)
 

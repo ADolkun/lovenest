@@ -28,7 +28,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import AsyncGenerator, Iterable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime
@@ -50,6 +50,17 @@ from app.providers.base import (
     TransactionData,
 )
 from app.providers.coinbase import usd_spot_prices
+from app.providers.onchain_erc20 import (
+    BALANCE_BATCH,
+    MULTICALL3,
+    PRICE_BATCH,
+    PRICE_URL,
+    ListedToken,
+    balance_call,
+    decode_balances,
+    parse_prices,
+    parse_token_list,
+)
 from app.providers.onchain_reads import MAX_HISTORY_PAGES, ReadPending, TraceReads, interruption_code
 from app.providers.onchain_transport import JsonValue, request_json
 from app.providers.onchain_transport import OnchainDeadlineExceeded as OnchainDeadlineExceeded
@@ -58,6 +69,9 @@ from app.providers.onchain_transport import OnchainRateLimited as OnchainRateLim
 logger = logging.getLogger(__name__)
 
 ONCHAIN_HTTP_TIMEOUT = 30.0
+# Shorter where another node can answer instead: a hanging one must not use up
+# the whole observation's budget.
+NODE_TIMEOUT_SECONDS = 10.0
 # Public nodes answer a burst and then 429 for a moment. A trace is dozens of
 # requests, so treating the first 429 as fatal would fail nearly every trace
 # run against a default endpoint. Retries are few and the backoff short: this
@@ -120,13 +134,13 @@ MAX_JUPITER_BATCHES = 25
 MAX_JUPITER_BATCHES_PER_ADDRESS = 2
 ONCHAIN_SYNC_SECONDS = 45.0
 HOLDINGS_REUSE_SECONDS = 30.0
-# A spammed address holds thousands of airdropped tokens. The cap is applied
-# after ranking, and the ranking puts vouched tokens ahead of unvouched ones
-# before it looks at value at all. Ranking on value alone would hand the cap to
-# an attacker: minting 25 tokens quoted at a million dollars each is cheap, and
-# they would sort above every real position and push it out of the payload —
-# which the sync layer reads as the position being gone.
+# A spammed address holds thousands of airdropped tokens, so unvouched ones are
+# capped. Vouched ones all stay: minting a token cannot push a real position out,
+# and a wallet with many real ones is not an incomplete read.
 MAX_TOKENS_PER_ADDRESS = 25
+TOKEN_LIST_TTL_SECONDS = 24 * 3600
+# Fetched at, and the tokens, per list URL: one copy per process.
+_token_lists: dict[str, tuple[float, list[ListedToken]]] = {}
 
 _SOLANA_ADDRESS = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$")
 _EVM_ADDRESS = re.compile(r"^0x[0-9a-fA-F]{40}$")
@@ -243,11 +257,10 @@ class Chain:
     denominated in. ``explorer_chain_id`` is Etherscan's V2 chain id, and every
     EVM chain here has one — Solana and Bitcoin never reach the explorer path.
 
-    ``token_index_url`` is a Blockscout instance, and only the EVM chains have
-    one: an ERC-20 balance is a mapping inside a contract, so listing what an
-    address holds means asking an index rather than the chain. Solana carries
-    its token accounts on-chain and reads them over its own RPC; Bitcoin has no
-    tokens at all, so both leave it None for different reasons.
+    ``token_index_url`` is a Blockscout instance, used for EVM history.
+    ``erc20_list_url`` names the ERC-20 contracts whose balances are read: the
+    chain can answer for a contract, but not list what an address holds. Solana
+    carries its token accounts on-chain and Bitcoin has no tokens.
     """
 
     key: str
@@ -255,9 +268,14 @@ class Chain:
     display_name: str
     symbol: str
     decimals: int
-    default_rpc_url: str
+    default_rpc_urls: tuple[str, ...]
     explorer_chain_id: int | None = None
     token_index_url: str | None = None
+    erc20_list_url: str | None = None
+
+    @property
+    def default_rpc_url(self) -> str:
+        return self.default_rpc_urls[0]
 
 
 CHAINS: dict[str, Chain] = {
@@ -267,7 +285,7 @@ CHAINS: dict[str, Chain] = {
         display_name="Solana",
         symbol="SOL",
         decimals=9,
-        default_rpc_url="https://api.mainnet-beta.solana.com",
+        default_rpc_urls=("https://api.mainnet-beta.solana.com", "https://solana-rpc.publicnode.com"),
     ),
     "bitcoin": Chain(
         key="bitcoin",
@@ -280,7 +298,7 @@ CHAINS: dict[str, Chain] = {
         # index whichever way it is reached. Blockstream runs the reference
         # instance keyless; mempool.space speaks the same routes, so
         # ONCHAIN_RPC_URLS can point at it or at a self-hosted Esplora.
-        default_rpc_url="https://blockstream.info/api",
+        default_rpc_urls=("https://blockstream.info/api", "https://mempool.space/api"),
     ),
     "ethereum": Chain(
         key="ethereum",
@@ -288,9 +306,14 @@ CHAINS: dict[str, Chain] = {
         display_name="Ethereum",
         symbol="ETH",
         decimals=18,
-        default_rpc_url="https://eth.llamarpc.com",
+        default_rpc_urls=(
+            "https://cloudflare-eth.com",
+            "https://ethereum-rpc.publicnode.com",
+            "https://eth.llamarpc.com",
+        ),
         explorer_chain_id=1,
         token_index_url="https://eth.blockscout.com",
+        erc20_list_url="https://tokens.coingecko.com/ethereum/all.json",
     ),
     "base": Chain(
         key="base",
@@ -298,9 +321,10 @@ CHAINS: dict[str, Chain] = {
         display_name="Base",
         symbol="ETH",
         decimals=18,
-        default_rpc_url="https://mainnet.base.org",
+        default_rpc_urls=("https://mainnet.base.org", "https://base-rpc.publicnode.com", "https://base.drpc.org"),
         explorer_chain_id=8453,
         token_index_url="https://base.blockscout.com",
+        erc20_list_url="https://tokens.coingecko.com/base/all.json",
     ),
     "polygon": Chain(
         key="polygon",
@@ -308,9 +332,14 @@ CHAINS: dict[str, Chain] = {
         display_name="Polygon",
         symbol="POL",
         decimals=18,
-        default_rpc_url="https://polygon-rpc.com",
+        default_rpc_urls=(
+            "https://rpc.sentio.xyz/matic",
+            "https://1rpc.io/matic",
+            "https://polygon-bor-rpc.publicnode.com",
+        ),
         explorer_chain_id=137,
         token_index_url="https://polygon.blockscout.com",
+        erc20_list_url="https://tokens.coingecko.com/polygon-pos/all.json",
     ),
 }
 
@@ -320,8 +349,14 @@ CHAINS: dict[str, Chain] = {
 ACCOUNT_EXTERNAL_ID = "onchain:wallets"
 
 
+def rpc_urls(chain: Chain) -> list[str]:
+    configured = get_settings().onchain_rpc_urls.get(chain.key)
+    return list(dict.fromkeys(url for url in (configured, *chain.default_rpc_urls) if url))
+
+
 def rpc_url(chain: Chain) -> str:
-    return get_settings().onchain_rpc_urls.get(chain.key) or chain.default_rpc_url
+    """The one node a history or trace stays on: its cursors and archives name their source."""
+    return rpc_urls(chain)[0]
 
 
 def address_is_valid(chain: Chain, address: str) -> bool:
@@ -536,6 +571,10 @@ class TokenHolding:
 class TokenRead:
     items: list[TokenHolding] = field(default_factory=list)
     reasons: set[str] = field(default_factory=set)
+    unanswered: list[str] = field(default_factory=list)
+    """Contracts that gave no balance: not a gap, and not spent either."""
+    capped: list[str] = field(default_factory=list)
+    """Unvouched tokens held beyond the cap."""
 
 
 @dataclass
@@ -544,6 +583,7 @@ class TokenReadBudget:
     batches_remaining: int = field(default_factory=lambda: MAX_JUPITER_BATCHES)
     prices: dict[str, dict[str, Any]] = field(default_factory=dict)
     batches_read: int = 0
+    failed_nodes: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -690,6 +730,7 @@ async def _request_json(
     json_body: dict[str, Any] | None = None,
     params: dict[str, Any] | None = None,
     rpc: bool = False,
+    attempt_timeout: float | None = None,
 ) -> JsonValue:
     _check_deadline(deadline)
     if client is None:
@@ -704,6 +745,7 @@ async def _request_json(
                 json_body=json_body,
                 params=params,
                 rpc=rpc,
+                attempt_timeout=attempt_timeout,
             )
     return await request_json(
         client,
@@ -714,7 +756,7 @@ async def _request_json(
         deadline=deadline,
         attempts=RPC_RETRY_ATTEMPTS,
         backoff=RPC_RETRY_BACKOFF_SECONDS,
-        timeout=ONCHAIN_HTTP_TIMEOUT,
+        timeout=attempt_timeout or ONCHAIN_HTTP_TIMEOUT,
         concurrency=TX_FETCH_CONCURRENCY,
         json_body=json_body,
         params=params,
@@ -729,10 +771,12 @@ async def _json_rpc(
     *,
     client: httpx.AsyncClient | None = None,
     deadline: float | None = None,
+    url: str | None = None,
+    attempt_timeout: float | None = None,
 ) -> JsonValue:
     """One JSON-RPC call, with a node's failure modes mapped to ours."""
     body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
-    endpoint = rpc_url(chain)
+    endpoint = url or rpc_url(chain)
     payload = await _request_json(
         "POST",
         endpoint,
@@ -742,8 +786,31 @@ async def _json_rpc(
         deadline=deadline,
         json_body=body,
         rpc=True,
+        attempt_timeout=attempt_timeout,
     )
     return payload.get("result") if isinstance(payload, dict) else None
+
+
+async def _from_any_node[T](chain: Chain, read: Callable[[str], Awaitable[T | None]], failed: set[str]) -> T | None:
+    """The first node's usable answer; a gap only when none has one.
+
+    ``read`` returns None for an answer it cannot use. Raises the last error,
+    or returns None when every node answered unusably. ``failed`` sends the
+    nodes that already failed to the back of the line.
+    """
+    error: Exception | None = None
+    for url in sorted(rpc_urls(chain), key=lambda node: node in failed):
+        try:
+            value = await read(url)
+        except (RuntimeError, ProviderRateLimited) as exc:
+            error = exc
+        else:
+            if value is not None:
+                return value
+        failed.add(url)
+    if error:
+        raise error
+    return None
 
 
 async def native_balance(
@@ -752,17 +819,23 @@ async def native_balance(
     *,
     client: httpx.AsyncClient | None = None,
     deadline: float | None = None,
+    failed_nodes: set[str] | None = None,
 ) -> Decimal | None:
-    """Native-coin balance in whole coins, or None when the node won't say."""
+    """Native-coin balance in whole coins, or None when no node will say."""
     _check_deadline(deadline)
-    if chain.kind == "bitcoin":
-        return await _bitcoin_balance(chain, address, client=client, deadline=deadline)
-    if chain.kind == "solana":
-        result = await _json_rpc(chain, "getBalance", [address], client=client, deadline=deadline)
-        raw = result.get("value") if isinstance(result, dict) else None
-    else:
-        raw = await _json_rpc(chain, "eth_getBalance", [address, "latest"], client=client, deadline=deadline)
-    return _scale(raw, chain.decimals) if raw is not None else None
+    method, params = ("getBalance", [address]) if chain.kind == "solana" else ("eth_getBalance", [address, "latest"])
+
+    async def read(url: str) -> Decimal | None:
+        if chain.kind == "bitcoin":
+            return await _bitcoin_balance(chain, address, url, client=client, deadline=deadline)
+        result = await _json_rpc(
+            chain, method, params, client=client, deadline=deadline, url=url, attempt_timeout=NODE_TIMEOUT_SECONDS
+        )
+        if chain.kind == "solana":
+            result = result.get("value") if isinstance(result, dict) else None
+        return _scale(result, chain.decimals) if result is not None else None
+
+    return await _from_any_node(chain, read, set() if failed_nodes is None else failed_nodes)
 
 
 def _within(timestamp: float, since: datetime | None, until: datetime | None) -> bool:
@@ -1813,6 +1886,7 @@ def _sats(raw: object) -> int:
 async def _bitcoin_balance(
     chain: Chain,
     address: str,
+    node: str,
     *,
     client: httpx.AsyncClient | None,
     deadline: float | None = None,
@@ -1825,8 +1899,17 @@ async def _bitcoin_balance(
     but not confirmed is money already gone, and reporting it as still held
     would overstate net worth for as long as the block takes.
     """
-    payload = await _esplora(chain, f"/address/{address}", client, deadline=deadline)
-    if not isinstance(payload, dict):
+    node = node.rstrip("/")
+    payload = await _request_json(
+        "GET",
+        f"{node}/address/{address}",
+        "Bitcoin indexer",
+        client,
+        endpoint=node,
+        deadline=deadline,
+        attempt_timeout=NODE_TIMEOUT_SECONDS,
+    )
+    if not isinstance(payload, dict) or not isinstance(payload.get("chain_stats"), dict):
         return None
     total = 0
     for key in ("chain_stats", "mempool_stats"):
@@ -2121,9 +2204,9 @@ async def token_holdings(
     else:
         return TokenRead()
     found.items.sort(key=lambda token: token.rank, reverse=True)
-    if len(found.items) > MAX_TOKENS_PER_ADDRESS:
-        found.reasons.add("token_position_limit")
-        found.items = found.items[:MAX_TOKENS_PER_ADDRESS]
+    kept = sum(token.trusted for token in found.items) + MAX_TOKENS_PER_ADDRESS
+    found.capped = [token.contract for token in found.items[kept:]]
+    found.items = found.items[:kept]
     return found
 
 
@@ -2158,6 +2241,34 @@ def _parsed_token_account(entry: object) -> tuple[str, Decimal] | None:
     return mint, quantity
 
 
+async def _solana_token_accounts(
+    chain: Chain,
+    address: str,
+    program: str,
+    client: httpx.AsyncClient | None,
+    *,
+    budget: TokenReadBudget,
+) -> list[tuple[str, Decimal]] | None:
+    async def read(url: str) -> list[tuple[str, Decimal]] | None:
+        result = await _json_rpc(
+            chain,
+            "getTokenAccountsByOwner",
+            [address, {"programId": program}, {"encoding": "jsonParsed"}],
+            client=client,
+            deadline=budget.deadline,
+            url=url,
+            attempt_timeout=NODE_TIMEOUT_SECONDS,
+        )
+        entries = result.get("value") if isinstance(result, dict) else None
+        if not isinstance(entries, list):
+            return None
+        accounts = [_parsed_token_account(entry) for entry in entries]
+        known = [account for account in accounts if account is not None]
+        return known if len(known) == len(accounts) else None
+
+    return await _from_any_node(chain, read, budget.failed_nodes)
+
+
 async def _solana_token_holdings(
     chain: Chain,
     address: str,
@@ -2169,25 +2280,15 @@ async def _solana_token_holdings(
 
     An incomplete inventory cannot supply authoritative summed quantities.
     Once the inventory is complete, successful pricing batches remain useful
-    even when a later batch fails or the request budget is exhausted.
+    even when a later batch fails or the request budget is exhausted. A mint of
+    a batch that was not answered is left out, so the sync keeps its old value.
     """
     quantities: dict[str, Decimal] = {}
     for program in SOLANA_TOKEN_PROGRAMS:
-        result = await _json_rpc(
-            chain,
-            "getTokenAccountsByOwner",
-            [address, {"programId": program}, {"encoding": "jsonParsed"}],
-            client=client,
-            deadline=budget.deadline,
-        )
-        entries = result.get("value") if isinstance(result, dict) else None
-        if not isinstance(entries, list):
+        accounts = await _solana_token_accounts(chain, address, program, client, budget=budget)
+        if accounts is None:
             return TokenRead(reasons={"token_inventory_unreadable"})
-        for entry in entries:
-            parsed = _parsed_token_account(entry)
-            if parsed is None:
-                return TokenRead(reasons={"token_inventory_unreadable"})
-            mint, quantity = parsed
+        for mint, quantity in accounts:
             if quantity > 0:
                 # One wallet can hold several accounts for the same mint, and
                 # the position is their sum, not whichever came back last.
@@ -2195,8 +2296,6 @@ async def _solana_token_holdings(
     if not quantities:
         return TokenRead()
     known, reasons = await _jupiter_tokens(list(quantities), client, budget=budget)
-    if any(mint not in known or known[mint]["price"] is None for mint in quantities):
-        reasons.add("token_price_unavailable")
     return TokenRead(
         items=[
             TokenHolding(
@@ -2208,7 +2307,7 @@ async def _solana_token_holdings(
                 trusted=meta["trusted"],
             )
             for mint, quantity in quantities.items()
-            if (meta := known.get(mint)) is not None and meta["price"] is not None
+            if (meta := known.get(mint)) is not None
         ],
         reasons=reasons,
     )
@@ -2263,13 +2362,12 @@ async def _jupiter_tokens(
         if not isinstance(payload, list):
             reasons.add("token_index_unreadable")
             break
+        readable = True
         for row in payload:
-            if not isinstance(row, dict):
-                reasons.add("token_index_unreadable")
-                continue
-            mint, symbol = row.get("id"), row.get("symbol")
+            mint, symbol = (row.get("id"), row.get("symbol")) if isinstance(row, dict) else (None, None)
             if not isinstance(mint, str) or mint not in batch or not isinstance(symbol, str) or not symbol:
                 reasons.add("token_index_unreadable")
+                readable = False
                 continue
             tags = row.get("tags")
             found[mint] = {
@@ -2279,7 +2377,90 @@ async def _jupiter_tokens(
             }
             if found[mint]["price"] is not None:
                 budget.prices[mint] = found[mint]
+        # A mint missing from a readable answer is one Jupiter does not know. In
+        # an unreadable one it may be the broken row.
+        if readable:
+            for mint in batch:
+                found.setdefault(mint, {"symbol": f"{mint[:4]}…{mint[-4:]}", "price": None, "trusted": False})
     return found, reasons
+
+
+async def _token_list(
+    chain: Chain, url: str, client: httpx.AsyncClient | None, *, deadline: float
+) -> list[ListedToken] | None:
+    cached = _token_lists.get(url)
+    if cached and time.monotonic() - cached[0] < TOKEN_LIST_TTL_SECONDS:
+        return cached[1]
+    payload = await _get_json(url, "Token list", client, deadline=deadline)
+    tokens = parse_token_list(payload, cast("int", chain.explorer_chain_id))
+    if tokens:
+        _token_lists[url] = time.monotonic(), tokens
+    return tokens
+
+
+async def _evm_balances(
+    chain: Chain,
+    address: str,
+    contracts: list[str],
+    client: httpx.AsyncClient | None,
+    *,
+    budget: TokenReadBudget,
+) -> list[int | None] | None:
+    async def batch(chunk: list[str]) -> list[int | None] | None:
+        call = {"to": MULTICALL3, "data": balance_call(address, chunk)}
+
+        async def read(url: str) -> list[int | None] | None:
+            result = await _json_rpc(
+                chain,
+                "eth_call",
+                [call, "latest"],
+                client=client,
+                deadline=budget.deadline,
+                url=url,
+                attempt_timeout=NODE_TIMEOUT_SECONDS,
+            )
+            return decode_balances(result, len(chunk))
+
+        return await _from_any_node(chain, read, budget.failed_nodes)
+
+    # The transport caps how many of these reach one node at a time. Exceptions
+    # are collected so that no batch is left running after one failed.
+    batches = await asyncio.gather(
+        *(batch(contracts[start : start + BALANCE_BATCH]) for start in range(0, len(contracts), BALANCE_BATCH)),
+        return_exceptions=True,
+    )
+    balances: list[int | None] = []
+    for found in batches:
+        if isinstance(found, BaseException):
+            raise found
+        if found is None:
+            return None
+        balances += found
+    return balances
+
+
+async def _llama_prices(
+    chain: Chain, contracts: list[str], client: httpx.AsyncClient | None, *, deadline: float
+) -> tuple[dict[str, Decimal], set[str]]:
+    """Confident prices, and the contracts whose price request failed."""
+    prices: dict[str, Decimal] = {}
+    failed: set[str] = set()
+    for start in range(0, len(contracts), PRICE_BATCH):
+        chunk = contracts[start : start + PRICE_BATCH]
+        coins = ",".join(f"{chain.key}:{contract}" for contract in chunk)
+        try:
+            payload = await _get_json(
+                f"{PRICE_URL}/{coins}", "DefiLlama", client, endpoint=PRICE_URL, deadline=deadline
+            )
+        except RuntimeError, ProviderRateLimited:
+            found = None
+        else:
+            found = parse_prices(payload, chain.key, chunk)
+        if found is None:
+            failed.update(chunk)
+        else:
+            prices.update(found)
+    return prices, failed
 
 
 async def _evm_token_holdings(
@@ -2289,73 +2470,44 @@ async def _evm_token_holdings(
     *,
     budget: TokenReadBudget,
 ) -> TokenRead:
-    """ERC-20 balances from Blockscout, which is keyless on every chain here.
+    """Balances of the listed ERC-20 contracts, read from the chain itself.
 
-    Deliberately not Etherscan: its token-balance endpoint is a paid tier,
-    where Blockscout answers balance, symbol, decimals, price and a reputation
-    verdict in one unauthenticated call. That also means token balances work on
-    a deployment with no ETHERSCAN_API_KEY, unlike EVM *tracing*.
-
-    The route is unpaginated and takes no type filter, so an address that has
-    been airdropped into the thousands can time the request out. The caller
-    treats that as "tokens unknown for this address" and keeps the native
-    holding, which is the honest reading — it is a failure to look, not a
-    finding that there is nothing there.
+    Being on the list is what vouches for a token, so a token that is not on it
+    is not seen. A position whose price could not be asked for is left out, so
+    the sync keeps its old value; one that was asked for and has no confident
+    price is listed with its quantity alone.
     """
-    if not chain.token_index_url:
+    if not chain.erc20_list_url:
         return TokenRead(reasons={"token_index_unavailable"})
-    payload = await _get_json(
-        f"{chain.token_index_url.rstrip('/')}/api/v2/addresses/{address}/token-balances",
-        "Blockscout",
-        client,
-        endpoint=chain.token_index_url.rstrip("/"),
-        deadline=budget.deadline,
-    )
-    found = TokenRead()
-    if not isinstance(payload, list):
+    try:
+        listed = await _token_list(chain, chain.erc20_list_url, client, deadline=budget.deadline)
+    except RuntimeError:
+        return TokenRead(reasons={"token_index_unavailable"})
+    if listed is None:
+        return TokenRead(reasons={"token_index_unreadable"})
+    balances = await _evm_balances(chain, address, [token.contract for token in listed], client, budget=budget)
+    if balances is None:
         return TokenRead(reasons={"token_inventory_unreadable"})
-    for row in payload:
-        token = row.get("token") if isinstance(row, dict) else None
-        if not isinstance(token, dict):
-            found.reasons.add("token_inventory_unreadable")
-            continue
-        if token.get("type") != "ERC-20":
-            continue
-        contract, symbol = token.get("address_hash") or token.get("address"), token.get("symbol")
-        if not isinstance(contract, str) or not contract or not isinstance(symbol, str) or not symbol:
-            found.reasons.add("token_inventory_unreadable")
-            continue
-        raw, decimals = row.get("value"), token.get("decimals")
-        if not _is_decimal_digits(raw) or not _is_decimal_digits(decimals):
-            found.reasons.add("token_inventory_unreadable")
-            continue
-        try:
-            if not 0 <= int(decimals) <= 255:
-                raise ValueError("Invalid token decimals")
-            quantity = _scale(raw, int(decimals))
-        except TypeError, ValueError:
-            found.reasons.add("token_inventory_unreadable")
-            continue
-        price = _decimal_or_none(token.get("exchange_rate"))
-        if quantity is None or quantity < 0:
-            found.reasons.add("token_inventory_unreadable")
-            continue
-        if quantity == 0:
-            continue
-        if price is None:
-            found.reasons.add("token_price_unavailable")
-            continue
-        found.items.append(
+    held = [(token, raw) for token, raw in zip(listed, balances, strict=True) if raw]
+    prices, failed = await _llama_prices(chain, [token.contract for token, _ in held], client, deadline=budget.deadline)
+    return TokenRead(
+        items=[
             TokenHolding(
                 chain_key=chain.key,
-                contract=contract.lower(),
-                symbol=symbol,
-                quantity=quantity,
-                usd_price=price,
-                trusted=token.get("reputation") == "ok",
+                contract=token.contract,
+                symbol=token.symbol,
+                quantity=Decimal(raw).scaleb(-token.decimals),
+                usd_price=prices.get(token.contract),
+                trusted=True,
             )
-        )
-    return found
+            for token, raw in held
+            if token.contract not in failed
+        ],
+        reasons={"token_price_unavailable"} if failed else set(),
+        # A contract that answered no balance may still be held: keep what the
+        # wallet had, without calling the whole read a gap.
+        unanswered=[token.contract for token, raw in zip(listed, balances, strict=True) if raw is None],
+    )
 
 
 def _decimal_or_none(raw: object) -> Decimal | None:
@@ -2469,7 +2621,7 @@ class OnChainProvider(BankProvider):
             **credentials,
             "addresses": sorted(entry.external_id for entry in watched),
             "sources": sorted(
-                (entry.chain.key, rpc_url(entry.chain), entry.chain.token_index_url) for entry in watched
+                (entry.chain.key, rpc_urls(entry.chain), entry.chain.erc20_list_url) for entry in watched
             ),
             "jupiter": JUPITER_TOKEN_URL,
         }
@@ -2490,22 +2642,27 @@ class OnChainProvider(BankProvider):
             prices = {}
         holdings: list[HoldingData] = []
         unreadable: list[str] = []
+        # Positions of a fully read address that are not listed, and must not be archived.
+        unlisted: list[str] = []
+        capped = 0
         reasons: set[str] = set()
         async with session() as client:
             for entry in watched:
                 entry_reasons: set[str] = set()
                 try:
-                    native = await self._native_holding(entry, prices, client, deadline=budget.deadline)
+                    native = await self._native_holding(entry, prices, client, budget=budget)
                     if native is not None:
                         holdings.append(native)
                 except OnchainDeadlineExceeded:
                     entry_reasons.add("time_budget")
                 except Exception:  # noqa: BLE001 -- the failed address is reported and the rest still sync
                     entry_reasons.add("native_unavailable")
+                read = TokenRead()
                 try:
-                    tokens, token_reasons = await self._token_holdings(entry, client, budget=budget)
+                    tokens, read = await self._token_holdings(entry, client, budget=budget)
                     holdings.extend(tokens)
-                    entry_reasons.update(token_reasons)
+                    entry_reasons.update(read.reasons)
+                    capped += len(read.capped)
                 except OnchainDeadlineExceeded:
                     entry_reasons.add("time_budget")
                 except ProviderRateLimited:
@@ -2515,21 +2672,21 @@ class OnChainProvider(BankProvider):
                 if entry_reasons:
                     unreadable.append(entry.external_id)
                     reasons.update(entry_reasons)
-        # Refusing an unvouched quote is not proof that the position is worth
-        # zero. Its quantity still syncs; the derived account total is unknown.
-        if any(h.quantity and h.unit_price is None for h in holdings):
-            reasons.add("untrusted_price")
+                else:
+                    unlisted.extend(f"{entry.external_id}:{contract}" for contract in read.unanswered + read.capped)
         metadata = {
             "observed_at": observed_at,
             "complete": not reasons,
             "reasons": sorted(reasons),
             "unreadable_count": len(unreadable),
+            # Read, but without a trusted price: held, and not in the total.
+            "unpriced_count": capped + sum(bool(h.quantity) and h.unit_price is None for h in holdings),
             "jupiter_batches": budget.batches_read,
         }
         for holding in holdings:
             holding.metadata = {**(holding.metadata or {}), "onchain_observation": metadata.copy()}
         self.holdings_observation = metadata
-        return HoldingsObservation(holdings, unreadable, metadata, time.monotonic())
+        return HoldingsObservation(holdings, unreadable + unlisted, metadata, time.monotonic())
 
     @staticmethod
     async def _native_holding(
@@ -2537,7 +2694,7 @@ class OnChainProvider(BankProvider):
         prices: dict[str, Decimal],
         client: httpx.AsyncClient,
         *,
-        deadline: float,
+        budget: TokenReadBudget,
     ) -> HoldingData | None:
         """The address's native-coin position, valued at Coinbase's spot.
 
@@ -2546,7 +2703,9 @@ class OnChainProvider(BankProvider):
         while protecting the native position from the archive sweep. A known
         zero quantity needs no price to establish a zero value.
         """
-        quantity = await native_balance(entry.chain, entry.address, client=client, deadline=deadline)
+        quantity = await native_balance(
+            entry.chain, entry.address, client=client, deadline=budget.deadline, failed_nodes=budget.failed_nodes
+        )
         if quantity is None:
             raise RuntimeError(f"No balance returned for {entry.external_id}")
         price = prices.get(entry.chain.symbol)
@@ -2575,7 +2734,7 @@ class OnChainProvider(BankProvider):
         client: httpx.AsyncClient,
         *,
         budget: TokenReadBudget,
-    ) -> tuple[list[HoldingData], set[str]]:
+    ) -> tuple[list[HoldingData], TokenRead]:
         """The address's token positions, valued only where the index vouches.
 
         An untrusted token is still reported, with its quantity and the quote
@@ -2624,7 +2783,7 @@ class OnChainProvider(BankProvider):
                     },
                 )
             )
-        return holdings, tokens.reasons
+        return holdings, tokens
 
     @staticmethod
     def _watched(credentials: dict[str, Any]) -> list[WatchedAddress]:

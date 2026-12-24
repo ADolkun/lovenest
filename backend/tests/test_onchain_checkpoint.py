@@ -218,7 +218,8 @@ async def test_api_continue_reuses_reads_preserves_branches_and_observation_time
         assert continued.status_code == 200, continued.text
         latest = continued.json()
         assert latest["request"] == canonical
-        assert calls == [("getTransaction", "late-larger"), ("getBalance", B)]
+        # B's null balance is unusable, so the next node is asked too.
+        assert calls == [("getTransaction", "late-larger"), ("getBalance", B), ("getBalance", B)]
         assert latest["nodes"][0]["balance"] == "0E-9"
         assert latest["nodes"][1]["balance"] is None
         assert latest["nodes"][0]["coverage"]["next_cursor"] is None
