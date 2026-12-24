@@ -357,7 +357,7 @@ export function ChatPanel({ agent, conversationId, onConversationCreated, focusS
             }
           }}
         />
-        <Button onClick={() => void send()} disabled={streaming || !input.trim()} className="shrink-0">
+        <Button onClick={() => void send()} disabled={streaming || !input.trim()} className="shrink-0" aria-label={t('widgets.assistant.send')}>
           {streaming ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
         </Button>
       </div>
