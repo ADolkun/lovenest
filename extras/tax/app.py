@@ -402,8 +402,9 @@ def writeoffs(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[st
                     continue
                 item = {"date": day.isoformat(), "description": description or "", "notes": notes or ""}
                 # A transaction repeating a tag in its notes counts once toward it.
-                for tag in dict.fromkeys(m.lower() for m in DED_TAG_RE.findall(notes or "")):
-                    tagged.append((tag, amount, item))
+                tagged.extend(
+                    (tag, amount, item) for tag in dict.fromkeys(m.lower() for m in DED_TAG_RE.findall(notes or ""))
+                )
             deduction_tags = _net_groups(tagged, "tag")
 
         return {

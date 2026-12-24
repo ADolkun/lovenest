@@ -226,14 +226,10 @@ def withdrawable_basis(rows: Iterable[AssetContribution], *, as_of: _date) -> De
 
 
 async def _treatments_by_group(session: AsyncSession, workspace_id: uuid.UUID) -> dict[uuid.UUID, str | None]:
-    return {
-        group_id: treatment
-        for group_id, treatment in (
-            await session.execute(
-                select(AssetGroup.id, AssetGroup.tax_treatment).where(AssetGroup.workspace_id == workspace_id)
-            )
-        ).all()
-    }
+    rows = await session.execute(
+        select(AssetGroup.id, AssetGroup.tax_treatment).where(AssetGroup.workspace_id == workspace_id)
+    )
+    return dict(rows.tuples().all())
 
 
 def _to_read(row: AssetContribution, as_of: _date) -> AssetContributionRead:

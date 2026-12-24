@@ -393,10 +393,10 @@ def parse_observations_csv(
                 )
             )
         except ValidationError as exc:
-            for error in exc.errors(include_input=False, include_url=False):
-                errors.append(
-                    {"row": index, "reason": "invalid_source_field", "field": ".".join(map(str, error["loc"]))}
-                )
+            errors.extend(
+                {"row": index, "reason": "invalid_source_field", "field": ".".join(map(str, error["loc"]))}
+                for error in exc.errors(include_input=False, include_url=False)
+            )
     return {
         "observations": observations,
         "errors": errors,

@@ -410,9 +410,11 @@ def _holding_conflicts(item: EvidenceLegInput, asset: Asset) -> list[str]:
     fields = []
     if item.asset_symbol and asset.ticker and item.asset_symbol.upper() != asset.ticker.upper():
         fields.append("asset_symbol")
-    for field in ("chain", "token_address", "provider_asset_id"):
-        if getattr(item, field) and getattr(item, field) != identity.get(field):
-            fields.append(field if identity.get(field) else "unverified_holding_identity")
+    fields.extend(
+        field if identity.get(field) else "unverified_holding_identity"
+        for field in ("chain", "token_address", "provider_asset_id")
+        if getattr(item, field) and getattr(item, field) != identity.get(field)
+    )
     if item.isin and item.isin != asset.isin:
         fields.append("isin")
     return list(dict.fromkeys(fields))
@@ -698,7 +700,7 @@ async def preview_evidence(
             if any(str(part.asset_transaction_id) in corrected_transactions for part in application_legs):
                 reasons.append("canonical_acquisition_corrected")
             candidates = []
-            for lid, eid, other, other_leg, canonical in pool:
+            for lid, eid, other, other_leg, _ in pool:
                 if other.reference == observation.reference or lid in {link.leg_id for link in related}:
                     continue
                 if _candidate(observation, item, other, other_leg, boundaries):
@@ -1846,11 +1848,13 @@ async def undo_evidence_import(session: AsyncSession, workspace_id: uuid.UUID, l
                 )
             ).all()
         )
-        if asset.connection_id:
-            # The provider's balance is independent evidence. An undo that
-            # would disagree with it needs an explicit later correction.
-            if asset_transaction_service._recompute(remaining, asset_type=asset.type)["units"] != asset.units:
-                raise HTTPException(409, "Undo would invalidate the provider balance; review dependent activity first")
+        # The provider's balance is independent evidence. An undo that
+        # would disagree with it needs an explicit later correction.
+        if (
+            asset.connection_id
+            and asset_transaction_service._recompute(remaining, asset_type=asset.type)["units"] != asset.units
+        ):
+            raise HTTPException(409, "Undo would invalidate the provider balance; review dependent activity first")
         asset_transaction_service._raise_if_oversell(remaining, asset_type=asset.type)
     for tx, leg in removable:
         if leg:

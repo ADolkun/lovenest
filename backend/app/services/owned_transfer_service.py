@@ -249,17 +249,19 @@ def _movement_reasons(state: dict[str, Any], leg_id: UUID) -> list[str]:
         reasons.append("principal_not_settled")
     if not source.get("provider_status"):
         reasons.append("provider_execution_unresolved")
-    for field in (
-        "chain",
-        "token_address",
-        "transaction_ref",
-        "leg_ref",
-        "source_address",
-        "raw_units",
-        "quantity_role",
-    ):
-        if not item.get(field):
-            reasons.append(f"missing_{field}")
+    reasons.extend(
+        f"missing_{field}"
+        for field in (
+            "chain",
+            "token_address",
+            "transaction_ref",
+            "leg_ref",
+            "source_address",
+            "raw_units",
+            "quantity_role",
+        )
+        if not item.get(field)
+    )
     if item.get("quantity_role") == "principal" and not item.get("destination_address"):
         reasons.append("missing_destination_address")
     if (
@@ -407,9 +409,11 @@ def _ownership_reasons(state: dict[str, Any], ownership_id: UUID, asset_id: UUID
         if asset
         else {}
     )
-    for field in ("chain", "token_address", "token_program"):
-        if identity.get(field) and identity[field] != item.get(field):
-            reasons.append("holding_asset_conflict")
+    reasons.extend(
+        "holding_asset_conflict"
+        for field in ("chain", "token_address", "token_program")
+        if identity.get(field) and identity[field] != item.get(field)
+    )
     # Choosing a previously unbound manual holding records the canonical mapping.
     return reasons
 

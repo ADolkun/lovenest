@@ -365,9 +365,12 @@ def _replacement(
     source_currency = observation.source_fields.get(f"{field}_currency")
     if source_currency and source_currency != asset.currency:
         reasons.append("selected_amount_currency_conflict")
-    if amount is not None and semantics.decimal_places is not None:
-        if amount != amount.quantize(Decimal(1).scaleb(-semantics.decimal_places)):
-            reasons.append("declared_precision_conflicts_with_source")
+    if (
+        amount is not None
+        and semantics.decimal_places is not None
+        and amount != amount.quantize(Decimal(1).scaleb(-semantics.decimal_places))
+    ):
+        reasons.append("declared_precision_conflicts_with_source")
     # The association records distinct meanings. Never apply _price's generic
     # derived-execution fallback or infer a residual fee from a rounded price.
     if reasons:

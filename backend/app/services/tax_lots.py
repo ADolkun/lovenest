@@ -177,7 +177,7 @@ def build_lots(transactions: list[AssetTransaction], *, as_of: date, asset_type:
             short_qty = Decimal("0")
             while remaining > 0 and open_lots:
                 lot = open_lots[0]
-                taken = lot["quantity"] if lot["quantity"] <= remaining else remaining
+                taken = min(lot["quantity"], remaining)
                 # §1234 again: a written lot never ages into the long column,
                 # however many anniversaries it sat through.
                 if not lot["written"] and is_long_term(lot["acquired"], tx.date):

@@ -430,7 +430,7 @@ def estimate_taxes(inp: dict[str, Any]) -> dict[str, Any]:
 
     ca_standard = a["ca_standard_deduction_mfj"]
     ca_itemized = itemized_deductions  # simplified: same itemized figure as federal.
-    ca_deduction_used = ca_itemized if ca_itemized > ca_standard else ca_standard
+    ca_deduction_used = max(ca_standard, ca_itemized)
     notes.append(
         "CA itemized deductions modeled as equal to the federal itemized figure "
         "(real CA Schedule CA adjustments not applied)."

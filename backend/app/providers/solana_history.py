@@ -236,7 +236,7 @@ def decode_solana_transaction(
                     "period": "observation_only",
                 }
             )
-    for account, token in tokens.items():
+    for token in tokens.values():
         token["owner"] = next(iter(token["owners"])) if len(token["owners"]) == 1 else None
         if token["owner"] is None:
             gaps.append("unresolved_historical_owner")
@@ -1133,7 +1133,7 @@ async def collect_solana_history(
                 try:
                     # A page cursor advances only after its pending payloads
                     # have been retained, so cancellation cannot skip its tail.
-                    for page_number in range(MAX_HISTORY_PAGES):
+                    for _ in range(MAX_HISTORY_PAGES):
                         if stream["pending"]:
                             pending = list(stream["pending"])
                             stream["payload_gaps"] = []

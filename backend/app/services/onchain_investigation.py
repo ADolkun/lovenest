@@ -164,11 +164,16 @@ def walk_evidence(
         for relation in event.mechanics:
             if relation.get("kind") in {"swap", "wrap", "unwrap"} and leg.key in relation.get("legs", []):
                 for sibling in event.legs:
-                    if sibling.key in relation["legs"] and sibling.leg_id != leg.leg_id and _qualified(sibling):
-                        if (request.direction == "out" and sibling.direction == "in") or (
-                            request.direction == "in" and sibling.direction == "out"
-                        ):
-                            queue.append((event, sibling, depth + 1, relation["kind"], since, until))
+                    if (
+                        sibling.key in relation["legs"]
+                        and sibling.leg_id != leg.leg_id
+                        and _qualified(sibling)
+                        and (
+                            (request.direction == "out" and sibling.direction == "in")
+                            or (request.direction == "in" and sibling.direction == "out")
+                        )
+                    ):
+                        queue.append((event, sibling, depth + 1, relation["kind"], since, until))
         if event.kind == "bridge" or any(item.get("kind") == "bridge" for item in event.mechanics):
             bridges = _bridge_targets(event, leg, events, request.direction)
             if not bridges:

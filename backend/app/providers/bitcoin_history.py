@@ -335,13 +335,13 @@ def decode_bitcoin_transaction(
         lookup = prevouts.get(outpoint, {})
         if lookup:
             candidate = lookup.get("output", {})
-            for field in ("value", "scriptpubkey", "scriptpubkey_address"):
-                if (
-                    resolved.get(field) is not None
-                    and candidate.get(field) is not None
-                    and resolved[field] != candidate[field]
-                ):
-                    gaps.append("prevout_conflict")
+            gaps.extend(
+                "prevout_conflict"
+                for field in ("value", "scriptpubkey", "scriptpubkey_address")
+                if resolved.get(field) is not None
+                and candidate.get(field) is not None
+                and resolved[field] != candidate[field]
+            )
             resolved = {**candidate, **{key: value for key, value in resolved.items() if value is not None}}
         units = _satoshis(resolved.get("value"))
         owned = _owned(resolved, inventory)

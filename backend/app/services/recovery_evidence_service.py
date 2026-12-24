@@ -905,11 +905,12 @@ def _validate_review(
         raise HTTPException(422, "An acquisition correspondence remains a candidate pending provenance review")
     if data.relation_kind == "owned_transfer_reference" and not data.owned_transfer_id:
         raise HTTPException(422, "Use an existing confirmed owned transfer")
-    if state["observations"][entry.observation_id].group_id != state["observations"][
-        target.observation_id
-    ].group_id and data.relation_kind in {"receipt_disposition", "owned_transfer_reference"}:
-        if not data.owned_transfer_id:
-            raise HTTPException(422, "A cross-account disposition requires a supported owned-transfer link")
+    if (
+        state["observations"][entry.observation_id].group_id != state["observations"][target.observation_id].group_id
+        and data.relation_kind in {"receipt_disposition", "owned_transfer_reference"}
+        and not data.owned_transfer_id
+    ):
+        raise HTTPException(422, "A cross-account disposition requires a supported owned-transfer link")
     if data.relation_kind in {"receipt_disposition", "owned_transfer_reference"}:
         receipt = movements._application(state, entry.leg_id)
         if (

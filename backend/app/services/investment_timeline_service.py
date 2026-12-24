@@ -901,9 +901,9 @@ async def _project(
                         review_url=_review_url(group_id, "recovery"),
                     )
                 )
-    for identifier in aliases:
+    for identifier, first in aliases.items():
         seen = {identifier}
-        target = aliases[identifier]
+        target = first
         while target in aliases and target not in seen:
             seen.add(target)
             target = aliases[target]

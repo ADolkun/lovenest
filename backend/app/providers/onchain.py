@@ -2166,9 +2166,11 @@ async def _bitcoin_transfers(
             coverage.unsupported_payloads += 1
             coverage.gap("unsupported_payload")
             continue
-        for transfer in _bitcoin_deltas(chain, row, address):
-            if _within(transfer.occurred_at.timestamp(), since, until):
-                found.append(transfer)
+        found.extend(
+            transfer
+            for transfer in _bitcoin_deltas(chain, row, address)
+            if _within(transfer.occurred_at.timestamp(), since, until)
+        )
     found.sort(key=lambda transfer: transfer.occurred_at, reverse=True)
     trimmed = _closest_to_horizon(found, limit, since)
     coverage.omitted_transfers = len(found) - len(trimmed)

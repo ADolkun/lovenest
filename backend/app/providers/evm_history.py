@@ -246,9 +246,11 @@ def decode_evm_transaction(
         for field, normalize, actual in comparisons:
             if field in row and normalize(row[field]) != normalize(actual):
                 gaps.append("index_receipt_transaction_disagreement")
-        for field in ("from", "to"):
-            if field in row and _hex(_mapping(row[field]).get("hash", row[field]), 20) != _hex(tx.get(field), 20):
-                gaps.append("index_receipt_transaction_disagreement")
+        gaps.extend(
+            "index_receipt_transaction_disagreement"
+            for field in ("from", "to")
+            if field in row and _hex(_mapping(row[field]).get("hash", row[field]), 20) != _hex(tx.get(field), 20)
+        )
         if _index_time(row) is not None and when is not None and _index_time(row) != when:
             gaps.append("source_timestamp_disagreement")
     finalized = finality.get("finalized") or {}

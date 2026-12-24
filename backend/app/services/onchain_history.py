@@ -266,7 +266,7 @@ def reconcile_history(archive: dict[str, Any]) -> list[dict[str, Any]]:
         scope_gaps = set()
         scoped_slots = []
         interpretation_gaps = set()
-        for transaction, version in versions:
+        for _, version in versions:
             if version.get("in_requested_window") is False:
                 continue
             observations = [
