@@ -8,7 +8,8 @@ unpackaged=$(find app mcp_server -name '*.py' | while read -r file; do
   directory=${file%/*}
   while :; do
     [ -f "$directory/__init__.py" ] || echo "$directory"
-    case $directory in */*) directory=${directory%/*} ;; *) break ;; esac
+    # Parenthesized patterns: macOS sh cannot parse the bare form inside $(...).
+    case $directory in (*/*) directory=${directory%/*} ;; (*) break ;; esac
   done
 done | sort -u)
 if [ -n "$unpackaged" ]; then
