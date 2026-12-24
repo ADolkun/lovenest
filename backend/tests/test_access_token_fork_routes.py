@@ -4,22 +4,27 @@ the scope of what the undo removes, not only `transactions:write`.
 """
 
 import uuid
+from typing import Any
 
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.import_log import ImportLog
+from app.models.user import User
+from app.models.workspace import Workspace
 
 
-async def _token(client: AsyncClient, headers: dict, scopes: list[str]) -> dict:
+async def _token(client: AsyncClient, headers: dict[str, Any], scopes: list[str]) -> dict[str, Any]:
     resp = await client.post("/api/access-tokens", headers=headers, json={"name": "script", "scopes": scopes})
     assert resp.status_code == 201, resp.text
     return {"Authorization": f"Bearer {resp.json()['token']}"}
 
 
 @pytest.mark.asyncio
-async def test_an_assets_token_reads_holdings_but_not_tax_or_evidence(client: AsyncClient, auth_headers: dict) -> None:
+async def test_an_assets_token_reads_holdings_but_not_tax_or_evidence(
+    client: AsyncClient, auth_headers: dict[str, Any]
+) -> None:
     bearer = await _token(client, auth_headers, ["assets:write"])
     assert (await client.get("/api/assets", headers=bearer)).status_code == 200
     asset_id = uuid.uuid4()
@@ -35,7 +40,7 @@ async def test_an_assets_token_reads_holdings_but_not_tax_or_evidence(client: As
         assert (await client.get(path, headers=bearer)).status_code == 403, path
 
 
-async def _log(session: AsyncSession, workspace, user, entity: str) -> ImportLog:
+async def _log(session: AsyncSession, workspace: Workspace, user: User, entity: str) -> ImportLog:
     log = ImportLog(
         user_id=user.id,
         workspace_id=workspace.id,
@@ -62,13 +67,13 @@ async def _log(session: AsyncSession, workspace, user, entity: str) -> ImportLog
 )
 async def test_undoing_an_import_needs_the_scope_of_what_it_removes(
     client: AsyncClient,
-    auth_headers: dict,
+    auth_headers: dict[str, Any],
     session: AsyncSession,
-    test_workspace,
-    test_user,
-    entity,
-    scopes,
-    allowed,
+    test_workspace: Workspace,
+    test_user: User,
+    entity: str,
+    scopes: list[str],
+    allowed: bool,
 ) -> None:
     log = await _log(session, test_workspace, test_user, entity)
     bearer = await _token(client, auth_headers, scopes)
@@ -83,7 +88,7 @@ async def test_undoing_an_import_needs_the_scope_of_what_it_removes(
 @pytest.mark.asyncio
 async def test_an_assets_token_neither_sets_nor_reads_a_wallets_tax_treatment(
     client: AsyncClient,
-    auth_headers: dict,
+    auth_headers: dict[str, Any],
 ) -> None:
     """The treatment decides what the tax planner counts, and the tax routes
     are closed to tokens; managing wallets otherwise stays open.

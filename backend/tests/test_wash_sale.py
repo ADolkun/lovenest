@@ -9,6 +9,7 @@ promise that nothing here adjusts a basis.
 import uuid
 from datetime import date
 from decimal import Decimal
+from typing import Any
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -37,7 +38,7 @@ def _buy(
     wallet: str = "Individual",
     treatment: str = "taxable",
     wallet_id: str = SELLING_WALLET,
-) -> dict:
+) -> dict[str, Any]:
     return {
         "date": when,
         "quantity": Decimal("1"),
@@ -48,18 +49,18 @@ def _buy(
     }
 
 
-def _elsewhere(when: date, wallet: str = "ROTH IRA", treatment: str = "roth") -> dict:
+def _elsewhere(when: date, wallet: str = "ROTH IRA", treatment: str = "roth") -> dict[str, Any]:
     return _buy(when, wallet, treatment, wallet_id=f"wallet-{wallet}")
 
 
 def _assess(
-    acquisitions: list[dict],
+    acquisitions: list[dict[str, Any]],
     *,
     asset_type: str | None = "stock",
     reportable: bool = True,
     at_loss: bool = True,
-    holdings: list[dict] | None = None,
-) -> dict:
+    holdings: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     return assess(
         asset_type=asset_type,
         reportable=reportable,
@@ -125,7 +126,7 @@ def test_securities_are_covered(asset_type: str) -> None:
 @pytest.mark.parametrize(
     "asset_type", ["crypto", "cash_equivalent", "real_estate", "vehicle", "valuable", "other", None]
 )
-def test_uncovered_classes_never_warn(asset_type) -> None:
+def test_uncovered_classes_never_warn(asset_type: str | None) -> None:
     # Crypto is property rather than a security, so the rule does not reach it.
     result = _assess([_buy(date(2026, 6, 20))], asset_type=asset_type)
     assert is_covered(asset_type) is False
@@ -193,7 +194,9 @@ def test_a_wallet_holding_it_without_a_recent_buy_is_named_but_does_not_warn() -
     assert [w["wallet"] for w in result["wallets"]] == ["ROTH IRA"]
 
 
-async def _wallet(session, test_user, test_workspace, name: str, treatment: str) -> AssetGroup:
+async def _wallet(
+    session: AsyncSession, test_user: User, test_workspace: Workspace, name: str, treatment: str
+) -> AssetGroup:
     wallet = AssetGroup(
         id=uuid.uuid4(),
         user_id=test_user.id,
@@ -211,10 +214,10 @@ async def _wallet(session, test_user, test_workspace, name: str, treatment: str)
 
 
 async def _holding(
-    session,
-    test_user,
-    test_workspace,
-    group_id,
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    group_id: uuid.UUID | None,
     *,
     ticker: str,
     buys: list[tuple[str, date]],

@@ -86,7 +86,9 @@ def test_an_irregular_series_still_reports_its_total() -> None:
     assert result["run_rate"] is None
 
 
-async def _wallet(session, user, workspace, name: str, treatment: str = "taxable") -> AssetGroup:
+async def _wallet(
+    session: AsyncSession, user: User, workspace: Workspace, name: str, treatment: str = "taxable"
+) -> AssetGroup:
     wallet = AssetGroup(
         id=uuid.uuid4(),
         user_id=user.id,
@@ -103,7 +105,15 @@ async def _wallet(session, user, workspace, name: str, treatment: str = "taxable
     return wallet
 
 
-async def _holding(session, user, workspace, *, ticker: str, account_external_id=None, group_id=None) -> Asset:
+async def _holding(
+    session: AsyncSession,
+    user: User,
+    workspace: Workspace,
+    *,
+    ticker: str,
+    account_external_id: str | None = None,
+    group_id: uuid.UUID | None = None,
+) -> Asset:
     asset = Asset(
         id=uuid.uuid4(),
         user_id=user.id,
@@ -123,7 +133,7 @@ async def _holding(session, user, workspace, *, ticker: str, account_external_id
     return asset
 
 
-async def _account(session, user, workspace, *, external_id: str) -> Account:
+async def _account(session: AsyncSession, user: User, workspace: Workspace, *, external_id: str) -> Account:
     account = Account(
         id=uuid.uuid4(),
         user_id=user.id,
@@ -138,7 +148,9 @@ async def _account(session, user, workspace, *, external_id: str) -> Account:
     return account
 
 
-def _credit(user, workspace, account, *, description: str, amount: str, when: date) -> Transaction:
+def _credit(
+    user: User, workspace: Workspace, account: Account, *, description: str, amount: str, when: date
+) -> Transaction:
     return Transaction(
         id=uuid.uuid4(),
         user_id=user.id,

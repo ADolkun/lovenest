@@ -2,9 +2,10 @@
 
 import uuid
 from datetime import UTC, date, datetime, tzinfo
-from typing import Self
+from typing import ClassVar, Self
 
 import pytest
+from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core import app_clock
@@ -17,9 +18,13 @@ from app.tasks import invoice_schedule_tasks
 from tests.clock_helpers import instant_in
 
 
+class FrozenDatetime(datetime):
+    instant: ClassVar[datetime]
+
+
 @pytest.fixture
-def frozen_clock(monkeypatch):
-    class FixedDatetime(datetime):
+def frozen_clock(monkeypatch: pytest.MonkeyPatch) -> type[FrozenDatetime]:
+    class FixedDatetime(FrozenDatetime):
         instant = datetime(2026, 10, 5, 1, tzinfo=UTC)
 
         @classmethod
@@ -39,7 +44,14 @@ def frozen_clock(monkeypatch):
     ],
 )
 async def test_schedule_creation_keeps_the_workspace_first_period(
-    client, auth_headers, session, test_workspace, frozen_clock, zone, instant, local_day
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    session: AsyncSession,
+    test_workspace: Workspace,
+    frozen_clock: type[FrozenDatetime],
+    zone: str,
+    instant: datetime,
+    local_day: date,
 ) -> None:
     frozen_clock.instant = instant
     test_workspace.kind = "business"
@@ -49,7 +61,8 @@ async def test_schedule_creation_keeps_the_workspace_first_period(
     headers = {**auth_headers, "X-Workspace-Id": str(test_workspace.id)}
 
     # Both choosing "today" and leaving the default must keep period one.
-    for dates in ({"start_date": local_day.isoformat()}, {}):
+    date_choices: tuple[dict[str, str], ...] = ({"start_date": local_day.isoformat()}, {})
+    for dates in date_choices:
         response = await client.post(
             "/api/invoice-schedules",
             headers=headers,
@@ -74,7 +87,13 @@ async def test_schedule_creation_keeps_the_workspace_first_period(
     ],
 )
 async def test_schedule_worker_uses_each_workspace_calendar(
-    session, test_user, test_workspace, frozen_clock, zone, instant, expected_count
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    frozen_clock: type[FrozenDatetime],
+    zone: str,
+    instant: datetime,
+    expected_count: int,
 ) -> None:
     frozen_clock.instant = instant
     test_workspace.timezone = zone
@@ -106,7 +125,13 @@ async def test_schedule_worker_uses_each_workspace_calendar(
     [("UTC", "America/Los_Angeles", 0), ("America/Los_Angeles", "UTC", 1)],
 )
 async def test_schedule_worker_reads_past_a_stale_application_timezone(
-    session, test_user, test_workspace, frozen_clock, cached_zone, saved_zone, expected_count
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    frozen_clock: type[FrozenDatetime],
+    cached_zone: str,
+    saved_zone: str,
+    expected_count: int,
 ) -> None:
     setting = AppSetting(key="timezone", value=cached_zone)
     session.add(setting)

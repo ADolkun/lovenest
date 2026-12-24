@@ -11,10 +11,15 @@ import os
 import pathlib
 import unittest
 import uuid
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
+from typing import TYPE_CHECKING, Any
 from unittest import mock
 
 import app
+
+if TYPE_CHECKING:
+    import psycopg
 
 TEST_DB = os.environ.get("TAX_TEST_DATABASE_URL", "")
 SEMANTICS = pathlib.Path(__file__).resolve().parents[2] / "backend" / "app" / "services" / "transaction_semantics.py"
@@ -97,7 +102,7 @@ class LedgerQueryTest(unittest.TestCase):
         self.software = self._row("categories", name="Software", group_id=self.business)
         self.travel = self._row("categories", name="Travel", group_id=self.business)
 
-    def _row(self, table, **values):
+    def _row(self, table: str, **values: object) -> object:
         values.setdefault("id", uuid.uuid4())
         self.conn.execute(
             f"INSERT INTO {table} ({', '.join(values)}) VALUES ({', '.join(f'%({k})s' for k in values)})",
@@ -105,7 +110,9 @@ class LedgerQueryTest(unittest.TestCase):
         )
         return values["id"]
 
-    def _txn(self, type_, amount, category=None, account=None, **extra):
+    def _txn(
+        self, type_: str, amount: float, category: object = None, account: object = None, **extra: object
+    ) -> object:
         extra.setdefault("date", "2026-03-01")
         extra.setdefault("description", "TEST")
         return self._row(
@@ -118,7 +125,7 @@ class LedgerQueryTest(unittest.TestCase):
             **extra,
         )
 
-    def _link(self, reimbursement, expense, amount) -> None:
+    def _link(self, reimbursement: object, expense: object, amount: float) -> None:
         self._row(
             "transaction_reimbursements",
             workspace_id=WS,
@@ -128,10 +135,10 @@ class LedgerQueryTest(unittest.TestCase):
         )
 
     @contextmanager
-    def _db(self):
+    def _db(self) -> Generator[psycopg.Connection[tuple[Any, ...]]]:
         yield self.conn
 
-    def _call(self, endpoint):
+    def _call(self, endpoint: Callable[[dict[str, str]], dict[str, Any]]) -> dict[str, Any]:
         with (
             mock.patch.object(app, "DATABASE_URL", "postgresql://test"),
             mock.patch.object(app, "HUB_WORKSPACE_ID", WS),

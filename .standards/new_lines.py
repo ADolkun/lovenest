@@ -64,6 +64,8 @@ PYREFLY_KEYS = (
     "python-interpreter-path",
     "site-package-path",
     "search-path",
+    "python-platform",
+    "python_platform",
 )
 # Fixed limits, so that ruff's lower defaults do not tighten the strict run.
 RUFF_SETTINGS = (
@@ -75,6 +77,9 @@ RUFF_SETTINGS = (
     "lint.pylint.max-statements=80",
 )
 PYREFLY_ERRORS = ("not-required-key-access", "redundant-cast", "unreachable")
+# What only the Linux run has of these is left to CI on Linux: that run skips blocks, and its platform's packages
+# need not be installed here.
+LINUX_LEFT_TO_CI = ("unreachable", "unused-ignore", "missing-import")
 JSON_FILES = ("--output-format", "json", "--")
 # A repository's copy of this folder, which its hash file checks.
 COPY = ".standards/"
@@ -493,20 +498,51 @@ def pyrefly_config(folder: Path, config: dict[str, Any]) -> str:
     return "\n".join([*lines, *(f"{name} = {toml(level)}" for name, level in errors.items()), ""])
 
 
+def pyrefly_report(command: list[str], group: list[str]) -> tuple[list[dict[str, Any]], set[str]]:
+    done = run(command, "pyrefly")
+    report = cast("dict[str, Any]", read_json(done, "pyrefly"))
+    modules = re.search(r"([\d,]+) modules? \(", done.stderr)
+    return report["errors"], all_or_none(int(modules[1].replace(",", "")) if modules else 0, group)
+
+
+def place(row: dict[str, Any]) -> tuple[object, ...]:
+    return tuple(row[key] for key in ("path", "name", "line", "column", "stop_line", "stop_column"))
+
+
+def with_linux(host: list[dict[str, Any]], linux: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """This machine's findings, less each unused-ignore that Linux needs, then those that only Linux has."""
+    unused_there = {place(row) for row in linux if row["name"] == "unused-ignore"}
+    kept = [row for row in host if row["name"] != "unused-ignore" or place(row) in unused_there]
+    # One range can hold two findings of a name, which only the message tells apart.
+    here = {(place(row), row["concise_description"]) for row in host}
+    return kept + [
+        row | {"concise_description": f"on Linux: {row['concise_description']}"}
+        for row in linux
+        if row["name"] not in LINUX_LEFT_TO_CI and (place(row), row["concise_description"]) not in here
+    ]
+
+
 def pyrefly(files: list[str]) -> tuple[list[Finding], set[str]]:
     binary = tool("pyrefly", "pyrefly")
     found: list[Finding] = []
     seen: set[str] = set()
     for folder, (config, group) in projects(files, "pyrefly").items():
-        with tempfile.TemporaryDirectory() as temporary:
+        # CI runs on Linux, where a name that only this machine's platform has is missing.
+        named = "python-platform" in config or "python_platform" in config
+        platforms: list[tuple[str, ...]] = [()]
+        if sys.platform != "linux" and not named:
+            platforms.append(("--python-platform", "linux"))
+        with tempfile.TemporaryDirectory() as temporary, ThreadPoolExecutor() as pool:
             generated = Path(temporary, "pyrefly.toml")
             generated.write_text(pyrefly_config(folder, config), encoding="utf-8")
             options = ("-c", str(generated), "--min-severity=warn", "--summary=full", *JSON_FILES)
-            done = run([binary, "check", *options, *group], "pyrefly")
-        report = cast("dict[str, Any]", read_json(done, "pyrefly"))
-        modules = re.search(r"([\d,]+) modules? \(", done.stderr)
-        seen |= all_or_none(int(modules[1].replace(",", "")) if modules else 0, group)
-        for row in report["errors"]:
+            commands = [[binary, "check", *platform, *options, *group] for platform in platforms]
+            reports = list(pool.map(pyrefly_report, commands, [group] * len(commands)))
+        rows, looked_at = reports[0]
+        for linux_rows, linux_looked_at in reports[1:]:
+            rows, looked_at = with_linux(rows, linux_rows), looked_at & linux_looked_at
+        seen |= looked_at
+        for row in rows:
             if row["name"] == "parse-error":
                 msg = f"pyrefly could not read {row['path']}: {row['description']}"
                 raise UncheckedError(msg)

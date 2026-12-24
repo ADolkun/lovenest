@@ -12,6 +12,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
+from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account
@@ -21,7 +22,7 @@ from app.models.transaction import Transaction
 from app.models.transaction_split import TransactionSplit
 from app.models.user import User
 from app.models.workspace import Workspace, WorkspaceMember
-from app.schemas.budget import BudgetCreate
+from app.schemas.budget import BudgetCreate, BudgetVsActual
 from app.services.budget_service import create_budget, get_budget_vs_actual
 from app.services.dashboard_service import (
     get_monthly_trend,
@@ -34,7 +35,7 @@ NEXT_MONTH = date(2025, 4, 1)
 DAY = date(2025, 3, 10)
 
 
-async def _account(session: AsyncSession, user_id, name: str = "Checking") -> Account:
+async def _account(session: AsyncSession, user_id: uuid.UUID, name: str = "Checking") -> Account:
     account = Account(
         id=uuid.uuid4(),
         user_id=user_id,
@@ -48,7 +49,7 @@ async def _account(session: AsyncSession, user_id, name: str = "Checking") -> Ac
     return account
 
 
-async def _category(session: AsyncSession, user_id, name: str, *, is_income: bool = False) -> Category:
+async def _category(session: AsyncSession, user_id: uuid.UUID, name: str, *, is_income: bool = False) -> Category:
     category = Category(
         id=uuid.uuid4(),
         user_id=user_id,
@@ -64,7 +65,7 @@ async def _category(session: AsyncSession, user_id, name: str, *, is_income: boo
 
 async def _txn(
     session: AsyncSession,
-    user_id,
+    user_id: uuid.UUID,
     account: Account,
     amount: str,
     txn_type: str,
@@ -92,7 +93,7 @@ async def _txn(
     return txn
 
 
-async def _group(session: AsyncSession, owner_id) -> Group:
+async def _group(session: AsyncSession, owner_id: uuid.UUID) -> Group:
     group = Group(id=uuid.uuid4(), user_id=owner_id, name="Trip", default_currency="BRL")
     session.add(group)
     await session.flush()
@@ -105,7 +106,7 @@ async def _member(
     name: str,
     *,
     is_self: bool = False,
-    linked_user_id=None,
+    linked_user_id: uuid.UUID | None = None,
 ) -> GroupMember:
     member = GroupMember(
         id=uuid.uuid4(),
@@ -164,12 +165,14 @@ async def _other_user(session: AsyncSession) -> User:
     return user
 
 
-async def _spending(session, workspace_id, user_id) -> dict[str, float]:
+async def _spending(session: AsyncSession, workspace_id: uuid.UUID, user_id: uuid.UUID) -> dict[str, float]:
     rows = await get_spending_by_category(session, workspace_id, user_id, month=MONTH)
     return {row.category_name: row.total for row in rows}
 
 
-async def _budget_row(session, workspace_id, user_id, category: Category, month: date):
+async def _budget_row(
+    session: AsyncSession, workspace_id: uuid.UUID, user_id: uuid.UUID, category: Category, month: date
+) -> BudgetVsActual:
     rows = await get_budget_vs_actual(session, workspace_id, user_id, month=month)
     return next(row for row in rows if row.category_id == category.id)
 
@@ -178,7 +181,8 @@ async def _register_to_char(session: AsyncSession) -> None:
     """The monthly trend buckets with Postgres `to_char`; SQLite needs a stand-in."""
     raw = await session.connection()
 
-    def _install(sync_conn) -> None:
+    def _install(sync_conn: Connection) -> None:
+        assert sync_conn.connection.dbapi_connection is not None
         sync_conn.connection.dbapi_connection.create_function(
             "to_char",
             2,
@@ -190,7 +194,7 @@ async def _register_to_char(session: AsyncSession) -> None:
 
 async def _dining_with_more_back_than_spent_and_a_viewer_share(
     session: AsyncSession,
-    user_id,
+    user_id: uuid.UUID,
 ) -> Category:
     """The user's own Dining rows net to -30; their share of a friend's dinner
     filed under the same category is 40.

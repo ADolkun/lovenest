@@ -21,8 +21,10 @@ and every reader must give each of them the same figure.
 import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import Any, cast
 
 import pytest
+from sqlalchemy.engine.interfaces import DBAPIConnection
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.account import Account
@@ -53,7 +55,7 @@ async def month_of_cases(
     food, transport, salary = test_categories
     ws = test_workspace.id
 
-    def account(name, type_):
+    def account(name: str, type_: str) -> Account:
         return Account(
             id=uuid.uuid4(),
             user_id=test_user.id,
@@ -72,7 +74,15 @@ async def month_of_cases(
     session.add_all([checking, card, savings])
     await session.flush()
 
-    def tx(acct, amount, day, type_, description, category=None, **extra):
+    def tx(
+        acct: Account,
+        amount: str,
+        day: int,
+        type_: str,
+        description: str,
+        category: Category | None = None,
+        **extra: object,
+    ) -> Transaction:
         return Transaction(
             id=uuid.uuid4(),
             user_id=test_user.id,
@@ -155,18 +165,22 @@ async def month_of_cases(
     await session.commit()
 
 
-async def test_dashboard_card(session, test_user, test_workspace, month_of_cases) -> None:
+async def test_dashboard_card(
+    session: AsyncSession, test_user: User, test_workspace: Workspace, month_of_cases: None
+) -> None:
     summary = await dashboard_service.get_summary(session, test_workspace.id, test_user.id, MONTH)
     assert summary.monthly_income_primary == pytest.approx(INCOME)
     assert summary.monthly_expenses_primary == pytest.approx(EXPENSES)
 
 
-async def test_income_expense_report(session, test_user, test_workspace, month_of_cases) -> None:
+async def test_income_expense_report(
+    session: AsyncSession, test_user: User, test_workspace: Workspace, month_of_cases: None
+) -> None:
     if session.bind.dialect.name == "sqlite":
         # The report buckets by `to_char(date, 'YYYY-MM')`; PostgreSQL has it.
         connection = await session.connection()
         await connection.run_sync(
-            lambda conn: conn.connection.dbapi_connection.create_function(
+            lambda conn: cast("DBAPIConnection", conn.connection.dbapi_connection).create_function(
                 "to_char", 2, lambda value, _fmt: None if value is None else str(value)[:7]
             )
         )
@@ -183,7 +197,9 @@ async def test_income_expense_report(session, test_user, test_workspace, month_o
     assert totals["expenses"] == pytest.approx(EXPENSES)
 
 
-async def test_category_statement(session, test_user, test_workspace, month_of_cases) -> None:
+async def test_category_statement(
+    session: AsyncSession, test_user: User, test_workspace: Workspace, month_of_cases: None
+) -> None:
     statement = await get_category_statement(
         session,
         test_workspace.id,
@@ -196,7 +212,7 @@ async def test_category_statement(session, test_user, test_workspace, month_of_c
     assert statement.expenses.totals == [pytest.approx(-EXPENSES)]
 
 
-async def test_cashflow_forecast_burn(session, test_workspace, month_of_cases) -> None:
+async def test_cashflow_forecast_burn(session: AsyncSession, test_workspace: Workspace, month_of_cases: None) -> None:
     """The burn is the spending of the 90 days before the reference date,
     which hold only this month.
     """
@@ -239,13 +255,13 @@ async def test_the_statement_and_burn_queries_run_on_postgresql(
 SPLIT_EXPENSES = {"payer": 45.0, "member": 30.0, "bystander": 90.0, "outsider": 15.0}
 
 
-async def _shared_workspace_split(session: AsyncSession, creator: str = "payer") -> dict:
+async def _shared_workspace_split(session: AsyncSession, creator: str = "payer") -> dict[str, Any]:
     """Seed the split in a group `creator` ("payer" or "member") made, so
     that seat holds the group's self-member; return {seat: (user_id,
     workspace_id)} and the shared workspace's Dining category under "dining".
     """
 
-    def user(name):
+    def user(name: str) -> User:
         return User(
             id=uuid.uuid4(),
             email=f"{name}@example.com",
@@ -355,7 +371,9 @@ async def _shared_workspace_split(session: AsyncSession, creator: str = "payer")
     }
 
 
-async def _expenses_by_reader(session: AsyncSession, user_id, workspace_id, dining_id) -> dict:
+async def _expenses_by_reader(
+    session: AsyncSession, user_id: uuid.UUID, workspace_id: uuid.UUID, dining_id: uuid.UUID
+) -> dict[str, Any]:
     summary = await dashboard_service.get_summary(session, workspace_id, user_id, MONTH)
     spending = await dashboard_service.get_spending_by_category(
         session,
@@ -424,7 +442,7 @@ async def _expenses_by_reader(session: AsyncSession, user_id, workspace_id, dini
     return readers
 
 
-def _expected(readers: dict, expenses: float) -> dict:
+def _expected(readers: dict[str, Any], expenses: float) -> dict[str, Any]:
     """The burn is the 90-day window's spending a day, to the cent."""
     burn = float((Decimal(str(expenses)) / 90).quantize(Decimal("0.01")))
     return {name: pytest.approx(burn if name == "cash-flow burn" else expenses) for name in readers}
@@ -432,10 +450,12 @@ def _expected(readers: dict, expenses: float) -> dict:
 
 @pytest.mark.parametrize("creator", ["payer", "member"])
 @pytest.mark.parametrize("seat", list(SPLIT_EXPENSES))
-async def test_a_split_reads_the_viewers_part_in_every_reader(session, clean_db, seat, creator) -> None:
+async def test_a_split_reads_the_viewers_part_in_every_reader(
+    session: AsyncSession, clean_db: None, seat: str, creator: str
+) -> None:
     connection = await session.connection()
     await connection.run_sync(
-        lambda conn: conn.connection.dbapi_connection.create_function(
+        lambda conn: cast("DBAPIConnection", conn.connection.dbapi_connection).create_function(
             "to_char", 2, lambda value, _fmt: None if value is None else str(value)[:7]
         )
     )
@@ -447,8 +467,8 @@ async def test_a_split_reads_the_viewers_part_in_every_reader(session, clean_db,
 
 @pytest.mark.parametrize("creator", ["payer", "member"])
 async def test_a_split_reads_the_viewers_part_in_every_reader_on_postgresql(
-    postgres_sessions,
-    creator,
+    postgres_sessions: async_sessionmaker[AsyncSession],
+    creator: str,
 ) -> None:
     async with postgres_sessions() as session:
         seats = await _shared_workspace_split(session, creator)

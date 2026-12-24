@@ -80,6 +80,9 @@ writes. They get these keys and no other, from the nearest project folder of eac
   `lint.isort.known-first-party`, and `lint.flake8-tidy-imports`' two ban lists. `extend` is not followed.
 - pyrefly: `python-version`, the interpreter and `site-package-path` keys, `search-path`, `enabled-ignores` when it is
   `[]`, and the `errors` a repository switches on. Without an interpreter key it uses the nearest `.venv`.
+  Off Linux it runs a second time for Linux unless the configuration names a `python-platform`, which is then kept: what
+  only that run finds says `on Linux`, bar `unreachable`, `unused-ignore` and `missing-import`, which Linux CI reports,
+  and an `unused-ignore` that run does not have is dropped.
 
 The limits are fixed: pep257 docstrings, complexity 16, 10 arguments, 10 returns, 18 branches, 80 statements. The rules
 that limit size (`[old_lines]` in `rules.toml`) count on new lines only, in every repository. An opt-out the strict run

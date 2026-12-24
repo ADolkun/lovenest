@@ -11,6 +11,7 @@ data is not.
 import uuid
 from datetime import date
 from decimal import Decimal
+from typing import Any
 
 import pytest
 import pytest_asyncio
@@ -226,7 +227,7 @@ async def wallet(session: AsyncSession, test_user: User, test_workspace: Workspa
     return group.id
 
 
-def _upload(content: bytes, wallet: uuid.UUID, account: str | None = None) -> dict:
+def _upload(content: bytes, wallet: uuid.UUID, account: str | None = None) -> dict[str, Any]:
     return {
         "files": {"file": ("Accounts_History.csv", content, "text/csv")},
         "data": {"group_id": str(wallet), **({"account": account} if account else {})},

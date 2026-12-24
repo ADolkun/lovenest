@@ -8,6 +8,7 @@ matching and partial sales. The service section covers the tax-character gate.
 import uuid
 from datetime import date
 from decimal import Decimal
+from typing import Any
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -43,7 +44,9 @@ def _tx(kind: str, qty: str, price: str, d: date, fee: str = "0") -> AssetTransa
 
 @pytest.mark.parametrize(("acquired", "period"), [("2023-01-01", "long"), ("2025-01-01", "short"), (None, None)])
 @pytest.mark.parametrize("sold", [False, True])
-def test_movement_period_totals_and_gains_preserve_exact_quantities(acquired, period, sold) -> None:
+def test_movement_period_totals_and_gains_preserve_exact_quantities(
+    acquired: str | None, period: str | None, sold: bool
+) -> None:
     quantity = "12345678901234567890.123456789012345678"
     received = AssetTransaction(
         id=uuid.uuid4(),
@@ -426,7 +429,9 @@ def test_a_reverse_split_that_rounds_neither_creates_nor_loses_units() -> None:
     assert sold["sales"][0]["quantity"] == held
 
 
-async def _wallet(session, test_user, test_workspace, name: str, treatment: str) -> AssetGroup:
+async def _wallet(
+    session: AsyncSession, test_user: User, test_workspace: Workspace, name: str, treatment: str
+) -> AssetGroup:
     wallet = AssetGroup(
         id=uuid.uuid4(),
         user_id=test_user.id,
@@ -443,7 +448,15 @@ async def _wallet(session, test_user, test_workspace, name: str, treatment: str)
     return wallet
 
 
-async def _holding(session, test_user, test_workspace, group_id, *, ticker: str, ledger: list[tuple]) -> Asset:
+async def _holding(
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    group_id: uuid.UUID | None,
+    *,
+    ticker: str,
+    ledger: list[tuple[Any, ...]],
+) -> Asset:
     asset = Asset(
         id=uuid.uuid4(),
         user_id=test_user.id,

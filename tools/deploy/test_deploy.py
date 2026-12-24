@@ -32,7 +32,10 @@ import urllib.parse
 import urllib.request
 import urllib.response
 from pathlib import Path
+from subprocess import CompletedProcess
+from typing import Any, cast
 from unittest import mock
+from urllib.response import addinfourl
 
 ROOT = Path(__file__).resolve().parents[2]
 PREK = os.environ.get("LOVENEST_TEST_PREK") or shutil.which("prek")
@@ -185,16 +188,18 @@ else: sys.exit(91)
 class ReadinessProbeTests(unittest.TestCase):
     """Run the actual container heredoc with urllib's real redirect machinery."""
 
-    def probe(self, frontend_url, *, force_redirect=False, public_healthy=False):
+    def probe(
+        self, frontend_url: str, *, force_redirect: bool = False, public_healthy: bool = False
+    ) -> tuple[list[tuple[str, str | None]], str | None]:
         source = (ROOT / "tools/deploy/deploy.sh").read_text()
         probe = source.split("<<'PY'", 1)[1].split("\n", 1)[1].split("\nPY\n", 1)[0]
-        calls = []
+        calls: list[tuple[str, str | None]] = []
         canonical = urllib.parse.urlsplit(frontend_url).hostname
 
         class Transport(urllib.request.BaseHandler):
             handler_order = 100
 
-            def http_open(self, request):
+            def http_open(self, request: urllib.request.Request) -> addinfourl:
                 calls.append((request.full_url, request.get_header("Host")))
                 host = urllib.parse.urlsplit(request.full_url).hostname
                 headers = email.message.Message()
@@ -214,11 +219,13 @@ class ReadinessProbeTests(unittest.TestCase):
             https_open = http_open
 
         build_opener = urllib.request.build_opener
+
+        def open_through_transport(*handlers: urllib.request.BaseHandler) -> urllib.request.OpenerDirector:
+            return build_opener(*handlers, Transport())
+
         with (
             mock.patch.dict(os.environ, {"FRONTEND_URL": frontend_url}),
-            mock.patch(
-                "urllib.request.build_opener", side_effect=lambda *handlers: build_opener(*handlers, Transport())
-            ),
+            mock.patch("urllib.request.build_opener", side_effect=open_through_transport),
             mock.patch("time.monotonic", side_effect=[0, 0, 61]),
             mock.patch("time.sleep"),
             contextlib.redirect_stdout(io.StringIO()),
@@ -247,12 +254,14 @@ class ReadinessProbeTests(unittest.TestCase):
 
     def test_redirect_cannot_validate_a_wrong_public_instance(self) -> None:
         calls, error = self.probe("https://finance.example.test", force_redirect=True, public_healthy=True)
-        self.assertIn("Not ready:", error)
+        self.assertIn("Not ready:", cast("str", error))
         self.assertTrue(all(urllib.parse.urlsplit(url).hostname in {"frontend", "tax-planner"} for url, _ in calls))
 
 
 class OutputTests(unittest.TestCase):
-    def output(self, extra_env=None, tty=False, lose_size_before_phase=False):
+    def output(
+        self, extra_env: dict[str, str] | None = None, tty: bool = False, lose_size_before_phase: bool = False
+    ) -> str:
         with tempfile.TemporaryDirectory(prefix="lovenest-output-test-") as directory:
             env = dict(os.environ)
             for name in ("CI", "NO_COLOR", "TERM", "LOVENEST_PROGRESS"):
@@ -278,7 +287,7 @@ class OutputTests(unittest.TestCase):
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
             process = subprocess.Popen(command, env=env, stdout=slave, stderr=slave)
             os.close(slave)
-            chunks = []
+            chunks: list[bytes] = []
             try:
                 while True:
                     try:
@@ -314,7 +323,9 @@ class OutputTests(unittest.TestCase):
                 self.assertNotIn("\x1b", text)
                 self.assertIn("OK 2s", text)
 
-    def animation(self, ending="success", resize=False, width=20):
+    def animation(
+        self, ending: str = "success", resize: bool = False, width: int = 20
+    ) -> tuple[str, list[tuple[float, bytes]]]:
         with tempfile.TemporaryDirectory(prefix="lovenest-animation-test-") as directory:
             env = dict(os.environ, TERM="xterm")
             for name in ("CI", "NO_COLOR", "LOVENEST_PROGRESS"):
@@ -349,13 +360,13 @@ printf 'complete\n'
             ]
             process = subprocess.Popen(command, env=env, stdout=slave, stderr=slave)
             started = time.monotonic()
-            chunks = []
+            chunks: list[tuple[float, bytes]] = []
             resized = signaled = False
             try:
                 while True:
                     elapsed = time.monotonic() - started
                     self.assertLess(elapsed, 5, "Animation/cleanup timed out")
-                    readable, _, _ = select.select([master], [], [], 0.1)
+                    readable, _, _ = select.select([master], (), (), 0.1)
                     if readable:
                         try:
                             chunk = os.read(master, 8192)
@@ -530,7 +541,7 @@ class DeployTests(unittest.TestCase):
             (binary / "bash").symlink_to(bash)
         self.calls_file = self.base / "calls.jsonl"
         self.state_file = self.base / "docker.json"
-        self.state = {"log": str(self.calls_file), "volumes": []}
+        self.state: dict[str, Any] = {"log": str(self.calls_file), "volumes": []}
         self.save_state()
         config = self.base / "gitconfig"
         config.write_text("[user]\nname=Fixture\nemail=fixture@example.invalid\n[commit]\ngpgsign=false\n")
@@ -579,7 +590,9 @@ class DeployTests(unittest.TestCase):
     def save_state(self) -> None:
         self.state_file.write_text(json.dumps(self.state))
 
-    def run_command(self, *args, cwd=None, expected=0, extra_env=None):
+    def run_command(
+        self, *args: str, cwd: Path | None = None, expected: int | None = 0, extra_env: dict[str, str] | None = None
+    ) -> CompletedProcess[str]:
         result = subprocess.run(
             args,
             cwd=cwd or self.repo,
@@ -591,18 +604,28 @@ class DeployTests(unittest.TestCase):
             self.assertEqual(result.returncode, expected, (args, result.stdout, result.stderr))
         return result
 
-    def git(self, *args, **kwargs):
-        return self.run_command("git", *args, **kwargs)
+    def git(
+        self, *args: str, cwd: Path | None = None, expected: int | None = 0, extra_env: dict[str, str] | None = None
+    ) -> CompletedProcess[str]:
+        return self.run_command("git", *args, cwd=cwd, expected=expected, extra_env=extra_env)
 
-    def script(self, name, *args, **kwargs):
-        return self.run_command(str(self.repo / "tools/deploy" / name), *args, **kwargs)
+    def script(
+        self,
+        name: str,
+        *args: str,
+        cwd: Path | None = None,
+        expected: int | None = 0,
+        extra_env: dict[str, str] | None = None,
+    ) -> CompletedProcess[str]:
+        path = str(self.repo / "tools/deploy" / name)
+        return self.run_command(path, *args, cwd=cwd, expected=expected, extra_env=extra_env)
 
-    def env_file(self, extra=""):
+    def env_file(self, extra: str = "") -> str:
         text = "SECRET_KEY=fixture-real-secret\nPOSTGRES_PASSWORD=fixture-password\n" + extra
         (self.repo / ".env").write_text(text)
         return text
 
-    def calls(self, command=None):
+    def calls(self, command: str | None = None) -> list[dict[str, Any]]:
         if not self.calls_file.exists():
             return []
         rows = [json.loads(line) for line in self.calls_file.read_text().splitlines()]
@@ -611,8 +634,11 @@ class DeployTests(unittest.TestCase):
     def clear_calls(self) -> None:
         self.calls_file.unlink(missing_ok=True)
 
-    def invoke_hook(self, **kwargs):
-        return self.run_command(str(self.repo / ".git/hooks/post-merge"), "0", **kwargs)
+    def invoke_hook(
+        self, *, cwd: Path | None = None, expected: int | None = 0, extra_env: dict[str, str] | None = None
+    ) -> CompletedProcess[str]:
+        hook = str(self.repo / ".git/hooks/post-merge")
+        return self.run_command(hook, "0", cwd=cwd, expected=expected, extra_env=extra_env)
 
     def advance_origin(self) -> None:
         (self.origin / "tracked").write_text("updated\n")
@@ -773,7 +799,7 @@ class DeployTests(unittest.TestCase):
         worktree = self.base / "worktree"
         self.git("worktree", "add", "-q", str(worktree), "lovenest")
         self.invoke_hook(cwd=worktree)
-        for name, arguments in (("deploy.sh", []), ("install-pull-hook.sh", ["enable"])):
+        for name, arguments in (("deploy.sh", ()), ("install-pull-hook.sh", ["enable"])):
             result = self.run_command(str(worktree / "tools/deploy" / name), *arguments, cwd=worktree, expected=None)
             self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.calls(), [])
@@ -892,7 +918,7 @@ class DeployTests(unittest.TestCase):
         self.assertEqual(self.calls("up"), [])
         self.assertEqual(receipt.read_bytes(), before)
 
-    def commit_file(self, path, content="changed\n") -> None:
+    def commit_file(self, path: str, content: str = "changed\n") -> None:
         target = self.repo / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content)
@@ -982,13 +1008,13 @@ class DeployTests(unittest.TestCase):
             stderr=subprocess.PIPE,
             text=True,
         )
-        lines = []
-        live = []
+        lines: list[str] = []
+        live: list[tuple[str, float]] = []
         try:
             pending = ""
             deadline = started + 20
             while True:
-                readable, _, _ = select.select([process.stdout], [], [], max(0, deadline - time.monotonic()))
+                readable, _, _ = select.select([process.stdout], (), (), max(0, deadline - time.monotonic()))
                 self.assertTrue(readable, "Deployment progress/cleanup timed out")
                 chunk = os.read(process.stdout.fileno(), 4096)
                 if not chunk:
@@ -1160,7 +1186,8 @@ class DeployTests(unittest.TestCase):
 
     def test_oneoff_containers_are_ignored_without_being_removed(self) -> None:
         self.baseline_for_skip()
-        for oneoffs in ({"backend": "exited"}, {"backend": "running", "frontend": "exited"}, {}):
+        cases: tuple[dict[str, str], ...] = ({"backend": "exited"}, {"backend": "running", "frontend": "exited"}, {})
+        for oneoffs in cases:
             with self.subTest(oneoffs=oneoffs):
                 self.state = json.loads(self.state_file.read_text())
                 self.state["oneoffs"] = oneoffs
@@ -1250,7 +1277,7 @@ class DeployTests(unittest.TestCase):
         config = self.repo / "tools/dev/git-hooks.yaml"
         config.write_text("repos: []\n")
         self.run_command(
-            PREK,
+            cast("str", PREK),
             "install",
             "--config",
             "tools/dev/git-hooks.yaml",
@@ -1262,7 +1289,9 @@ class DeployTests(unittest.TestCase):
         result = self.script("install-pull-hook.sh", "status", expected=None)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("prek uninstall", result.stdout)
-        self.run_command(PREK, "uninstall", "-t", "post-merge", extra_env={"PREK_HOME": str(self.base / "prek-cache")})
+        self.run_command(
+            cast("str", PREK), "uninstall", "-t", "post-merge", extra_env={"PREK_HOME": str(self.base / "prek-cache")}
+        )
         self.assertIn("native Git hook", self.script("install-pull-hook.sh", "status").stdout)
         self.advance_origin()
         self.git("pull", "--ff-only")
@@ -1272,7 +1301,7 @@ class DeployTests(unittest.TestCase):
     def test_real_lefthook_install_over_native_hook_keeps_deploying(self) -> None:
         self.env_file()
         self.script("install-pull-hook.sh", "enable")
-        self.run_command(LEFTHOOK, "install")
+        self.run_command(cast("str", LEFTHOOK), "install")
         self.assertTrue((self.repo / ".git/hooks/post-merge.old").exists())
         self.script("install-pull-hook.sh", "status")
         self.advance_origin()
@@ -1288,7 +1317,7 @@ class DeployTests(unittest.TestCase):
     @unittest.skipUnless(LEFTHOOK, "optional real-lefthook check: install lefthook or set LOVENEST_TEST_LEFTHOOK")
     def test_status_fails_when_the_lefthook_hook_runs_no_deployment(self) -> None:
         self.script("install-pull-hook.sh", "enable")
-        self.run_command(LEFTHOOK, "install")
+        self.run_command(cast("str", LEFTHOOK), "install")
         self.script("install-pull-hook.sh", "status")
         result = self.script(
             "install-pull-hook.sh",
@@ -1307,7 +1336,7 @@ class DeployTests(unittest.TestCase):
     @unittest.skipUnless(LEFTHOOK, "optional real-lefthook check: install lefthook or set LOVENEST_TEST_LEFTHOOK")
     def test_enable_under_real_lefthook_installs_no_dispatcher(self) -> None:
         self.env_file()
-        self.run_command(LEFTHOOK, "install")
+        self.run_command(cast("str", LEFTHOOK), "install")
         hook = self.repo / ".git/hooks/post-merge"
         before = hook.read_bytes()
         self.script("install-pull-hook.sh", "enable")

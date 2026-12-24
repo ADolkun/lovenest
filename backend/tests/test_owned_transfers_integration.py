@@ -8,13 +8,15 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
-from httpx import AsyncClient
+from httpx import AsyncClient, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.account import Account
 from app.models.asset import Asset
 from app.models.asset_group import AssetGroup
 from app.models.asset_transaction import AssetTransaction
+from app.models.bank_connection import BankConnection
 from app.models.investment_evidence import InvestmentLeg, InvestmentObservation
 from app.models.owned_transfer import InvestmentOwnedTransfer
 from app.models.user import User
@@ -41,24 +43,24 @@ from tests.test_onchain_history_api import history_context as history_context
 PREFIX = "/api/assets/evidence"
 
 
-def checked(response, status=200):
+def checked(response: Response, status: int = 200) -> dict[str, Any]:
     assert response.status_code == status, response.text
     return response.json()
 
 
 async def retain_movement(
-    session,
-    asset,
+    session: AsyncSession,
+    asset: Asset,
     *,
-    direction,
-    reference,
-    source,
-    destination,
-    quantity="3",
-    when="2025-02-03T12:00:00+00:00",
-    leg_key="ix:0",
-    **changes,
-):
+    direction: str,
+    reference: str,
+    source: str,
+    destination: str | None,
+    quantity: str = "3",
+    when: str = "2025-02-03T12:00:00+00:00",
+    leg_key: str = "ix:0",
+    **changes: Any,
+) -> InvestmentLeg:
     at = datetime.fromisoformat(when)
     leg = {
         "key": leg_key,
@@ -99,6 +101,7 @@ async def retain_movement(
         settlement_status="settled",
         legs=[EvidenceLegInput.model_validate(leg)],
     )
+    assert asset.group_id is not None
     preview = await evidence.preview_evidence(session, asset.workspace_id, asset.group_id, [item])
     saved = await evidence.import_evidence(
         session,
@@ -109,15 +112,17 @@ async def retain_movement(
         expected_revision=preview.revision,
     )
     retained = next(o for o in saved.evidence.observations if o.source_local_id == item.source_local_id)
-    return await session.scalar(
+    stored = await session.scalar(
         select(InvestmentLeg).where(
             InvestmentLeg.observation_id == uuid.UUID(retained.reference),
             InvestmentLeg.source_leg_key == leg_key,
         )
     )
+    assert stored is not None
+    return stored
 
 
-async def assert_ownership(v, asset, address, **changes):
+async def assert_ownership(v: SimpleNamespace, asset: Asset, address: str | None, **changes: Any) -> dict[str, Any]:
     return checked(
         await v.client.post(
             f"{PREFIX}/ownership",
@@ -136,7 +141,9 @@ async def assert_ownership(v, asset, address, **changes):
 
 
 @pytest_asyncio.fixture
-async def transfers(session, test_workspace, test_user, client, auth_headers):
+async def transfers(
+    session: AsyncSession, test_workspace: Workspace, test_user: User, client: AsyncClient, auth_headers: dict[str, str]
+) -> SimpleNamespace:
     assets = [await make_holding(session, test_workspace.id, test_user.id, key) for key in "ABC"]
     v = SimpleNamespace(
         session=session,
@@ -158,13 +165,13 @@ async def transfers(session, test_workspace, test_user, client, auth_headers):
 
 
 async def pair(
-    v,
-    source,
-    destination,
+    v: SimpleNamespace,
+    source: Asset,
+    destination: Asset,
     *,
-    quantity="3",
-    reference="synthetic-transfer",
-    when="2025-02-03T12:00:00+00:00",
+    quantity: str = "3",
+    reference: str = "synthetic-transfer",
+    when: str = "2025-02-03T12:00:00+00:00",
 ) -> dict[str, Any]:
     endpoints = {"source": v.addresses[source.id], "destination": v.addresses[destination.id]}
     out = await retain_movement(
@@ -184,11 +191,13 @@ async def pair(
     }
 
 
-async def transfer_preview(v, request):
+async def transfer_preview(v: SimpleNamespace, request: dict[str, Any]) -> dict[str, Any]:
     return checked(await v.client.post(f"{PREFIX}/transfers/preview", headers=v.headers, json=request))
 
 
-async def select_lots(v, request, quantities=None) -> dict[str, Any]:
+async def select_lots(
+    v: SimpleNamespace, request: dict[str, Any], quantities: list[object] | None = None
+) -> dict[str, Any]:
     preview = await transfer_preview(v, request)
     lots = preview["available_lots"]
     if quantities is None:
@@ -204,7 +213,7 @@ async def select_lots(v, request, quantities=None) -> dict[str, Any]:
     }
 
 
-async def confirm_transfer(v, request):
+async def confirm_transfer(v: SimpleNamespace, request: dict[str, Any]) -> dict[str, Any]:
     preview = await transfer_preview(v, request)
     assert preview["can_confirm"], preview["reason_codes"]
     return checked(
@@ -219,11 +228,11 @@ async def confirm_transfer(v, request):
     )
 
 
-def effect(result, asset):
+def effect(result: dict[str, Any], asset: Asset) -> dict[str, Any]:
     return next(row for row in result["effects"] if row["asset_id"] == str(asset.id))
 
 
-async def test_exact_partial_transfer_is_idempotent_and_reversible(transfers) -> None:
+async def test_exact_partial_transfer_is_idempotent_and_reversible(transfers: SimpleNamespace) -> None:
     v = transfers
     request = await select_lots(v, await pair(v, v.a, v.b))
     preview = await transfer_preview(v, request)
@@ -282,7 +291,7 @@ async def test_exact_partial_transfer_is_idempotent_and_reversible(transfers) ->
     assert len(list(await v.session.scalars(select(InvestmentObservation)))) == 2
 
 
-async def test_chained_return_preserves_original_lot_and_refuses_parent_reversal(transfers) -> None:
+async def test_chained_return_preserves_original_lot_and_refuses_parent_reversal(transfers: SimpleNamespace) -> None:
     v = transfers
     first = await confirm_transfer(v, await select_lots(v, await pair(v, v.a, v.b)))
     second = await confirm_transfer(
@@ -347,7 +356,9 @@ async def test_chained_return_preserves_original_lot_and_refuses_parent_reversal
 
 
 @pytest.mark.parametrize("mutation", ["edit_source", "delete_source", "backdated_buy", "edit_transfer", "delete_asset"])
-async def test_dependent_source_mutations_fail_without_partial_changes(transfers, mutation) -> None:
+async def test_dependent_source_mutations_fail_without_partial_changes(
+    transfers: SimpleNamespace, mutation: str
+) -> None:
     v = transfers
     result = await confirm_transfer(v, await select_lots(v, await pair(v, v.a, v.b)))
     for asset in [v.a, v.b]:
@@ -408,7 +419,9 @@ async def test_dependent_source_mutations_fail_without_partial_changes(transfers
         ("quantity_role", "balance_delta"),
     ],
 )
-async def test_incomplete_or_conflicting_identity_cannot_move_units(transfers, field, value) -> None:
+async def test_incomplete_or_conflicting_identity_cannot_move_units(
+    transfers: SimpleNamespace, field: str, value: str | None
+) -> None:
     v = transfers
     request = await pair(v, v.a, v.b)
     leg = await v.session.get(InvestmentLeg, uuid.UUID(request["in_leg_id"]))
@@ -446,7 +459,7 @@ async def test_incomplete_or_conflicting_identity_cannot_move_units(transfers, f
     ],
 )
 async def test_provider_completion_cannot_override_missing_network_finality(
-    transfers, provider, network, settlement
+    transfers: SimpleNamespace, provider: str, network: str, settlement: str
 ) -> None:
     v = transfers
     request = await pair(v, v.a, v.b)
@@ -478,7 +491,7 @@ async def test_provider_completion_cannot_override_missing_network_finality(
         "destination_ownership_id",
     ],
 )
-async def test_each_foreign_workspace_reference_is_rejected(transfers, field) -> None:
+async def test_each_foreign_workspace_reference_is_rejected(transfers: SimpleNamespace, field: str) -> None:
     from app.models.workspace import WorkspaceMember
 
     v = transfers
@@ -510,7 +523,7 @@ async def test_each_foreign_workspace_reference_is_rejected(transfers, field) ->
     assert v.a.units == Decimal("10")
 
 
-async def test_watch_or_different_beneficial_owner_is_not_internal(transfers) -> None:
+async def test_watch_or_different_beneficial_owner_is_not_internal(transfers: SimpleNamespace) -> None:
     v = transfers
     request = await pair(v, v.a, v.b)
     foreign_owner = await assert_ownership(v, v.b, v.addresses[v.b.id], beneficial_owner="another-person")
@@ -528,7 +541,9 @@ async def test_watch_or_different_beneficial_owner_is_not_internal(transfers) ->
     assert response.status_code == 404, response.text
 
 
-async def test_viewer_can_read_but_cannot_confirm_or_revoke_ownership(transfers, viewer_auth_headers) -> None:
+async def test_viewer_can_read_but_cannot_confirm_or_revoke_ownership(
+    transfers: SimpleNamespace, viewer_auth_headers: dict[str, str]
+) -> None:
     v = transfers
     request = await select_lots(v, await pair(v, v.a, v.b))
     preview = await transfer_preview(v, request)
@@ -561,7 +576,7 @@ async def test_viewer_can_read_but_cannot_confirm_or_revoke_ownership(transfers,
     assert (await v.client.get(f"{PREFIX}/transfers")).status_code == 401
 
 
-async def test_source_invalidation_qualifies_prior_link_and_stale_preview(transfers) -> None:
+async def test_source_invalidation_qualifies_prior_link_and_stale_preview(transfers: SimpleNamespace) -> None:
     v = transfers
     request = await select_lots(v, await pair(v, v.a, v.b))
     prior_preview = await transfer_preview(v, request)
@@ -599,7 +614,9 @@ async def test_source_invalidation_qualifies_prior_link_and_stale_preview(transf
     assert source.payload == retained_payload
 
 
-async def apply_movement(v, asset, leg, *, allocations=None):
+async def apply_movement(
+    v: SimpleNamespace, asset: Asset, leg: InvestmentLeg, *, allocations: list[dict[str, str]] | None = None
+) -> dict[str, Any]:
     request = {
         "leg_id": str(leg.id),
         "asset_id": str(asset.id),
@@ -621,7 +638,7 @@ async def apply_movement(v, asset, leg, *, allocations=None):
     )
 
 
-async def test_known_and_unknown_receipt_parts_survive_chaining_and_sale(transfers) -> None:
+async def test_known_and_unknown_receipt_parts_survive_chaining_and_sale(transfers: SimpleNamespace) -> None:
     v = transfers
     await confirm_transfer(v, await select_lots(v, await pair(v, v.a, v.b, quantity="2")))
     unknown = await retain_movement(
@@ -681,7 +698,9 @@ async def test_known_and_unknown_receipt_parts_survive_chaining_and_sale(transfe
 
 
 @pytest.mark.parametrize("payer", ["source", "other_owned", "external"])
-async def test_network_fee_debits_actual_payer_once_and_never_principal_twice(transfers, payer) -> None:
+async def test_network_fee_debits_actual_payer_once_and_never_principal_twice(
+    transfers: SimpleNamespace, payer: str
+) -> None:
     v = transfers
     payer_asset = v.a if payer == "source" else v.c
     payer_address = v.addresses[payer_asset.id] if payer != "external" else "D" * 44
@@ -757,7 +776,9 @@ async def test_network_fee_debits_actual_payer_once_and_never_principal_twice(tr
     assert Decimal(effect(result, v.b)["known_acquisition_cost"]) == Decimal("60")
 
 
-async def test_external_reported_incident_preserves_lineage_without_internal_or_tax_treatment(transfers) -> None:
+async def test_external_reported_incident_preserves_lineage_without_internal_or_tax_treatment(
+    transfers: SimpleNamespace,
+) -> None:
     v = transfers
     hop = await confirm_transfer(v, await select_lots(v, await pair(v, v.a, v.b)))
     outgoing = await retain_movement(
@@ -810,7 +831,7 @@ async def test_external_reported_incident_preserves_lineage_without_internal_or_
     assert applied["id"] in refused.text
 
 
-async def test_partial_selection_of_two_lots_records_cost_separately_from_average(transfers) -> None:
+async def test_partial_selection_of_two_lots_records_cost_separately_from_average(transfers: SimpleNamespace) -> None:
     v = transfers
     later = await add_acquisition(v.session, v.a, quantity="2", price="50", when=date(2025, 1, 3))
     request = await pair(v, v.a, v.b)
@@ -833,7 +854,9 @@ async def test_partial_selection_of_two_lots_records_cost_separately_from_averag
     assert {lot["root_transaction_id"] for lot in effect(result, v.b)["lots"]} == {str(v.acquisition.id), str(later.id)}
 
 
-async def test_transfer_after_prior_sale_carries_original_lot_and_performance_cost_separately(transfers) -> None:
+async def test_transfer_after_prior_sale_carries_original_lot_and_performance_cost_separately(
+    transfers: SimpleNamespace,
+) -> None:
     v = transfers
     later = await add_acquisition(v.session, v.a, quantity="10", price="40", when=date(2025, 1, 3))
     checked(
@@ -860,7 +883,7 @@ async def test_transfer_after_prior_sale_carries_original_lot_and_performance_co
     assert Decimal(effect(result, v.b)["realized_gain"]) == Decimal("0")
 
 
-async def test_fully_disposed_unknown_history_does_not_poison_a_new_known_position(transfers) -> None:
+async def test_fully_disposed_unknown_history_does_not_poison_a_new_known_position(transfers: SimpleNamespace) -> None:
     v = transfers
     unknown = await retain_movement(
         v.session,
@@ -908,7 +931,7 @@ async def test_fully_disposed_unknown_history_does_not_poison_a_new_known_positi
     assert Decimal(effect(current, v.b)["unknown_disposition_quantity"]) == Decimal("1")
 
 
-async def test_failed_principal_allows_only_its_actual_settled_fee(transfers) -> None:
+async def test_failed_principal_allows_only_its_actual_settled_fee(transfers: SimpleNamespace) -> None:
     v = transfers
     request = await pair(v, v.a, v.b)
     principal = await v.session.get(InvestmentLeg, uuid.UUID(request["out_leg_id"]))
@@ -952,7 +975,7 @@ async def test_failed_principal_allows_only_its_actual_settled_fee(transfers) ->
     assert sorted(tx.kind for tx in ledger) == ["buy", "fee"]
 
 
-async def test_principal_plus_fee_cannot_overconsume_the_last_source_units(transfers) -> None:
+async def test_principal_plus_fee_cannot_overconsume_the_last_source_units(transfers: SimpleNamespace) -> None:
     v = transfers
     request = await select_lots(v, await pair(v, v.a, v.b, quantity="10"))
     fee = await retain_movement(
@@ -988,7 +1011,7 @@ async def test_principal_plus_fee_cannot_overconsume_the_last_source_units(trans
     assert (v.a.units, v.b.units) == (Decimal("10"), Decimal("0"))
 
 
-async def test_preview_reports_both_prospective_holdings_without_any_write(transfers) -> None:
+async def test_preview_reports_both_prospective_holdings_without_any_write(transfers: SimpleNamespace) -> None:
     v = transfers
     request = await select_lots(v, await pair(v, v.a, v.b))
     before = list(await v.session.scalars(select(AssetTransaction.id)))
@@ -1004,7 +1027,9 @@ async def test_preview_reports_both_prospective_holdings_without_any_write(trans
 
 
 @pytest.mark.parametrize("missing", ["provider_status", "network_status"])
-async def test_null_status_is_a_visible_candidate_in_index_and_preview(transfers, missing) -> None:
+async def test_null_status_is_a_visible_candidate_in_index_and_preview(
+    transfers: SimpleNamespace, missing: str
+) -> None:
     v = transfers
     request = await pair(v, v.a, v.b)
     leg = await v.session.get(InvestmentLeg, uuid.UUID(request["in_leg_id"]))
@@ -1021,7 +1046,9 @@ async def test_null_status_is_a_visible_candidate_in_index_and_preview(transfers
 
 
 @pytest.mark.parametrize("mode", ["orders", "evidence", "undo_orders", "undo_evidence"])
-async def test_import_and_undo_cannot_bypass_recorded_allocation_dependencies(transfers, mode) -> None:
+async def test_import_and_undo_cannot_bypass_recorded_allocation_dependencies(
+    transfers: SimpleNamespace, mode: str
+) -> None:
     from app.models.import_log import ImportLog
     from tests.test_investment_evidence import observation
 
@@ -1095,7 +1122,9 @@ async def test_import_and_undo_cannot_bypass_recorded_allocation_dependencies(tr
     assert (v.a.units, v.b.units) == (Decimal("7"), Decimal("3"))
 
 
-async def test_overlapping_source_account_names_cannot_double_apply_one_physical_movement(transfers) -> None:
+async def test_overlapping_source_account_names_cannot_double_apply_one_physical_movement(
+    transfers: SimpleNamespace,
+) -> None:
     v = transfers
     first_request = await select_lots(v, await pair(v, v.a, v.b))
     first = await confirm_transfer(v, first_request)
@@ -1147,14 +1176,14 @@ async def test_actual_collector_outputs_confirm_with_fee_and_reobserve_to_unreso
     auth_headers: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.models.account import Account
-    from app.models.bank_connection import BankConnection
     from app.providers.onchain import ACCOUNT_EXTERNAL_ID
 
     _, payloads = rpc_fixture(monkeypatch)
     headers = {**auth_headers, "X-Workspace-Id": str(test_workspace.id)}
     v = SimpleNamespace(session=session, client=client, headers=headers, ownership={}, addresses={})
-    assets, archives, groups = [], [], []
+    assets: list[Asset] = []
+    archives: list[dict[str, Any]] = []
+    groups: list[AssetGroup] = []
     for name in "AB":
         address = name * 44
         asset = await make_holding(session, test_workspace.id, test_user.id, name)
@@ -1282,7 +1311,9 @@ async def test_actual_collector_outputs_confirm_with_fee_and_reobserve_to_unreso
 
 
 @pytest.mark.parametrize("csv_first", [False, True])
-async def test_actual_provider_and_mapped_receipt_confirm_without_redebiting_synced_snapshot(venue, csv_first) -> None:
+async def test_actual_provider_and_mapped_receipt_confirm_without_redebiting_synced_snapshot(
+    venue: SimpleNamespace, csv_first: bool
+) -> None:
     v = venue
     source_address, destination_address = "A" * 44, "B" * 44
     withdrawal = _api_row(
@@ -1326,7 +1357,7 @@ async def test_actual_provider_and_mapped_receipt_confirm_without_redebiting_syn
         "Fee Semantics": "none",
     }
 
-    async def upload_receipt():
+    async def upload_receipt() -> dict[str, Any]:
         preview = checked(
             await v.client.post(
                 "/api/assets/import/preview",
@@ -1427,7 +1458,9 @@ async def test_actual_provider_and_mapped_receipt_confirm_without_redebiting_syn
 
 
 @pytest.mark.parametrize("unknown_taxable", [False, True])
-async def test_reportable_and_excluded_unknown_gains_have_independent_completeness(transfers, unknown_taxable) -> None:
+async def test_reportable_and_excluded_unknown_gains_have_independent_completeness(
+    transfers: SimpleNamespace, unknown_taxable: bool
+) -> None:
     v = transfers
     unknown_group = await v.session.get(AssetGroup, v.b.group_id)
     known_group = await v.session.get(AssetGroup, v.a.group_id)
@@ -1473,7 +1506,7 @@ async def test_reportable_and_excluded_unknown_gains_have_independent_completene
         assert report["basis_complete"]
 
 
-async def test_two_principals_share_one_network_fee_application(transfers) -> None:
+async def test_two_principals_share_one_network_fee_application(transfers: SimpleNamespace) -> None:
     v = transfers
     first = await pair(v, v.a, v.b, quantity="2", reference="synthetic-multileg")
     second_legs = []
@@ -1533,7 +1566,7 @@ async def test_two_principals_share_one_network_fee_application(transfers) -> No
     assert len(list(await v.session.scalars(select(InvestmentOwnedTransfer)))) == 2
 
 
-async def test_contradictory_fee_payer_cannot_debit_the_selected_owned_holding(transfers) -> None:
+async def test_contradictory_fee_payer_cannot_debit_the_selected_owned_holding(transfers: SimpleNamespace) -> None:
     v = transfers
     fee = await retain_movement(
         v.session,
@@ -1577,7 +1610,9 @@ async def test_contradictory_fee_payer_cannot_debit_the_selected_owned_holding(t
     assert v.a.units == Decimal("10")
 
 
-async def test_pooled_continuation_is_evidence_without_user_inventory_or_loss_attribution(transfers) -> None:
+async def test_pooled_continuation_is_evidence_without_user_inventory_or_loss_attribution(
+    transfers: SimpleNamespace,
+) -> None:
     v = transfers
     await confirm_transfer(v, await select_lots(v, await pair(v, v.a, v.b)))
     outgoing = await retain_movement(
@@ -1634,7 +1669,9 @@ async def test_pooled_continuation_is_evidence_without_user_inventory_or_loss_at
     assert v.b.units == Decimal("3")
 
 
-async def make_holding(session, workspace_id, user_id, name, *, units="0"):
+async def make_holding(
+    session: AsyncSession, workspace_id: uuid.UUID, user_id: uuid.UUID, name: str, *, units: str = "0"
+) -> Asset:
     group = AssetGroup(
         id=uuid.uuid4(),
         workspace_id=workspace_id,
@@ -1662,7 +1699,9 @@ async def make_holding(session, workspace_id, user_id, name, *, units="0"):
     return asset
 
 
-async def add_acquisition(session, asset, *, quantity="10", price="20", when=date(2025, 1, 2)):
+async def add_acquisition(
+    session: AsyncSession, asset: Asset, *, quantity: str = "10", price: str = "20", when: date = date(2025, 1, 2)
+) -> AssetTransaction:
     from app.services.asset_transaction_service import recompute_and_cache
 
     tx = AssetTransaction(
@@ -1684,7 +1723,9 @@ async def add_acquisition(session, asset, *, quantity="10", price="20", when=dat
 
 
 @pytest.mark.parametrize("csv_first", [False, True])
-async def test_provider_and_mapped_csv_withdrawal_retain_source_without_disposal(venue, csv_first) -> None:
+async def test_provider_and_mapped_csv_withdrawal_retain_source_without_disposal(
+    venue: SimpleNamespace, csv_first: bool
+) -> None:
     v = venue
     withdrawal = _api_row(
         "synthetic-withdrawal",
@@ -1726,11 +1767,11 @@ async def test_provider_and_mapped_csv_withdrawal_retain_source_without_disposal
 
 
 async def test_collector_keeps_exact_principal_and_fee_evidence_without_applying_holdings(
-    client,
-    auth_headers,
-    session,
-    history_context,
-    monkeypatch,
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    session: AsyncSession,
+    history_context: tuple[BankConnection, Account, AssetGroup],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     connection, account, _ = history_context
     _, payloads = rpc_fixture(monkeypatch)

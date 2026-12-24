@@ -13,8 +13,9 @@ from unittest.mock import AsyncMock
 import pytest
 import pytest_asyncio
 from fastapi import HTTPException
+from httpx import AsyncClient
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.account import Account
 from app.models.asset import Asset
@@ -26,7 +27,7 @@ from app.models.user import User
 from app.models.workspace import Workspace
 from app.providers import solana_history as collector
 from app.providers.onchain import ACCOUNT_EXTERNAL_ID
-from app.schemas.onchain_history import HistoryRequest
+from app.schemas.onchain_history import HistoryRead, HistoryRequest
 from app.services import investment_evidence_service as crosswalk
 from app.services import onchain_history as service
 from app.services.connection_service import _wallet_external_id
@@ -35,7 +36,9 @@ A = "A" * 44
 B = "B" * 44
 
 
-async def connected_context(session, workspace_id, user_id):
+async def connected_context(
+    session: AsyncSession, workspace_id: uuid.UUID, user_id: uuid.UUID
+) -> tuple[BankConnection, Account, AssetGroup]:
     connection = BankConnection(
         id=uuid.uuid4(),
         workspace_id=workspace_id,
@@ -73,11 +76,13 @@ async def connected_context(session, workspace_id, user_id):
 
 
 @pytest_asyncio.fixture
-async def history_context(session, test_workspace, test_user):
+async def history_context(
+    session: AsyncSession, test_workspace: Workspace, test_user: User
+) -> tuple[BankConnection, Account, AssetGroup]:
     return await connected_context(session, test_workspace.id, test_user.id)
 
 
-def native_transaction(*, incoming=False, slot=102) -> dict[str, Any]:
+def native_transaction(*, incoming: bool = False, slot: int = 102) -> dict[str, Any]:
     keys = [B, A] if incoming else [A, B]
     return {
         "slot": slot,
@@ -115,14 +120,14 @@ def native_transaction(*, incoming=False, slot=102) -> dict[str, Any]:
     }
 
 
-def rpc_fixture(monkeypatch):
-    calls = []
+def rpc_fixture(monkeypatch: pytest.MonkeyPatch) -> tuple[list[tuple[str, list[Any]]], dict[str, dict[str, Any]]]:
+    calls: list[tuple[str, list[Any]]] = []
     payloads: dict[str, dict[str, Any]] = {
         "synthetic-receipt": native_transaction(incoming=True, slot=101),
         "synthetic-send": native_transaction(),
     }
 
-    async def rpc(*args, **kwargs):
+    async def rpc(*args: object, **kwargs: Any) -> dict[str, Any]:
         body = kwargs["json_body"]
         method, params = body["method"], body["params"]
         calls.append((method, params))
@@ -131,10 +136,10 @@ def rpc_fixture(monkeypatch):
         elif method == "getBlock":
             result = {"blockhash": "synthetic-anchor"}
         elif method == "getTokenAccountsByOwner":
-            result = {"context": {"slot": 200}, "value": []}
+            result = {"context": {"slot": 200}, "value": list[object]()}
         elif method == "getSignaturesForAddress":
             result = (
-                []
+                list[object]()
                 if params[1].get("before")
                 else [
                     {
@@ -160,12 +165,12 @@ def rpc_fixture(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_collector_api_crosswalk_reconciliation_export_and_no_financial_writes(
-    client,
-    auth_headers,
-    session,
-    test_workspace,
-    history_context,
-    monkeypatch,
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    session: AsyncSession,
+    test_workspace: Workspace,
+    history_context: tuple[BankConnection, Account, AssetGroup],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     connection, account, group = history_context
     calls, _ = rpc_fixture(monkeypatch)
@@ -215,14 +220,14 @@ async def test_collector_api_crosswalk_reconciliation_export_and_no_financial_wr
 
 @pytest.mark.asyncio
 async def test_history_authorization_and_explicit_ownership(
-    client,
-    auth_headers,
-    viewer_auth_headers,
-    session,
-    test_user,
-    test_workspace,
-    history_context,
-    monkeypatch,
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    viewer_auth_headers: dict[str, str],
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    history_context: tuple[BankConnection, Account, AssetGroup],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     connection, _, _ = history_context
     rpc_fixture(monkeypatch)
@@ -259,11 +264,11 @@ async def test_history_authorization_and_explicit_ownership(
 
 @pytest.mark.asyncio
 async def test_reobserved_versions_remain_retained_but_superseded_interpretations_cannot_settle(
-    session,
-    test_workspace,
-    test_user,
-    history_context,
-    monkeypatch,
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
+    history_context: tuple[BankConnection, Account, AssetGroup],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     connection, _, group = history_context
     _, payloads = rpc_fixture(monkeypatch)
@@ -306,7 +311,7 @@ def test_projection_zero_101_legs_and_exact_unknown_quantities() -> None:
         {**base, "key": f"instruction:{index}", "quantity": "0.12345678901234567890123456789012345678"}
         for index in range(101)
     ]
-    archive = {
+    archive: dict[str, Any] = {
         "owner": A,
         "transactions": {
             "solana:synthetic-send": {
@@ -323,19 +328,19 @@ def test_projection_zero_101_legs_and_exact_unknown_quantities() -> None:
     assert str(segments[0].legs[0].quantity) == "0.12345678901234567890123456789012345678"
     version["legs"] = [{**base, "key": "token-fee", "role": "token_transfer_fee"}]
     assert service.project_observations(archive, uuid.uuid4())[0].legs[0].classification == "fee"
-    version["legs"] = []
+    version["legs"] = list[object]()
     assert service.project_observations(archive, uuid.uuid4()) == []
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("opposite_order", [False, True])
 async def test_overlapping_collections_cannot_resurrect_contradicted_source(
-    session,
-    test_workspace,
-    test_user,
-    history_context,
-    monkeypatch,
-    opposite_order,
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
+    history_context: tuple[BankConnection, Account, AssetGroup],
+    monkeypatch: pytest.MonkeyPatch,
+    opposite_order: bool,
 ) -> None:
     connection, _, group = history_context
     _, payloads = rpc_fixture(monkeypatch)
@@ -365,7 +370,9 @@ async def test_overlapping_collections_cannot_resurrect_contradicted_source(
 
 
 @pytest_asyncio.fixture
-async def history_pg_context(postgres_sessions):
+async def history_pg_context(
+    postgres_sessions: async_sessionmaker[AsyncSession],
+) -> tuple[async_sessionmaker[AsyncSession], uuid.UUID, uuid.UUID, uuid.UUID]:
     async with postgres_sessions() as session:
         user = User(email="synthetic-history@example.invalid", hashed_password="unused-synthetic")
         session.add(user)
@@ -378,7 +385,10 @@ async def history_pg_context(postgres_sessions):
 
 
 @pytest.mark.asyncio
-async def test_postgres_concurrent_resume_and_quota_reservation(history_pg_context, monkeypatch) -> None:
+async def test_postgres_concurrent_resume_and_quota_reservation(
+    history_pg_context: tuple[async_sessionmaker[AsyncSession], uuid.UUID, uuid.UUID, uuid.UUID],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     sessions, workspace_id, user_id, connection_id = history_pg_context
     rpc_fixture(monkeypatch)
     async with sessions() as session:
@@ -390,14 +400,14 @@ async def test_postgres_concurrent_resume_and_quota_reservation(history_pg_conte
         )
     original = collector.collect_solana_history
 
-    async def changed(*args, **kwargs):
+    async def changed(*args: Any, **kwargs: Any) -> dict[str, Any]:
         result = await original(*args, **kwargs)
         result["synthetic_resume_marker"] = "changed"
         return result
 
     monkeypatch.setattr(collector, "collect_solana_history", changed)
 
-    async def resume():
+    async def resume() -> HistoryRead | int:
         async with sessions() as session:
             try:
                 return await service.collect_history(
@@ -420,7 +430,7 @@ async def test_postgres_concurrent_resume_and_quota_reservation(history_pg_conte
         initial_size = row.size_bytes
     monkeypatch.setattr(service, "MAX_WORKSPACE_BYTES", service.MAX_COLLECTION_BYTES + initial_size + 1)
 
-    async def new_collection():
+    async def new_collection() -> HistoryRead | int:
         async with sessions() as session:
             try:
                 return await service.collect_history(
@@ -453,13 +463,13 @@ async def test_postgres_concurrent_resume_and_quota_reservation(history_pg_conte
 
 @pytest.mark.asyncio
 async def test_export_keeps_rpc_u64_and_changed_source_requires_restart(
-    client,
-    auth_headers,
-    session,
-    test_workspace,
-    test_user,
-    history_context,
-    monkeypatch,
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
+    history_context: tuple[BankConnection, Account, AssetGroup],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     connection, _, _ = history_context
     rpc_fixture(monkeypatch)
@@ -496,11 +506,11 @@ async def test_export_keeps_rpc_u64_and_changed_source_requires_restart(
 
 @pytest.mark.asyncio
 async def test_high_decimal_token_keeps_raw_archive_and_qualifies_crosswalk_projection(
-    client,
-    auth_headers,
-    session,
-    history_context,
-    monkeypatch,
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    session: AsyncSession,
+    history_context: tuple[BankConnection, Account, AssetGroup],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     connection, _, _ = history_context
     _, payloads = rpc_fixture(monkeypatch)
@@ -563,11 +573,11 @@ async def test_high_decimal_token_keeps_raw_archive_and_qualifies_crosswalk_proj
 
 @pytest.mark.asyncio
 async def test_missing_group_retains_unmapped_crosswalk_without_financial_mapping(
-    session,
-    test_workspace,
-    test_user,
-    history_context,
-    monkeypatch,
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
+    history_context: tuple[BankConnection, Account, AssetGroup],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     connection, account, group = history_context
     await session.delete(group)
@@ -631,12 +641,12 @@ async def test_summary_listing_hashes_payloads_once_without_reconciling_raw_arch
     serialized = 0
     original = service._json_bytes
 
-    def count(value):
+    def count(value: object) -> bytes:
         nonlocal serialized
         serialized += 1
         return original(value)
 
-    def no_reconciliation(*args) -> Never:
+    def no_reconciliation(*args: object) -> Never:
         raise AssertionError("summary listing must not reconstruct transaction reconciliation")
 
     monkeypatch.setattr(service, "_json_bytes", count)
@@ -650,7 +660,9 @@ async def test_summary_listing_hashes_payloads_once_without_reconciling_raw_arch
 @pytest.mark.asyncio
 @pytest.mark.parametrize("locked_model", [Workspace, BankConnection, AssetGroup])
 async def test_postgres_busy_mapping_locks_do_not_wait_or_start_rpc(
-    history_pg_context, monkeypatch, locked_model
+    history_pg_context: tuple[async_sessionmaker[AsyncSession], uuid.UUID, uuid.UUID, uuid.UUID],
+    monkeypatch: pytest.MonkeyPatch,
+    locked_model: type[Workspace | BankConnection | AssetGroup],
 ) -> None:
     sessions, workspace_id, user_id, connection_id = history_pg_context
     calls, _ = rpc_fixture(monkeypatch)
@@ -661,7 +673,7 @@ async def test_postgres_busy_mapping_locks_do_not_wait_or_start_rpc(
             else (
                 locked_model.id == connection_id
                 if locked_model is BankConnection
-                else locked_model.connection_id == connection_id
+                else cast("type[AssetGroup]", locked_model).connection_id == connection_id
             )
         )
         await holder.scalar(select(locked_model).where(predicate).with_for_update())
@@ -686,7 +698,7 @@ async def test_postgres_busy_mapping_locks_do_not_wait_or_start_rpc(
         assert calls == []
 
 
-def _ownership_scope_archive(records) -> dict[str, Any]:
+def _ownership_scope_archive(records: list[tuple[int, str, bool, str, str]]) -> dict[str, Any]:
     from tests.test_solana_history import TOKEN, balance, instruction, transaction
 
     archive: dict[str, Any] = {"owner": A, "transactions": {}, "coverage": {"retrieval": "complete"}}
@@ -736,7 +748,7 @@ def _ownership_scope_archive(records) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize("external_slot", [8, 12])
-def test_reconciliation_excludes_other_owner_movements_outside_snapshot_bounds(external_slot) -> None:
+def test_reconciliation_excludes_other_owner_movements_outside_snapshot_bounds(external_slot: int) -> None:
     archive = _ownership_scope_archive([(10, A, True, "10", "4"), (external_slot, B, False, "14", "3")])
     row: dict[str, Any] = next(item for item in service.reconcile_history(archive) if item["account"] == "token-A")
     assert row["status"] == "matched"
@@ -751,7 +763,7 @@ def test_reconciliation_excludes_other_owner_movements_outside_snapshot_bounds(e
     "uncertainty",
     ["owner", "missing_owner", "missing_observation", "endpoint_owner", "missing_slot", "boundary_sibling"],
 )
-def test_reconciliation_keeps_unknown_in_interval_ownership_or_placement(uncertainty) -> None:
+def test_reconciliation_keeps_unknown_in_interval_ownership_or_placement(uncertainty: str) -> None:
     archive = _ownership_scope_archive(
         [
             (10, A, True, "10", "4"),

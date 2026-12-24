@@ -1,4 +1,5 @@
 from decimal import Decimal
+from typing import Any
 
 import pytest
 
@@ -11,7 +12,7 @@ DEBIT = {"field": "type", "op": "equals", "value": "debit"}
 CREDIT = {"field": "type", "op": "equals", "value": "credit"}
 
 
-def amount(op, value):
+def amount(op: str, value: str | float) -> dict[str, Any]:
     return {"field": "amount", "op": op, "value": value}
 
 
@@ -22,7 +23,9 @@ TRANSACTIONS = [
 ]
 
 
-def matches(conditions_op, conditions, *, magnitude: bool, monkeypatch) -> list:
+def matches(
+    conditions_op: str, conditions: list[dict[str, Any]], *, magnitude: bool, monkeypatch: pytest.MonkeyPatch
+) -> list[Any]:
     """Indexes of TRANSACTIONS the rule matches, under the old magnitude
     comparison or the current signed one.
     """
@@ -49,7 +52,9 @@ SAME_MEANING_RULES = [
 
 
 @pytest.mark.parametrize(("conditions_op", "conditions"), SAME_MEANING_RULES)
-def test_signed_rewrite_matches_what_the_magnitude_rule_matched(conditions_op, conditions, monkeypatch) -> None:
+def test_signed_rewrite_matches_what_the_magnitude_rule_matched(
+    conditions_op: str, conditions: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
     before = matches(conditions_op, conditions, magnitude=True, monkeypatch=monkeypatch)
     assert before, "a rule that matches nothing proves nothing"
 
@@ -91,7 +96,7 @@ def test_rewrite_keeps_value_types_and_does_not_mutate_input() -> None:
         ("and", [{"field": "type", "op": "equals", "value": "debit"}]),
     ],
 )
-def test_rules_already_meaning_the_same_are_left_alone(conditions_op, conditions) -> None:
+def test_rules_already_meaning_the_same_are_left_alone(conditions_op: str, conditions: list[dict[str, Any]]) -> None:
     result = to_signed_amounts(conditions_op, conditions)
 
     assert not result.changed
@@ -108,7 +113,9 @@ def test_rules_already_meaning_the_same_are_left_alone(conditions_op, conditions
         ("and", [DEBIT, amount("gte", "fifty")]),
     ],
 )
-def test_rules_that_cannot_keep_their_meaning_are_reported_not_rewritten(conditions_op, conditions) -> None:
+def test_rules_that_cannot_keep_their_meaning_are_reported_not_rewritten(
+    conditions_op: str, conditions: list[dict[str, Any]]
+) -> None:
     result = to_signed_amounts(conditions_op, conditions)
 
     assert result.unresolved
@@ -144,7 +151,9 @@ MIXED_TRANSACTIONS = [
 ]
 
 
-def mixed_matches(conditions_op, conditions, *, magnitude: bool, monkeypatch) -> list:
+def mixed_matches(
+    conditions_op: str, conditions: list[dict[str, Any]], *, magnitude: bool, monkeypatch: pytest.MonkeyPatch
+) -> list[Any]:
     with monkeypatch.context() as patch:
         if magnitude:
             patch.setattr(rule_engine, "_signed_amount", lambda tx, raw: rule_engine._to_decimal(raw))
@@ -167,7 +176,9 @@ UNSCOPED_SHAPES = {
 @pytest.mark.parametrize("shape", list(UNSCOPED_SHAPES))
 @pytest.mark.parametrize("op", ["equals", "not_equals", "gt", "gte", "lt", "lte"])
 @pytest.mark.parametrize("value", [0, "50", 50.0, "49.99", "+10"])
-def test_unscoped_amounts_match_what_the_magnitude_rule_matched(shape, op, value, monkeypatch) -> None:
+def test_unscoped_amounts_match_what_the_magnitude_rule_matched(
+    shape: str, op: str, value: str | float, monkeypatch: pytest.MonkeyPatch
+) -> None:
     build, flattened = UNSCOPED_SHAPES[shape]
     conditions_op, conditions = build(amount(op, value))
     before = mixed_matches(conditions_op, conditions, magnitude=True, monkeypatch=monkeypatch)
@@ -252,7 +263,7 @@ def test_unscoped_partners_keep_value_types() -> None:
         ("gte", [{"op": "or", "conditions": [amount("equals", "0.00"), amount("not_equals", "0.00")]}]),
     ],
 )
-def test_a_zero_bound_is_written_with_equality_only(op, expected) -> None:
+def test_a_zero_bound_is_written_with_equality_only(op: str, expected: list[dict[str, Any]]) -> None:
     result = to_signed_amounts("and", [amount(op, "0.00")])
 
     assert result.changed
@@ -269,7 +280,9 @@ def test_a_zero_bound_is_written_with_equality_only(op, expected) -> None:
         ("gte", [DEBIT, {"op": "or", "conditions": [amount("equals", 0), amount("not_equals", 0)]}]),
     ],
 )
-def test_a_debit_zero_bound_is_written_with_equality(op, expected, monkeypatch) -> None:
+def test_a_debit_zero_bound_is_written_with_equality(
+    op: str, expected: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
     conditions = [DEBIT, amount(op, 0)]
     before = mixed_matches("and", conditions, magnitude=True, monkeypatch=monkeypatch)
 
@@ -309,7 +322,9 @@ def test_a_debit_zero_bound_is_written_with_equality(op, expected, monkeypatch) 
         ),
     ],
 )
-def test_zero_bounds_beside_other_amounts_settle_and_keep_their_meaning(conditions_op, conditions, monkeypatch) -> None:
+def test_zero_bounds_beside_other_amounts_settle_and_keep_their_meaning(
+    conditions_op: str, conditions: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
     before = mixed_matches(conditions_op, conditions, magnitude=True, monkeypatch=monkeypatch)
 
     result = to_signed_amounts(conditions_op, conditions)

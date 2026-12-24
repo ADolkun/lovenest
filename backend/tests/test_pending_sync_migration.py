@@ -9,6 +9,7 @@ import pytest
 import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
 
@@ -27,7 +28,7 @@ async def test_pending_migration_roundtrip_preserves_user_ignores() -> None:
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
 
-    def migrate(connection, direction) -> None:
+    def migrate(connection: Connection, direction: str) -> None:
         setattr(migration, "op", Operations(MigrationContext.configure(connection)))
         getattr(migration, direction)()
 

@@ -27,6 +27,7 @@ import traceback
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parent / "sync-deps.sh"
@@ -413,7 +414,7 @@ def main() -> int:
         tools = Tools(base)
         print(f"bash {tools.bash} ({tools.bash_version})")
         with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as pool:
-            results = list(pool.map(lambda item: run_case(base, tools, *item), enumerate(TESTS)))
+            results = list(pool.map(partial(run_case, base, tools), range(len(TESTS)), TESTS))
         for test, found in zip(TESTS, results, strict=True):
             name = test.__name__.replace("test_", "", 1).replace("_", " ")
             print(("FAIL " if found else "ok   ") + name)

@@ -31,56 +31,33 @@ paths = [
 reason = "Migrations up to 140 have run, so they are history and are not edited."
 
 [[off]]
-rules = ["C901", "PLR0911", "PLR0912", "PLR0915"]
-paths = [
-  "backend/app/providers/bitcoin_history.py",
-  "backend/app/providers/evm_history.py",
-  "backend/app/providers/onchain.py",
-  "backend/app/providers/solana_history.py",
-  "backend/app/schemas/recovery_evidence.py",
-  "backend/app/services/investment_evidence_service.py",
-  "backend/app/services/investment_source_review_service.py",
-  "backend/app/services/investment_timeline_service.py",
-  "backend/app/services/movement_replay.py",
-  "backend/app/services/onchain_history.py",
-  "backend/app/services/onchain_investigation.py",
-  "backend/app/services/owned_transfer_service.py",
-  "backend/app/services/recovery_evidence_service.py",
-  "backend/app/services/reimbursement_service.py",
-  "backend/app/services/tax_lots.py",
-  "extras/tax/tax_engine.py",
-]
-reason = "Temporary, the types cleanup: a changed line counts as new until it lands, and these rules are a later step."
+rules = ["ANN001", "ANN002", "ANN003", "ANN202", "implicit-any-empty-container", "implicit-any-parameter", "implicit-any-type-argument"]
+paths = ["backend/tests/test_reimbursement_links.py"]
+reason = "Upstream has reimbursements from v0.28, so the update to it rewrites this file: not typed before that."
 
 [[off]]
-rules = ["B008", "FAST002"]
+rules = ["C901", "PLR0912"]
 paths = [
-  "backend/app/api/onchain.py",
-  "backend/app/api/recovery_evidence.py",
+  "backend/tests/test_evm_history.py",
 ]
 reason = "Temporary, the types cleanup: a changed line counts as new until it lands, and these rules are a later step."
 
 [[off]]
 rules = ["FBT001", "FBT002"]
 paths = [
-  "backend/app/providers/bitcoin_history.py",
-  "backend/app/providers/evm_history.py",
-  "backend/app/services/owned_transfer_service.py",
-  "backend/app/services/tax_lots.py",
-  "extras/tax/tax_engine.py",
+  "tools/deploy/test_deploy.py",
 ]
 reason = "Temporary, the types cleanup: a changed line counts as new until it lands, and these rules are a later step."
 
 [[off]]
-rules = ["A002", "ARG001", "ARG002", "SLF001", "missing-override-decorator"]
+rules = ["A002", "PT019", "bad-specialization", "missing-override-decorator"]
 paths = [
-  "backend/app/providers/coinbase.py",
-  "backend/app/providers/onchain.py",
-  "backend/app/services/investment_evidence_service.py",
-  "backend/app/services/investment_source_review_service.py",
-  "backend/app/services/investment_timeline_service.py",
-  "backend/app/services/onchain_history.py",
-  "backend/app/services/recovery_evidence_service.py",
+  "backend/tests/test_manual_holdings.py",
+  "backend/tests/test_onchain_api.py",
+  "backend/tests/test_onchain_holdings_sync.py",
+  "backend/tests/test_owned_transfers.py",
+  "backend/tests/test_sync_trades.py",
+  "tools/deploy/test_deploy.py",
 ]
 reason = "Temporary, the types cleanup: a changed line counts as new until it lands, and these rules are a later step."
 
@@ -89,15 +66,6 @@ reason = "Temporary, the types cleanup: a changed line counts as new until it la
 may_miss = [
   "A001",
   "A002",
-  "ANN001",
-  "ANN002",
-  "ANN003",
-  "ANN201",
-  "ANN202",
-  "ANN204",
-  "ANN205",
-  "ANN206",
-  "ANN401",
   "ARG001",
   "ARG002",
   "ASYNC109",
@@ -105,7 +73,6 @@ may_miss = [
   "B007",
   "B008",
   "B010",
-  "B017",
   "B023",
   "B904",
   "B905",
@@ -159,13 +126,8 @@ may_miss = [
   "TRY300",
   "TRY301",
   "bad-argument-type",
-  "bad-assignment",
   "bad-index",
   "bad-specialization",
-  "implicit-any-empty-container",
-  "implicit-any-lambda",
-  "implicit-any-parameter",
-  "implicit-any-type-argument",
   "instance-var-assign",
   "method-assign",
   "missing-attribute",
