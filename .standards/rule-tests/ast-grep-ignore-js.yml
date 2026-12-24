@@ -1,5 +1,23 @@
 id: ast-grep-ignore-js
 valid:
-  - "// `ast-grep-ignore` is refused.\nf()"
+  # a word before it makes it a plain comment
+  - "// text // ast-grep~ignore\nx()"
+  - "/* text\n  ast-grep~ignore */\nx()"
+  - "// The ast-grep~ignore comment is refused.\nx()"
 invalid:
   - "f() // ast-grep~ignore"
+  # ast-grep~ignore
+  - "//ast-grep~ignore\nx()"
+  - "// ast-grep~ignore\nx()"
+  - "/// ast-grep~ignore\nx()"
+  - "//// ast-grep~ignore\nx()"
+  - "// // ast-grep~ignore\nx()"
+  - "// /* ast-grep~ignore\nx()"
+  - "//! ast-grep~ignore\nx()"
+  - "//- ast-grep~ignore\nx()"
+  - "/* ast-grep~ignore */\nx()"
+  - "/** ast-grep~ignore */\nx()"
+  - "/*** ast-grep~ignore */\nx()"
+  - "/* // ast-grep~ignore */\nx()"
+  - "/*! ast-grep~ignore */\nx()"
+  - "/*\n * ast-grep~ignore */\nx()"

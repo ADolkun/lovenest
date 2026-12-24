@@ -104,7 +104,7 @@ A `lovenest` work branch cut before the hooks came from `tools/uv.lock` needs `l
 
 Claude Code runs the hooks in `.claude/settings.json` and enables the `stack-intel` MCP server once you trust the folder.
 
-`tools/dev/sync-deps.sh` runs `uv sync --locked` in `backend/`, `extras/tax/` and `tools/`, and `npm ci` in `frontend/` when its manifest or lockfile changed. Run it by hand after a fresh clone, or skip it for one command with `LEFTHOOK_EXCLUDE=sync-deps git checkout <branch>`. `lefthook.yml` extends `.stack-intel/lefthook.yml`, which `stack-intel init` writes: its pre-commit hook runs `doc-impact`, which fails on a doc reference the staged change breaks, and its pre-push hook runs `doc-check`. `backend/scripts/lock.sh` refreshes `.stack-intel/library-capture.json` after a re-lock; run `capture --if-stale` by hand after a change to a library `include_router(...)` or a captured binding.
+`tools/dev/sync-deps.sh` runs `uv sync --locked` in `backend/`, `extras/tax/` and `tools/`, and `npm ci` in `frontend/` when its manifest or lockfile changed. Run it by hand after a fresh clone, or skip it for one command with `LEFTHOOK_EXCLUDE=sync-deps git checkout <branch>`. `lefthook.yml` extends `.stack-intel/lefthook.yml`, which `stack-intel init` writes: its pre-commit hook runs `doc-impact`, which fails on a doc reference the staged change breaks, its pre-push `doc-check` command is skipped in `lefthook.yml` because the `check` group runs it. `backend/scripts/lock.sh` refreshes `.stack-intel/library-capture.json` after a re-lock; run `capture --if-stale` by hand after a change to a library `include_router(...)` or a captured binding.
 
 `docker-compose.yml` and `docker-compose.prod.yml` both use the project name `securo`, the live stack. Do not bring a stack up from a worktree while the live one is running.
 
@@ -125,7 +125,7 @@ export POSTGRES_TEST_URL=postgresql+asyncpg://securo_test:securo_test@127.0.0.1:
 
 A line you add must also pass ruff's `ALL`, pyrefly's `strict` preset and the rules in `.standards/`, less what `.standards/rules.toml` and `.standards.toml` leave off; `uv run --locked --project tools python .standards/new_lines.py` checks that alone.
 
-Python files only this fork has are also formatted at 120 columns (`uv run --locked --project tools ruff format <file>`; `tools/checks/format.sh` checks them). Upstream's files keep their layout, and so do migrations up to 140, which have run. Old lines of those files are checked too; `may_miss` in `.standards.toml` lists what they may still miss, and a line you change meets every rule but those an `[[off]]` there names.
+Python files only this fork has are also formatted at 120 columns (`uv run --locked --project tools ruff format <file>`; `tools/checks/format.sh` checks them). Upstream's files keep their layout, and so do migrations up to 140, which have run. Old lines of files only this fork has, those migrations apart, are checked too; they may still miss the size rules in `.standards/rules.toml` and what `may_miss` in `.standards.toml` lists. A line you change meets every rule but those an `[[off]]` there names.
 
 Before a PR, run the smallest relevant check and report it clearly:
 
