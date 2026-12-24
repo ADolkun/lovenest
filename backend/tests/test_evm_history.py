@@ -3,6 +3,7 @@
 import copy
 import hashlib
 import json
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -24,11 +25,11 @@ STAMP, CODE = 1_800_000_000, "0x6001600055"
 CODE_HASH = hashlib.sha256(bytes.fromhex(CODE[2:])).hexdigest()
 
 
-def word(number) -> str:
+def word(number: int) -> str:
     return "0x" + format(number, "064x")
 
 
-def block(number) -> dict[str, list[str] | str]:
+def block(number: int) -> dict[str, list[str] | str]:
     return {
         "number": hex(number),
         "hash": word(number + 1000),
@@ -37,7 +38,9 @@ def block(number) -> dict[str, list[str] | str]:
     }
 
 
-def transfer(index, value, source: str = OWNER, destination=OTHER, reference=TX):
+def transfer(
+    index: int, value: int, source: str = OWNER, destination: str = OTHER, reference: str = TX
+) -> dict[str, Any]:
     return {
         "address": TOKEN,
         "topics": [history.TRANSFER_TOPIC, "0x" + source[2:].zfill(64), "0x" + destination[2:].zfill(64)],
@@ -51,7 +54,14 @@ def transfer(index, value, source: str = OWNER, destination=OTHER, reference=TX)
     }
 
 
-def bundle(reference=TX, *, failed=False, logs=None, payer=OWNER, amount=6 * 10**18) -> dict[str, Any]:
+def bundle(
+    reference: str = TX,
+    *,
+    failed: bool = False,
+    logs: Sequence[dict[str, Any] | None] | None = None,
+    payer: str = OWNER,
+    amount: int = 6 * 10**18,
+) -> dict[str, Any]:
     tx = {
         "hash": reference,
         "blockNumber": "0xa",
@@ -100,7 +110,7 @@ def bundle(reference=TX, *, failed=False, logs=None, payer=OWNER, amount=6 * 10*
     }
 
 
-def policy() -> dict[str, dict[str, dict[str, bool | int | str]] | list[dict[str, int | str]] | str]:
+def policy() -> dict[str, Any]:
     return {
         "rollup_rpc_url": "https://rollup.synthetic.invalid/private-token",
         "operator_fee_forks": [{"from_timestamp": 0, "formula": "isthmus", "source": "synthetic-reviewed-fork"}],
@@ -118,16 +128,17 @@ def policy() -> dict[str, dict[str, dict[str, bool | int | str]] | list[dict[str
 
 
 class RPC:
-    def __init__(self, payloads=None) -> None:
+    def __init__(self, payloads: dict[str, dict[str, Any]] | None = None) -> None:
         self.payloads = (
             payloads
             if payloads is not None
             else {TX: bundle(), INTERNAL_TX: bundle(INTERNAL_TX, logs=[], payer=OTHER, amount=0)}
         )
-        self.calls, self.overrides = [], {}
+        self.calls: list[tuple[str, Any]] = []
+        self.overrides: dict[str, Any] = {}
         self.log_span: int | None = None
 
-    async def __call__(self, client: AsyncClient, method, url: str, **kwargs):
+    async def __call__(self, client: AsyncClient, method: str, url: str, **kwargs: Any) -> dict[str, Any]:
         kwargs["budget"].consume()
         assert kwargs["deadline"] is not None
         assert kwargs["concurrency"] <= 5
@@ -234,7 +245,9 @@ class RPC:
         return {"result": copy.deepcopy(result)}
 
 
-def install(monkeypatch: pytest.MonkeyPatch, rpc, *, key="", policies=None) -> None:
+def install(
+    monkeypatch: pytest.MonkeyPatch, rpc: RPC, *, key: str = "", policies: dict[str, dict[str, Any]] | None = None
+) -> None:
     monkeypatch.setattr(history, "request_json", rpc)
     monkeypatch.setattr(onchain, "rpc_url", lambda chain: "https://rpc.synthetic.invalid/private-token?apikey=hidden")
     monkeypatch.setattr(
@@ -242,11 +255,11 @@ def install(monkeypatch: pytest.MonkeyPatch, rpc, *, key="", policies=None) -> N
     )
 
 
-async def collect(chain: str = "ethereum", **kwargs):
+async def collect(chain: str = "ethereum", **kwargs: Any) -> dict[str, Any]:
     return await history.collect_evm_history(OWNER, chain=chain, source_identity="synthetic-source", **kwargs)
 
 
-def current(archive, reference=TX):
+def current(archive: dict[str, Any], reference: str = TX) -> dict[str, Any]:
     transaction = archive["transactions"][archive["chain"] + ":" + reference]
     return next(v for v in transaction["versions"] if v["version_id"] == transaction["canonical_version"])
 
@@ -397,7 +410,7 @@ def test_base_fee_components_unknowns_and_conflicts(mutation: str, complete: boo
     elif mutation == "missing_operator":
         payload["receipt"].pop("operatorFeeScalar")
     elif mutation == "unknown_fork":
-        config = {}
+        config = dict[str, Any]()
     version = history.decode_evm_transaction(
         TX, payload, chain="base", owner=OWNER, payload_digest="synthetic", policy=config
     )
@@ -424,14 +437,15 @@ async def test_log_splits_empty_unavailable_and_repeated_streams_preserve_siblin
     assert archive["coverage"]["retrieval"] == "partial"
     assert len([leg for leg in current(archive)["legs"] if not leg["asset"]["native"]]) == 2
     assert archive["limits"]["attempts_used"] == len(rpc.calls)
-    rpc.overrides["internal-transactions"] = {"items": [], "next_page_params": None}
+    rpc.overrides["internal-transactions"] = {"items": list[object](), "next_page_params": None}
     assert (await collect(start_block=0, end_block=20, state=archive))["coverage"]["retrieval"] == "complete"
     empty = RPC({})
     install(monkeypatch, empty)
     result = await collect()
     assert result["transactions"] == {}
     assert result["coverage"]["retrieval"] == "complete"
-    empty.overrides["transactions"] = {"items": None, "next_page_params": None}
+    no_items: dict[str, None] = {"items": None, "next_page_params": None}
+    empty.overrides["transactions"] = no_items
     assert (await collect())["coverage"]["retrieval"] == "partial"
     empty.overrides["transactions"] = lambda params: {"items": [{"hash": TX}], "next_page_params": {"page": 1}}
     assert (await collect())["streams"]["ordinary"]["stop_reason"] == "repeated_cursor"
@@ -478,7 +492,7 @@ async def test_finality_null_reorg_and_resume_binding(monkeypatch: pytest.Monkey
     rpc.payloads[TX]["transaction"]["blockHash"] = word(9999)
     reorg = await collect(chain, state=settled, reobserve=True)
     assert reorg["transactions"][chain + ":" + TX]["canonical_version"] is None
-    for changes in ({"end_block": 15}, {"policy": {}}):
+    for changes in ({"end_block": 15}, {"policy": dict[str, object]()}):
         with pytest.raises(ValueError, match="restart"):
             await collect(chain, state=settled, **changes)
     changed = copy.deepcopy(settled)
@@ -527,7 +541,7 @@ def test_server_policy_setting_validation() -> None:
         == policy()
     )
     for invalid in (
-        {"other": {}},
+        {"other": dict[str, object]()},
         {"base": {"rollup_rpc_url": "file:///secret"}},
         {"ethereum": {"standard_tokens": {TOKEN: {"non_proxy": False}}}},
     ):
@@ -609,7 +623,7 @@ async def test_101_logs_segment_losslessly_and_reconciliation_is_qualified(monke
 @pytest.mark.parametrize(
     ("formula", "expected"), [("pre_isthmus", 0), ("isthmus", 21002), ("jovian", 21000 * 1_000_000 * 100 + 2)]
 )
-def test_operator_fork_formulas_and_blob_fees(formula: str, expected) -> None:
+def test_operator_fork_formulas_and_blob_fees(formula: str, expected: int) -> None:
     payload, config = bundle(logs=[]), policy()
     config["operator_fee_forks"][0]["formula"] = formula
     if formula == "pre_isthmus":
@@ -648,7 +662,7 @@ async def test_log_page_limit_resumes_each_pending_range_and_pinned_anchor(monke
 async def test_collector_archive_api_activity_bidirectional_and_no_financial_writes(
     monkeypatch: pytest.MonkeyPatch,
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     session: AsyncSession,
     test_workspace: Workspace,
     test_user: User,
@@ -844,7 +858,7 @@ async def test_failed_collector_retains_receipt_gas_and_no_attempted_principal(
     monkeypatch: pytest.MonkeyPatch, chain: str
 ) -> None:
     rpc = RPC({TX: bundle(failed=True, payer=OTHER)})
-    rpc.overrides["internal-transactions"] = {"items": [], "next_page_params": None}
+    rpc.overrides["internal-transactions"] = {"items": list[object](), "next_page_params": None}
     install(monkeypatch, rpc, policies={chain: policy()})
     result = await collect(chain)
     version = current(result)
@@ -862,7 +876,14 @@ def test_indexed_trace_identity_reverted_parent_missing_parent_and_root_overlap(
     payload = bundle(logs=[])
     payload["trace"] = None
     payload["internal_rows"] = [
-        {"traceAddress": [], "from": OWNER, "to": OTHER, "type": "call", "value": str(6 * 10**18), "isError": "0"},
+        {
+            "traceAddress": list[int](),
+            "from": OWNER,
+            "to": OTHER,
+            "type": "call",
+            "value": str(6 * 10**18),
+            "isError": "0",
+        },
         {"traceAddress": [0], "from": OTHER, "to": OWNER, "type": "call", "value": "5", "isError": "0"},
         {"traceAddress": [1], "from": OTHER, "to": OWNER, "type": "call", "value": "7", "isError": "1"},
         {"traceAddress": [1, 0], "from": OTHER, "to": OWNER, "type": "call", "value": "3", "isError": "0"},
@@ -967,7 +988,7 @@ def test_deep_call_paths_and_malformed_logs_remain_bounded_and_explicit() -> Non
         "transactions": {
             "ethereum:" + TX: {"signature": TX, "versions": [result], "canonical_version": result["version_id"]}
         },
-        "payloads": {},
+        "payloads": dict[str, object](),
     }
     assert sum(len(observation.legs) for observation in project_observations(archive, uuid.uuid4())) == len(
         result["legs"]
@@ -1128,7 +1149,7 @@ async def test_cross_archive_conflict_recomputes_supported_subtotals(
 async def test_owned_transfer_accepts_qualified_chain_archive_and_rejects_conflict(
     monkeypatch: pytest.MonkeyPatch,
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     session: AsyncSession,
     test_workspace: Workspace,
     test_user: User,
