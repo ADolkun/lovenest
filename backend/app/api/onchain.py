@@ -250,6 +250,7 @@ async def trace_address(
             },
             headers={"Retry-After": str(retry_after)} if retry_after is not None else None,
         ) from exc
+    token = checkpoints.new_token()
     response = TraceRead(
         **asdict(result),
         complete=result.complete,
@@ -259,7 +260,7 @@ async def trace_address(
         retrieved_at=datetime.now(UTC),
         continuation=TraceContinuationRead(
             status="unavailable" if state.reads.get("limited") else ("available" if state.resumable else "not_needed"),
-            token=checkpoints.new_token(),
+            token=token,
             expires_at=expires_at,
             reason="retention_limit" if state.reads.get("limited") else None,
         ),
@@ -275,8 +276,7 @@ async def trace_address(
         "state": _state_adapter.dump_python(state, mode="json"),
     }
     try:
-        assert response.continuation.token is not None
-        await checkpoints.save(workspace_id, response.continuation.token, snapshot)
+        await checkpoints.save(workspace_id, token, snapshot)
     except checkpoints.CheckpointError as exc:
         response.continuation = TraceContinuationRead(status="unavailable", reason=exc.reason)
     return response

@@ -105,8 +105,8 @@ def _split_lots(open_lots: list[dict[str, Any]], tx: AssetTransaction) -> list[d
     dust rounded to nothing hands its cost to the lot after it rather than
     letting the cost leave the holding.
     """
-    assert tx.old_units is not None
-    assert tx.new_units is not None
+    assert tx.old_units is not None  # noqa: S101 -- a split row carries both counts, by a table constraint
+    assert tx.new_units is not None  # noqa: S101 -- a split row carries both counts, by a table constraint
     split: list[dict[str, Any]] = []
     before = after = carried = Decimal("0")
     for lot in open_lots:
@@ -170,7 +170,7 @@ def build_lots(transactions: list[AssetTransaction], *, as_of: date, asset_type:
 
         if closing or traded == 0:
             sold_on, gain = realised[len(sales)]
-            assert sold_on == tx.date, "ledger and lot replay disagree on sell order"
+            assert sold_on == tx.date, "ledger and lot replay disagree on sell order"  # noqa: S101 -- stop before a sale is priced on the wrong date
 
             remaining = closing
             long_qty = Decimal("0")

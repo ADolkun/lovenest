@@ -464,7 +464,7 @@ def _preview(state: dict[str, Any], request: SourceReviewRequest) -> SourceRevie
         if request.action == "correct":
             association = _review(state, cast("UUID", request.review_id), "associate")
             declaration = SourceReviewRequest.model_validate(association.payload["request"])
-            assert declaration.source_semantics is not None
+            assert declaration.source_semantics is not None  # noqa: S101 -- SourceReviewRequest requires it for an association
             left, right, sources = _association(state, declaration)
             source_row, source, source_leg, item = left
             _target_row, target, target_leg, _ = right

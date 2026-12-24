@@ -364,7 +364,7 @@ def _consume_page(
     queue: list[_Pending],
 ) -> None:
     result = state.result
-    assert result is not None
+    assert result is not None  # noqa: S101 -- trace() sets state.result before this runs
     nodes = {node.id: node for node in result.nodes}
     node = nodes[_node_id(chain, work.address)]
     work.coverage = page.coverage
@@ -450,7 +450,7 @@ def _consume_page(
 
 def _summarize(state: TraceState, hops: int) -> None:
     result = state.result
-    assert result is not None
+    assert result is not None  # noqa: S101 -- trace() sets state.result before this runs
     for node in result.nodes:
         node.stop_reasons = []
         node.unfinished_windows = []

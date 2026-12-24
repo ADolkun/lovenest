@@ -1229,14 +1229,9 @@ async def collect_evm_history(
             if archive["anchor"] is None or reobserve:
                 latest = await optional(client, "eth_getBlockByNumber", ["latest", False], head_gaps, head_refs)
                 finalized = await optional(client, "eth_getBlockByNumber", ["finalized", False], head_gaps, head_refs)
-                if (
-                    not isinstance(latest, dict)
-                    or _uint(latest.get("number")) is None
-                    or not _hex(latest.get("hash"), 32)
-                ):
+                latest_number = _uint(latest.get("number")) if isinstance(latest, dict) else None
+                if not isinstance(latest, dict) or latest_number is None or not _hex(latest.get("hash"), 32):
                     raise _CollectionStopped("anchor_unavailable")
-                latest_number = _uint(latest["number"])
-                assert latest_number is not None
                 finalized_number = _uint(_mapping(finalized).get("number"))
                 if finalized_number is None or not _hex(_mapping(finalized).get("hash"), 32):
                     head_gaps.append("finalized_anchor_unavailable")
