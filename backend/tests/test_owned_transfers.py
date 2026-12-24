@@ -3,6 +3,8 @@
 import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from fastapi import HTTPException
@@ -33,7 +35,9 @@ from tests.test_owned_transfers_integration import (
 from tests.test_owned_transfers_integration import transfers as transfers
 
 
-def transaction(kind: str, quantity: str, price=None, *, day=1, movement=None) -> AssetTransaction:
+def transaction(
+    kind: str, quantity: str, price: str | None = None, *, day: int = 1, movement: dict[str, Any] | None = None
+) -> AssetTransaction:
     return AssetTransaction(
         id=uuid.uuid4(),
         kind=kind,
@@ -164,7 +168,9 @@ def test_lot_selection_refuses_inexact_nonfinite_or_nonpositive_units(quantity: 
 
 
 @pytest.mark.parametrize(("direction", "role"), [("in", "principal"), ("out", "principal"), ("out", "network_fee")])
-async def test_movement_preview_exposes_exact_effects_without_writes(transfers, direction: str, role: str) -> None:
+async def test_movement_preview_exposes_exact_effects_without_writes(
+    transfers: SimpleNamespace, direction: str, role: str
+) -> None:
     v = transfers
     address, external = v.addresses[v.a.id], "D" * 44
     leg = await retain_movement(
@@ -178,13 +184,16 @@ async def test_movement_preview_exposes_exact_effects_without_writes(transfers, 
         quantity_role=role,
         fee_payer=address if role == "network_fee" else None,
     )
+    assert leg is not None
     before = list(await v.session.scalars(select(AssetTransaction.id)))
     request = {
         "leg_id": str(leg.id),
         "asset_id": str(v.a.id),
         "ownership_id": v.ownership[v.a.id],
         "reason": "Review synthetic movement before applying",
-        "allocations": [] if direction == "in" else [{"lot_id": str(v.acquisition.id), "quantity": "1.000000001"}],
+        "allocations": list[dict[str, str]]()
+        if direction == "in"
+        else [{"lot_id": str(v.acquisition.id), "quantity": "1.000000001"}],
     }
     response = await v.client.post("/api/assets/evidence/movements/preview", headers=v.headers, json=request)
     assert response.status_code == 200, response.text
@@ -222,7 +231,7 @@ async def test_movement_preview_exposes_exact_effects_without_writes(transfers, 
     assert leg.applied_at is None
 
 
-async def test_reviewed_same_day_acquisition_order_is_recorded_and_replayed(transfers) -> None:
+async def test_reviewed_same_day_acquisition_order_is_recorded_and_replayed(transfers: SimpleNamespace) -> None:
     v = transfers
     v.acquisition.date = date(2025, 2, 3)
     await v.session.commit()
@@ -258,7 +267,7 @@ async def test_reviewed_same_day_acquisition_order_is_recorded_and_replayed(tran
 
 @pytest.mark.parametrize(("reversed", "legacy_key"), [(False, False), (True, False), (False, True), (True, True)])
 async def test_physical_receipt_and_tombstone_cannot_credit_another_group(
-    transfers, reversed: bool, legacy_key: bool
+    transfers: SimpleNamespace, reversed: bool, legacy_key: bool
 ) -> None:
     v = transfers
     first = await confirm_transfer(v, await select_lots(v, await pair(v, v.a, v.b)))
@@ -281,6 +290,7 @@ async def test_physical_receipt_and_tombstone_cannot_credit_another_group(
         source=v.addresses[v.a.id],
         destination=v.addresses[v.b.id],
     )
+    assert alias is not None
     request = {
         "leg_id": str(alias.id),
         "asset_id": str(v.c.id),
@@ -298,7 +308,7 @@ async def test_physical_receipt_and_tombstone_cannot_credit_another_group(
     assert len(list(await v.session.scalars(select(InvestmentMovementApplication)))) == 2
 
 
-async def test_full_external_send_keeps_consumed_lot_provenance_after_reversal(transfers) -> None:
+async def test_full_external_send_keeps_consumed_lot_provenance_after_reversal(transfers: SimpleNamespace) -> None:
     v = transfers
     hop = await confirm_transfer(v, await select_lots(v, await pair(v, v.a, v.b)))
     outgoing = await retain_movement(
@@ -311,6 +321,7 @@ async def test_full_external_send_keeps_consumed_lot_provenance_after_reversal(t
         destination="E" * 44,
         when="2025-02-04T12:00:00+00:00",
     )
+    assert outgoing is not None
     lots = checked(
         await v.client.get(
             f"{PREFIX}/transfers/lots",
@@ -348,7 +359,7 @@ async def test_full_external_send_keeps_consumed_lot_provenance_after_reversal(t
     assert reversed_result["selected_lots"] == applied["selected_lots"]
 
 
-async def test_account_only_owned_fee_requires_separate_recorded_application(transfers) -> None:
+async def test_account_only_owned_fee_requires_separate_recorded_application(transfers: SimpleNamespace) -> None:
     v = transfers
     index = checked(await v.client.get(f"{PREFIX}/transfers", headers=v.headers))
     checked(
@@ -375,6 +386,7 @@ async def test_account_only_owned_fee_requires_separate_recorded_application(tra
         fee_payer=v.addresses[v.a.id],
         fee_semantics="separate",
     )
+    assert fee is not None
     request = await select_lots(v, request)
     preview = await transfer_preview(v, request)
     assert not preview["can_confirm"]
@@ -393,7 +405,9 @@ async def test_account_only_owned_fee_requires_separate_recorded_application(tra
 
 
 @pytest.mark.parametrize(("direction", "role"), [("in", "principal"), ("out", "principal"), ("out", "network_fee")])
-async def test_standalone_movement_cannot_corrupt_option_contract_replay(transfers, direction: str, role: str) -> None:
+async def test_standalone_movement_cannot_corrupt_option_contract_replay(
+    transfers: SimpleNamespace, direction: str, role: str
+) -> None:
     v = transfers
     v.a.type = "option"
     await v.session.commit()
@@ -409,11 +423,14 @@ async def test_standalone_movement_cannot_corrupt_option_contract_replay(transfe
         fee_payer=v.addresses[v.a.id],
         fee_semantics="separate",
     )
+    assert leg is not None
     request = {
         "leg_id": str(leg.id),
         "asset_id": str(v.a.id),
         "ownership_id": v.ownership[v.a.id],
-        "allocations": [] if direction == "in" else [{"lot_id": str(v.acquisition.id), "quantity": "0.02"}],
+        "allocations": list[dict[str, str]]()
+        if direction == "in"
+        else [{"lot_id": str(v.acquisition.id), "quantity": "0.02"}],
         "reason": "Wrong holding type",
     }
     preview = checked(await v.client.post(f"{PREFIX}/movements/preview", headers=v.headers, json=request))
@@ -436,7 +453,9 @@ def test_movement_transaction_read_preserves_exact_atomic_quantity(kind: str) ->
 
 
 @pytest.mark.parametrize("classification", ["buy", "sell", "income", "lot", "unknown"])
-async def test_nonmovement_classification_cannot_use_quantity_writer(transfers, classification: str) -> None:
+async def test_nonmovement_classification_cannot_use_quantity_writer(
+    transfers: SimpleNamespace, classification: str
+) -> None:
     v = transfers
     leg = await retain_movement(
         v.session,
@@ -447,6 +466,7 @@ async def test_nonmovement_classification_cannot_use_quantity_writer(transfers, 
         destination=v.addresses[v.b.id],
         classification=classification,
     )
+    assert leg is not None
     request = {
         "leg_id": str(leg.id),
         "asset_id": str(v.b.id),
@@ -467,7 +487,9 @@ async def test_nonmovement_classification_cannot_use_quantity_writer(transfers, 
 
 
 @pytest.mark.parametrize(("undo", "alias"), [(False, False), (True, False), (False, True), (True, True)])
-async def test_economic_application_or_undo_cannot_be_reapplied_as_movement(transfers, undo: bool, alias: bool) -> None:
+async def test_economic_application_or_undo_cannot_be_reapplied_as_movement(
+    transfers: SimpleNamespace, undo: bool, alias: bool
+) -> None:
     v = transfers
     v.b.external_metadata = {"evidence_asset_identity": {"chain": "solana", "token_address": "native"}}
     await v.session.commit()
@@ -485,6 +507,7 @@ async def test_economic_application_or_undo_cannot_be_reapplied_as_movement(tran
         fee="0",
         fee_currency="USD",
     )
+    assert leg is not None
     source = await evidence.preview_evidence(v.session, v.workspace.id, v.b.group_id)
     applied = await evidence.confirm_evidence(
         v.session,
@@ -511,6 +534,7 @@ async def test_economic_application_or_undo_cannot_be_reapplied_as_movement(tran
             source="E" * 44,
             destination=v.addresses[v.b.id],
         )
+        assert leg is not None
     before_rows = list(await v.session.scalars(select(AssetTransaction.id)))
     before_pointers = list(
         (
@@ -548,7 +572,9 @@ async def test_economic_application_or_undo_cannot_be_reapplied_as_movement(tran
 
 
 @pytest.mark.parametrize("reversed", [False, True])
-async def test_movement_or_tombstone_blocks_economic_alias_in_another_group(transfers, reversed: bool) -> None:
+async def test_movement_or_tombstone_blocks_economic_alias_in_another_group(
+    transfers: SimpleNamespace, reversed: bool
+) -> None:
     v = transfers
     v.c.external_metadata = {"evidence_asset_identity": {"chain": "solana", "token_address": "native"}}
     await v.session.commit()
@@ -560,6 +586,7 @@ async def test_movement_or_tombstone_blocks_economic_alias_in_another_group(tran
         source="E" * 44,
         destination=v.addresses[v.b.id],
     )
+    assert receipt is not None
     request = {
         "leg_id": str(receipt.id),
         "asset_id": str(v.b.id),
@@ -594,6 +621,7 @@ async def test_movement_or_tombstone_blocks_economic_alias_in_another_group(tran
         fee="0",
         fee_currency="USD",
     )
+    assert alias is not None
     before_rows = list(await v.session.scalars(select(AssetTransaction.id)))
     source = await evidence.preview_evidence(v.session, v.workspace.id, v.c.group_id)
     record = next(row for row in source.records if row.observation_ref == str(alias.observation_id))
@@ -616,7 +644,7 @@ async def test_movement_or_tombstone_blocks_economic_alias_in_another_group(tran
     assert alias.applied_at is None
 
 
-async def _split(v, asset: Asset, on=date(2025, 1, 20)) -> None:
+async def _split(v: SimpleNamespace, asset: Asset, on: date = date(2025, 1, 20)) -> None:
     v.session.add(
         AssetTransaction(
             id=uuid.uuid4(),
@@ -635,7 +663,7 @@ async def _split(v, asset: Asset, on=date(2025, 1, 20)) -> None:
     await v.session.commit()
 
 
-async def test_a_movement_on_a_holding_with_a_split_is_refused_not_replayed(transfers) -> None:
+async def test_a_movement_on_a_holding_with_a_split_is_refused_not_replayed(transfers: SimpleNamespace) -> None:
     """`movement_replay` has no split rule, so a movement after a split is
     refused with a reason rather than replayed through a ledger it cannot read.
     """
@@ -650,6 +678,7 @@ async def test_a_movement_on_a_holding_with_a_split_is_refused_not_replayed(tran
         source=v.addresses[v.a.id],
         destination="E" * 44,
     )
+    assert outgoing is not None
     lots = checked(await v.client.get(f"{PREFIX}/transfers/lots", headers=v.headers, params={"asset_id": str(v.a.id)}))
     assert lots["lots"] == []
     assert lots["missing_links"] == ["split_in_ledger"]
@@ -670,7 +699,7 @@ async def test_a_movement_on_a_holding_with_a_split_is_refused_not_replayed(tran
     assert list(await v.session.scalars(select(InvestmentMovementApplication))) == []
 
 
-async def test_a_transfer_into_a_holding_with_a_split_is_refused(transfers) -> None:
+async def test_a_transfer_into_a_holding_with_a_split_is_refused(transfers: SimpleNamespace) -> None:
     v = transfers
     await add_acquisition(v.session, v.b, when=date(2025, 1, 2))
     await _split(v, v.b)
@@ -679,7 +708,7 @@ async def test_a_transfer_into_a_holding_with_a_split_is_refused(transfers) -> N
     assert "split_in_ledger" in preview["reason_codes"]
 
 
-async def test_a_fee_paid_from_a_holding_with_a_split_is_refused_not_replayed(transfers) -> None:
+async def test_a_fee_paid_from_a_holding_with_a_split_is_refused_not_replayed(transfers: SimpleNamespace) -> None:
     v = transfers
     await _split(v, v.c)
     request = await select_lots(v, await pair(v, v.a, v.b))
@@ -697,12 +726,13 @@ async def test_a_fee_paid_from_a_holding_with_a_split_is_refused_not_replayed(tr
         fee_payer=v.addresses[v.c.id],
         fee_semantics="separate",
     )
+    assert fee is not None
     request["fees"] = [
         {
             "leg_id": str(fee.id),
             "asset_id": str(v.c.id),
             "ownership_id": v.ownership[v.c.id],
-            "allocations": [],
+            "allocations": list[dict[str, str]](),
             "reason": "Reviewed fee from a split holding",
         }
     ]
@@ -737,7 +767,7 @@ def test_replaying_a_holding_with_a_split_is_a_422_not_a_500() -> None:
     assert replay_holding(state, asset_id)["sales"][0]["transaction_id"] == str(sell.id)
 
 
-async def test_a_split_after_a_recorded_movement_is_refused(transfers) -> None:
+async def test_a_split_after_a_recorded_movement_is_refused(transfers: SimpleNamespace) -> None:
     v = transfers
     await confirm_transfer(v, await select_lots(v, await pair(v, v.a, v.b)))
     response = await v.client.post(
