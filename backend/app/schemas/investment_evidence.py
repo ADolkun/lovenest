@@ -2,7 +2,7 @@
 
 from datetime import date, datetime
 from decimal import Decimal, DecimalException
-from typing import Literal, Self
+from typing import Literal, Self, cast
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -71,12 +71,12 @@ class EvidenceLegInput(BaseModel):
         mode="before",
     )
     @classmethod
-    def exact_decimal(cls, value):
+    def exact_decimal(cls, value: object) -> object:
         if isinstance(value, float):
             raise ValueError("Financial amounts must be decimal strings, not JSON floats")
         if value is not None:
             try:
-                number = Decimal(value)
+                number = Decimal(cast("Decimal | str | int", value))
             except DecimalException, TypeError, ValueError:
                 raise ValueError("Financial amounts must be valid decimal strings") from None
             if not number.is_finite():
@@ -121,7 +121,7 @@ class EvidenceObservationInput(BaseModel):
 
     @field_validator("event_at", "observed_at")
     @classmethod
-    def aware_time(cls, value):
+    def aware_time(cls, value: datetime | None) -> datetime | None:
         if value is not None and value.utcoffset() is None:
             raise ValueError("An instant requires a timezone; retain unresolved time as event_time_raw")
         return value
@@ -136,7 +136,7 @@ class EvidenceObservationInput(BaseModel):
 
     @field_validator("source_fields")
     @classmethod
-    def bounded_source_fields(cls, value):
+    def bounded_source_fields(cls, value: dict[str, str | None]) -> dict[str, str | None]:
         allowed = {
             "acquisition_date",
             "disposal_date",
@@ -170,7 +170,7 @@ class EvidenceAllocation(BaseModel):
 
     @field_validator("quantity", mode="before")
     @classmethod
-    def exact_decimal(cls, value):
+    def exact_decimal(cls, value: object) -> object:
         return EvidenceLegInput.exact_decimal(value)
 
 

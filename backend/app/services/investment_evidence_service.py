@@ -3,13 +3,14 @@
 import hashlib
 import json
 import uuid
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, date, datetime
 from decimal import Context, Decimal, localcontext
 from fractions import Fraction
-from typing import cast
+from typing import Any, cast
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account
@@ -25,14 +26,16 @@ from app.models.investment_evidence import (
     InvestmentObservationLink,
 )
 from app.models.workspace import Workspace
-from app.providers.base import INCOME_AT_RECEIPT_NOTE
+from app.providers.base import INCOME_AT_RECEIPT_NOTE, HoldingData, TradeData
 from app.schemas.asset_import import AssetOrderImport
 from app.schemas.investment_evidence import (
     EvidenceCandidate,
+    EvidenceDecision,
     EvidenceEffects,
     EvidenceLegInput,
     EvidenceLinkedLeg,
     EvidenceObservationInput,
+    EvidenceOpeningBoundary,
     EvidencePreview,
     EvidenceReconciliation,
     EvidenceRecord,
@@ -44,23 +47,27 @@ from app.services import asset_import_service, asset_transaction_service
 from app.services.option_contract import OPTION_TYPE, is_option_symbol, multiplier_for
 
 
-def _sum_exact(values):
+def _sum_exact(values: Iterable[Decimal]) -> Decimal:
     # The source schema bounds coefficients/exponents to 128 digits; 512
     # covers their products and aligned sums without rounding source facts.
     with localcontext(prec=512):
         return sum(values, Decimal("0"))
 
 
-def _product_exact(left, right):
+def _product_exact(left: Decimal, right: Decimal) -> Decimal:
     with localcontext(prec=512):
         return left * right
 
 
-def _digest(value) -> str:
+def _digest(value: object) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
 
 
-def _identity(group_id, connection_id, observation: EvidenceObservationInput) -> str:
+def _identity(
+    group_id: uuid.UUID | None,
+    connection_id: uuid.UUID | None,
+    observation: EvidenceObservationInput,
+) -> str:
     return _digest(
         [
             str(group_id),
@@ -111,7 +118,14 @@ def _ref(observation: EvidenceObservationInput, key: str) -> EvidenceSourceRef:
     )
 
 
-async def _scope(session: AsyncSession, workspace_id: uuid.UUID, group_id, connection_id=None, *, lock=False):
+async def _scope(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    group_id: uuid.UUID | None,
+    connection_id: uuid.UUID | None = None,
+    *,
+    lock: bool = False,
+) -> tuple[AssetGroup, uuid.UUID | None]:
     if lock:
         from app.services.owned_transfer_service import lock_workspace
 
@@ -161,7 +175,16 @@ async def _scope(session: AsyncSession, workspace_id: uuid.UUID, group_id, conne
     return group, cid
 
 
-async def _state(session: AsyncSession, workspace_id: uuid.UUID, group_id):
+async def _state(
+    session: AsyncSession, workspace_id: uuid.UUID, group_id: uuid.UUID | None
+) -> tuple[
+    list[InvestmentObservation],
+    list[InvestmentEvent],
+    list[InvestmentLeg],
+    list[InvestmentObservationLink],
+    list[Asset],
+    list[AssetTransaction],
+]:
     observations = list(
         (
             await session.scalars(
@@ -250,7 +273,7 @@ async def _state(session: AsyncSession, workspace_id: uuid.UUID, group_id):
     return observations, events, legs, links, assets, transactions
 
 
-def _legacy(tx, asset) -> EvidenceObservationInput:
+def _legacy(tx: AssetTransaction, asset: Asset) -> EvidenceObservationInput:
     return EvidenceObservationInput(
         reference=f"ledger:{tx.id}",
         source="ledger",
@@ -298,7 +321,7 @@ def _same_asset(left: EvidenceLegInput, right: EvidenceLegInput) -> bool:
     return bool(left.asset_symbol and right.asset_symbol and left.asset_symbol.upper() == right.asset_symbol.upper())
 
 
-def _status_progression(left, right) -> bool:
+def _status_progression(left: EvidenceObservationInput, right: EvidenceObservationInput) -> bool:
     """A source filling previously unknown facts is not another execution."""
     if not left.source_local_id or left.source_local_id != right.source_local_id:
         return False
@@ -323,13 +346,16 @@ def _status_progression(left, right) -> bool:
     return True
 
 
-def _source_families(inputs, identities):
+def _source_families(
+    inputs: Mapping[str, EvidenceObservationInput], identities: Mapping[str, str]
+) -> tuple[dict[str, str], set[str]]:
     """Exact source namespace plus direct compatibility, never transitive links."""
-    groups = {}
+    groups: dict[tuple[bool, str], list[EvidenceObservationInput]] = {}
     for reference, source in inputs.items():
         key = (bool(source.source_local_id), identities[reference] if source.source_local_id else reference)
         groups.setdefault(key, []).append(source)
-    families, conflicting = {}, set()
+    families: dict[str, str] = {}
+    conflicting: set[str] = set()
     for sources in groups.values():
         compatible = all(
             _status_progression(left, right) for index, left in enumerate(sources) for right in sources[index + 1 :]
@@ -342,13 +368,23 @@ def _source_families(inputs, identities):
     return families, conflicting
 
 
-def _canonical_application_legs(family_key, leg_families, legs, related):
+def _canonical_application_legs(
+    family_key: tuple[str, str],
+    leg_families: Mapping[uuid.UUID, tuple[str, str]],
+    legs: Iterable[InvestmentLeg],
+    related: Iterable[InvestmentObservationLink],
+) -> list[InvestmentLeg]:
     """Resolve the actual writer, including compatible aliases and reversed links."""
     application_families = {family_key, *(leg_families[link.leg_id] for link in related)}
     return [part for part in legs if leg_families[part.id] in application_families]
 
 
-def _comparison_fields(left, item, right, other) -> list[str]:
+def _comparison_fields(
+    left: EvidenceObservationInput,
+    item: EvidenceLegInput,
+    right: EvidenceObservationInput,
+    other: EvidenceLegInput,
+) -> list[str]:
     fields = []
     if left.source_kind == "primary_activity" and right.source_kind == "primary_activity":
         if item.classification != other.classification:
@@ -368,7 +404,7 @@ def _comparison_fields(left, item, right, other) -> list[str]:
     return fields
 
 
-def _holding_conflicts(item, asset) -> list[str]:
+def _holding_conflicts(item: EvidenceLegInput, asset: Asset) -> list[str]:
     metadata = asset.external_metadata or {}
     identity = metadata.get("evidence_asset_identity") or metadata
     fields = []
@@ -382,13 +418,13 @@ def _holding_conflicts(item, asset) -> list[str]:
     return list(dict.fromkeys(fields))
 
 
-def _multiplier(leg, asset=None) -> Decimal:
+def _multiplier(leg: EvidenceLegInput, asset: Asset | None = None) -> Decimal:
     return multiplier_for(
         asset.type if asset is not None else OPTION_TYPE if is_option_symbol(leg.asset_symbol) else None
     )
 
 
-def _included_fee(observation, leg):
+def _included_fee(observation: EvidenceObservationInput, leg: EvidenceLegInput) -> bool:
     # Income reports consume gross price separately from acquisition fees.
     if observation.source_kind == "primary_activity" and leg.classification == "income":
         return False
@@ -399,7 +435,7 @@ def _included_fee(observation, leg):
     ) or (leg.unit_price_origin == "derived_execution" and leg.unit_price is not None)
 
 
-def _conflicts(observation, leg, asset=None) -> list[str]:
+def _conflicts(observation: EvidenceObservationInput, leg: EvidenceLegInput, asset: Asset | None = None) -> list[str]:
     fields = []
     if (
         observation.source_kind == "primary_activity"
@@ -430,7 +466,9 @@ def _conflicts(observation, leg, asset=None) -> list[str]:
         price = _price(observation, leg, asset=asset)
         if (
             price is not None
-            and _sum_exact([_product_exact(_product_exact(price, leg.quantity), _multiplier(leg, asset)), leg.fee])
+            and _sum_exact(
+                [_product_exact(_product_exact(price, cast("Decimal", leg.quantity)), _multiplier(leg, asset)), leg.fee]
+            )
             != leg.acquisition_basis
         ):
             fields.append("acquisition_basis")
@@ -443,7 +481,12 @@ def _conflicts(observation, leg, asset=None) -> list[str]:
     return list(dict.fromkeys(fields))
 
 
-def _price(observation, leg, opening_boundary=None, asset=None):
+def _price(
+    observation: EvidenceObservationInput,
+    leg: EvidenceLegInput,
+    opening_boundary: EvidenceOpeningBoundary | None = None,
+    asset: Asset | None = None,
+) -> Decimal | None:
     secondary = observation.source_kind != "primary_activity"
     if secondary and not (opening_boundary and observation.source_kind in {"remaining_lots", "tax_workpaper"}):
         return None
@@ -472,7 +515,13 @@ def _price(observation, leg, opening_boundary=None, asset=None):
     return None
 
 
-def _candidate(observation, leg, other, other_leg, boundaries=None):
+def _candidate(
+    observation: EvidenceObservationInput,
+    leg: EvidenceLegInput,
+    other: EvidenceObservationInput,
+    other_leg: EvidenceLegInput,
+    boundaries: dict[str, date] | None = None,
+) -> bool:
     if _status_progression(observation, other):
         return False
     boundaries = boundaries or {}
@@ -513,12 +562,12 @@ def _candidate(observation, leg, other, other_leg, boundaries=None):
 async def preview_evidence(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    group_id,
-    observations=(),
+    group_id: uuid.UUID | None,
+    observations: Sequence[EvidenceObservationInput] = (),
     *,
-    connection_id=None,
-    decisions=(),
-    opening_boundary=None,
+    connection_id: uuid.UUID | None = None,
+    decisions: Sequence[EvidenceDecision] = (),
+    opening_boundary: EvidenceOpeningBoundary | None = None,
 ) -> EvidencePreview:
     group, cid = await _scope(session, workspace_id, group_id, connection_id)
     state = await _state(session, workspace_id, group_id)
@@ -549,7 +598,9 @@ async def preview_evidence(
     by_id = {o.id: o for o in saved}
     event_by_id = {event.id: event for event in events}
     boundaries = {
-        str(leg.observation_id): date.fromisoformat(event_by_id[leg.event_id].opening_boundary["as_of"])
+        str(leg.observation_id): date.fromisoformat(
+            cast("dict[str, Any]", event_by_id[leg.event_id].opening_boundary)["as_of"]
+        )
         for leg in legs
         if event_by_id[leg.event_id].opening_boundary
     }
@@ -593,7 +644,7 @@ async def preview_evidence(
     movement_keys = {physical_movement_key(leg.payload) for leg in movement_legs} - {None}
     asset_by_id = {a.id: a for a in assets}
     represented = {(str(link.observation_id), link.source_leg_key) for link in links}
-    pool = []
+    pool: list[tuple[uuid.UUID, uuid.UUID, EvidenceObservationInput, EvidenceLegInput, InvestmentLeg | None]] = []
     for leg in legs:
         source = _input(by_id[leg.observation_id])
         if (source.reference, leg.source_leg_key) in represented:
@@ -808,7 +859,7 @@ async def preview_evidence(
                     units_delta=quantity if item.direction == "in" else quantity.copy_negate(),
                     basis_delta=_sum_exact(
                         [
-                            _product_exact(_product_exact(quantity, price), _multiplier(item, asset)),
+                            _product_exact(_product_exact(quantity, cast("Decimal", price)), _multiplier(item, asset)),
                             ((item.fee or Decimal("0")) if not _included_fee(observation, item) else Decimal("0")),
                         ]
                     )
@@ -933,7 +984,14 @@ async def preview_evidence(
     )
 
 
-def _reconciliation(inputs, records, legs, events, opening_boundary, family_keys) -> list[EvidenceReconciliation]:
+def _reconciliation(
+    inputs: Mapping[str, EvidenceObservationInput],
+    records: Sequence[EvidenceRecord],
+    legs: Sequence[InvestmentLeg],
+    events: Sequence[InvestmentEvent],
+    opening_boundary: EvidenceOpeningBoundary | None,
+    family_keys: Mapping[tuple[str, str], tuple[str, str]],
+) -> list[EvidenceReconciliation]:
     identity_fields = ("asset_symbol", "chain", "token_address", "provider_asset_id", "isin")
     family_identities = {}
     for observation in inputs.values():
@@ -1008,7 +1066,7 @@ def _reconciliation(inputs, records, legs, events, opening_boundary, family_keys
         elif boundary and boundaries == {_digest(boundary.model_dump(mode="json"))}:
             lot_quantities = [EvidenceLegInput.model_validate(leg.payload).quantity for leg in canonical_lots]
             if lot_quantities and all(quantity is not None for quantity in lot_quantities):
-                opening = _sum_exact(lot_quantities)
+                opening = _sum_exact(cast("list[Decimal]", lot_quantities))
         if any(
             observation.source_kind in {"remaining_lots", "tax_workpaper"}
             and by_record[(observation.reference, item.key)].application_status != "already_applied"
@@ -1095,7 +1153,14 @@ def _reconciliation(inputs, records, legs, events, opening_boundary, family_keys
     return result
 
 
-async def _retain(session: AsyncSession, workspace_id: uuid.UUID, group_id, connection_id, observations, log=None):
+async def _retain(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    group_id: uuid.UUID | None,
+    connection_id: uuid.UUID | None,
+    observations: Sequence[EvidenceObservationInput],
+    log: ImportLog | None = None,
+) -> tuple[dict[str, InvestmentObservation], int]:
     rows = {}
     retained = 0
     for observation in observations:
@@ -1166,7 +1231,13 @@ async def _retain(session: AsyncSession, workspace_id: uuid.UUID, group_id, conn
     return rows, retained
 
 
-async def _already_done(session: AsyncSession, workspace_id: uuid.UUID, group_id, observations, decisions) -> bool:
+async def _already_done(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    group_id: uuid.UUID,
+    observations: Sequence[EvidenceObservationInput],
+    decisions: Sequence[EvidenceDecision],
+) -> bool:
     saved, _, legs, links, _, _ = await _state(session, workspace_id, group_id)
     group, cid = await _scope(session, workspace_id, group_id)
     aliases = {str(o.id): o.id for o in saved}
@@ -1202,8 +1273,15 @@ async def _already_done(session: AsyncSession, workspace_id: uuid.UUID, group_id
 
 
 async def _link(
-    session: AsyncSession, workspace_id: uuid.UUID, user_id: uuid.UUID, row, item, decision, group_id, log=None
-):
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID,
+    row: InvestmentObservation,
+    item: EvidenceLegInput,
+    decision: EvidenceDecision,
+    group_id: uuid.UUID,
+    log: ImportLog | None = None,
+) -> int:
     from app.services.investment_source_review_service import active_corrections, correction_claims, review_rows
 
     source_reviews = await review_rows(session, workspace_id)
@@ -1217,7 +1295,7 @@ async def _link(
     if len({a.leg_id for a in decision.allocations}) != len(decision.allocations):
         raise HTTPException(422, "A target leg may appear only once")
     observation = _input(row)
-    targets = []
+    targets: list[tuple[InvestmentLeg, Decimal]] = []
     for allocation in decision.allocations:
         target = await session.scalar(
             select(InvestmentLeg)
@@ -1243,19 +1321,22 @@ async def _link(
                 raise HTTPException(404, "Target leg not found")
             if tx.kind == "split":
                 raise HTTPException(422, "A stock split moves no units and cannot be a link target")
-            asset = await session.get(Asset, tx.asset_id)
+            asset = await session.get_one(Asset, tx.asset_id)
             legacy = _legacy(tx, asset)
             retained, _ = await _retain(session, workspace_id, group_id, row.connection_id, [legacy])
-            target = await session.scalar(
-                select(InvestmentLeg).where(
-                    InvestmentLeg.observation_id == retained[legacy.reference].id,
-                    InvestmentLeg.source_leg_key == "ledger",
-                )
+            target = cast(
+                "InvestmentLeg",
+                await session.scalar(
+                    select(InvestmentLeg).where(
+                        InvestmentLeg.observation_id == retained[legacy.reference].id,
+                        InvestmentLeg.source_leg_key == "ledger",
+                    )
+                ),
             )
             target.asset_transaction_id, target.applied_at = tx.id, tx.created_at or datetime.now(UTC)
         target_item = EvidenceLegInput.model_validate(target.payload)
-        source = _input(await session.get(InvestmentObservation, target.observation_id))
-        target_row = await session.get(InvestmentObservation, target.observation_id)
+        source = _input(await session.get_one(InvestmentObservation, target.observation_id))
+        target_row = await session.get_one(InvestmentObservation, target.observation_id)
         if any(
             review.payload["effects"]["after"]["id"] == str(target.asset_transaction_id)
             or review.payload["sources"][1]["identity_key"] == target_row.identity_key
@@ -1314,11 +1395,14 @@ async def _link(
                     )
                 if expected != Fraction(reported):
                     raise HTTPException(422, f"Allocated {field} conflicts with the source amount")
-    own = await session.scalar(
-        select(InvestmentLeg).where(
-            InvestmentLeg.observation_id == row.id,
-            InvestmentLeg.source_leg_key == item.key,
-        )
+    own = cast(
+        "InvestmentLeg",
+        await session.scalar(
+            select(InvestmentLeg).where(
+                InvestmentLeg.observation_id == row.id,
+                InvestmentLeg.source_leg_key == item.key,
+            )
+        ),
     )
     if own.applied_at and any(t.asset_transaction_id != own.asset_transaction_id for t, _ in targets):
         raise HTTPException(409, "already_applied_overlap: existing ledger rows require separate correction")
@@ -1372,20 +1456,23 @@ async def _apply(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     user_id: uuid.UUID,
-    group,
-    row,
-    item,
-    decision,
+    group: AssetGroup,
+    row: InvestmentObservation,
+    item: EvidenceLegInput,
+    decision: EvidenceDecision,
     *,
-    log=None,
-    opening_boundary=None,
-    allow_unpriced=False,
+    log: ImportLog | None = None,
+    opening_boundary: EvidenceOpeningBoundary | None = None,
+    allow_unpriced: bool = False,
 ) -> int:
-    own = await session.scalar(
-        select(InvestmentLeg).where(
-            InvestmentLeg.observation_id == row.id,
-            InvestmentLeg.source_leg_key == item.key,
-        )
+    own = cast(
+        "InvestmentLeg",
+        await session.scalar(
+            select(InvestmentLeg).where(
+                InvestmentLeg.observation_id == row.id,
+                InvestmentLeg.source_leg_key == item.key,
+            )
+        ),
     )
     if own.applied_at:
         return 0
@@ -1398,7 +1485,9 @@ async def _apply(
         raise HTTPException(422, {"reason": "application_blocked", "record": record.model_dump(mode="json")})
     if observation.settlement_status != "settled" and not decision.settlement_confirmed:
         raise HTTPException(422, "Settlement must be explicitly reviewed before applying this activity")
-    if opening_boundary and (not opening_boundary.overlap_reviewed or observation.event_date > opening_boundary.as_of):
+    if opening_boundary and (
+        not opening_boundary.overlap_reviewed or cast("date", observation.event_date) > opening_boundary.as_of
+    ):
         raise HTTPException(422, "Opening lots require a reviewed as-of and overlap boundary")
     assets = list(
         (
@@ -1500,7 +1589,7 @@ async def _apply(
     asset_transaction_service._raise_if_oversell(existing, asset_type=asset.type)
     own.asset_id, own.asset_transaction_id, own.applied_at = asset.id, tx.id, datetime.now(UTC)
     if opening_boundary:
-        event = await session.get(InvestmentEvent, own.event_id)
+        event = await session.get_one(InvestmentEvent, own.event_id)
         event.opening_boundary = opening_boundary.model_dump(mode="json")
     await session.flush()
     if asset.connection_id:
@@ -1517,15 +1606,15 @@ async def _import_evidence(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     user_id: uuid.UUID,
-    group_id,
-    observations,
+    group_id: uuid.UUID,
+    observations: Sequence[EvidenceObservationInput],
     *,
-    filename="evidence.csv",
-    connection_id=None,
-    decisions=(),
-    opening_boundary=None,
-    expected_revision,
-    allow_unpriced=False,
+    filename: str | None = "evidence.csv",
+    connection_id: uuid.UUID | None = None,
+    decisions: Sequence[EvidenceDecision] = (),
+    opening_boundary: EvidenceOpeningBoundary | None = None,
+    expected_revision: str,
+    allow_unpriced: bool = False,
 ) -> EvidenceResult:
     group, cid = await _scope(session, workspace_id, group_id, connection_id, lock=True)
     if len({o.reference for o in observations}) != len(observations):
@@ -1607,10 +1696,17 @@ async def _import_evidence(
 
 
 async def import_evidence(
-    session: AsyncSession, workspace_id: uuid.UUID, user_id: uuid.UUID, group_id, observations, **kwargs
-):
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID,
+    group_id: uuid.UUID,
+    observations: Sequence[EvidenceObservationInput],
+    **kwargs: object,
+) -> EvidenceResult:
     try:
-        return await _import_evidence(session, workspace_id, user_id, group_id, observations, **kwargs)
+        return await _import_evidence(
+            session, workspace_id, user_id, group_id, observations, **cast("dict[str, Any]", kwargs)
+        )
     except Exception:
         await session.rollback()
         raise
@@ -1620,13 +1716,13 @@ async def confirm_evidence(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     user_id: uuid.UUID,
-    group_id,
-    decisions,
-    expected_revision,
+    group_id: uuid.UUID,
+    decisions: Sequence[EvidenceDecision],
+    expected_revision: str,
     *,
-    opening_boundary=None,
-    allow_unpriced=False,
-):
+    opening_boundary: EvidenceOpeningBoundary | None = None,
+    allow_unpriced: bool = False,
+) -> EvidenceResult:
     return await import_evidence(
         session,
         workspace_id,
@@ -1641,8 +1737,13 @@ async def confirm_evidence(
 
 
 async def reverse_link(
-    session: AsyncSession, workspace_id: uuid.UUID, link_id, expected_revision, *, opening_boundary=None
-):
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    link_id: uuid.UUID,
+    expected_revision: str,
+    *,
+    opening_boundary: EvidenceOpeningBoundary | None = None,
+) -> EvidencePreview:
     link = await session.scalar(
         select(InvestmentObservationLink).where(
             InvestmentObservationLink.id == link_id,
@@ -1651,7 +1752,7 @@ async def reverse_link(
     )
     if link is None:
         raise HTTPException(404, "Link not found")
-    observation = await session.get(InvestmentObservation, link.observation_id)
+    observation = await session.get_one(InvestmentObservation, link.observation_id)
     await _scope(session, workspace_id, observation.group_id, lock=True)
     preview = await preview_evidence(session, workspace_id, observation.group_id, opening_boundary=opening_boundary)
     if link.reversed_at is not None:
@@ -1663,7 +1764,7 @@ async def reverse_link(
     return await preview_evidence(session, workspace_id, observation.group_id, opening_boundary=opening_boundary)
 
 
-async def undo_evidence_import(session: AsyncSession, workspace_id: uuid.UUID, log) -> None:
+async def undo_evidence_import(session: AsyncSession, workspace_id: uuid.UUID, log: ImportLog) -> None:
     """Reverse this application's owned rows, retaining every source fact."""
     links = list(
         (
@@ -1685,18 +1786,18 @@ async def undo_evidence_import(session: AsyncSession, workspace_id: uuid.UUID, l
             )
         ).all()
     )
-    assets = {tx.asset_id: await session.get(Asset, tx.asset_id) for tx in transactions}
+    assets = {tx.asset_id: await session.get_one(Asset, tx.asset_id) for tx in transactions}
     from app.services.owned_transfer_service import guard_asset_mutation
 
     await guard_asset_mutation(session, workspace_id, set(assets), transaction_ids={tx.id for tx in transactions})
     for group_id in sorted({asset.group_id for asset in assets.values() if asset and asset.group_id}, key=str):
         await _scope(session, workspace_id, group_id, lock=True)
-    removable = []
+    removable: list[tuple[AssetTransaction, InvestmentLeg | None]] = []
     for tx in transactions:
         leg = await session.scalar(select(InvestmentLeg).where(InvestmentLeg.asset_transaction_id == tx.id))
-        supporting_legs = []
+        supporting_legs: list[uuid.UUID] | Select[tuple[uuid.UUID]] = []
         if leg:
-            source = await session.get(InvestmentObservation, leg.observation_id)
+            source = await session.get_one(InvestmentObservation, leg.observation_id)
             versions = list(
                 (
                     await session.scalars(
@@ -1773,7 +1874,14 @@ async def undo_evidence_import(session: AsyncSession, workspace_id: uuid.UUID, l
     await session.commit()
 
 
-async def sync_evidence(session: AsyncSession, connection, observations, trades, holdings, synced_account_ids=None):
+async def sync_evidence(
+    session: AsyncSession,
+    connection: BankConnection,
+    observations: Sequence[EvidenceObservationInput],
+    trades: Sequence[TradeData],
+    holdings: Mapping[str, Asset],
+    synced_account_ids: set[str] | None = None,
+) -> dict[uuid.UUID, Asset]:
     """Retain one provider read and append only unambiguous supported trades.
 
     The caller owns the connection lock and transaction, and retains the
@@ -1781,12 +1889,12 @@ async def sync_evidence(session: AsyncSession, connection, observations, trades,
     """
     from app.services.connection_service import _wallet_external_id
 
-    touched = {}
-    grouped = {}
+    touched: dict[uuid.UUID, Asset] = {}
+    grouped: dict[uuid.UUID, list[EvidenceObservationInput]] = {}
     for observation in observations:
         if synced_account_ids is not None and observation.account_external_id not in synced_account_ids:
             continue
-        asset = holdings.get(observation.holding_external_id)
+        asset = holdings.get(cast("str", observation.holding_external_id))
         group_id = asset.group_id if asset else None
         if group_id is None:
             group_id = await session.scalar(
@@ -1831,21 +1939,34 @@ async def sync_evidence(session: AsyncSession, connection, observations, trades,
     for group_id in sorted(grouped, key=str):
         await _scope(session, connection.workspace_id, group_id, connection.id, lock=True)
         rows, _ = await _retain(session, connection.workspace_id, group_id, connection.id, grouped[group_id])
-        pending = {}
+        pending: dict[
+            uuid.UUID,
+            tuple[
+                InvestmentObservation,
+                InvestmentLeg,
+                EvidenceObservationInput,
+                EvidenceLegInput,
+                TradeData,
+                Asset,
+            ],
+        ] = {}
         for observation in sorted(grouped[group_id], key=lambda o: str(o.event_at or o.event_date or "")):
             row = rows[observation.reference]
-            asset = holdings.get(observation.holding_external_id)
+            asset = holdings.get(cast("str", observation.holding_external_id))
             if asset is None:
                 continue
             for item in observation.legs:
-                trade = trade_by_key.get((observation.holding_external_id, item.execution_id))
+                trade = trade_by_key.get(cast("tuple[str, str]", (observation.holding_external_id, item.execution_id)))
                 if trade is None:
                     continue
-                own = await session.scalar(
-                    select(InvestmentLeg).where(
-                        InvestmentLeg.observation_id == row.id,
-                        InvestmentLeg.source_leg_key == item.key,
-                    )
+                own = cast(
+                    "InvestmentLeg",
+                    await session.scalar(
+                        select(InvestmentLeg).where(
+                            InvestmentLeg.observation_id == row.id,
+                            InvestmentLeg.source_leg_key == item.key,
+                        )
+                    ),
                 )
                 # Only an actual provider-owned historical row establishes
                 # this identity. A CSV external ID lives in another namespace.
@@ -1870,7 +1991,7 @@ async def sync_evidence(session: AsyncSession, connection, observations, trades,
                         own.asset_transaction_id = existing.id
                         own.applied_at = existing.created_at or datetime.now(UTC)
                     elif already_bound.id != own.id:
-                        prior = _input(await session.get(InvestmentObservation, already_bound.observation_id))
+                        prior = _input(await session.get_one(InvestmentObservation, already_bound.observation_id))
                         compatible = _status_progression(prior, observation) or (
                             prior.source == "ledger"
                             and existing.kind == trade.kind
@@ -1910,7 +2031,7 @@ async def sync_evidence(session: AsyncSession, connection, observations, trades,
         # candidate retrieval is the upgrade if individual histories outgrow it.
         preview = await preview_evidence(session, connection.workspace_id, group_id)
         records = {(record.observation_ref, record.leg_key): record for record in preview.records}
-        written_families = set()
+        written_families: set[tuple[str, str]] = set()
         for row, own, observation, item, trade, asset in pending.values():
             record = records[(str(row.id), item.key)]
             if record.application_status == "already_applied" or any(
@@ -1956,7 +2077,9 @@ async def sync_evidence(session: AsyncSession, connection, observations, trades,
     return touched
 
 
-async def evidence_holding_for_sync(session: AsyncSession, connection, holding, group_id):
+async def evidence_holding_for_sync(
+    session: AsyncSession, connection: BankConnection, holding: HoldingData, group_id: uuid.UUID
+) -> tuple[Asset | None, bool]:
     """Reuse only a uniquely mapped holding this evidence flow created."""
     candidates = list(
         (
