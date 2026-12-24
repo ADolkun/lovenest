@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { useTranslation } from 'react-i18next'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { format, type Locale } from 'date-fns'
@@ -46,6 +47,7 @@ function MonthPicker({
   minDate,
   maxDate,
 }: MonthPickerProps) {
+  const { t } = useTranslation()
   const initialYear = selectedMonth?.getFullYear() ?? new Date().getFullYear()
   const [menuYear, setMenuYear] = React.useState<number>(initialYear)
 
@@ -67,6 +69,7 @@ function MonthPicker({
         <button
           type="button"
           onClick={handlePrevYear}
+          aria-label={t('common.previous')}
           disabled={minDate ? menuYear - 1 < minDate.getFullYear() : false}
           className="size-7 inline-flex items-center justify-center rounded-lg border border-border bg-transparent text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors disabled:opacity-50 disabled:pointer-events-none cursor-pointer"
         >
@@ -78,6 +81,7 @@ function MonthPicker({
         <button
           type="button"
           onClick={handleNextYear}
+          aria-label={t('common.next')}
           disabled={maxDate ? menuYear + 1 > maxDate.getFullYear() : false}
           className="size-7 inline-flex items-center justify-center rounded-lg border border-border bg-transparent text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors disabled:opacity-50 disabled:pointer-events-none cursor-pointer"
         >

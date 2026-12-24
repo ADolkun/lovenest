@@ -440,6 +440,7 @@ export function TransactionAttachments({
                           type="button"
                           className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-accent cursor-pointer transition-colors"
                           onClick={(e) => { e.stopPropagation(); setConfirmDeleteId(null) }}
+                          aria-label={t('common.cancel')}
                         >
                           <X size={13} />
                         </button>
@@ -513,6 +514,7 @@ export function TransactionAttachments({
                         type="button"
                         className="p-0.5 text-primary hover:text-primary/80 cursor-pointer"
                         onClick={(e) => { e.stopPropagation(); submitRename(att.id) }}
+                        aria-label={t('common.save')}
                       >
                         {renameMutation.isPending ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}
                       </button>

@@ -1258,6 +1258,7 @@ function SearchWithTagChips({
   onChange: (value: string) => void
   onSubmit?: (value: string) => void
 }) {
+  const { t } = useTranslation()
   // Split into leading `#tag` chips (terminated by whitespace) + free text.
   // We only treat a `#tag` as a chip when it has a trailing whitespace —
   // otherwise the user is still typing it.
@@ -1315,6 +1316,7 @@ function SearchWithTagChips({
               removeChipAt(i)
             }}
             className="text-primary/60 hover:text-primary"
+            aria-label={`${t('common.remove')} ${tag}`}
           >
             <X size={10} />
           </button>

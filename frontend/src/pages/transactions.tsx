@@ -2163,6 +2163,7 @@ export default function TransactionsPage() {
 
             {/* Bulk Delete */}
             <Button
+              aria-label={t('common.delete')}
               size="sm"
               variant="destructive"
               onClick={() => setBulkDeleteConfirmOpen(true)}

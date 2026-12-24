@@ -264,6 +264,7 @@ function RecurringTab() {
             canWrite ? (
               <div className="flex gap-2">
                 <Button
+                  aria-label={t('recurring.generatePending')}
                   variant="outline"
                   size="sm"
                   className="gap-1.5 h-8"
@@ -273,7 +274,7 @@ function RecurringTab() {
                   <RefreshCw size={12} />
                   <span className="hidden sm:inline">{t('recurring.generatePending')}</span>
                 </Button>
-                <Button size="sm" className="gap-1.5 h-8" onClick={() => { setEditing(null); setDialogOpen(true) }}>
+                <Button aria-label={t('recurring.add')} size="sm" className="gap-1.5 h-8" onClick={() => { setEditing(null); setDialogOpen(true) }}>
                   <Plus size={13} /> <span className="hidden sm:inline">{t('recurring.add')}</span>
                 </Button>
               </div>
