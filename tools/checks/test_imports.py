@@ -74,15 +74,15 @@ class ImportContractTests(unittest.TestCase):
         before = path.read_text() if path.exists() else None
         self.write(module, body + "\n")
         try:
-            return self.check()
+            return self.run_contracts()
         finally:
             path.write_text(before) if before is not None else path.unlink()
 
-    def check(self) -> subprocess.CompletedProcess[str]:
+    def run_contracts(self) -> subprocess.CompletedProcess[str]:
         return subprocess.run([str(self.root / "tools/checks/imports.sh")], capture_output=True, text=True)
 
     def test_the_stand_in_tree_passes(self):
-        result = self.check()
+        result = self.run_contracts()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_refused(self):
@@ -103,7 +103,7 @@ class ImportContractTests(unittest.TestCase):
         path.parent.mkdir(exist_ok=True)
         path.write_text("import fastapi\n")
         self.addCleanup(shutil.rmtree, path.parent)
-        result = self.check()
+        result = self.run_contracts()
         self.assertEqual(result.returncode, 1)
         self.assertIn("app/services/unmarked", result.stderr)
 
