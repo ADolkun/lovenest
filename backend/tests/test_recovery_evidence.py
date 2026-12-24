@@ -5,7 +5,7 @@ import io
 import json
 import uuid
 from decimal import Decimal
-from typing import cast
+from typing import Any, Literal, cast
 
 import pytest
 from fastapi import HTTPException
@@ -22,6 +22,7 @@ from app.schemas.investment_evidence import EvidenceOpeningBoundary
 from app.schemas.recovery_evidence import (
     RecoveryDetails,
     RecoveryEntryInput,
+    RecoveryEntryRead,
     RecoveryPackage,
     RecoveryPreviewRequest,
     RecoveryRetainRequest,
@@ -41,7 +42,7 @@ def ident(value: uuid.UUID | None) -> uuid.UUID:
     return value
 
 
-def entry(key="notice", role: Role = "recovery_notice", **changes) -> RecoveryEntryInput:
+def entry(key: str = "notice", role: Role = "recovery_notice", **changes: Any) -> RecoveryEntryInput:
     return RecoveryEntryInput(
         key=key,
         observation=observation(key, source_kind="tax_workpaper" if role == "tax_workpaper" else "primary_activity"),
@@ -55,7 +56,9 @@ def entry(key="notice", role: Role = "recovery_notice", **changes) -> RecoveryEn
     )
 
 
-async def retain(session: AsyncSession, workspace: Workspace, user: User, group, entries):
+async def retain(
+    session: AsyncSession, workspace: Workspace, user: User, group: AssetGroup, entries: list[RecoveryEntryInput]
+) -> RecoveryPackage:
     request = RecoveryPreviewRequest(group_id=group.id, entries=entries)
     preview = await service.preview_recovery(session, workspace.id, request)
     return await service.retain_recovery(
@@ -84,7 +87,7 @@ def test_role_money_validates_at_the_exact_source_boundary(value: float | str) -
 
 @pytest.mark.asyncio
 async def test_retention_is_replay_safe_with_new_client_key_and_preserves_nulls(
-    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet: AssetGroup
 ) -> None:
     item = entry(details=RecoveryDetails(claim_amount="0", claim_currency="USD"))
     first = await retain(session, test_workspace, test_user, wallet, [item])
@@ -103,7 +106,7 @@ async def test_retention_is_replay_safe_with_new_client_key_and_preserves_nulls(
 
 @pytest.mark.asyncio
 async def test_attach_preserves_source_group_and_does_not_copy_it(
-    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet: AssetGroup
 ) -> None:
     other = AssetGroup(workspace_id=test_workspace.id, user_id=test_user.id, name="Synthetic source")
     session.add(other)
@@ -121,14 +124,14 @@ async def test_attach_preserves_source_group_and_does_not_copy_it(
     assert package.entries[0].source_group_id == other.id
     assert package.entries[0].source_group_name == other.name
     assert await session.scalar(select(func.count()).select_from(InvestmentObservation)) == 1
-    assert (await session.get(InvestmentObservation, identifier)).group_id == other.id
+    assert (await session.get_one(InvestmentObservation, identifier)).group_id == other.id
     source_preview = await evidence.preview_evidence(session, test_workspace.id, other.id)
     assert source_preview.records[0].application_status == "eligible"
 
 
 @pytest.mark.asyncio
 async def test_recovery_workpaper_cannot_bypass_review_via_opening_lots(
-    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet: AssetGroup
 ) -> None:
     item = entry(role="tax_workpaper")
     await retain(session, test_workspace, test_user, wallet, [item])
@@ -143,7 +146,7 @@ async def test_recovery_workpaper_cannot_bypass_review_via_opening_lots(
 
 @pytest.mark.asyncio
 async def test_review_revisions_corrections_and_lossless_exports(
-    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet: AssetGroup
 ) -> None:
     package = await retain(session, test_workspace, test_user, wallet, [entry(role="equity_statement")])
     row = package.entries[0]
@@ -206,7 +209,7 @@ async def test_review_revisions_corrections_and_lossless_exports(
 
 @pytest.mark.asyncio
 async def test_filters_include_assertion_conflicts_and_derived_missing_without_counting_context(
-    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet: AssetGroup
 ) -> None:
     saved = await retain(
         session, test_workspace, test_user, wallet, [entry("notice"), entry("stock", "equity_statement")]
@@ -240,7 +243,7 @@ async def test_filters_include_assertion_conflicts_and_derived_missing_without_c
 
 @pytest.mark.asyncio
 async def test_supported_assertion_requalifies_when_source_is_superseded(
-    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet: AssetGroup
 ) -> None:
     package = await retain(session, test_workspace, test_user, wallet, [entry("stock", "equity_statement")])
     stock = package.entries[0]
@@ -263,7 +266,7 @@ async def test_supported_assertion_requalifies_when_source_is_superseded(
         RecoveryReviewsRequest(group_id=wallet.id, expected_revision=package.revision, reviews=[decision]),
     )
     assert package.reviews[0].ready_for_review
-    source = await session.get(InvestmentObservation, stock.observation_id)
+    source = await session.get_one(InvestmentObservation, stock.observation_id)
     source.is_current = False
     await session.commit()
     package = await service.list_recovery(session, test_workspace.id, wallet.id)
@@ -274,7 +277,7 @@ async def test_supported_assertion_requalifies_when_source_is_superseded(
 
 @pytest.mark.asyncio
 async def test_workpaper_cannot_verify_a_filing_assertion(
-    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet: AssetGroup
 ) -> None:
     package = await retain(session, test_workspace, test_user, wallet, [entry("workpaper", "tax_workpaper")])
     row = package.entries[0]
@@ -308,13 +311,15 @@ async def test_workpaper_cannot_verify_a_filing_assertion(
     assert "filed_record_unverified" in error.value.detail
 
 
-async def review(session: AsyncSession, workspace: Workspace, user: User, wallet, *decisions):
+async def review(
+    session: AsyncSession, workspace: Workspace, user: User, wallet: AssetGroup, *decisions: RecoveryReviewInput
+) -> RecoveryPackage:
     package = await service.list_recovery(session, workspace.id, wallet.id)
     request = RecoveryReviewsRequest(group_id=wallet.id, expected_revision=package.revision, reviews=list(decisions))
     return await service.review_recovery(session, workspace.id, user.id, request)
 
 
-def assertion(key, row, **changes) -> RecoveryReviewInput:
+def assertion(key: str, row: RecoveryEntryRead, **changes: Any) -> RecoveryReviewInput:
     return RecoveryReviewInput(
         key=key,
         kind="assertion",
@@ -325,7 +330,9 @@ def assertion(key, row, **changes) -> RecoveryReviewInput:
     )
 
 
-async def modeled_inputs(session: AsyncSession, workspace: Workspace, user: User, wallet):
+async def modeled_inputs(
+    session: AsyncSession, workspace: Workspace, user: User, wallet: AssetGroup
+) -> tuple[RecoveryEntryRead, RecoveryReviewInput]:
     item = entry("valued-equity", "equity_statement")
     assert item.observation is not None
     item.observation.legs[0].valuation_amount = Decimal("80")
@@ -358,7 +365,11 @@ async def modeled_inputs(session: AsyncSession, workspace: Workspace, user: User
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", ["conflict", "missing", "unverified", "modeled"])
 async def test_model_own_status_qualifies_readiness_and_replay(
-    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet, status: str
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
+    wallet: AssetGroup,
+    status: Literal["conflict", "missing", "unverified", "modeled"],
 ) -> None:
     _, model = await modeled_inputs(session, test_workspace, test_user, wallet)
     model.assertion_status = status
@@ -384,7 +395,7 @@ async def test_model_own_status_qualifies_readiness_and_replay(
     [("account_mapping", "conflict"), ("lot_mapping", "missing"), ("accounting_assumption", "unverified")],
 )
 async def test_omitted_input_controls_block_until_supported_supersession(
-    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet, kind: str, status: str
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet: AssetGroup, kind: str, status: str
 ) -> None:
     row, model = await modeled_inputs(session, test_workspace, test_user, wallet)
     disputed = assertion(
@@ -418,7 +429,7 @@ async def test_omitted_input_controls_block_until_supported_supersession(
 
 @pytest.mark.asyncio
 async def test_models_exclude_other_outputs_and_unrelated_controls_but_detect_explicit_cycles(
-    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet: AssetGroup
 ) -> None:
     _row, model = await modeled_inputs(session, test_workspace, test_user, wallet)
     package = await retain(session, test_workspace, test_user, wallet, [entry("unrelated", "platform_ledger")])
@@ -445,7 +456,7 @@ async def test_models_exclude_other_outputs_and_unrelated_controls_but_detect_ex
 @pytest.mark.asyncio
 @pytest.mark.parametrize("alias_kind", ["same_observation", "physical_identity", "canonical_link"])
 async def test_receipt_round_conflicts_requalify_relations_and_allow_supported_resolution(
-    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet, alias_kind: str
+    session: AsyncSession, test_workspace: Workspace, test_user: User, wallet: AssetGroup, alias_kind: str
 ) -> None:
     from app.models.investment_evidence import InvestmentObservationLink
 
@@ -475,11 +486,11 @@ async def test_receipt_round_conflicts_requalify_relations_and_allow_supported_r
     rows = {row.key: row for row in package.entries}
     received = rows["receipt"]
 
-    def link(key, notice, target) -> RecoveryReviewInput:
+    def link(key: str, notice: RecoveryEntryRead, target: RecoveryEntryRead) -> RecoveryReviewInput:
         return RecoveryReviewInput(
             key=key,
             kind="relation",
-            entry_id=notice.id,
+            entry_id=ident(notice.id),
             target_entry_id=target.id,
             relation_kind="notice_receipt",
             relation_state="confirmed",
@@ -579,8 +590,11 @@ async def test_receipt_round_conflicts_requalify_relations_and_allow_supported_r
 
 def test_csv_export_neutralises_formula_cells() -> None:
     class Package:
-        def model_dump(self, mode):
-            return {"entries": [{"id": "e1", "case_key": '=HYPERLINK("x")', "role": "+1"}], "reviews": []}
+        def model_dump(self, mode: str) -> dict[str, list[dict[str, str]]]:
+            return {
+                "entries": [{"id": "e1", "case_key": '=HYPERLINK("x")', "role": "+1"}],
+                "reviews": list[dict[str, str]](),
+            }
 
     rows = list(csv.DictReader(io.StringIO(service.export_recovery(cast("RecoveryPackage", Package()), "csv", {}))))
     entry_row = next(item for item in rows if item["record_type"] == "entry")
