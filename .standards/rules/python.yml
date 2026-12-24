@@ -1,3 +1,6 @@
+# A directive's regex is an opener and the directive, and the opener says where the tools look for it. Most read a
+# directive after any `#` in a comment (`##`, `# text #`): `#\s*`. The rest only where it opens the comment: `^#\s*`.
+# `noqa` before a closing quote or bracket is prose about it, which ruff does not read.
 id: suppression-reason-py
 language: python
 severity: error
@@ -6,12 +9,14 @@ rule:
   kind: comment
   any:
     - all:
-        - regex: '(^|\s)#\s*((?i:noqa)|type:\s*ignore|pyrefly:\s*ignore($|[^-])|pyright:\s*ignore|ruff:\s*(ignore|disable)\b|nosec|pragma:\s*no\s*(cover|branch))'
+        - any:
+            - regex: '#\s*((?i:noqa)($|[^`''")\]])|type:\s*ignore|pyrefly:\s*ignore($|[^-])|pyright:\s*ignore|ruff:\s*ignore\b|nosec|pragma:\s*no\s*(cover|branch))'
+            - regex: '^#\s*ruff:\s*disable\b'
         - not:
             regex: '((?i:noqa):\s*[A-Z]+[0-9]+([,\s]+[A-Z]+[0-9]+)*|(ignore|disable)\[[^\]]+\]|no\s*(cover|branch)|nosec(\s+B[0-9]+)*)\s*(--|—|–|-\s|#|:|\()\s*\S+\s+\S+'
     # Two on one line: each needs its own reason, and neither is the other's.
     # Like `x  # noqa: F401  # type: ignore[import] -- why`: nothing but a mark between them.
-    - regex: '#\s*((?i:noqa)(:\s*[A-Z]+[0-9]+([,\s]+[A-Z]+[0-9]+)*)?|(type|pyrefly|pyright):\s*ignore(\[[^\]]*\])?|pragma:\s*no\s*(cover|branch)|nosec(\s+B[0-9]+)*|ruff:\s*ignore(\[[^\]]*\])?)\s*(--|—|–|-|#|:|\()?\s*#?\s*((?i:noqa)(:\s*[A-Z]+[0-9]+([,\s]+[A-Z]+[0-9]+)*)?|(type|pyrefly|pyright):\s*ignore(\[[^\]]*\])?|pragma:\s*no\s*(cover|branch)|nosec(\s+B[0-9]+)*|ruff:\s*ignore(\[[^\]]*\])?)'
+    - regex: '#\s*((?i:noqa)(:\s*[A-Z]+[0-9]+([,\s]+[A-Z]+[0-9]+)*)?|(type|pyrefly|pyright):\s*ignore(\[[^\]]*\])?|pragma:\s*no\s*(cover|branch)|nosec(\s+B[0-9]+)*|ruff:\s*ignore(\[[^\]]*\])?)\s*(--|—|–|-|#|:|\()?[\s#]*((?i:noqa)(:\s*[A-Z]+[0-9]+([,\s]+[A-Z]+[0-9]+)*)?|(type|pyrefly|pyright):\s*ignore(\[[^\]]*\])?|pragma:\s*no\s*(cover|branch)|nosec(\s+B[0-9]+)*|ruff:\s*ignore(\[[^\]]*\])?)'
     # Like `x  # noqa: F401 -- why  # type: ignore[import]`: the second one ends the line bare.
     - regex: '#\s*((?i:noqa)(:\s*[A-Z]+[0-9]+([,\s]+[A-Z]+[0-9]+)*)?|(type|pyrefly|pyright):\s*ignore(\[[^\]]*\])?|pragma:\s*no\s*(cover|branch)|nosec(\s+B[0-9]+)*|ruff:\s*ignore(\[[^\]]*\])?).*#\s*((?i:noqa)(:\s*[A-Z]+[0-9]+([,\s]+[A-Z]+[0-9]+)*)?|(type|pyrefly|pyright):\s*ignore(\[[^\]]*\])?|pragma:\s*no\s*(cover|branch)|nosec(\s+B[0-9]+)*|ruff:\s*ignore(\[[^\]]*\])?)\s*(--|—|–|-|#|:|\()?\s*\S*\s*$'
 ---
@@ -22,12 +27,12 @@ message: 'This switches a check off for a whole file or block, so new lines go u
 rule:
   kind: comment
   any:
-    - regex: '(^|\s|#)#\s*(ruff|flake8)\s*:\s*((?i:noqa)|file-ignore|disable|isort:\s*skip_file)'
-    - regex: '^#\s*isort:\s*skip_file'
-    - regex: '(^|\s)#\s*(pyrefly:\s*ignore-errors|mypy:\s*(ignore-errors|disable-error-code))'
+    - regex: '#\s*(ruff|flake8)\s*:\s*(?i:noqa)($|[^`''")\]])'
+    - regex: '#\s*(ruff\s*:\s*)?isort:\s*skip_file'
+    - regex: '^#\s*((ruff|flake8)\s*:\s*(file-ignore|disable)|pyrefly:\s*ignore-errors|mypy:\s*(ignore-errors|disable-error-code))'
     - regex: '^#\s*pyright:\s*(basic|off|report\w+\s*=\s*(false|none))'
     - all:
-        - regex: '^#\s*type:\s*ignore\s*($|\[)'
+        - regex: '#\s*type:\s*ignore\s*($|\[)'
         - inside: {kind: module}
         - not:
             follows:
@@ -40,7 +45,8 @@ severity: error
 message: '`ast-grep-ignore` silences every rule on the line. Delete it and fix the finding.'
 rule:
   kind: comment
-  regex: '(^|\s)#\s*ast-grep.ignore'
+  # ast-grep reads its comment after anything but a letter.
+  regex: '^\P{Alphabetic}*ast-grep.ignore'
 ---
 id: section-banner-py
 language: python

@@ -1,6 +1,39 @@
 id: ast-grep-ignore-py
 valid:
-  - "# `ast-grep-ignore` is refused.\nx = 1"
+  # a word before it makes it a plain comment
+  - "x = 1  # text # ast-grep~ignore"
+  - "# The ast-grep~ignore comment is refused.\nx = 1"
+  - "x = \"# ast-grep~ignore\""
 invalid:
   - "x = 1  # ast-grep~ignore"
   - "# ast-grep~ignore: section-banner-py\nx = 1"
+  # ast-grep~ignore
+  - "x = 1  #ast-grep~ignore"
+  - "x = 1  # ast-grep~ignore"
+  - "x = 1  ##ast-grep~ignore"
+  - "x = 1  ## ast-grep~ignore"
+  - "x = 1  ### ast-grep~ignore"
+  - "x = 1  # # ast-grep~ignore"
+  - "x = 1  #! ast-grep~ignore"
+  - "x = 1  #: ast-grep~ignore"
+  - "x = 1  # -- ast-grep~ignore"
+  # ast-grep~ignore: section-banner-py
+  - "x = 1  #ast-grep~ignore: section-banner-py"
+  - "x = 1  # ast-grep~ignore: section-banner-py"
+  - "x = 1  ##ast-grep~ignore: section-banner-py"
+  - "x = 1  ## ast-grep~ignore: section-banner-py"
+  - "x = 1  ### ast-grep~ignore: section-banner-py"
+  - "x = 1  # # ast-grep~ignore: section-banner-py"
+  - "x = 1  #! ast-grep~ignore: section-banner-py"
+  - "x = 1  #: ast-grep~ignore: section-banner-py"
+  - "x = 1  # -- ast-grep~ignore: section-banner-py"
+  # ast-grep~ignore because it is
+  - "x = 1  #ast-grep~ignore because it is"
+  - "x = 1  # ast-grep~ignore because it is"
+  - "x = 1  ##ast-grep~ignore because it is"
+  - "x = 1  ## ast-grep~ignore because it is"
+  - "x = 1  ### ast-grep~ignore because it is"
+  - "x = 1  # # ast-grep~ignore because it is"
+  - "x = 1  #! ast-grep~ignore because it is"
+  - "x = 1  #: ast-grep~ignore because it is"
+  - "x = 1  # -- ast-grep~ignore because it is"

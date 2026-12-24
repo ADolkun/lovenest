@@ -2,6 +2,21 @@ id: file-suppression-py
 valid:
   - "x = 1  # noqa: F401 -- re-exported for the API"
   - "import os\n# type: ignore[attr] -- one line below the code\nx = 1"
+  # forms no tool honours, and text that is no directive
+  - "## Heading\nimport os"
+  - "## ruff: file-ignore[F401]\nimport os"
+  - "# text # ruff: file-ignore[F401]\nimport os"
+  - "## ruff: disable[F401]\nimport os"
+  - "# text # ruff: disable[F401]\nimport os"
+  - "## pyrefly: ignore-errors\nimport os"
+  - "# text # pyrefly: ignore-errors\nimport os"
+  - "## mypy: ignore-errors\nimport os"
+  - "# text # mypy: ignore-errors\nimport os"
+  - "## pyright: basic\nimport os"
+  - "# text # pyright: basic\nimport os"
+  - "# `# ruff: noqa` is refused.\nimport os"
+  - "# Never write `# type: ignore` here.\nimport os"
+  - "x = \"# ruff: noqa\""
 invalid:
   - '## ruff: noqa'
   - '# ruff : noqa: F401'
@@ -15,3 +30,116 @@ invalid:
   - "# flake8: NOQA"
   - "# ruff: disable[F401]\nimport os"
   - "# isort: skip_file\nimport os"
+  # ruff: noqa
+  - "#ruff: noqa\nimport os"
+  - "# ruff: noqa\nimport os"
+  - "##ruff: noqa\nimport os"
+  - "## ruff: noqa\nimport os"
+  - "### ruff: noqa\nimport os"
+  - "# text # ruff: noqa\nimport os"
+  # ruff: noqa, a reason does not help
+  - "#ruff: noqa -- why it is\nimport os"
+  - "# ruff: noqa -- why it is\nimport os"
+  - "##ruff: noqa -- why it is\nimport os"
+  - "## ruff: noqa -- why it is\nimport os"
+  - "### ruff: noqa -- why it is\nimport os"
+  - "# text # ruff: noqa -- why it is\nimport os"
+  # ruff: noqa: F401
+  - "#ruff: noqa: F401\nimport os"
+  - "# ruff: noqa: F401\nimport os"
+  - "##ruff: noqa: F401\nimport os"
+  - "## ruff: noqa: F401\nimport os"
+  - "### ruff: noqa: F401\nimport os"
+  - "# text # ruff: noqa: F401\nimport os"
+  # ruff: noqa: F401, a reason does not help
+  - "#ruff: noqa: F401 -- why it is\nimport os"
+  - "# ruff: noqa: F401 -- why it is\nimport os"
+  - "##ruff: noqa: F401 -- why it is\nimport os"
+  - "## ruff: noqa: F401 -- why it is\nimport os"
+  - "### ruff: noqa: F401 -- why it is\nimport os"
+  - "# text # ruff: noqa: F401 -- why it is\nimport os"
+  # flake8: noqa
+  - "#flake8: noqa\nimport os"
+  - "# flake8: noqa\nimport os"
+  - "##flake8: noqa\nimport os"
+  - "## flake8: noqa\nimport os"
+  - "### flake8: noqa\nimport os"
+  - "# text # flake8: noqa\nimport os"
+  # flake8: noqa, a reason does not help
+  - "#flake8: noqa -- why it is\nimport os"
+  - "# flake8: noqa -- why it is\nimport os"
+  - "##flake8: noqa -- why it is\nimport os"
+  - "## flake8: noqa -- why it is\nimport os"
+  - "### flake8: noqa -- why it is\nimport os"
+  - "# text # flake8: noqa -- why it is\nimport os"
+  # isort: skip_file
+  - "#isort: skip_file\nimport os"
+  - "# isort: skip_file\nimport os"
+  - "##isort: skip_file\nimport os"
+  - "## isort: skip_file\nimport os"
+  - "### isort: skip_file\nimport os"
+  - "# text # isort: skip_file\nimport os"
+  # isort: skip_file, a reason does not help
+  - "#isort: skip_file -- why it is\nimport os"
+  - "# isort: skip_file -- why it is\nimport os"
+  - "##isort: skip_file -- why it is\nimport os"
+  - "## isort: skip_file -- why it is\nimport os"
+  - "### isort: skip_file -- why it is\nimport os"
+  - "# text # isort: skip_file -- why it is\nimport os"
+  # ruff: isort: skip_file
+  - "#ruff: isort: skip_file\nimport os"
+  - "# ruff: isort: skip_file\nimport os"
+  - "##ruff: isort: skip_file\nimport os"
+  - "## ruff: isort: skip_file\nimport os"
+  - "### ruff: isort: skip_file\nimport os"
+  - "# text # ruff: isort: skip_file\nimport os"
+  # ruff: isort: skip_file, a reason does not help
+  - "#ruff: isort: skip_file -- why it is\nimport os"
+  - "# ruff: isort: skip_file -- why it is\nimport os"
+  - "##ruff: isort: skip_file -- why it is\nimport os"
+  - "## ruff: isort: skip_file -- why it is\nimport os"
+  - "### ruff: isort: skip_file -- why it is\nimport os"
+  - "# text # ruff: isort: skip_file -- why it is\nimport os"
+  # type: ignore
+  - "#type: ignore\nimport os"
+  - "# type: ignore\nimport os"
+  - "##type: ignore\nimport os"
+  - "## type: ignore\nimport os"
+  - "### type: ignore\nimport os"
+  - "# text # type: ignore\nimport os"
+  # ruff: file-ignore[F401]
+  - "#ruff: file-ignore[F401]\nimport os"
+  - "# ruff: file-ignore[F401]\nimport os"
+  # ruff: file-ignore[F401], a reason does not help
+  - "#ruff: file-ignore[F401] -- why it is\nimport os"
+  - "# ruff: file-ignore[F401] -- why it is\nimport os"
+  # ruff: disable[F401]
+  - "#ruff: disable[F401]\nimport os"
+  - "# ruff: disable[F401]\nimport os"
+  # ruff: disable[F401], a reason does not help
+  - "#ruff: disable[F401] -- why it is\nimport os"
+  - "# ruff: disable[F401] -- why it is\nimport os"
+  # pyrefly: ignore-errors
+  - "#pyrefly: ignore-errors\nimport os"
+  - "# pyrefly: ignore-errors\nimport os"
+  # pyrefly: ignore-errors, a reason does not help
+  - "#pyrefly: ignore-errors -- why it is\nimport os"
+  - "# pyrefly: ignore-errors -- why it is\nimport os"
+  # mypy: ignore-errors
+  - "#mypy: ignore-errors\nimport os"
+  - "# mypy: ignore-errors\nimport os"
+  # mypy: ignore-errors, a reason does not help
+  - "#mypy: ignore-errors -- why it is\nimport os"
+  - "# mypy: ignore-errors -- why it is\nimport os"
+  # mypy: disable-error-code=misc
+  - "#mypy: disable-error-code=misc\nimport os"
+  - "# mypy: disable-error-code=misc\nimport os"
+  # mypy: disable-error-code=misc, a reason does not help
+  - "#mypy: disable-error-code=misc -- why it is\nimport os"
+  - "# mypy: disable-error-code=misc -- why it is\nimport os"
+  # pyright: basic
+  - "#pyright: basic\nimport os"
+  - "# pyright: basic\nimport os"
+  # pyright: basic, a reason does not help
+  - "#pyright: basic -- why it is\nimport os"
+  - "# pyright: basic -- why it is\nimport os"
