@@ -6,8 +6,10 @@ import json
 import os
 import sys
 import uuid
+from collections.abc import AsyncIterator
 from copy import deepcopy
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -41,7 +43,13 @@ RECOVERY = "/api/assets/recovery"
 
 
 def entry(
-    key, role="recovery_notice", *, quantity="4", symbol: str = "SYN", round_key="round-1", **changes
+    key: str,
+    role: str = "recovery_notice",
+    *,
+    quantity: str | None = "4",
+    symbol: str = "SYN",
+    round_key: str | None = "round-1",
+    **changes: object,
 ) -> dict[str, Any]:
     kind = {
         "allowed_claim": "recovery_notice",
@@ -89,13 +97,13 @@ def entry(
     return value
 
 
-async def package(v, group=None, **filters):
+async def package(v: SimpleNamespace, group: uuid.UUID | None = None, **filters: str) -> dict[str, Any]:
     return checked(
         await v.client.get(RECOVERY, headers=v.headers, params={"group_id": str(group or v.b.group_id), **filters})
     )
 
 
-async def retain(v, entries, group=None):
+async def retain(v: SimpleNamespace, entries: list[dict[str, Any]], group: uuid.UUID | None = None) -> dict[str, Any]:
     data = {"group_id": str(group or v.b.group_id), "entries": entries}
     preview = checked(await v.client.post(f"{RECOVERY}/preview", headers=v.headers, json=data))
     return checked(
@@ -105,7 +113,7 @@ async def retain(v, entries, group=None):
     )
 
 
-async def review(v, reviews, group=None):
+async def review(v: SimpleNamespace, reviews: list[dict[str, Any]], group: uuid.UUID | None = None) -> dict[str, Any]:
     current = await package(v, group)
     return checked(
         await v.client.post(
@@ -120,7 +128,7 @@ async def review(v, reviews, group=None):
     )
 
 
-def decision(key, source: str, *, kind: str = "relation", **changes):
+def decision(key: str, source: str, *, kind: str = "relation", **changes: object) -> dict[str, Any]:
     return {
         "key": key,
         "kind": kind,
@@ -131,15 +139,19 @@ def decision(key, source: str, *, kind: str = "relation", **changes):
     }
 
 
-async def transaction_count(session: AsyncSession):
-    return await session.scalar(select(func.count()).select_from(AssetTransaction))
+async def transaction_count(session: AsyncSession) -> int:
+    count = await session.scalar(select(func.count()).select_from(AssetTransaction))
+    assert count is not None
+    return count
 
 
-async def test_four_roles_apply_one_receipt_then_transfer_and_sale_preserve_unknowns(transfers) -> None:
+async def test_four_roles_apply_one_receipt_then_transfer_and_sale_preserve_unknowns(
+    transfers: SimpleNamespace,
+) -> None:
     await receipt_journey(transfers)
 
 
-async def receipt_journey(v) -> None:
+async def receipt_journey(v: SimpleNamespace) -> None:
     v.b.external_metadata = {"evidence_asset_identity": {"chain": "solana", "token_address": "native"}}
     await v.session.commit()
     baseline = await transaction_count(v.session)
@@ -154,6 +166,7 @@ async def receipt_journey(v) -> None:
         valuation_amount="999",
         valuation_currency="USD",
     )
+    assert receipt is not None
     originals = [entry("claim", "allowed_claim"), entry("notice"), entry("workpaper", "tax_workpaper")]
     received = entry(
         "receipt",
@@ -256,7 +269,9 @@ async def receipt_journey(v) -> None:
     assert len((await package(v))["entries"]) == 4
 
 
-async def test_postgres_full_receipt_transfer_sale_journey(transfer_pg_context, client: AsyncClient) -> None:
+async def test_postgres_full_receipt_transfer_sale_journey(
+    transfer_pg_context: SimpleNamespace, client: AsyncClient
+) -> None:
     v = transfer_pg_context
     async with v.sessions() as session:
         session.add(WorkspaceMember(workspace_id=v.workspace.id, user_id=v.user.id, role="owner"))
@@ -264,7 +279,7 @@ async def test_postgres_full_receipt_transfer_sale_journey(transfer_pg_context, 
     token = await get_jwt_strategy().write_token(v.user)
     v.client, v.headers = client, {"Authorization": f"Bearer {token}", "X-Workspace-Id": str(v.workspace.id)}
 
-    async def isolated_session():
+    async def isolated_session() -> AsyncIterator[AsyncSession]:
         async with v.sessions() as session:
             yield session
 
@@ -280,7 +295,9 @@ async def test_postgres_full_receipt_transfer_sale_journey(transfer_pg_context, 
         app.dependency_overrides[get_async_session] = previous
 
 
-async def test_rounds_missing_receipt_historical_boundaries_and_offchain_are_nonadditive(transfers) -> None:
+async def test_rounds_missing_receipt_historical_boundaries_and_offchain_are_nonadditive(
+    transfers: SimpleNamespace,
+) -> None:
     v = transfers
     baseline = await transaction_count(v.session)
     rows = [
@@ -341,7 +358,7 @@ async def test_rounds_missing_receipt_historical_boundaries_and_offchain_are_non
 
 
 @pytest.mark.parametrize("label", ["claim", "distribution", "insolvency distribution"])
-async def test_valued_recovery_labels_cannot_enter_generic_orders(transfers, label: str) -> None:
+async def test_valued_recovery_labels_cannot_enter_generic_orders(transfers: SimpleNamespace, label: str) -> None:
     v = transfers
     baseline = await transaction_count(v.session)
     content = f"ticker,date,quantity,price,kind,currency,fee\nSYN,2025-02-03,4,7,{label},USD,0\n".encode()
@@ -365,7 +382,9 @@ async def test_valued_recovery_labels_cannot_enter_generic_orders(transfers, lab
     assert await transaction_count(v.session) == baseline
 
 
-async def test_cross_account_sale_and_tax_mapping_remain_candidates_without_transfer(transfers) -> None:
+async def test_cross_account_sale_and_tax_mapping_remain_candidates_without_transfer(
+    transfers: SimpleNamespace,
+) -> None:
     v = transfers
     source = await retain(v, [entry("recovery-receipt", "receiving_receipt")])
     sale = entry("sale-B", "disposition", details={"proceeds": "120", "proceeds_currency": "USD"})
@@ -452,7 +471,9 @@ async def test_cross_account_sale_and_tax_mapping_remain_candidates_without_tran
     assert await transaction_count(v.session) == 1
 
 
-async def test_equity_assertions_and_model_correction_do_not_erase_originals_or_blockers(transfers) -> None:
+async def test_equity_assertions_and_model_correction_do_not_erase_originals_or_blockers(
+    transfers: SimpleNamespace,
+) -> None:
     v = transfers
     equity = entry(
         "equity",
@@ -543,7 +564,7 @@ async def test_equity_assertions_and_model_correction_do_not_erase_originals_or_
     assert {row["value"] for row in saved["reviews"] if row["key"] in {"displayed-cost", "model-cost"}} == {"80", "110"}
 
 
-async def test_exact_filtered_json_csv_exports_replay_and_append_only_review(transfers) -> None:
+async def test_exact_filtered_json_csv_exports_replay_and_append_only_review(transfers: SimpleNamespace) -> None:
     v = transfers
     exact = "0.123456789012345678901234567890123456789"
     source = entry("precise", quantity=exact, details={"reported_cost": "0", "reported_cost_currency": "USD"})
@@ -605,7 +626,9 @@ async def test_exact_filtered_json_csv_exports_replay_and_append_only_review(tra
     assert await transaction_count(v.session) == before
 
 
-async def test_source_attachment_cross_group_allowed_cross_workspace_and_viewer_denied(transfers) -> None:
+async def test_source_attachment_cross_group_allowed_cross_workspace_and_viewer_denied(
+    transfers: SimpleNamespace,
+) -> None:
     v = transfers
     v.c.external_metadata = {"evidence_asset_identity": {"chain": "solana", "token_address": "native"}}
     await v.session.commit()
@@ -618,6 +641,7 @@ async def test_source_attachment_cross_group_allowed_cross_workspace_and_viewer_
         destination=v.addresses[v.c.id],
         quantity="4",
     )
+    assert source is not None
     attached = entry(
         "attached",
         "receiving_receipt",
@@ -643,6 +667,7 @@ async def test_source_attachment_cross_group_allowed_cross_workspace_and_viewer_
         destination="E" * 44,
         quantity="4",
     )
+    assert foreign_source is not None
     invalid = {**attached, "key": "foreign", "observation_id": str(foreign_source.observation_id)}
     for route in ("preview", "retain"):
         body = {"group_id": str(v.b.group_id), "entries": [invalid]}
@@ -694,7 +719,9 @@ async def test_source_attachment_cross_group_allowed_cross_workspace_and_viewer_
         assert result.status_code == 403, result.text
 
 
-async def test_preview_is_readonly_stale_review_rejects_and_source_versions_are_immutable(transfers) -> None:
+async def test_preview_is_readonly_stale_review_rejects_and_source_versions_are_immutable(
+    transfers: SimpleNamespace,
+) -> None:
     v = transfers
     first = entry(
         "immutable-source",
@@ -791,7 +818,7 @@ async def test_postgres_http_retention_preserves_long_decimals_and_nulls(
             client=client, b=asset, headers={**auth_headers, "X-Workspace-Id": str(test_workspace.id)}
         )
 
-    async def isolated_session():
+    async def isolated_session() -> AsyncIterator[AsyncSession]:
         async with postgres_sessions() as session:
             yield session
 
@@ -845,7 +872,7 @@ async def test_postgres_recovery_migration_roundtrip_preserves_existing_user() -
         "import sys; getattr(command, sys.argv[1])(Config('alembic.ini'), sys.argv[2])"
     )
 
-    async def migrate(action, revision) -> None:
+    async def migrate(action: str, revision: str) -> None:
         process = await asyncio.create_subprocess_exec(
             sys.executable,
             "-c",
@@ -901,7 +928,7 @@ async def test_postgres_recovery_migration_roundtrip_preserves_existing_user() -
         await admin.dispose()
 
 
-async def test_unrelated_owned_transfer_cannot_confirm_recovery_receipt_to_sale(transfers) -> None:
+async def test_unrelated_owned_transfer_cannot_confirm_recovery_receipt_to_sale(transfers: SimpleNamespace) -> None:
     v = transfers
     unrelated = await confirm_transfer(v, await select_lots(v, await pair(v, v.a, v.c, quantity="4")))
     receipt = entry("unrelated-receipt", "receiving_receipt")
@@ -930,7 +957,7 @@ async def test_unrelated_owned_transfer_cannot_confirm_recovery_receipt_to_sale(
     assert result.status_code == 422, result.text
 
 
-async def test_model_missing_valuation_is_blocked_despite_supported_assumption(transfers) -> None:
+async def test_model_missing_valuation_is_blocked_despite_supported_assumption(transfers: SimpleNamespace) -> None:
     v = transfers
     saved = await retain(v, [entry("unvalued-equity", "equity_statement", quantity="8")])
     source = saved["entries"][0]
@@ -968,7 +995,7 @@ async def test_model_missing_valuation_is_blocked_despite_supported_assumption(t
     assert any("valuation" in reason for reason in model["blockers"]), model
 
 
-async def test_missing_notice_and_conflicting_assertions_are_filterable(transfers) -> None:
+async def test_missing_notice_and_conflicting_assertions_are_filterable(transfers: SimpleNamespace) -> None:
     v = transfers
     saved = await retain(
         v, [entry("notice-without-receipt"), entry("disputed-equity", "equity_statement", quantity="8")]
@@ -994,7 +1021,7 @@ async def test_missing_notice_and_conflicting_assertions_are_filterable(transfer
     assert "disputed-equity" in {row["key"] for row in (await package(v, state="conflict"))["entries"]}
 
 
-async def test_instant_only_source_clock_supports_notice_receipt_review(transfers) -> None:
+async def test_instant_only_source_clock_supports_notice_receipt_review(transfers: SimpleNamespace) -> None:
     v = transfers
     rows = [entry("instant-notice"), entry("instant-receipt", "receiving_receipt")]
     for row in rows:
@@ -1045,7 +1072,9 @@ async def test_instant_only_source_clock_supports_notice_receipt_review(transfer
     assert all(row["observation"]["event_date"] is None for row in saved["entries"])
 
 
-async def test_recovery_receipt_reversal_keeps_tombstone_and_source_replay_nonfinancial(transfers) -> None:
+async def test_recovery_receipt_reversal_keeps_tombstone_and_source_replay_nonfinancial(
+    transfers: SimpleNamespace,
+) -> None:
     v = transfers
     v.b.external_metadata = {"evidence_asset_identity": {"chain": "solana", "token_address": "native"}}
     await v.session.commit()
@@ -1058,6 +1087,7 @@ async def test_recovery_receipt_reversal_keeps_tombstone_and_source_replay_nonfi
         destination=v.addresses[v.b.id],
         quantity="4",
     )
+    assert receipt is not None
     source = entry(
         "reversible-receipt",
         "receiving_receipt",
@@ -1090,7 +1120,7 @@ async def test_recovery_receipt_reversal_keeps_tombstone_and_source_replay_nonfi
     assert v.b.units == 0
 
 
-async def test_workpaper_cannot_verify_filing_or_unblock_dependent_allocation(transfers) -> None:
+async def test_workpaper_cannot_verify_filing_or_unblock_dependent_allocation(transfers: SimpleNamespace) -> None:
     v = transfers
     saved = await retain(
         v,

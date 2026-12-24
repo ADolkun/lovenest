@@ -19,7 +19,7 @@ from app.models.workspace import Workspace
 from app.services import asset_group_service
 
 
-def _account(user: User, workspace: Workspace, **kwargs) -> Account:
+def _account(user: User, workspace: Workspace, **kwargs: str) -> Account:
     return Account(
         id=uuid.uuid4(),
         user_id=user.id,
@@ -82,7 +82,7 @@ async def test_manual_portfolio_link_is_explicit_and_preserves_cash(
 async def test_manual_portfolio_rejects_invalid_account_links(
     session: AsyncSession,
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     test_user: User,
     test_workspace: Workspace,
     invalid: str,
@@ -213,7 +213,7 @@ async def test_database_prevents_two_portfolios_linking_the_same_account(
 async def test_saved_link_survives_account_lifecycle_changes(
     session: AsyncSession,
     client: AsyncClient,
-    auth_headers,
+    auth_headers: dict[str, str],
     test_user: User,
     test_workspace: Workspace,
     change: dict[str, bool] | dict[str, str],
@@ -331,7 +331,9 @@ async def test_portfolio_uses_current_quotes_and_reports_unvalued_holdings(
     )
     await session.commit()
 
-    async def convert_or_none(session: AsyncSession, amount, from_currency: str, to_currency: str, **kwargs):
+    async def convert_or_none(
+        session: AsyncSession, amount: Decimal, from_currency: str, to_currency: str, **kwargs: object
+    ) -> tuple[Decimal, Decimal]:
         assert (from_currency, to_currency) == ("USD", "BRL")
         assert isinstance(amount, Decimal)
         return amount * Decimal("5"), Decimal("5")

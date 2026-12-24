@@ -7,9 +7,11 @@ account. No database: the arithmetic is where this feature is wrong or right.
 
 from datetime import date
 from decimal import Decimal
+from typing import cast
 
 import pytest
 
+from app.models.asset_contribution import AssetContribution
 from app.services import contribution_service as cs
 
 # The action strings below are the vocabulary a real Fidelity account-history
@@ -93,12 +95,20 @@ def test_a_contribution_designated_for_the_prior_year_counts_against_that_year()
 TODAY = date(2026, 8, 25)
 
 
-def _row(kind: str, amount, *, party="self", when=None, tax_year=None, vested_on=None):
+def _row(
+    kind: str,
+    amount: int | str,
+    *,
+    party: str = "self",
+    when: date | None = None,
+    tax_year: int | None = None,
+    vested_on: date | None = None,
+) -> AssetContribution:
     """An unpersisted stand-in for AssetContribution — `summarise` reads
     attributes, not a session.
     """
     when = when or date(2026, 3, 1)
-    return type(
+    row = type(
         "Row",
         (),
         {
@@ -110,6 +120,7 @@ def _row(kind: str, amount, *, party="self", when=None, tax_year=None, vested_on
             "vested_on": vested_on,
         },
     )()
+    return cast("AssetContribution", row)
 
 
 def test_net_contribution_is_contributions_minus_distributions() -> None:

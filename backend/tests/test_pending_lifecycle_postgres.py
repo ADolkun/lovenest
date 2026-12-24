@@ -2,6 +2,8 @@
 
 import asyncio
 import uuid
+from decimal import Decimal
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -19,7 +21,9 @@ from tests.test_pending_transaction_service import DAY, NOW, coverage, incoming
 
 
 @pytest.fixture
-async def pending_pg(postgres_sessions: async_sessionmaker[AsyncSession]):
+async def pending_pg(
+    postgres_sessions: async_sessionmaker[AsyncSession],
+) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID]:
     data = incoming()
     async with postgres_sessions() as session:
         user = User(
@@ -70,7 +74,9 @@ async def pending_pg(postgres_sessions: async_sessionmaker[AsyncSession]):
 
 @pytest.mark.parametrize("old_state", ["missing", "sql_null"])
 async def test_manual_commit_wins_retirement_cas(
-    postgres_sessions: async_sessionmaker[AsyncSession], pending_pg, old_state: str
+    postgres_sessions: async_sessionmaker[AsyncSession],
+    pending_pg: tuple[uuid.UUID, uuid.UUID, uuid.UUID],
+    old_state: str,
 ) -> None:
     account_id, tx_id, workspace_id = pending_pg
     if old_state == "sql_null":
@@ -80,7 +86,7 @@ async def test_manual_commit_wins_retirement_cas(
     ready, proceed = asyncio.Event(), asyncio.Event()
     persist = lifecycle._persist_state
 
-    async def paused(*args) -> None:
+    async def paused(*args: Any) -> None:
         ready.set()
         await asyncio.wait_for(proceed.wait(), timeout=10)
         await persist(*args)
@@ -103,6 +109,7 @@ async def test_manual_commit_wins_retirement_cas(
         tx = await syncing.get(Transaction, tx_id)
         assert tx is not None
         assert tx.is_ignored
+        assert tx.sync_metadata is not None
         assert tx.sync_metadata["pending_manual_override"] is True
         assert tx.sync_metadata["pending_ignore_owned"] is False
         assert "pending_retired_at" not in tx.sync_metadata
@@ -110,7 +117,7 @@ async def test_manual_commit_wins_retirement_cas(
 
 @pytest.mark.parametrize("claim", ["financial_edit", "ignore_rule"])
 async def test_stale_manual_claim_preserves_new_retirement_audit(
-    postgres_sessions: async_sessionmaker[AsyncSession], pending_pg, claim: str
+    postgres_sessions: async_sessionmaker[AsyncSession], pending_pg: tuple[uuid.UUID, uuid.UUID, uuid.UUID], claim: str
 ) -> None:
     account_id, tx_id, _ = pending_pg
     async with postgres_sessions() as manual:
@@ -124,12 +131,13 @@ async def test_stale_manual_claim_preserves_new_retirement_audit(
         # ownership fields may replace the latest lifecycle audit at flush.
         if claim == "financial_edit":
             lifecycle.preserve_pending_override(stale)
-            stale.amount = 80
+            stale.amount = Decimal(80)
         else:
             apply_rule_actions([{"op": "ignore"}], stale, category_already_set=False)
         await manual.commit()
         await manual.refresh(stale)
         assert stale.is_ignored
+        assert stale.sync_metadata is not None
         assert stale.sync_metadata["pending_retired_at"] == NOW.isoformat()
         assert stale.sync_metadata["pending_manual_override"] is True
         assert stale.sync_metadata["pending_ignore_owned"] is False
@@ -138,7 +146,7 @@ async def test_stale_manual_claim_preserves_new_retirement_audit(
 
 
 async def test_manual_unignore_keeps_audit_and_prevents_retirement(
-    postgres_sessions: async_sessionmaker[AsyncSession], pending_pg
+    postgres_sessions: async_sessionmaker[AsyncSession], pending_pg: tuple[uuid.UUID, uuid.UUID, uuid.UUID]
 ) -> None:
     account_id, tx_id, workspace_id = pending_pg
     async with postgres_sessions() as syncing:
@@ -156,4 +164,5 @@ async def test_manual_unignore_keeps_audit_and_prevents_retirement(
         tx = await syncing.get(Transaction, tx_id)
         assert tx is not None
         assert not tx.is_ignored
+        assert tx.sync_metadata is not None
         assert tx.sync_metadata["pending_manual_override"] is True

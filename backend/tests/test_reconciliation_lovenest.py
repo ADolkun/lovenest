@@ -1,6 +1,9 @@
 """Lovenest adjustments to upstream's reconciliation module."""
 
+import uuid
+
 import pytest
+from sqlalchemy import Column
 
 from app.models.reconciliation import (
     ReconciliationEvent,
@@ -31,7 +34,7 @@ def test_a_rule_can_target_lovenest_cash_accounts() -> None:
     ],
     ids=["rule-author", "suggestion-resolver", "event-actor"],
 )
-def test_deleting_a_user_does_not_block_on_reconciliation_audit_columns(column) -> None:
+def test_deleting_a_user_does_not_block_on_reconciliation_audit_columns(column: Column[uuid.UUID]) -> None:
     """`admin_service.delete_user` leaves workspace-owned rows in place."""
     (foreign_key,) = column.foreign_keys
     assert foreign_key.column.table.name == "users"

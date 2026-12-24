@@ -13,7 +13,12 @@ from app.models.asset_transaction import AssetTransaction
 from app.models.investment_evidence import InvestmentLeg, InvestmentObservation, InvestmentSourceReview
 from app.models.user import User
 from app.models.workspace import Workspace
-from app.schemas.investment_source_review import SourceReviewConfirm, SourceReviewRequest, SourceSemantics
+from app.schemas.investment_source_review import (
+    SourceReviewConfirm,
+    SourceReviewPackage,
+    SourceReviewRequest,
+    SourceSemantics,
+)
 from app.services import investment_evidence_service as evidence
 from app.services import investment_source_review_service as reviews
 from tests.http_errors import error_code
@@ -83,7 +88,7 @@ async def test_postgres_exact_correction_concurrent_apply_key_collision_and_reve
             request=request, expected_revision=preview.revision, preview_digest=preview.preview_digest
         )
 
-    async def apply_once(data):
+    async def apply_once(data: SourceReviewConfirm) -> SourceReviewPackage | HTTPException:
         async with postgres_sessions() as session:
             try:
                 return await reviews.confirm_review(session, workspace_id, user_id, data)

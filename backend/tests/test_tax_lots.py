@@ -429,7 +429,9 @@ def test_a_reverse_split_that_rounds_neither_creates_nor_loses_units() -> None:
     assert sold["sales"][0]["quantity"] == held
 
 
-async def _wallet(session: AsyncSession, test_user: User, test_workspace, name: str, treatment: str) -> AssetGroup:
+async def _wallet(
+    session: AsyncSession, test_user: User, test_workspace: Workspace, name: str, treatment: str
+) -> AssetGroup:
     wallet = AssetGroup(
         id=uuid.uuid4(),
         user_id=test_user.id,
@@ -447,7 +449,13 @@ async def _wallet(session: AsyncSession, test_user: User, test_workspace, name: 
 
 
 async def _holding(
-    session: AsyncSession, test_user: User, test_workspace, group_id, *, ticker: str, ledger: list[tuple[Any, ...]]
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    group_id: uuid.UUID | None,
+    *,
+    ticker: str,
+    ledger: list[tuple[Any, ...]],
 ) -> Asset:
     asset = Asset(
         id=uuid.uuid4(),
