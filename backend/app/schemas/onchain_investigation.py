@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 from decimal import Decimal, DecimalException
-from typing import Literal
+from typing import Any, Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -50,7 +50,7 @@ class InvestigationRequest(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def ordered_window(self):
+    def ordered_window(self) -> Self:
         if self.since and self.until and self.since > self.until:
             raise ValueError("The end must be on or after the start")
         return self
@@ -68,10 +68,10 @@ class InvestigationRead(BaseModel):
     collection_id: UUID | None = None
     revision: str | None = None
     events: list[TimelineEvent] = Field(default_factory=list)
-    steps: list[dict] = Field(default_factory=list)
-    frontier: list[dict] = Field(default_factory=list)
-    boundaries: list[dict] = Field(default_factory=list)
-    evidence: dict | None = None
+    steps: list[dict[str, Any]] = Field(default_factory=list)
+    frontier: list[dict[str, Any]] = Field(default_factory=list)
+    boundaries: list[dict[str, Any]] = Field(default_factory=list)
+    evidence: dict[str, Any] | None = None
     history_complete: Literal[False] = False
 
 

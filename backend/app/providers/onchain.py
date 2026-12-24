@@ -542,7 +542,7 @@ class TokenRead:
 class TokenReadBudget:
     deadline: float
     batches_remaining: int = field(default_factory=lambda: MAX_JUPITER_BATCHES)
-    prices: dict[str, dict] = field(default_factory=dict)
+    prices: dict[str, dict[str, Any]] = field(default_factory=dict)
     batches_read: int = 0
 
 
@@ -686,8 +686,8 @@ async def _request_json(
     *,
     endpoint: str,
     deadline: float | None = None,
-    json_body: dict | None = None,
-    params: dict | None = None,
+    json_body: dict[str, Any] | None = None,
+    params: dict[str, Any] | None = None,
     rpc: bool = False,
 ) -> Any:
     _check_deadline(deadline)
@@ -780,7 +780,7 @@ def _history_time(raw: Any) -> datetime | None:
         return None
 
 
-def _solana_error_is_valid(row: dict) -> bool:
+def _solana_error_is_valid(row: dict[str, Any]) -> bool:
     """The RPC error field is null, a named error, or an error object."""
     if "err" not in row:
         return False
@@ -788,7 +788,7 @@ def _solana_error_is_valid(row: dict) -> bool:
     return error is None or (isinstance(error, (dict, str)) and bool(error))
 
 
-def _closest_to_horizon(rows: list, limit: int, since: datetime | None) -> list:
+def _closest_to_horizon(rows: list[Any], limit: int, since: datetime | None) -> list[Any]:
     """Keep the ``limit`` rows nearest the window's anchor, newest-first order kept.
 
     Both history sources page newest-first, so a naive head slice keeps an
@@ -1001,7 +1001,7 @@ async def _solana_transfers(
     )
     if reads:
         coverage.fetched_at = datetime.fromisoformat(reads.history["fetched_at"])
-    rows: list[dict] = []
+    rows: list[dict[str, Any]] = []
     seen: set[str] = set()
     exhausted: bool | None = False
     saturated: str | None = None
@@ -1401,7 +1401,7 @@ async def _evm_history(
     until: datetime | None = None,
     deadline: float | None = None,
     reads: TraceReads | None = None,
-) -> tuple[list[dict], str | None, bool, TransferCoverage]:
+) -> tuple[list[dict[str, Any]], str | None, bool, TransferCoverage]:
     """Both native-history lists in Etherscan's row shape, and how they fall short.
 
     Etherscan is preferred when a key is set: one request reaches a thousand
@@ -1414,7 +1414,7 @@ async def _evm_history(
     whether paging stopped before the list did.
     """
     api_key = get_settings().etherscan_api_key
-    rows: list[dict] = []
+    rows: list[dict[str, Any]] = []
     saturated: str | None = None
     streams: list[TransferCoverage] = []
     trimmed = False
@@ -1523,7 +1523,7 @@ async def _blockscout_history(
     deadline: float | None = None,
     coverage: TransferCoverage | None = None,
     reads: TraceReads | None = None,
-) -> tuple[list[dict], str | None, bool]:
+) -> tuple[list[dict[str, Any]], str | None, bool]:
     """One Blockscout list, paged, in Etherscan's row shape.
 
     The instance arrives already resolved, because the caller is the one that
@@ -1543,8 +1543,8 @@ async def _blockscout_history(
     list is what stops "nothing moved" being concluded from it.
     """
     url = f"{index}/api/v2/addresses/{address}/{path}"
-    rows: list[dict] = []
-    params: dict | None = None
+    rows: list[dict[str, Any]] = []
+    params: dict[str, Any] | None = None
     verdict: str | None = None
     coverage = coverage if coverage is not None else TransferCoverage(since)
     previous_time: int | None = None
@@ -1589,7 +1589,7 @@ async def _blockscout_history(
             return rows, verdict, True
         coverage.pages_read += 1
         coverage.rows_read += len(items)
-        page: list[dict] = []
+        page: list[dict[str, Any]] = []
         for item in items:
             row = _blockscout_row(item)
             if row is None:
@@ -1654,7 +1654,7 @@ async def _blockscout_history(
     return rows, verdict, True
 
 
-def _blockscout_row(item: Any) -> dict | None:
+def _blockscout_row(item: Any) -> dict[str, Any] | None:
     """One Blockscout entry as an Etherscan row, or None when it cannot be one.
 
     A transaction still in the mempool has no timestamp, and a trace can say
@@ -1707,7 +1707,7 @@ async def _etherscan_page(
     coverage: TransferCoverage | None = None,
     reads: TraceReads | None = None,
     page_number: int = 1,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """One Etherscan list, with "no transactions found" read as an empty history.
 
     The API key shares a cooldown across both actions and all EVM chains.
@@ -1783,7 +1783,7 @@ async def _get_json(
     label: str,
     client: httpx.AsyncClient | None,
     *,
-    params: dict | None = None,
+    params: dict[str, Any] | None = None,
     endpoint: str | None = None,
     deadline: float | None = None,
 ) -> Any:
@@ -1841,7 +1841,7 @@ async def _bitcoin_history(
     deadline: float | None = None,
     coverage: TransferCoverage | None = None,
     reads: TraceReads | None = None,
-) -> tuple[list[dict], bool]:
+) -> tuple[list[dict[str, Any]], bool]:
     """Recent transactions touching the address, and whether that was all of them.
 
     Esplora hands out 25 confirmed transactions at a time, keyed on the last
@@ -1851,7 +1851,7 @@ async def _bitcoin_history(
     second half of the return value: False means the history was cut off, and
     a cut-off history may not say "nothing moved".
     """
-    rows: list[dict] = []
+    rows: list[dict[str, Any]] = []
     cursor: str | None = None
     coverage = coverage if coverage is not None else TransferCoverage(since)
     seen_cursors: set[str] = set()
@@ -1936,7 +1936,7 @@ async def _bitcoin_history(
     return rows, False
 
 
-def _bitcoin_time(tx: dict) -> datetime | None:
+def _bitcoin_time(tx: dict[str, Any]) -> datetime | None:
     """The observed block time; an unconfirmed/unknown time stays unknown."""
     status = tx.get("status")
     if not isinstance(status, dict) or status.get("confirmed") is not True:
@@ -1945,7 +1945,7 @@ def _bitcoin_time(tx: dict) -> datetime | None:
     return _history_time(block_time)
 
 
-def _bitcoin_deltas(chain: Chain, tx: dict, address: str) -> list[Transfer]:
+def _bitcoin_deltas(chain: Chain, tx: dict[str, Any], address: str) -> list[Transfer]:
     """Read one transaction as movement in or out of ``address``.
 
     A Bitcoin transaction has no sender and no recipient — it spends a set of
@@ -2215,7 +2215,7 @@ async def _jupiter_tokens(
     client: httpx.AsyncClient | None,
     *,
     budget: TokenReadBudget,
-) -> tuple[dict[str, dict], set[str]]:
+) -> tuple[dict[str, dict[str, Any]], set[str]]:
     """Symbol, USD price and a verification verdict per mint.
 
     Jupiter's `verified` tag is a curation decision, and it is what gates
@@ -2401,13 +2401,13 @@ class OnChainProvider(BankProvider):
             accounts=await self.get_accounts(credentials),
         )
 
-    async def refresh_credentials(self, credentials: dict) -> dict:
+    async def refresh_credentials(self, credentials: dict[str, Any]) -> dict[str, Any]:
         self._watched(credentials)
         return credentials
 
     async def get_transactions(
         self,
-        credentials: dict,
+        credentials: dict[str, Any],
         account_external_id: str,
         since=None,
         payee_source: str = "auto",
@@ -2417,7 +2417,7 @@ class OnChainProvider(BankProvider):
         # Coinbase's does.
         return []
 
-    async def get_accounts(self, credentials: dict) -> list[AccountData]:
+    async def get_accounts(self, credentials: dict[str, Any]) -> list[AccountData]:
         # A new account read always refreshes, including a retry after a partial
         # sync. Only its immediately following holdings read can consume it.
         self._holdings_memo = None
@@ -2442,7 +2442,7 @@ class OnChainProvider(BankProvider):
             )
         ]
 
-    async def get_holdings(self, credentials: dict) -> list[HoldingData]:
+    async def get_holdings(self, credentials: dict[str, Any]) -> list[HoldingData]:
         """Reuse one compatible account observation, preserving its gaps."""
         memo, self._holdings_memo = self._holdings_memo, None
         if (
@@ -2459,7 +2459,7 @@ class OnChainProvider(BankProvider):
             raise PartialHoldings(observation.holdings, observation.unreadable)
         return observation.holdings
 
-    def _observation_key(self, credentials: dict) -> str:
+    def _observation_key(self, credentials: dict[str, Any]) -> str:
         watched = self._watched(credentials)
         context = {
             **credentials,
@@ -2472,7 +2472,7 @@ class OnChainProvider(BankProvider):
         # Source URLs and any connection context stay private and in memory.
         return hashlib.sha256(json.dumps(context, sort_keys=True).encode()).hexdigest()
 
-    async def _read(self, credentials: dict) -> HoldingsObservation:
+    async def _read(self, credentials: dict[str, Any]) -> HoldingsObservation:
         """A bounded observation; omissions protect their address's old assets."""
         watched = self._watched(credentials)
         budget = TokenReadBudget(time.monotonic() + ONCHAIN_SYNC_SECONDS)
@@ -2623,7 +2623,7 @@ class OnChainProvider(BankProvider):
         return holdings, tokens.reasons
 
     @staticmethod
-    def _watched(credentials: dict) -> list[WatchedAddress]:
+    def _watched(credentials: dict[str, Any]) -> list[WatchedAddress]:
         entries: Iterable[Any] = (credentials or {}).get("addresses") or []
         return parse_addresses("\n".join(str(e) for e in entries))
 

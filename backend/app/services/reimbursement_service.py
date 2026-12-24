@@ -18,6 +18,8 @@ from typing import Any
 from sqlalchemy import and_, case, delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
+from sqlalchemy.sql.elements import ColumnElement
+from sqlalchemy.sql.selectable import Exists, ScalarSelect
 
 from app.core.app_clock import app_today
 from app.models.category import Category
@@ -52,11 +54,11 @@ def _money(amount: Decimal, currency: str) -> str:
     return f"{amount:,.2f} {currency}"
 
 
-def _has_group_splits():
+def _has_group_splits() -> Exists:
     return exists(select(1).where(TransactionSplit.transaction_id == Transaction.id))
 
 
-def _eligible_row():
+def _eligible_row() -> ColumnElement[bool]:
     """SQL counterpart of `_ineligibility`, for searching candidates."""
     return and_(
         Transaction.status == "posted",
@@ -391,7 +393,7 @@ async def reimbursement_candidates(
     if credit.type != "credit":
         raise ReimbursementError("Only a credit can reimburse expenses. This transaction is a debit.")
 
-    def linked(*conditions):
+    def linked(*conditions) -> ScalarSelect[Decimal]:
         return (
             select(func.coalesce(func.sum(TransactionReimbursement.amount), 0))
             .where(TransactionReimbursement.expense_id == Transaction.id, *conditions)
@@ -469,7 +471,7 @@ async def reimbursement_candidates(
     return rows
 
 
-async def ensure_update_keeps_links(session: AsyncSession, tx: Transaction, update_data: dict) -> None:
+async def ensure_update_keeps_links(session: AsyncSession, tx: Transaction, update_data: dict[str, Any]) -> None:
     """Refuse an edit that would leave this row's links invalid."""
     if not _LINK_SENSITIVE_FIELDS & update_data.keys():
         return

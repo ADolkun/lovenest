@@ -1,7 +1,7 @@
 import uuid
 from datetime import date as _date
 from decimal import Decimal
-from typing import Literal
+from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -27,7 +27,7 @@ class AssetContributionBase(BaseModel):
     notes: str | None = Field(default=None, max_length=500)
 
     @model_validator(mode="after")
-    def _reject_combinations_that_mean_nothing(self):
+    def _reject_combinations_that_mean_nothing(self) -> Self:
         if self.party == "employer" and self.kind != "contribution":
             raise ValueError("Only a contribution can come from an employer")
         if self.vested_on is not None and self.party != "employer":

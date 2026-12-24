@@ -1,6 +1,6 @@
 """Read-only recovery projection and explicitly reviewed evidence retention."""
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -43,7 +43,7 @@ def filters(
 
 @router.get("", response_model=RecoveryPackage)
 async def list_recovery(
-    scope: dict = Depends(filters),
+    scope: dict[str, Any] = Depends(filters),
     ctx: WorkspaceContext = Depends(current_workspace),
     session: AsyncSession = Depends(get_async_session),
 ):
@@ -80,7 +80,7 @@ async def review_recovery(
 @router.get("/export")
 async def export_recovery(
     format: Literal["json", "csv"],
-    scope: dict = Depends(filters),
+    scope: dict[str, Any] = Depends(filters),
     expected_revision: str | None = None,
     ctx: WorkspaceContext = Depends(current_workspace),
     session: AsyncSession = Depends(get_async_session),

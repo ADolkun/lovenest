@@ -69,7 +69,7 @@ Form = Literal["magnitude", "signed"]
 
 @dataclass
 class AmountSignRewrite:
-    conditions: list
+    conditions: list[Any]
     changed: bool = False
     # Amount conditions whose meaning changed with signing and could not be
     # carried over: they mix signs or hold a non-number.
@@ -78,11 +78,11 @@ class AmountSignRewrite:
 
 @dataclass
 class _Pair:
-    leaf: dict
-    partner: dict
-    container: list
+    leaf: dict[str, Any]
+    partner: dict[str, Any]
+    container: list[Any]
     # The copy holding `partner` when the pair spans two groups.
-    copy: dict | None = None
+    copy: dict[str, Any] | None = None
 
 
 def _is_group(node: Any) -> bool:
@@ -104,7 +104,7 @@ def _is_sign_sensitive_amount(node: Any) -> bool:
     return not (value is None or (isinstance(value, str) and not value.strip()))
 
 
-def _direction(nodes: list) -> str | None:
+def _direction(nodes: list[Any]) -> str | None:
     """The transaction type a conjunction of `nodes` requires, if any."""
     for node in nodes:
         if (
@@ -142,7 +142,7 @@ def _negated(value: Any, number: Decimal) -> Any:
     return "-" + text.removeprefix("+")
 
 
-def _form(leaves: list[dict], numbers: list[Decimal]) -> Form | Literal["neutral", "mixed"]:
+def _form(leaves: list[dict[str, Any]], numbers: list[Decimal]) -> Form | Literal["neutral", "mixed"]:
     has_positive = any(n > 0 for n in numbers)
     has_negative = any(n < 0 for n in numbers)
     if has_positive and has_negative:
@@ -161,10 +161,10 @@ def _form(leaves: list[dict], numbers: list[Decimal]) -> Form | Literal["neutral
     return "neutral"
 
 
-def _classify(conditions_op: str, conditions: list) -> tuple[list[dict], list[dict]]:
+def _classify(conditions_op: str, conditions: list[Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Debit-only and direction-free amount leaves of `conditions`."""
-    debit_leaves: list[dict] = []
-    unscoped: list[dict] = []
+    debit_leaves: list[dict[str, Any]] = []
+    unscoped: list[dict[str, Any]] = []
     rule_direction = _direction(conditions) if conditions_op != "or" else None
     for node in conditions:
         if _is_group(node):
@@ -180,7 +180,7 @@ def _classify(conditions_op: str, conditions: list) -> tuple[list[dict], list[di
     return debit_leaves, unscoped
 
 
-def _flip_debit_leaves(debit_leaves: list[dict], source: Form, result: AmountSignRewrite) -> None:
+def _flip_debit_leaves(debit_leaves: list[dict[str, Any]], source: Form, result: AmountSignRewrite) -> None:
     if not debit_leaves:
         return
     numbers = [_number(leaf["value"]) for leaf in debit_leaves]
@@ -200,13 +200,13 @@ def _flip_debit_leaves(debit_leaves: list[dict], source: Form, result: AmountSig
     result.changed = True
 
 
-def _magnitude(leaf: dict) -> Decimal | None:
+def _magnitude(leaf: dict[str, Any]) -> Decimal | None:
     """The bound of a leaf in magnitude form, or None when it is not one."""
     number = _number(leaf["value"])
     return number if number is not None and number >= 0 else None
 
 
-def _is_partner(leaf: dict, candidate: Any, bound: Decimal) -> bool:
+def _is_partner(leaf: dict[str, Any], candidate: Any, bound: Decimal) -> bool:
     return (
         _is_sign_sensitive_amount(candidate)
         and candidate["op"] == _FLIPPED_OP[leaf["op"]]
@@ -214,16 +214,16 @@ def _is_partner(leaf: dict, candidate: Any, bound: Decimal) -> bool:
     )
 
 
-def _is_fixed_point(leaf: dict, bound: Decimal) -> bool:
+def _is_fixed_point(leaf: dict[str, Any], bound: Decimal) -> bool:
     """`|x| = 0` is `x = 0`, and likewise for `!=`."""
     return bound == 0 and leaf["op"] in ("equals", "not_equals")
 
 
-def _index(nodes: list, node: Any) -> int:
+def _index(nodes: list[Any], node: Any) -> int:
     return next(i for i, candidate in enumerate(nodes) if candidate is node)
 
 
-def _pairs(conditions_op: str, conditions: list, unscoped: list[dict]) -> list[_Pair]:
+def _pairs(conditions_op: str, conditions: list[Any], unscoped: list[dict[str, Any]]) -> list[_Pair]:
     """Converted leaf/partner pairs among the direction-free amount leaves."""
     candidates = {id(leaf) for leaf in unscoped}
     used: set[int] = set()
@@ -270,7 +270,9 @@ def _pairs(conditions_op: str, conditions: list, unscoped: list[dict]) -> list[_
     return pairs
 
 
-def _expand(conditions_op: str, conditions: list, leaf: dict, partner: dict, join: str) -> None:
+def _expand(
+    conditions_op: str, conditions: list[Any], leaf: dict[str, Any], partner: dict[str, Any], join: str
+) -> None:
     """Place `partner` beside `leaf`, joined to it by `join`."""
     top_join = _join_of(conditions_op)
     group = next(
@@ -298,7 +300,7 @@ def _expand(conditions_op: str, conditions: list, leaf: dict, partner: dict, joi
         conditions.insert(g + 1, sibling)
 
 
-def _fix_zero_bounds(conditions_op: str, conditions: list, result: AmountSignRewrite) -> None:
+def _fix_zero_bounds(conditions_op: str, conditions: list[Any], result: AmountSignRewrite) -> None:
     while True:
         debit_leaves, unscoped = _classify(conditions_op, conditions)
         zero = [
@@ -316,13 +318,13 @@ def _fix_zero_bounds(conditions_op: str, conditions: list, result: AmountSignRew
         _expand(conditions_op, conditions, leaf, {**leaf, "op": "not_equals"}, join)
 
 
-def _sign_unscoped(conditions_op: str, conditions: list, result: AmountSignRewrite) -> None:
+def _sign_unscoped(conditions_op: str, conditions: list[Any], result: AmountSignRewrite) -> None:
     while True:
         _, unscoped = _classify(conditions_op, conditions)
         settled = {
             id(node) for pair in _pairs(conditions_op, conditions, unscoped) for node in (pair.leaf, pair.partner)
         }
-        pending: list[tuple[dict, Decimal]] = []
+        pending: list[tuple[dict[str, Any], Decimal]] = []
         for leaf in unscoped:
             if id(leaf) in settled:
                 continue
@@ -346,7 +348,7 @@ def _sign_unscoped(conditions_op: str, conditions: list, result: AmountSignRewri
         result.changed = True
 
 
-def _collapse_unscoped(conditions_op: str, conditions: list, result: AmountSignRewrite) -> None:
+def _collapse_unscoped(conditions_op: str, conditions: list[Any], result: AmountSignRewrite) -> None:
     _, unscoped = _classify(conditions_op, conditions)
     pairs = _pairs(conditions_op, conditions, unscoped)
     settled = {id(node) for pair in pairs for node in (pair.leaf, pair.partner)}
@@ -370,7 +372,7 @@ def _collapse_unscoped(conditions_op: str, conditions: list, result: AmountSignR
     result.changed = True
 
 
-def to_signed_amounts(conditions_op: str, conditions: list) -> AmountSignRewrite:
+def to_signed_amounts(conditions_op: str, conditions: list[Any]) -> AmountSignRewrite:
     """Rewrite magnitude-form amount conditions as signed ones."""
     rewritten = copy.deepcopy(conditions or [])
     result = AmountSignRewrite(conditions=rewritten)
@@ -381,7 +383,7 @@ def to_signed_amounts(conditions_op: str, conditions: list) -> AmountSignRewrite
     return result
 
 
-def to_magnitude_amounts(conditions_op: str, conditions: list) -> AmountSignRewrite:
+def to_magnitude_amounts(conditions_op: str, conditions: list[Any]) -> AmountSignRewrite:
     """Rewrite signed amount conditions back to magnitudes."""
     rewritten = copy.deepcopy(conditions or [])
     result = AmountSignRewrite(conditions=rewritten)

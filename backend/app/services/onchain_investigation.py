@@ -10,10 +10,12 @@ from collections import deque
 from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
+from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.investment_evidence import InvestmentHistoryCollection
 from app.models.workspace import Workspace
@@ -28,15 +30,15 @@ MAX_NODES = 24
 RESEARCH_VERSION = "asset-leg-window-1"
 
 
-def _digest(value):
+def _digest(value) -> str:
     return hashlib.sha256(history._json_bytes(value)).hexdigest()
 
 
-def _request(request):
+def _request(request) -> InvestigationRequest:
     return InvestigationRequest.model_validate(request.model_dump(include=set(InvestigationRequest.model_fields)))
 
 
-def _window(event, since, until, direction):
+def _window(event, since, until: datetime | None, direction):
     instant = event.time.event_at
     if instant is not None:
         since = max(since, instant) if since and direction == "out" else instant if direction == "out" else since
@@ -59,7 +61,7 @@ def _endpoint(leg, side):
     return getattr(leg, side + "_owner") or getattr(leg, side + "_address")
 
 
-def _instruction_order(leg):
+def _instruction_order(leg) -> tuple[int, int] | None:
     match = re.fullmatch(r"instruction:(\d+)(?:/inner:(\d+))?", leg.derivation.get("path", ""))
     return (int(match[1]), int(match[2]) if match[2] is not None else -1) if match else None
 
@@ -382,7 +384,7 @@ def research_events(row, state, *, events=None):
     return events, details
 
 
-async def _scope(session, workspace_id, request):
+async def _scope(session: AsyncSession, workspace_id: uuid.UUID, request):
     state, events, _, _, _, _, aliases, _ = await timeline._project(session, workspace_id)
     request = _request(request)
     request.event_id = aliases.get(request.event_id, request.event_id)
@@ -466,7 +468,7 @@ def _completed_frontier(state, row, request, frontier) -> bool:
     return False
 
 
-async def preview_investigation(session, workspace_id, request):
+async def preview_investigation(session: AsyncSession, workspace_id: uuid.UUID, request):
     state, events, owned, row, canonical = await _scope(session, workspace_id, request)
     included, steps, frontier, boundaries = walk_evidence(events, canonical, owned)
     if row is None:
@@ -487,7 +489,7 @@ async def preview_investigation(session, workspace_id, request):
     )
 
 
-async def continue_investigation(session, workspace_id, request):
+async def continue_investigation(session: AsyncSession, workspace_id: uuid.UUID, request):
     try:
         await session.scalar(select(Workspace).where(Workspace.id == workspace_id).with_for_update(nowait=True))
         state, events, owned, row, canonical = await _scope(session, workspace_id, request)
@@ -634,7 +636,9 @@ async def continue_investigation(session, workspace_id, request):
         raise
 
 
-async def read_research_source(session, workspace_id, source_id, *, event_id=None, group_id=None, collection_id=None):
+async def read_research_source(
+    session: AsyncSession, workspace_id: uuid.UUID, source_id, *, event_id=None, group_id=None, collection_id=None
+):
     try:
         identifier = uuid.UUID(source_id.split(":")[1])
     except ValueError, IndexError:
@@ -801,7 +805,7 @@ def _bridge_candidates(state, events):
                     row.payload, [(peer.id, peer.payload) for peer in state["archives"].values() if peer.id != row.id]
                 )
             reasons.extend(_root_bridge_reasons(qualified_archives[row.id], leg))
-        candidate: dict = {
+        candidate: dict[str, Any] = {
             "source_event_id": event.event_id,
             "source_leg_id": leg.leg_id,
             "destination_event_id": target.event_id if target else None,
@@ -898,7 +902,7 @@ def attach_reviewed_bridges(state, events) -> None:
                 event.mechanics.append(relation)
 
 
-async def bridge_candidates(session, workspace_id, event_id):
+async def bridge_candidates(session: AsyncSession, workspace_id: uuid.UUID, event_id):
     state, events, _, _, _, _, aliases, _ = await timeline._project(session, workspace_id)
     identifier = aliases.get(event_id, event_id)
     if identifier not in events:
@@ -915,7 +919,7 @@ async def bridge_candidates(session, workspace_id, event_id):
     return shown
 
 
-async def review_bridge(session, workspace_id, user_id, request):
+async def review_bridge(session: AsyncSession, workspace_id: uuid.UUID, user_id: uuid.UUID, request):
     try:
         await session.scalar(select(Workspace).where(Workspace.id == workspace_id).with_for_update(nowait=True))
         row = await history.load_history(session, workspace_id, request.collection_id)
@@ -989,7 +993,7 @@ async def review_bridge(session, workspace_id, user_id, request):
         raise
 
 
-async def bridge_review_statuses(session, workspace_id, row):
+async def bridge_review_statuses(session: AsyncSession, workspace_id: uuid.UUID, row):
     state, events, _, _, _, _, _, _ = await timeline._project(session, workspace_id)
     candidates = _bridge_candidates(state, events)
     result = []
@@ -1007,7 +1011,7 @@ async def bridge_review_statuses(session, workspace_id, row):
     return result
 
 
-def _root_bridge_reasons(archive, leg):
+def _root_bridge_reasons(archive, leg) -> list[str]:
     """An imported label cannot contradict its retained source-chain execution."""
     reasons = []
     facts = [

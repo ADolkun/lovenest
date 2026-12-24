@@ -7,9 +7,11 @@ from copy import deepcopy
 from datetime import UTC, date, datetime
 from decimal import Decimal, localcontext
 from typing import Any, Literal, overload
+from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.asset import Asset
 from app.models.asset_group import AssetGroup
@@ -27,6 +29,7 @@ from app.models.owned_transfer import (
     InvestmentOwnedTransfer,
     InvestmentOwnership,
 )
+from app.providers.onchain_reads import TraceReads
 from app.schemas.owned_transfer import (
     HoldingEffect,
     IncidentRead,
@@ -47,15 +50,15 @@ from app.schemas.owned_transfer import (
 from app.services import movement_replay
 
 
-def _error(status, code, message, **details):
+def _error(status, code, message: str, **details) -> HTTPException:
     return HTTPException(status, {"code": code, "message": message, **details})
 
 
-def _digest(value):
+def _digest(value) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=str, separators=(",", ":")).encode()).hexdigest()
 
 
-def _now():
+def _now() -> datetime:
     return datetime.now(UTC)
 
 
@@ -63,7 +66,7 @@ def _aware(value):
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value
 
 
-async def lock_workspace(session, workspace_id) -> None:
+async def lock_workspace(session: AsyncSession, workspace_id: uuid.UUID) -> None:
     """Shared financial lock order: every connection, then wallet, then holding.
 
     All ledger writers enter here before their own row locks. Existing sync may
@@ -94,7 +97,7 @@ async def lock_workspace(session, workspace_id) -> None:
         raise
 
 
-async def _state(session, workspace_id) -> dict[str, Any]:
+async def _state(session: AsyncSession, workspace_id: uuid.UUID) -> dict[str, Any]:
     from app.models.investment_evidence import InvestmentSourceReview
 
     result: dict[str, Any] = {}
@@ -162,7 +165,7 @@ async def _state(session, workspace_id) -> dict[str, Any]:
     return result
 
 
-def _get(state, key, identifier):
+def _get(state, key: str, identifier: UUID):
     row = state[key].get(identifier)
     if row is None:
         raise _error(404, "evidence_not_found", "Referenced record is unavailable in this workspace")
@@ -329,7 +332,7 @@ def _movement_reasons(state, leg_id):
     return list(state["reason_cache"][leg_id])
 
 
-def _ownership_reasons(state, ownership_id, asset_id, leg_id):
+def _ownership_reasons(state, ownership_id, asset_id, leg_id) -> list[str]:
     assertion = _get(state, "ownership", ownership_id)
     asset = _get(state, "assets", asset_id) if asset_id is not None else None
     _, observation, item = _facts(state, leg_id)
@@ -384,12 +387,12 @@ def _ownership_reasons(state, ownership_id, asset_id, leg_id):
     return reasons
 
 
-def _key(state, leg_id):
+def _key(state, leg_id) -> str:
     _, _, item = _facts(state, leg_id)
     return physical_movement_key(item) or _digest(["unresolved-leg", str(leg_id)])
 
 
-def physical_movement_key(item):
+def physical_movement_key(item) -> str | None:
     """Only fully identified physical legs share an application across sources."""
     if not all(
         item.get(field)
@@ -440,7 +443,7 @@ def _application(state, leg_id):
     )
 
 
-def _movement_read(state, leg_id):
+def _movement_read(state, leg_id) -> MovementRead:
     leg, observation, item = _facts(state, leg_id)
     source = observation.payload
     application = _application(state, leg_id)
@@ -478,7 +481,7 @@ def _movement_read(state, leg_id):
     )
 
 
-def _tx_fingerprint(tx):
+def _tx_fingerprint(tx) -> str:
     return _digest(
         [
             str(tx.id),
@@ -596,10 +599,14 @@ def _qualify(state) -> None:
 
 
 @overload
-async def prepare_replay(session, workspace_id, *, if_movements: Literal[False] = False) -> dict[str, Any]: ...
+async def prepare_replay(
+    session: AsyncSession, workspace_id: uuid.UUID, *, if_movements: Literal[False] = False
+) -> dict[str, Any]: ...
 @overload
-async def prepare_replay(session, workspace_id, *, if_movements: bool) -> dict[str, Any] | None: ...
-async def prepare_replay(session, workspace_id, *, if_movements=False):
+async def prepare_replay(
+    session: AsyncSession, workspace_id: uuid.UUID, *, if_movements: bool
+) -> dict[str, Any] | None: ...
+async def prepare_replay(session: AsyncSession, workspace_id: uuid.UUID, *, if_movements=False):
     if (
         if_movements
         and await session.scalar(
@@ -618,7 +625,7 @@ async def prepare_replay(session, workspace_id, *, if_movements=False):
     return state
 
 
-def _lot_read(asset_id, lot):
+def _lot_read(asset_id, lot) -> LotRead:
     return LotRead(
         asset_id=asset_id,
         **{key: value for key, value in lot.items() if key in LotRead.model_fields},
@@ -640,7 +647,7 @@ def replay_holding(state, asset_id):
     return movement_replay.replay([tx for tx in state["transactions"].values() if tx.asset_id == asset_id])
 
 
-def _effect(state, asset_id):
+def _effect(state, asset_id) -> HoldingEffect:
     pos = replay_holding(state, asset_id)
     return HoldingEffect(
         asset_id=asset_id,
@@ -659,7 +666,7 @@ def _effect(state, asset_id):
     )
 
 
-def _has_split(state, asset_id):
+def _has_split(state, asset_id) -> bool:
     # `movement_replay` has no split rule: its recorded lot allocations are
     # quantities from one side of the split. The ledger refuses a split once
     # movements are recorded, so a movement is refused once a split is.
@@ -719,7 +726,7 @@ def _selection(state, selection, ordering_reviewed=False):
     return reasons, pos, lots, perf, rows
 
 
-async def available_lots(session, workspace_id, asset_id, before_leg_id=None):
+async def available_lots(session: AsyncSession, workspace_id: uuid.UUID, asset_id, before_leg_id=None):
     state = await prepare_replay(session, workspace_id)
     _get(state, "assets", asset_id)
     if _has_split(state, asset_id):
@@ -738,12 +745,12 @@ async def available_lots(session, workspace_id, asset_id, before_leg_id=None):
     )
 
 
-def _preview_transfer(state, data):
+def _preview_transfer(state, data) -> TransferPreview:
     with localcontext(prec=128):
         return _preview_transfer_exact(state, data)
 
 
-def _preview_transfer_exact(state, data):
+def _preview_transfer_exact(state, data) -> TransferPreview:
     out = _movement_read(state, data.out_leg_id)
     incoming = _movement_read(state, data.in_leg_id)
     selection = MovementSelection(
@@ -926,11 +933,11 @@ def _preview_row(state, selection, *, lots=None, performance=None, ordering_revi
     state["transactions"][identifier] = tx
 
 
-async def preview_transfer(session, workspace_id, data):
+async def preview_transfer(session: AsyncSession, workspace_id: uuid.UUID, data):
     return _preview_transfer(await prepare_replay(session, workspace_id), data)
 
 
-async def preview_movement(session, workspace_id, data):
+async def preview_movement(session: AsyncSession, workspace_id: uuid.UUID, data):
     state = await prepare_replay(session, workspace_id)
     reasons, pos, selected, *_ = _selection(state, data, data.ordering_reviewed)
     old = _application(state, data.leg_id)
@@ -955,7 +962,7 @@ async def preview_movement(session, workspace_id, data):
     )
 
 
-def _ownership_read(row):
+def _ownership_read(row) -> OwnershipRead:
     payload = {key: value for key, value in row.payload.items() if key in OwnershipRead.model_fields}
     return OwnershipRead(
         **payload,
@@ -967,7 +974,7 @@ def _ownership_read(row):
     )
 
 
-async def create_ownership(session, workspace_id, user_id, data):
+async def create_ownership(session: AsyncSession, workspace_id: uuid.UUID, user_id: uuid.UUID, data):
     await lock_workspace(session, workspace_id)
     state = await _state(session, workspace_id)
     group = _get(state, "groups", data.group_id)
@@ -989,7 +996,7 @@ async def create_ownership(session, workspace_id, user_id, data):
     return _ownership_read(row)
 
 
-async def revoke_ownership(session, workspace_id, identifier, expected_revision):
+async def revoke_ownership(session: AsyncSession, workspace_id: uuid.UUID, identifier: UUID, expected_revision):
     await lock_workspace(session, workspace_id)
     state = await _state(session, workspace_id)
     row = _get(state, "ownership", identifier)
@@ -1021,7 +1028,14 @@ def _json(value):
 
 
 async def _write_application(
-    session, state, user_id, selection, *, ordering_reviewed=False, incoming_lots=None, incoming_perf=None
+    session: AsyncSession,
+    state,
+    user_id: uuid.UUID,
+    selection,
+    *,
+    ordering_reviewed=False,
+    incoming_lots=None,
+    incoming_perf=None,
 ):
     old = _application(state, selection.leg_id)
     if old:
@@ -1124,14 +1138,14 @@ async def _write_application(
     return row, True
 
 
-async def _cache(session, state, asset_ids) -> None:
+async def _cache(session: AsyncSession, state, asset_ids) -> None:
     from app.services.asset_transaction_service import recompute_and_cache
 
     for asset_id in sorted(asset_ids, key=str):
         await recompute_and_cache(session, _get(state, "assets", asset_id))
 
 
-async def qualify_asset_reads(session, workspace_id, reads):
+async def qualify_asset_reads(session: AsyncSession, workspace_id: uuid.UUID, reads: TraceReads | None):
     if not reads:
         return reads
     applications = await session.scalar(
@@ -1166,7 +1180,7 @@ async def qualify_asset_reads(session, workspace_id, reads):
     return result
 
 
-async def _validate_written(session, workspace_id, asset_ids) -> None:
+async def _validate_written(session: AsyncSession, workspace_id: uuid.UUID, asset_ids) -> None:
     state = await prepare_replay(session, workspace_id)
     failures = [str(asset_id) for asset_id in asset_ids if not _effect(state, asset_id).settlement_complete]
     if failures:
@@ -1178,7 +1192,7 @@ async def _validate_written(session, workspace_id, asset_ids) -> None:
         )
 
 
-async def confirm_transfer(session, workspace_id, user_id, data):
+async def confirm_transfer(session: AsyncSession, workspace_id: uuid.UUID, user_id: uuid.UUID, data):
     try:
         await lock_workspace(session, workspace_id)
         state = await prepare_replay(session, workspace_id)
@@ -1296,7 +1310,7 @@ async def confirm_transfer(session, workspace_id, user_id, data):
         raise
 
 
-async def apply_movement(session, workspace_id, user_id, data):
+async def apply_movement(session: AsyncSession, workspace_id: uuid.UUID, user_id: uuid.UUID, data):
     try:
         await lock_workspace(session, workspace_id)
         state = await prepare_replay(session, workspace_id)
@@ -1323,7 +1337,7 @@ async def apply_movement(session, workspace_id, user_id, data):
         raise
 
 
-def _transfer_read(state, row):
+def _transfer_read(state, row) -> TransferRead:
     payload = row.payload
     apps = [state["applications"][row.out_application_id], state["applications"][row.in_application_id]]
     reasons = sorted(
@@ -1378,7 +1392,7 @@ def _transfer_read(state, row):
     )
 
 
-def _application_read(state, row):
+def _application_read(state, row) -> MovementApplicationRead:
     reasons = state["qualification"].get(row.id, {}).get("missing_links", [])
     qualification = state["qualification"].get(row.id, {})
     tx = state["transactions"].get(row.transaction_id)
@@ -1410,12 +1424,12 @@ def _application_read(state, row):
     )
 
 
-async def get_transfer(session, workspace_id, identifier):
+async def get_transfer(session: AsyncSession, workspace_id: uuid.UUID, identifier: UUID):
     state = await prepare_replay(session, workspace_id)
     return _transfer_read(state, _get(state, "transfers", identifier))
 
 
-def _dependencies(state, applications):
+def _dependencies(state, applications) -> list[str]:
     ids = {str(row.id) for row in applications}
     transaction_ids = {str(row.transaction_id) for row in applications if row.transaction_id}
     dependents = [
@@ -1442,7 +1456,7 @@ def _dependencies(state, applications):
     return sorted(set(dependents))
 
 
-async def _remove_application(session, state, app) -> None:
+async def _remove_application(session: AsyncSession, state, app) -> None:
     tx = state["transactions"].get(app.transaction_id)
     if tx:
         for leg in state["legs"].values():
@@ -1454,7 +1468,7 @@ async def _remove_application(session, state, app) -> None:
     app.reversed_at = _now()
 
 
-async def reverse_transfer(session, workspace_id, identifier, expected_revision):
+async def reverse_transfer(session: AsyncSession, workspace_id: uuid.UUID, identifier: UUID, expected_revision):
     try:
         await lock_workspace(session, workspace_id)
         state = await prepare_replay(session, workspace_id)
@@ -1483,7 +1497,7 @@ async def reverse_transfer(session, workspace_id, identifier, expected_revision)
         raise
 
 
-async def reverse_movement(session, workspace_id, identifier, expected_revision):
+async def reverse_movement(session: AsyncSession, workspace_id: uuid.UUID, identifier: UUID, expected_revision):
     try:
         await lock_workspace(session, workspace_id)
         state = await prepare_replay(session, workspace_id)
@@ -1514,7 +1528,9 @@ async def reverse_movement(session, workspace_id, identifier, expected_revision)
         raise
 
 
-async def guard_asset_mutation(session, workspace_id, asset_ids, *, transaction_ids=(), before_date=None) -> None:
+async def guard_asset_mutation(
+    session: AsyncSession, workspace_id: uuid.UUID, asset_ids, *, transaction_ids=(), before_date=None
+) -> None:
     """Shared pre-write guard for manual changes, imports, undo and deletion."""
     await lock_workspace(session, workspace_id)
     from app.services.investment_source_review_service import guard_corrected_transactions
@@ -1547,7 +1563,9 @@ async def guard_asset_mutation(session, workspace_id, asset_ids, *, transaction_
         )
 
 
-async def guard_scope_mutation(session, workspace_id, *, group_ids=(), account_ids=(), connection_ids=()) -> None:
+async def guard_scope_mutation(
+    session: AsyncSession, workspace_id: uuid.UUID, *, group_ids=(), account_ids=(), connection_ids=()
+) -> None:
     state = await _state(session, workspace_id)
     groups = set(group_ids) | {
         group.id
@@ -1567,7 +1585,7 @@ async def guard_scope_mutation(session, workspace_id, *, group_ids=(), account_i
         )
 
 
-def _incident_read(row):
+def _incident_read(row) -> IncidentRead:
     return IncidentRead(
         **row.payload,
         id=row.id,
@@ -1578,7 +1596,9 @@ def _incident_read(row):
     )
 
 
-async def annotate_incident(session, workspace_id, user_id, data, identifier=None):
+async def annotate_incident(
+    session: AsyncSession, workspace_id: uuid.UUID, user_id: uuid.UUID, data, identifier: UUID = None
+):
     state = await _state(session, workspace_id)
     _, _, item = _facts(state, data.leg_id)
     if item.get("direction") != "out" or item.get("classification") not in {"transfer", "unknown"}:
@@ -1603,7 +1623,7 @@ async def annotate_incident(session, workspace_id, user_id, data, identifier=Non
     return _incident_read(row)
 
 
-async def list_transfers(session, workspace_id):
+async def list_transfers(session: AsyncSession, workspace_id: uuid.UUID):
     state = await prepare_replay(session, workspace_id)
     return TransferIndex(
         workspace_id=workspace_id,

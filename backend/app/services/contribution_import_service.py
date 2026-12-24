@@ -13,6 +13,7 @@ import io
 import uuid
 from collections import Counter
 from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -275,7 +276,7 @@ def _amount(row: ContributionImportRow) -> Decimal:
     return Decimal(str(row.amount))
 
 
-def _fingerprint(kind: str, party: str, amount: Decimal, when, tax_year: int) -> tuple:
+def _fingerprint(kind: str, party: str, amount: Decimal, when, tax_year: int) -> tuple[Any, ...]:
     """What makes two contributions the same contribution (Lovenest ADR 0005).
 
     The wallet is not in the key because the count is only ever taken within

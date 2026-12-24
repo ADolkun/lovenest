@@ -5,9 +5,11 @@ import io
 import json
 import uuid
 from decimal import Decimal, localcontext
+from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.csv_cells import csv_safe
 from app.models.investment_evidence import InvestmentLeg
@@ -25,7 +27,7 @@ from app.services import investment_evidence_service as evidence
 from app.services import owned_transfer_service as movements
 
 
-async def _load(session, workspace_id, group_id, *, lock=False):
+async def _load(session: AsyncSession, workspace_id: uuid.UUID, group_id, *, lock=False):
     await evidence._scope(session, workspace_id, group_id, lock=lock)
     state = await movements.prepare_replay(session, workspace_id)
     for key, model in (("recovery_entries", InvestmentRecoveryEntry), ("recovery_reviews", InvestmentRecoveryReview)):
@@ -54,7 +56,7 @@ async def _load(session, workspace_id, group_id, *, lock=False):
     return state
 
 
-def _get(state, key, identifier):
+def _get(state, key: str, identifier: UUID):
     row = state[key].get(identifier)
     if row is None:
         raise HTTPException(404, "Referenced recovery evidence is unavailable in this workspace")
@@ -102,7 +104,7 @@ def _source(state, group_id, item):
     return observation
 
 
-def _identity(group_id, state, observation, item):
+def _identity(group_id, state, observation, item) -> str:
     group = state["groups"][group_id]
     source_key = (
         state["observations"][item.observation_id].identity_key
@@ -112,7 +114,7 @@ def _identity(group_id, state, observation, item):
     return evidence._digest([source_key, item.leg_key, item.role])
 
 
-def _application(state, row, role):
+def _application(state, row, role) -> RecoveryApplication:
     if role != "receiving_receipt":
         return RecoveryApplication(leg_id=row.leg_id, reason_codes=["recovery_evidence_only"])
     app = movements._application(state, row.leg_id)
@@ -161,13 +163,13 @@ def _annotation_facts(state, row, seen=None):
     return facts
 
 
-def _receipt_keys(state, row):
+def _receipt_keys(state, row) -> set[str]:
     # Reuse the shared writer's exact physical identity and reviewed canonical aliases.
     legs = [state["legs"][row.leg_id], *state["application_legs"].get(row.leg_id, [])]
     return {movements._key(state, leg.id) for leg in legs}
 
 
-def _annotation_reasons(state, row, seen=None):
+def _annotation_reasons(state, row, seen=None) -> list[str]:
     facts = _annotation_facts(state, row, seen)
     peers = [peer for peer in state["recovery_entries"].values() if peer.entry_key == row.entry_key]
     reasons = []
@@ -192,7 +194,7 @@ def _annotation_reasons(state, row, seen=None):
     return reasons
 
 
-def _holding_read(state, source_group_id, observation, leg_key):
+def _holding_read(state, source_group_id, observation, leg_key) -> RecoveryHoldingRead | None:
     leg = next(part for part in observation.legs if part.key == leg_key)
     if leg.asset_id is None:
         return None
@@ -241,7 +243,7 @@ def _holding_read(state, source_group_id, observation, leg_key):
     )
 
 
-def _read_entry(state, row, seen=None):
+def _read_entry(state, row, seen=None) -> RecoveryEntryRead:
     observation = evidence._input(_get(state, "observations", row.observation_id))
     reasons = _annotation_reasons(state, row, seen)
     facts = _annotation_facts(state, row, seen)
@@ -284,7 +286,7 @@ def _read_entry(state, row, seen=None):
     )
 
 
-def _review_blockers(state, review, active_ids, seen=None):
+def _review_blockers(state, review, active_ids, seen=None) -> list[str]:
     seen = set(seen or ())
     if review.id in seen:
         return ["model_dependency_cycle"]
@@ -400,7 +402,9 @@ def _review_blockers(state, review, active_ids, seen=None):
     return sorted(set(blockers))
 
 
-def _project(state, workspace_id, group_id, *, case_key=None, round_key=None, role=None, relation_state=None, q=None):
+def _project(
+    state, workspace_id: uuid.UUID, group_id, *, case_key=None, round_key=None, role=None, relation_state=None, q=None
+) -> RecoveryPackage:
     all_entries = {row.id: _read_entry(state, row) for row in state["recovery_entries"].values()}
     superseded = {row.supersedes_id for row in state["recovery_reviews"].values() if row.supersedes_id}
     active_ids = set(state["recovery_reviews"]) - superseded
@@ -510,7 +514,7 @@ def _project(state, workspace_id, group_id, *, case_key=None, round_key=None, ro
     )
 
 
-async def list_recovery(session, workspace_id, group_id, **filters):
+async def list_recovery(session: AsyncSession, workspace_id: uuid.UUID, group_id, **filters):
     return _project(await _load(session, workspace_id, group_id), workspace_id, group_id, **filters)
 
 
@@ -546,7 +550,7 @@ def _drafts(state, group_id, entries):
     return drafts
 
 
-async def preview_recovery(session, workspace_id, data):
+async def preview_recovery(session: AsyncSession, workspace_id: uuid.UUID, data):
     state = await _load(session, workspace_id, data.group_id)
     package = _project(state, workspace_id, data.group_id)
     for item, observation, _, _, old in _drafts(state, data.group_id, data.entries):
@@ -579,7 +583,7 @@ async def preview_recovery(session, workspace_id, data):
     return package
 
 
-async def retain_recovery(session, workspace_id, user_id, data):
+async def retain_recovery(session: AsyncSession, workspace_id: uuid.UUID, user_id: uuid.UUID, data):
     try:
         state = await _load(session, workspace_id, data.group_id, lock=True)
         drafts = _drafts(state, data.group_id, data.entries)
@@ -868,7 +872,7 @@ def _validate_review(state, group_id, data, seen=None) -> None:
                 raise HTTPException(422, "Receipt settlement remains unresolved")
 
 
-async def review_recovery(session, workspace_id, user_id, data):
+async def review_recovery(session: AsyncSession, workspace_id: uuid.UUID, user_id: uuid.UUID, data):
     try:
         state = await _load(session, workspace_id, data.group_id, lock=True)
         if len({item.key for item in data.reviews}) != len(data.reviews):
@@ -918,7 +922,7 @@ async def review_recovery(session, workspace_id, user_id, data):
         raise
 
 
-def export_recovery(package, format, filters):
+def export_recovery(package, format, filters) -> str:
     payload = {"schema_version": 1, "filters": filters, "package": package.model_dump(mode="json")}
     if format == "json":
         return json.dumps(payload, ensure_ascii=False, indent=2)

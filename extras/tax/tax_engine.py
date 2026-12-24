@@ -32,11 +32,12 @@ VERIFY for 2026 applies to every constant — re-check before relying on output.
 from __future__ import annotations
 
 import math
+from typing import Any
 
 # ASSUMPTIONS_2026 — edit everything here.
 # Brackets are lists of (lower_bound, rate). The bracket applies to income
 # above lower_bound up to the next entry's lower_bound (top entry is open-ended).
-ASSUMPTIONS_2026: dict = {
+ASSUMPTIONS_2026: dict[str, Any] = {
     # FEDERAL: ordinary income tax, MFJ
     # FINAL 2026. IRS Rev. Proc. 2025-32. OBBBA made TCJA rates permanent, so
     # rates stay 10/12/22/24/32/35/37 (no revert to pre-TCJA schedule).
@@ -177,7 +178,7 @@ ASSUMPTIONS_2026: dict = {
 }
 
 
-def _g(inp: dict, key: str) -> float:
+def _g(inp: dict[str, Any], key: str) -> float:
     """Read a numeric input, defaulting missing/None to 0.0."""
     v = inp.get(key, 0.0)
     return float(v) if v is not None else 0.0
@@ -187,7 +188,7 @@ def _r2(x: float) -> float:
     return round(float(x) + 0.0, 2)
 
 
-def _nonnegative(inp: dict, *keys: str) -> None:
+def _nonnegative(inp: dict[str, Any], *keys: str) -> None:
     for key in keys:
         if _g(inp, key) < 0:
             raise ValueError(f"{key} must be non-negative")
@@ -211,7 +212,7 @@ def _roth_phaseout_limit(magi: float, limit: float, lower: float, upper: float) 
     return max(reduced, 0.0)
 
 
-def _tax_from_brackets(income: float, brackets: list) -> float:
+def _tax_from_brackets(income: float, brackets: list[Any]) -> float:
     """Progressive tax on `income` given [(lower_bound, rate), ...] ascending."""
     if income <= 0:
         return 0.0
@@ -227,7 +228,7 @@ def _tax_from_brackets(income: float, brackets: list) -> float:
     return total
 
 
-def _se_tax(se_net_profit: float, a: dict) -> tuple[float, float]:
+def _se_tax(se_net_profit: float, a: dict[str, Any]) -> tuple[float, float]:
     """Return (se_tax, half_se_tax_deduction).
 
     OASDI (12.4%) is capped at the SS wage base; Medicare (2.9%) is uncapped.
@@ -243,7 +244,7 @@ def _se_tax(se_net_profit: float, a: dict) -> tuple[float, float]:
     return se_tax, se_tax / 2.0
 
 
-def _ltcg_tax(ordinary_taxable: float, pref_income: float, a: dict) -> float:
+def _ltcg_tax(ordinary_taxable: float, pref_income: float, a: dict[str, Any]) -> float:
     """Tax on long-term gains + qualified dividends, stacked ON TOP of ordinary
     taxable income, filling the 0% / 15% / 20% brackets.
 
@@ -276,7 +277,7 @@ def _ltcg_tax(ordinary_taxable: float, pref_income: float, a: dict) -> float:
     return tax
 
 
-def _quarterly(required_annual: float, dates: list, fractions: list) -> list:
+def _quarterly(required_annual: float, dates: list[Any], fractions: list[Any]) -> list[Any]:
     return [{"due": d, "amount": _r2(required_annual * f)} for d, f in zip(dates, fractions)]
 
 
@@ -294,7 +295,7 @@ def _safe_harbor_annual(current_tax, prior_tax, prior_agi, a, cur_key, prior_low
     return min(current_req, prior_req)
 
 
-def estimate_taxes(inp: dict) -> dict:
+def estimate_taxes(inp: dict[str, Any]) -> dict[str, Any]:
     a = ASSUMPTIONS_2026
     notes: list[str] = []
 
@@ -517,7 +518,7 @@ def estimate_taxes(inp: dict) -> dict:
     }
 
 
-def paycheck(inp: dict) -> dict:
+def paycheck(inp: dict[str, Any]) -> dict[str, Any]:
     a = ASSUMPTIONS_2026
     notes: list[str] = []
 
@@ -685,7 +686,7 @@ def paycheck(inp: dict) -> dict:
     }
 
 
-def plan_contributions(inp: dict) -> dict:
+def plan_contributions(inp: dict[str, Any]) -> dict[str, Any]:
     """Plan the rest of 2026 from actual YTD totals and future payroll only.
 
     Past salary and election changes are already reflected in YTD actuals, so
@@ -1019,7 +1020,7 @@ def plan_contributions(inp: dict) -> dict:
     }
 
 
-def project_retirement(inp: dict) -> dict:
+def project_retirement(inp: dict[str, Any]) -> dict[str, Any]:
     """Multi-year accumulate-then-drawdown projection with an early-retirement
     bridge analysis (funding the years between retirement and 59.5 without the
     10% federal + 2.5% California early-distribution penalty).
@@ -1114,8 +1115,8 @@ def project_retirement(inp: dict) -> dict:
     # ponytail: conversion tranches are static (converted principal held flat,
     # not grown at return_rate); upgrade path is to compound each tranche. Over
     # a ~5yr seasoning window the drift is small.
-    tranches: list = []  # [accessible_age, amount] of seasoned Roth-conversion principal
-    series: list = []
+    tranches: list[Any] = []  # [accessible_age, amount] of seasoned Roth-conversion principal
+    series: list[Any] = []
     total_penalties = total_taxes = 0.0
     conversions_seasoned_before_pf = 0.0
     bridge_spend_total = bridge_penalty_total = 0.0
@@ -1274,7 +1275,7 @@ def project_retirement(inp: dict) -> dict:
         )
 
     years_to_retire = retire_age - current_age
-    suggestions: list = []
+    suggestions: list[Any] = []
     gap = max(bridge_spend_total - accessible_penalty_free, 0.0)
     if (
         bridge_spend_total > 0
@@ -1374,7 +1375,7 @@ def project_retirement(inp: dict) -> dict:
     }
 
 
-def _print_kv(d: dict, keys: list, indent: str = "  ") -> None:
+def _print_kv(d: dict[str, Any], keys: list[Any], indent: str = "  ") -> None:
     width = max(len(k) for k in keys)
     for k in keys:
         v = d[k]

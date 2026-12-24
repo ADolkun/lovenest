@@ -190,8 +190,8 @@ async def request_json(
     backoff: float,
     timeout: float,
     concurrency: int,
-    json_body: dict | None = None,
-    params: dict | None = None,
+    json_body: dict[str, Any] | None = None,
+    params: dict[str, Any] | None = None,
     rpc: bool = False,
     budget: RequestBudget | None = None,
 ) -> Any:

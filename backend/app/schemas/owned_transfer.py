@@ -2,7 +2,7 @@
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -26,7 +26,7 @@ class OwnershipCreate(Contract):
     evidence_observation_ids: list[UUID] = Field(default_factory=list, max_length=100)
 
     @model_validator(mode="after")
-    def scope(self):
+    def scope(self) -> Self:
         if not self.address and not self.source_account_id:
             raise ValueError("An address or source account must be explicitly identified")
         if self.valid_from and self.valid_until and self.valid_from > self.valid_until:

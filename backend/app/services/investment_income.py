@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from datetime import date as _date
 from datetime import timedelta
 from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -128,7 +129,7 @@ def cadence_of(payouts: list[Payout]) -> tuple[str | None, int | None]:
     return None, None
 
 
-def summarise(payouts: list[Payout]) -> dict:
+def summarise(payouts: list[Payout]) -> dict[str, Any]:
     """The twelve-month total, the cadence, and the rate it is paying *now*.
 
     Yield is deliberately not computed here. Income over a period divided by
@@ -273,7 +274,7 @@ async def workspace_income(
     *,
     as_of: _date | None = None,
     months: int = 12,
-) -> dict:
+) -> dict[str, Any]:
     """Trailing income per Holding and per Wallet.
 
     ``holdings`` carries only what a description attributed on evidence.
@@ -310,7 +311,7 @@ async def reportable_income(
     *,
     start: _date,
     end: _date,
-) -> dict:
+) -> dict[str, Any]:
     """Investment income arising in Taxable Wallets, split the way a return is.
 
     The same allowlist that gates Reportable Gain (``REPORTABLE_TAX_TREATMENTS``)

@@ -11,13 +11,16 @@ import os
 import re
 import urllib.error
 import urllib.request
+import uuid
 from contextlib import contextmanager
 from datetime import date, timedelta
+from typing import Any
 
 import tax_engine
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.responses import HTMLResponse, JSONResponse
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +80,7 @@ _LEDGER_PARAMS = {
 }
 
 
-def _matches_any(t, prefix):
+def _matches_any(t, prefix: str) -> str:
     return " OR ".join(f"{t}.description ILIKE ALL (%({key})s)" for key in _LEDGER_PARAMS if key.startswith(prefix))
 
 
@@ -163,7 +166,7 @@ app = FastAPI(title="Lovenest — Tax & Planning")
 app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
 
 
-def _ytd_end():
+def _ytd_end() -> str:
     """Exclusive upper bound that advances daily in the configured timezone."""
     return min(date.today() + timedelta(days=1), date(2027, 1, 1)).isoformat()
 
@@ -187,14 +190,14 @@ def db_conn():
         conn.close()
 
 
-def _allowed_workspace_ids():
+def _allowed_workspace_ids() -> set[str]:
     """Workspaces this planner may be used from. Read at call time so a
     redeploy-free config change (and tests) see the current value.
     """
     return {w for w in (HUB_WORKSPACE_ID, INVESTMENT_WORKSPACE_ID) if w}
 
 
-def _workspace_clause(table_alias, workspace_id):
+def _workspace_clause(table_alias, workspace_id: uuid.UUID):
     """SQL fragment + params restricting rows to the workspace the caller
     selected — never to a configured constant.
 
@@ -207,7 +210,7 @@ def _workspace_clause(table_alias, workspace_id):
 
 
 @app.get("/")
-def index():
+def index() -> HTMLResponse:
     with open(INDEX_HTML, encoding="utf-8") as fh:
         html = fh.read()
     return HTMLResponse(
@@ -224,14 +227,14 @@ def index():
 
 
 @app.get("/health")
-def health():
+def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
 def require_auth(
     authorization: str = Header(default=""),
     workspace_id: str = Header(default="", alias="X-Workspace-Id"),
-):
+) -> dict[str, str]:
     if not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Sign in to Lovenest first")
     allowed = _allowed_workspace_ids()
@@ -258,22 +261,22 @@ def require_auth(
 
 
 @app.post("/api/tax/estimate")
-def tax_estimate(body: dict, _auth=Depends(require_auth)):
+def tax_estimate(body: dict[str, Any], _auth=Depends(require_auth)):
     return _calculate(tax_engine.estimate_taxes, body)
 
 
 @app.post("/api/paycheck")
-def paycheck(body: dict, _auth=Depends(require_auth)):
+def paycheck(body: dict[str, Any], _auth=Depends(require_auth)):
     return _calculate(tax_engine.paycheck, body)
 
 
 @app.post("/api/retirement-plan")
-def retirement_plan(body: dict, _auth=Depends(require_auth)):
+def retirement_plan(body: dict[str, Any], _auth=Depends(require_auth)):
     return _calculate(tax_engine.plan_contributions, body)
 
 
 @app.post("/api/projection")
-def projection(body: dict, _auth=Depends(require_auth)):
+def projection(body: dict[str, Any], _auth=Depends(require_auth)):
     return _calculate(tax_engine.project_retirement, body)
 
 
@@ -415,7 +418,7 @@ def writeoffs(auth=Depends(require_auth)):
         return empty
 
 
-def _reportable_gain(auth):
+def _reportable_gain(auth) -> dict[str, float | None] | dict[str, str]:
     """YTD capital gains for the estimator, from the backend rather than this
     app's own SQL: the Taxable-Wallet allowlist that decides what is Reportable
     lives there, and duplicating it here is how a Roth gain ends up taxed.
@@ -456,7 +459,7 @@ def _reportable_gain(auth):
         return {"gain_error": "capital gains unavailable"}
 
 
-def _reportable_income(auth):
+def _reportable_income(auth) -> dict[str, float] | dict[str, str]:
     """YTD investment income arising in Taxable Wallets, from the backend for
     the same reason the gain comes from there: the allowlist that decides what
     is Reportable lives in one place, and a Roth dividend summed here is money
@@ -597,6 +600,6 @@ def prefill(auth=Depends(require_auth)):
 
 
 @app.exception_handler(Exception)
-def unhandled(_request, exc):
+def unhandled(_request, exc) -> JSONResponse:
     logger.error("Unhandled error", exc_info=exc)
     return JSONResponse(status_code=500, content={"error": "internal error"})

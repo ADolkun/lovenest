@@ -18,6 +18,8 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
+from fastapi import Response
+
 from app.providers import onchain
 from app.providers.onchain_reads import MAX_HISTORY_PAGES, interruption_code
 from app.providers.onchain_transport import (
@@ -51,12 +53,12 @@ MAX_RESEARCH_NODES = 24
 ASSET = {"chain": "bitcoin", "native": True, "mint": None, "token_program": None}
 
 
-def _satoshis(value):
+def _satoshis(value) -> int | None:
     value = _integer(value)
     return value if value is not None and value <= MAX_SATOSHIS else None
 
 
-def _hex(value):
+def _hex(value) -> str | None:
     if not isinstance(value, str) or len(value) % 2:
         return None
     try:
@@ -66,7 +68,7 @@ def _hex(value):
     return raw.hex() if len(raw) * 2 == len(value) else None
 
 
-def _endpoint(output):
+def _endpoint(output) -> str | None:
     address = output.get("scriptpubkey_address")
     if isinstance(address, str) and address:
         return address
@@ -78,7 +80,7 @@ def _outpoint(txid, index) -> str:
     return f"{txid}:{index}"
 
 
-def _inventory(owner, supplied):
+def _inventory(owner: str, supplied):
     inventory = {
         owner: {
             "address": owner,
@@ -122,7 +124,7 @@ def _inventory(owner, supplied):
     return inventory
 
 
-def _owned(output, inventory):
+def _owned(output, inventory) -> bool:
     address, script = output.get("scriptpubkey_address"), _hex(output.get("scriptpubkey"))
     return any(
         (address is not None and address == entry.get("address"))
@@ -138,10 +140,10 @@ def _compact_size(value):
     return bytes([marker]) + value.to_bytes(size, "little")
 
 
-def _transaction_hashes(payload):
+def _transaction_hashes(payload) -> tuple[str, str] | tuple[None, None]:
     """Reconstruct Esplora wire fields; never call txid a witness hash."""
 
-    def number(value, size, signed=False):
+    def number(value, size, signed=False) -> bytes:
         if isinstance(value, bool) or not isinstance(value, int):
             raise ValueError("Missing wire integer")
         return value.to_bytes(size, "little", signed=signed)
@@ -183,7 +185,7 @@ def _transaction_hashes(payload):
             else head + body + tail
         )
 
-        def hashed(raw):
+        def hashed(raw) -> str:
             return hashlib.sha256(hashlib.sha256(raw).digest()).digest()[::-1].hex()
 
         return hashed(head + body + tail), hashed(wire)
@@ -193,15 +195,15 @@ def _transaction_hashes(payload):
 
 def decode_bitcoin_transaction(
     txid: str,
-    payload: dict,
+    payload: dict[str, Any],
     *,
     payload_digest: str,
     owner: str,
-    inventory: dict | None = None,
-    anchor: dict | None = None,
-    block_status: dict | None = None,
-    prevouts: dict | None = None,
-) -> dict:
+    inventory: dict[str, Any] | None = None,
+    anchor: dict[str, Any] | None = None,
+    block_status: dict[str, Any] | None = None,
+    prevouts: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Pure replay; raw outpoints and scripts stay inspectable without owners."""
     inventory = inventory if inventory is not None else _inventory(owner, [])
     anchor, prevouts = anchor or {}, prevouts or {}
@@ -559,11 +561,11 @@ def decode_bitcoin_transaction(
     return result
 
 
-def bitcoin_source_identity():
+def bitcoin_source_identity() -> str:
     return "bitcoin:" + _digest({"endpoint": onchain.rpc_url(onchain.CHAINS["bitcoin"]), "decoder": DECODER_VERSION})
 
 
-def bitcoin_prevout_fingerprints(version):
+def bitcoin_prevout_fingerprints(version) -> dict[str, str]:
     """Compare known outpoint fields from outputs, spends and lookup enrichment."""
     facts = {}
     for item in [*version.get("inputs", []), *version.get("outputs", [])]:
@@ -600,11 +602,11 @@ class _BitcoinCollection:
 
     def __init__(
         self,
-        owner,
+        owner: str,
         *,
         source_identity,
         since,
-        until,
+        until: datetime | None,
         supplied_accounts,
         state,
         reobserve,
@@ -698,7 +700,7 @@ class _BitcoinCollection:
             }
         ]
 
-    def retain(self, path, response):
+    def retain(self, path, response: Response) -> str:
         raw = {"method": "GET", "params": {"path": path}, "response": response}
         digest = _digest(raw)
         if digest in self.archive["payloads"]:
@@ -970,7 +972,7 @@ class _BitcoinCollection:
         self.processed.add(txid)
         return not (unresolved_prevout or unresolved_status)
 
-    async def stream(self, client, key, entry, kind) -> None:
+    async def stream(self, client, key: str, entry, kind) -> None:
         stream_key = key + ":" + kind
         stream = self.archive["streams"].setdefault(
             stream_key,
@@ -1384,14 +1386,14 @@ async def collect_bitcoin_history(
     source_identity: str,
     since: datetime | None = None,
     until: datetime | None = None,
-    supplied_accounts: list[dict] | None = None,
-    state: dict | None = None,
+    supplied_accounts: list[dict[str, Any]] | None = None,
+    state: dict[str, Any] | None = None,
     reobserve: bool = False,
     budget: RequestBudget | None = None,
     deadline: float | None = None,
     research: bool = False,
     byte_limit: int | None = None,
-) -> dict:
+) -> dict[str, Any]:
     collector = _BitcoinCollection(
         owner,
         source_identity=source_identity,
@@ -1414,17 +1416,17 @@ async def continue_bitcoin_history(
     outpoint: str,
     direction: str,
     source_identity: str,
-    state: dict | None = None,
+    state: dict[str, Any] | None = None,
     since: datetime | None = None,
     until: datetime | None = None,
-    supplied_accounts: list[dict] | None = None,
+    supplied_accounts: list[dict[str, Any]] | None = None,
     budget: RequestBudget | None = None,
     deadline: float | None = None,
     byte_limit: int | None = None,
     max_hops: int = 6,
     max_branches: int = 5,
     max_nodes: int = 24,
-) -> dict:
+) -> dict[str, Any]:
     if direction not in {"in", "out"} or not isinstance(outpoint, str) or ":" not in outpoint:
         raise ValueError("Bitcoin continuation requires an outpoint and in/out direction")
     txid, index = outpoint.rsplit(":", 1)

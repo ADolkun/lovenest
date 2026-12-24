@@ -5,6 +5,7 @@ import re
 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm.util import AliasedClass
+from sqlalchemy.sql.elements import ColumnElement
 
 from app.models.account import Account
 from app.models.transaction import Transaction
@@ -112,11 +113,11 @@ def credit_card_issuer(description: str, account_name: str = "") -> str | None:
 
 
 @cached_expression
-def credit_card_payment_filter(entity: TransactionEntity = Transaction):
+def credit_card_payment_filter(entity: TransactionEntity = Transaction) -> ColumnElement[bool]:
     """SQL predicate equivalent of :func:`is_credit_card_payment`."""
     account_is_card = entity.account_id.in_(select(Account.id).where(Account.type == "credit_card"))
 
-    def marker_filter(groups: tuple[tuple[str, ...], ...]):
+    def marker_filter(groups: tuple[tuple[str, ...], ...]) -> ColumnElement[bool]:
         return or_(*(and_(*(entity.description.ilike(f"%{marker}%") for marker in group)) for group in groups))
 
     return or_(
@@ -146,7 +147,7 @@ def credit_card_payment_filter(entity: TransactionEntity = Transaction):
 
 
 @cached_expression
-def credit_card_refund_filter(entity: TransactionEntity = Transaction):
+def credit_card_refund_filter(entity: TransactionEntity = Transaction) -> ColumnElement[bool]:
     """SQL predicate for card credits that are refunds, not repayments."""
     account_is_card = entity.account_id.in_(select(Account.id).where(Account.type == "credit_card"))
     return and_(

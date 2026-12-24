@@ -72,7 +72,7 @@ def _quantity(units: int | None, decimals: int | None) -> str | None:
     return format(Decimal(units).scaleb(-decimals), "f") if units is not None and decimals is not None else None
 
 
-def _asset(mint: str | None = None, program: str | None = None) -> dict:
+def _asset(mint: str | None = None, program: str | None = None) -> dict[str, Any]:
     return {"chain": "solana", "native": mint is None, "mint": mint, "token_program": program}
 
 
@@ -81,7 +81,7 @@ def _timestamp(value: Any) -> str | None:
     return parsed.isoformat() if parsed else None
 
 
-def _instructions(message: dict, meta: dict) -> list[tuple[str, dict]]:
+def _instructions(message: dict[str, Any], meta: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
     result = []
     for index, instruction in enumerate(message.get("instructions") or []):
         result.append((f"instruction:{index}", instruction))
@@ -92,7 +92,7 @@ def _instructions(message: dict, meta: dict) -> list[tuple[str, dict]]:
     return result
 
 
-def _route(instruction: dict) -> bool:
+def _route(instruction: dict[str, Any]) -> bool:
     encoded = instruction.get("data")
     if not isinstance(encoded, str) or not encoded or len(encoded) > 20000:
         return False
@@ -107,13 +107,13 @@ def _route(instruction: dict) -> bool:
 
 def decode_solana_transaction(
     signature: str,
-    payload: dict,
+    payload: dict[str, Any],
     *,
     payload_digest: str,
     owner: str,
     confirmation_status: str | None,
     anchor_slot: int | None,
-) -> dict:
+) -> dict[str, Any]:
     """Pure replay of one retained getTransaction result, with no RPC or prices."""
     gaps: list[str] = []
     meta = payload.get("meta")
@@ -191,7 +191,7 @@ def decode_solana_transaction(
         gaps.append("transaction_identity_mismatch" if identities else "missing_transaction_identity")
         result["settlement"] = "provisional"
         return result
-    tokens: dict[str, dict] = {}
+    tokens: dict[str, dict[str, Any]] = {}
     for side, field in (("pre", "preTokenBalances"), ("post", "postTokenBalances")):
         for index, balance in enumerate(meta.get(field) or []):
             if not isinstance(balance, dict):
@@ -248,7 +248,12 @@ def decode_solana_transaction(
             gaps.append("invalid_native_token_decimals")
 
     def observe(
-        account: str, asset: dict, pre: int | None, post: int | None, decimals: int | None, observed_owner: str | None
+        account: str,
+        asset: dict[str, Any],
+        pre: int | None,
+        post: int | None,
+        decimals: int | None,
+        observed_owner: str | None,
     ) -> None:
         result["observations"].append(
             {
@@ -300,10 +305,10 @@ def decode_solana_transaction(
         source: str | None,
         destination: str | None,
         units: int,
-        asset: dict,
+        asset: dict[str, Any],
         decimals: int,
         **extra: Any,
-    ) -> dict:
+    ) -> dict[str, Any]:
         native = asset["native"]
         leg = {
             "key": f"solana:{signature}:{path}:{role}",
@@ -334,8 +339,8 @@ def decode_solana_transaction(
 
     instructions = _instructions(message, meta)
     routes: list[str] = []
-    closes: list[tuple[str, dict]] = []
-    syncs: list[tuple[str, dict]] = []
+    closes: list[tuple[str, dict[str, Any]]] = []
+    syncs: list[tuple[str, dict[str, Any]]] = []
     for path, instruction in instructions:
         if not isinstance(instruction, dict):
             gaps.append("malformed_instruction")
@@ -487,7 +492,7 @@ def decode_solana_transaction(
     instruction_order = {path: index for index, (path, _) in enumerate(instructions)}
     instruction_legs = list(result["legs"])
 
-    def signed_units(legs: list[dict], account: str) -> int:
+    def signed_units(legs: list[dict[str, Any]], account: str) -> int:
         return sum(
             (int(leg["raw_units"]) if leg["destination"] == account else 0)
             - (int(leg["raw_units"]) if leg["source"] == account else 0)
@@ -702,15 +707,15 @@ async def collect_solana_history(
     source_identity: str,
     since: datetime | None = None,
     until: datetime | None = None,
-    supplied_accounts: list[dict] | None = None,
-    state: dict | None = None,
+    supplied_accounts: list[dict[str, Any]] | None = None,
+    state: dict[str, Any] | None = None,
     reobserve: bool = False,
     budget: RequestBudget | None = None,
     deadline: float | None = None,
     research: bool = False,
     research_address: str | None = None,
     byte_limit: int | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Resume only this declared owned inventory; never walk counterparties."""
     requested = {
         "since": since.isoformat() if since else None,
@@ -795,7 +800,7 @@ async def collect_solana_history(
     endpoint = onchain.rpc_url(chain)
     visited_reads: dict[str, tuple[Any, str]] = {}
 
-    def inventory(address: str, kind: str, discovery: dict, mapping: dict | None = None) -> None:
+    def inventory(address: str, kind: str, discovery: dict[str, Any], mapping: dict[str, Any] | None = None) -> None:
         if address not in archive["inventory"] and len(archive["inventory"]) >= MAX_INVENTORY_ENTRIES:
             archive["omitted_inventory_count"] = archive.get("omitted_inventory_count", 0) + 1
             archive["gaps"].append("inventory_entry_limit")
@@ -839,7 +844,7 @@ async def collect_solana_history(
             {"owner": owner, "period": "reviewed_assertion_unspecified_interval", "source": "user_review"},
         )
 
-    async def read(client: Any, method: str, params: list) -> tuple[Any, str]:
+    async def read(client: Any, method: str, params: list[Any]) -> tuple[Any, str]:
         key = _digest({"method": method, "params": params})
         if key in visited_reads:
             return visited_reads[key]
@@ -892,7 +897,7 @@ async def collect_solana_history(
         visited_reads[key] = (result, digest)
         return result, digest
 
-    async def read_transaction(client: Any, signature: dict, address: str, page_ref: str | None) -> bool:
+    async def read_transaction(client: Any, signature: dict[str, Any], address: str, page_ref: str | None) -> bool:
         reference = signature["signature"]
         transaction = archive["transactions"].setdefault(
             "solana:" + reference,

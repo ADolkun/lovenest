@@ -1,6 +1,7 @@
 import logging
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
@@ -309,7 +310,7 @@ def _checkpoint_error(exc: checkpoints.CheckpointError) -> HTTPException:
     )
 
 
-async def _load_checkpoint(workspace_id: str, token: str | None) -> dict:
+async def _load_checkpoint(workspace_id: str, token: str | None) -> dict[str, Any]:
     try:
         snapshot = await checkpoints.load(workspace_id, token)
         canonical = TraceRead.model_validate(snapshot["result"])

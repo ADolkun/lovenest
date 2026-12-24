@@ -2,7 +2,7 @@
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -73,7 +73,7 @@ class TimelineLeg(EvidenceLegInput):
     sender_debit_raw_units: str | None = None
     receiver_credit_raw_units: str | None = None
     withheld_fee_raw_units: str | None = None
-    applied_entry: dict | None = None
+    applied_entry: dict[str, Any] | None = None
 
 
 class TimelineRelationship(BaseModel):
@@ -104,15 +104,15 @@ class TimelineCoverage(BaseModel):
     connection_id: str | None = None
     collection_id: str | None = None
     chain: str | None = None
-    requested: dict = Field(default_factory=dict)
-    observed: dict = Field(default_factory=dict)
+    requested: dict[str, Any] = Field(default_factory=dict)
+    observed: dict[str, Any] = Field(default_factory=dict)
     last_successful_collection: datetime | None = None
     inventory: str = "unknown"
     retrieval: str = "unknown"
     interpretation: str = "unknown"
     settlement: str = "unknown"
     gaps: list[str] = Field(default_factory=list)
-    streams: dict = Field(default_factory=dict)
+    streams: dict[str, Any] = Field(default_factory=dict)
     source_url: str | None = None
     history_complete: Literal[False] = False
 
@@ -134,10 +134,10 @@ class TimelineEvent(BaseModel):
     reason_codes: list[str] = Field(default_factory=list)
     conflicting_fields: list[str] = Field(default_factory=list)
     coverage: list[TimelineCoverage] = Field(default_factory=list)
-    transfers: list[dict] = Field(default_factory=list)
-    recovery: list[dict] = Field(default_factory=list)
-    incidents: list[dict] = Field(default_factory=list)
-    mechanics: list[dict] = Field(default_factory=list)
+    transfers: list[dict[str, Any]] = Field(default_factory=list)
+    recovery: list[dict[str, Any]] = Field(default_factory=list)
+    incidents: list[dict[str, Any]] = Field(default_factory=list)
+    mechanics: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class TimelineRead(BaseModel):
@@ -152,15 +152,15 @@ class TimelineRead(BaseModel):
     has_more: bool
     all_available_records_loaded: bool
     history_complete: Literal[False] = False
-    errors: list[dict] = Field(default_factory=list)
+    errors: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class TimelineSourceDetail(BaseModel):
     workspace_id: str
     source: TimelineSource
-    observation: dict | None = None
-    raw_payload: dict | None = None
-    transaction: dict | None = None
-    applied_entry: dict | None = None
-    source_reviews: list[dict] = Field(default_factory=list)
+    observation: dict[str, Any] | None = None
+    raw_payload: dict[str, Any] | None = None
+    transaction: dict[str, Any] | None = None
+    applied_entry: dict[str, Any] | None = None
+    source_reviews: list[dict[str, Any]] = Field(default_factory=list)
     coverage: list[TimelineCoverage] = Field(default_factory=list)

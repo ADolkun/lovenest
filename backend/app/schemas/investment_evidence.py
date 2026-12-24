@@ -2,7 +2,7 @@
 
 from datetime import date, datetime
 from decimal import Decimal, DecimalException
-from typing import Literal
+from typing import Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -127,7 +127,7 @@ class EvidenceObservationInput(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def unique_legs(self):
+    def unique_legs(self) -> Self:
         if len({leg.key for leg in self.legs}) != len(self.legs):
             raise ValueError("Source leg keys must be distinct within an observation")
         if self.time_precision in {"date", "unknown"} and self.event_at is not None:

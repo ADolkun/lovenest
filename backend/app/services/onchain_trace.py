@@ -351,7 +351,7 @@ def _has_progress(state: TraceState) -> bool:
     )
 
 
-def _consume_page(state, work, page, chain, branches, min_amount, queue) -> None:
+def _consume_page(state, work, page: int, chain, branches, min_amount, queue) -> None:
     result = state.result
     assert result is not None
     nodes = {node.id: node for node in result.nodes}

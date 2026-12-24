@@ -1,11 +1,14 @@
 """Document unequal source facts; explicitly correct only an independent acquisition."""
 
 import json
+import uuid
 from datetime import UTC, datetime
 from decimal import Decimal, localcontext
+from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.asset_transaction import AssetTransaction
 from app.models.investment_evidence import InvestmentSourceReview
@@ -28,7 +31,7 @@ def _json(value):
     return json.loads(json.dumps(value, default=str))
 
 
-async def review_rows(session, workspace_id):
+async def review_rows(session: AsyncSession, workspace_id: uuid.UUID):
     return list(
         (
             await session.scalars(
@@ -54,7 +57,7 @@ def active_corrections(rows):
 
 
 async def guard_corrected_transactions(
-    session, workspace_id, asset_ids, transaction_ids=(), *, deleting_scope=False
+    session: AsyncSession, workspace_id: uuid.UUID, asset_ids, transaction_ids=(), *, deleting_scope=False
 ) -> None:
     rows = await review_rows(session, workspace_id)
     ids = {str(value) for value in transaction_ids}
@@ -67,7 +70,7 @@ async def guard_corrected_transactions(
         raise HTTPException(409, "Reverse the active source correction before editing, deleting or undoing this entry")
 
 
-async def _load(session, workspace_id, group_id, *, lock=False):
+async def _load(session: AsyncSession, workspace_id: uuid.UUID, group_id, *, lock=False):
     group, cid = await evidence._scope(session, workspace_id, group_id, lock=lock)
     observations, events, legs, links, assets, transactions = await evidence._state(session, workspace_id, group_id)
     rows = await review_rows(session, workspace_id)
@@ -118,7 +121,7 @@ async def _load(session, workspace_id, group_id, *, lock=False):
     return {**collections, "group": group, "connection_id": cid, "revision": revision, "target": target}
 
 
-def _package(state):
+def _package(state) -> SourceReviewPackage:
     return SourceReviewPackage(
         revision=state["revision"],
         target=state["target"],
@@ -146,7 +149,7 @@ def _package(state):
     )
 
 
-async def list_reviews(session, workspace_id, group_id):
+async def list_reviews(session: AsyncSession, workspace_id: uuid.UUID, group_id):
     return _package(await _load(session, workspace_id, group_id))
 
 
@@ -182,7 +185,7 @@ def attach_timeline_reviews(state, events, details, displayed_leg_ids) -> None:
                     leg.applied_entry = current
 
 
-def _facts(state, identifier):
+def _facts(state, identifier: UUID):
     leg = next((row for row in state["legs"] if row.id == identifier), None)
     if leg is None:
         raise HTTPException(404, "Source leg is unavailable in the selected wallet")
@@ -192,7 +195,7 @@ def _facts(state, identifier):
     return row, evidence._input(row), leg, EvidenceLegInput.model_validate(leg.payload)
 
 
-def _review(state, identifier, action):
+def _review(state, identifier: UUID, action: str):
     row = next((row for row in state["reviews"] if row.id == identifier and row.group_id == state["group"].id), None)
     if row is None:
         raise HTTPException(404, "Source review is unavailable in the selected wallet")
@@ -278,7 +281,7 @@ def _association(state, request):
     return left, right, sources
 
 
-def _dependencies(state, asset, tx):
+def _dependencies(state, asset, tx) -> list[str]:
     # ponytail: reject any disposal/movement on this holding; lot-specific dependency proofs can narrow this later.
     reasons = []
     # A split disposes of nothing and moves no units: `_recompute` scales a
@@ -407,7 +410,7 @@ def _financial_effects(state, tx, replacement, asset, *, fee_treatment, source_f
     )
 
 
-def _preview(state, request):
+def _preview(state, request) -> SourceReviewPreview:
     blockers, sources = [], []
     effects = {"ledger_rows_added": 0, "units_delta": "0", "cost_delta": "0", "financial_ownership_changed": False}
     if request.action == "associate":
@@ -546,13 +549,13 @@ def _preview(state, request):
     )
 
 
-async def preview_review(session, workspace_id, request):
+async def preview_review(session: AsyncSession, workspace_id: uuid.UUID, request):
     state = await _load(session, workspace_id, request.group_id)
     with localcontext(prec=512):
         return _preview(state, request)
 
 
-async def confirm_review(session, workspace_id, user_id, data):
+async def confirm_review(session: AsyncSession, workspace_id: uuid.UUID, user_id: uuid.UUID, data):
     try:
         request = data.request
         state = await _load(session, workspace_id, request.group_id, lock=True)

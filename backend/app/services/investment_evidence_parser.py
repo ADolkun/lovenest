@@ -151,7 +151,7 @@ def parse_observations_csv(
     provider: str = "csv",
     source_account_id: str | None = None,
     source_locator: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Retain one observation per CSV row, including malformed/secondary evidence.
 
     Empty mappings explicitly unmap a field. The returned mapping and unused
@@ -220,7 +220,7 @@ def parse_observations_csv(
     if not any(mapping.values()):
         raise ValueError("No evidence columns recognized; choose a column mapping")
 
-    def cell(row, field):
+    def cell(row, field) -> str:
         value = row.get(mapping.get(field))
         return value.strip() if isinstance(value, str) else ""
 

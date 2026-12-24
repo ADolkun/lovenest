@@ -1,7 +1,7 @@
 import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal, Self
 
 from pydantic import BaseModel, Field, field_serializer, field_validator, model_validator
 
@@ -41,7 +41,7 @@ class TraceRequest(BaseModel):
             raise ValueError("Date is outside the supported UTC range.") from exc
 
     @model_validator(mode="after")
-    def ordered_window(self):
+    def ordered_window(self) -> Self:
         if self.since is not None and self.until is not None and self.since > self.until:
             raise ValueError("The end date must be on or after the start date.")
         return self
@@ -143,7 +143,7 @@ class TraceRead(BaseModel):
     continuation: TraceContinuationRead = Field(default_factory=TraceContinuationRead)
 
     @field_serializer("request")
-    def serialize_request(self, request: TraceRequest | None) -> dict | None:
+    def serialize_request(self, request: TraceRequest | None) -> dict[str, Any] | None:
         if request is None:
             return None
         return request.model_dump(exclude={"continuation_token"}, exclude_none=True)

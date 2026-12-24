@@ -17,6 +17,8 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
+from fastapi import Response
+
 from app.providers import onchain
 from app.providers.onchain_reads import MAX_HISTORY_PAGES, interruption_code
 from app.providers.onchain_transport import (
@@ -76,7 +78,7 @@ def _quantity(units: int | None, decimals: int | None) -> str | None:
     return ("-" if units < 0 else "") + (digits[:-decimals] + "." + digits[-decimals:] if decimals else digits)
 
 
-def _asset(chain: str, contract: str | None = None) -> dict:
+def _asset(chain: str, contract: str | None = None) -> dict[str, Any]:
     return {
         "chain": chain,
         "network_id": _NETWORKS[chain],
@@ -98,7 +100,7 @@ def _moment(value: Any) -> datetime | None:
         return None
 
 
-def _index_time(row: dict) -> datetime | None:
+def _index_time(row: dict[str, Any]) -> datetime | None:
     instant = _moment(row.get("timeStamp"))
     if instant is not None or not isinstance(row.get("timestamp"), str):
         return instant
@@ -124,7 +126,7 @@ def _log(log: Any) -> tuple[str, str, str, int, int] | None:
     return contract, "0x" + source[-40:], "0x" + destination[-40:], int(data, 16), index
 
 
-def _fork(policy: dict, timestamp: Any) -> str | None:
+def _fork(policy: dict[str, Any], timestamp: Any) -> str | None:
     stamp = _uint(timestamp, 64)
     if stamp is None:
         return None
@@ -140,7 +142,7 @@ def _fork(policy: dict, timestamp: Any) -> str | None:
     return matches[0] if len(matches) == 1 and matches[0] in ("pre_isthmus", "isthmus", "jovian") else None
 
 
-def _indexed_path(row: dict) -> tuple[int, ...] | None:
+def _indexed_path(row: dict[str, Any]) -> tuple[int, ...] | None:
     path = row.get("traceAddress")
     if isinstance(path, list) and all(_uint(part, 32) is not None for part in path):
         return tuple(value for part in path if (value := _uint(part, 32)) is not None)
@@ -149,7 +151,7 @@ def _indexed_path(row: dict) -> tuple[int, ...] | None:
     return None
 
 
-def _indexed_fingerprints(rows: list[dict]) -> tuple[dict[str, str], bool]:
+def _indexed_fingerprints(rows: list[dict[str, Any]]) -> tuple[dict[str, str], bool]:
     """Compare known overlapping facts; missing frames/fields can be enriched."""
     facts: dict[str, set[str]] = {}
     for row in rows:
@@ -177,14 +179,14 @@ def _indexed_fingerprints(rows: list[dict]) -> tuple[dict[str, str], bool]:
 
 def decode_evm_transaction(
     reference: str,
-    payload: dict,
+    payload: dict[str, Any],
     *,
     chain: str,
     owner: str,
     payload_digest: str,
-    policy: dict | None = None,
+    policy: dict[str, Any] | None = None,
     research: bool = False,
-) -> dict:
+) -> dict[str, Any]:
     """Replay one retained evidence bundle; no I/O, price lookup or ownership inference."""
     policy = policy if policy is not None else _mapping(payload.get("interpretation_policy"))
     tx = _mapping(payload.get("transaction"))
@@ -283,7 +285,7 @@ def decode_evm_transaction(
         "attempted": [],
     }
 
-    def add(key, role, source, destination, units, contract=None, decimals=18, unresolved=False):
+    def add(key: str, role, source, destination, units, contract=None, decimals=18, unresolved=False):
         identity = key if len(key) <= 128 else "trace-path-sha256:" + _digest(key)
         leg: dict[str, Any] = {
             "key": f"{chain}:{reference}:{identity}",
@@ -444,7 +446,7 @@ def decode_evm_transaction(
                 result["attempted"].append({"path": label, "reverted": reverted})
                 continue
 
-            def party(side):
+            def party(side) -> str | None:
                 value = row.get(side)
                 return _hex(value.get("hash") if isinstance(value, dict) else value, 20)
 
@@ -591,7 +593,7 @@ def decode_evm_transaction(
     return result
 
 
-def _policy_identity(policy: dict) -> str:
+def _policy_identity(policy: dict[str, Any]) -> str:
     # URLs/configuration bind resume, but secrets never appear in the archive.
     return _digest(policy)
 
@@ -623,7 +625,7 @@ class _Reads:
                 if immutable and value is not None and not _mapping(raw["response"]).get("error"):
                     self.cache[_digest({"source": raw["source"], "method": method, "params": params})] = (value, digest)
 
-    def retain(self, method, params, response, source):
+    def retain(self, method: str, params, response: Response, source) -> str:
         raw = {"method": method, "params": copy.deepcopy(params), "response": copy.deepcopy(response)}
         digest = _digest(raw)
         size = len(json.dumps(raw, separators=(",", ":")).encode())
@@ -655,7 +657,9 @@ class _Reads:
             archive["bytes"] += size
         return digest
 
-    async def read(self, client, endpoint, method, params, *, rpc=True, source="rpc", url=None, private_params=None):
+    async def read(
+        self, client, endpoint, method: str, params, *, rpc=True, source="rpc", url: str = None, private_params=None
+    ):
         if time.monotonic() >= self.deadline:
             raise OnchainDeadlineExceeded
         key = _digest({"source": source, "method": method, "params": params})
@@ -689,7 +693,7 @@ class _Reads:
         return value, ref
 
 
-def evm_source_identity(chain: str, policy: dict | None = None) -> str:
+def evm_source_identity(chain: str, policy: dict[str, Any] | None = None) -> str:
     settings = onchain.get_settings()
     policy = policy if policy is not None else getattr(settings, "evm_history_policies", {}).get(chain, {})
     network = onchain.CHAINS[chain]
@@ -704,7 +708,7 @@ def evm_source_identity(chain: str, policy: dict | None = None) -> str:
     )
 
 
-def reconcile_evm_history(archive: dict) -> list[dict]:
+def reconcile_evm_history(archive: dict[str, Any]) -> list[dict[str, Any]]:
     """Qualify observed block equations; never invent requested-boundary snapshots."""
     owner = archive["owner"]
     rows: dict[str, Any] = {}
@@ -811,15 +815,15 @@ async def collect_evm_history(
     until: datetime | None = None,
     start_block: int = 0,
     end_block: int | None = None,
-    supplied_accounts: list[dict] | None = None,
-    state: dict | None = None,
+    supplied_accounts: list[dict[str, Any]] | None = None,
+    state: dict[str, Any] | None = None,
     reobserve: bool = False,
     budget: RequestBudget | None = None,
     deadline: float | None = None,
     research: bool = False,
-    policy: dict | None = None,
+    policy: dict[str, Any] | None = None,
     byte_limit: int | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Read one declared address, retaining pending streams and canonical versions."""
     if chain not in _NETWORKS or _hex(owner, 20) is None:
         raise ValueError("Unsupported EVM network or address")
@@ -964,10 +968,10 @@ async def collect_evm_history(
         if key not in pending:
             pending.append(key)
 
-    async def rpc(client, method, params, **kwargs):
+    async def rpc(client, method: str, params, **kwargs):
         return await reads.read(client, endpoint, method, params, **kwargs)
 
-    async def optional(client, method, params, gaps, refs):
+    async def optional(client, method: str, params, gaps, refs):
         try:
             value, ref = await rpc(client, method, params)
             refs.append(ref)
@@ -1096,7 +1100,7 @@ async def collect_evm_history(
                 evidence["semantics"] = "corroborated_standard_erc20"
         return result
 
-    async def transaction_read(client, key) -> None:
+    async def transaction_read(client, key: str) -> None:
         transaction = archive["transactions"][key]
         if key in processed or (transaction["versions"] and not reobserve and not transaction.get("retrieval_gap")):
             return

@@ -11,6 +11,7 @@ from typing import Any
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account
 from app.models.asset_group import AssetGroup
@@ -35,7 +36,7 @@ MAX_WORKSPACE_BYTES = 128 * 1024 * 1024
 MAX_COLLECTIONS = 100
 
 
-def history_source_identity(chain):
+def history_source_identity(chain) -> str:
     if chain == "solana":
         return "solana-rpc:" + hashlib.sha256(rpc_url(resolve_chain(chain)).encode()).hexdigest()
     if chain == "bitcoin":
@@ -47,7 +48,7 @@ def history_source_identity(chain):
     return evm_source_identity(chain)
 
 
-async def collect_archive(chain, address, *, start_block=None, end_block=None, **kwargs):
+async def collect_archive(chain, address: str, *, start_block=None, end_block=None, **kwargs):
     """Dispatch to producer-owned decoders with one unchanged archive boundary."""
     if chain == "solana":
         from app.providers.solana_history import collect_solana_history
@@ -62,11 +63,11 @@ async def collect_archive(chain, address, *, start_block=None, end_block=None, *
     return await collect_evm_history(address, chain=chain, start_block=start_block or 0, end_block=end_block, **kwargs)
 
 
-def _error(status, code, message, reason=None):
+def _error(status, code, message: str, reason: str = None) -> HTTPException:
     return HTTPException(status, {"code": code, "message": message, "reason": reason})
 
 
-def _json_bytes(value):
+def _json_bytes(value) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
 
 
@@ -79,7 +80,7 @@ def _asset_key(asset):
     )
 
 
-def _instant(value):
+def _instant(value) -> datetime | None:
     if value is None:
         return None
     if isinstance(value, (int, float)):
@@ -101,7 +102,7 @@ def current_versions(archive):
             yield transaction, current
 
 
-def project_observations(archive, collection_id):
+def project_observations(archive, collection_id) -> list[EvidenceObservationInput]:
     """Lossless segments keep the existing 100-leg import boundary intact."""
     owner = archive["owner"]
     chain = archive.get("chain", "solana")
@@ -367,7 +368,7 @@ def reconcile_history(archive: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _transaction_conflicts(archives):
     """Hash each content-addressed payload once for the whole authorized scope."""
-    facts: dict[tuple, dict[str, Any]] = {}
+    facts: dict[tuple[Any, ...], dict[str, Any]] = {}
     payload_hashes = {}
     prevout_fields = {}
     spends = {}
@@ -511,7 +512,7 @@ def qualify_archive(archive, peers):
     return qualified
 
 
-async def _peer_archives(session, workspace_id, connection_id, owner, collection_id=None):
+async def _peer_archives(session: AsyncSession, workspace_id: uuid.UUID, connection_id, owner: str, collection_id=None):
     query = select(InvestmentHistoryCollection).where(
         InvestmentHistoryCollection.workspace_id == workspace_id,
     )
@@ -520,7 +521,7 @@ async def _peer_archives(session, workspace_id, connection_id, owner, collection
     return [(row.id, row.payload) for row in (await session.scalars(query)).all()]
 
 
-async def _owned_context(session, workspace_id, request):
+async def _owned_context(session: AsyncSession, workspace_id: uuid.UUID, request):
     try:
         chain = resolve_chain(request.chain)
     except ValueError as exc:
@@ -589,7 +590,7 @@ async def _owned_context(session, workspace_id, request):
     return connection, account, group, address
 
 
-async def load_history(session, workspace_id, collection_id):
+async def load_history(session: AsyncSession, workspace_id: uuid.UUID, collection_id):
     row = await session.scalar(
         select(InvestmentHistoryCollection)
         .where(
@@ -603,7 +604,7 @@ async def load_history(session, workspace_id, collection_id):
     return row
 
 
-def history_read(row, evidence=None):
+def history_read(row, evidence=None) -> HistoryRead:
     evidence = evidence if evidence is not None else row.payload
     observations = project_observations(evidence, row.id)
     projection_gaps = {
@@ -627,7 +628,7 @@ def history_read(row, evidence=None):
     )
 
 
-async def read_history(session, workspace_id, collection_id):
+async def read_history(session: AsyncSession, workspace_id: uuid.UUID, collection_id):
     row = await load_history(session, workspace_id, collection_id)
     peers = await _peer_archives(session, workspace_id, row.connection_id, row.request["address"], row.id)
     # revision binds the retained continuation state; current qualification also
@@ -640,7 +641,7 @@ async def read_history(session, workspace_id, collection_id):
     return history_read(row, qualified)
 
 
-async def list_history(session, workspace_id, connection_id=None):
+async def list_history(session: AsyncSession, workspace_id: uuid.UUID, connection_id=None):
     query = select(InvestmentHistoryCollection).where(InvestmentHistoryCollection.workspace_id == workspace_id)
     if connection_id and (
         await session.scalar(
@@ -678,7 +679,7 @@ async def list_history(session, workspace_id, connection_id=None):
     ]
 
 
-async def collect_history(session, workspace_id, user_id, request: HistoryRequest):
+async def collect_history(session: AsyncSession, workspace_id: uuid.UUID, user_id: uuid.UUID, request: HistoryRequest):
     try:
         # Serialize quota reservation and current-version projection per workspace.
         # ponytail: workspace lock spans bounded RPC collection; move to reservations if contention matters.

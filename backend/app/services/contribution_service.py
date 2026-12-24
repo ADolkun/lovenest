@@ -12,7 +12,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from datetime import date as _date
 from decimal import Decimal
-from typing import cast
+from typing import Any, cast
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -152,7 +152,7 @@ def summarise(
     *,
     as_of: _date,
     current_value: Decimal | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Net Contribution for one wallet, and the parts it is made of.
 
     `net` is CONTEXT.md's Net Contribution — what the account's own money
