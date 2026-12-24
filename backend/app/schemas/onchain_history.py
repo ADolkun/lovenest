@@ -42,7 +42,7 @@ class HistoryRequest(BaseModel):
 
     @field_validator("since", "until")
     @classmethod
-    def utc_time(cls, value):
+    def utc_time(cls, value: datetime | None) -> datetime | None:
         if value is not None:
             if value.utcoffset() is None:
                 raise ValueError("History bounds require an explicit timezone")

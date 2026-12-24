@@ -31,9 +31,9 @@ import time
 from collections.abc import AsyncGenerator, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Any, TypeIs
+from typing import Any, TypeIs, cast
 
 import httpx
 
@@ -51,9 +51,9 @@ from app.providers.base import (
 )
 from app.providers.coinbase import usd_spot_prices
 from app.providers.onchain_reads import MAX_HISTORY_PAGES, ReadPending, TraceReads, interruption_code
+from app.providers.onchain_transport import JsonValue, request_json
 from app.providers.onchain_transport import OnchainDeadlineExceeded as OnchainDeadlineExceeded
 from app.providers.onchain_transport import OnchainRateLimited as OnchainRateLimited
-from app.providers.onchain_transport import request_json
 
 logger = logging.getLogger(__name__)
 
@@ -641,7 +641,7 @@ def _is_decimal_digits(value: object) -> TypeIs[str | int]:
     )
 
 
-def _scale(raw: Any, decimals: int) -> Decimal | None:
+def _scale(raw: object, decimals: int) -> Decimal | None:
     """Base units to whole coins, or None when the node sent something else.
 
     ``scaleb`` rather than division: a wei-denominated balance has more
@@ -649,7 +649,8 @@ def _scale(raw: Any, decimals: int) -> Decimal | None:
     would round the tail off a number that is exact as an integer.
     """
     try:
-        units = Decimal(int(raw, 16) if isinstance(raw, str) and raw.startswith("0x") else int(raw))
+        number = cast("str | int", raw)
+        units = Decimal(int(number, 16) if isinstance(number, str) and number.startswith("0x") else int(number))
     except TypeError, ValueError, ArithmeticError:
         return None
     return units.scaleb(-decimals)
@@ -689,7 +690,7 @@ async def _request_json(
     json_body: dict[str, Any] | None = None,
     params: dict[str, Any] | None = None,
     rpc: bool = False,
-) -> Any:
+) -> JsonValue:
     _check_deadline(deadline)
     if client is None:
         async with _client() as own:
@@ -728,7 +729,7 @@ async def _json_rpc(
     *,
     client: httpx.AsyncClient | None = None,
     deadline: float | None = None,
-) -> Any:
+) -> JsonValue:
     """One JSON-RPC call, with a node's failure modes mapped to ours."""
     body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
     endpoint = rpc_url(chain)
@@ -770,7 +771,7 @@ def _within(timestamp: float, since: datetime | None, until: datetime | None) ->
     return until is None or timestamp <= until.timestamp()
 
 
-def _history_time(raw: Any) -> datetime | None:
+def _history_time(raw: object) -> datetime | None:
     """Unknown/invalid upstream timestamps never become the current instant."""
     if isinstance(raw, bool) or not isinstance(raw, (int, str)):
         return None
@@ -903,7 +904,7 @@ async def transfers(
     return page
 
 
-def _read_json(value: Any) -> str:
+def _read_json(value: object) -> str:
     return value.isoformat() if isinstance(value, datetime) else str(value)
 
 
@@ -1013,7 +1014,7 @@ async def _solana_transfers(
             params["before"] = coverage.next_cursor
         try:
 
-            async def read_page():
+            async def read_page() -> JsonValue:
                 return await _json_rpc(
                     chain,
                     "getSignaturesForAddress",
@@ -1128,8 +1129,8 @@ async def _solana_transfers(
     if coverage.omitted_signatures:
         coverage.gap("payload_limit")
 
-    async def fetch(signature: str) -> Any:
-        async def read_transaction():
+    async def fetch(signature: str) -> JsonValue:
+        async def read_transaction() -> JsonValue:
             return await _json_rpc(
                 chain,
                 "getTransaction",
@@ -1225,7 +1226,7 @@ async def _solana_transfers(
     )
 
 
-def _solana_payload_valid(tx: Any) -> bool:
+def _solana_payload_valid(tx: object) -> bool:
     """A reusable transaction observation, independent of address attribution."""
     if not isinstance(tx, dict) or _history_time(tx.get("blockTime")) is None:
         return False
@@ -1247,7 +1248,7 @@ def _solana_payload_valid(tx: Any) -> bool:
     )
 
 
-def _solana_deltas(chain: Chain, address: str, signature: str, tx: Any) -> list[Transfer] | None:
+def _solana_deltas(chain: Chain, address: str, signature: str, tx: object) -> list[Transfer] | None:
     """Attribute one transaction's lamport movement to a counterparty.
 
     Returns ``[]`` when the transaction genuinely did not move this address's
@@ -1552,7 +1553,7 @@ async def _blockscout_history(
     for page_number in range(page_limit):
         try:
 
-            async def read_page():
+            async def read_page() -> JsonValue:
                 return await _get_json(url, "Blockscout", client, params=params, endpoint=index, deadline=deadline)
 
             payload = (
@@ -1587,6 +1588,7 @@ async def _blockscout_history(
             coverage.gap("invalid_page")
             coverage.finish(None)
             return rows, verdict, True
+        payload = cast("dict[str, Any]", payload)
         coverage.pages_read += 1
         coverage.rows_read += len(items)
         page: list[dict[str, Any]] = []
@@ -1654,7 +1656,7 @@ async def _blockscout_history(
     return rows, verdict, True
 
 
-def _blockscout_row(item: Any) -> dict[str, Any] | None:
+def _blockscout_row(item: object) -> dict[str, Any] | None:
     """One Blockscout entry as an Etherscan row, or None when it cannot be one.
 
     A transaction still in the mempool has no timestamp, and a trace can say
@@ -1685,7 +1687,7 @@ def _blockscout_row(item: Any) -> dict[str, Any] | None:
     }
 
 
-def _etherscan_empty(payload: Any) -> bool:
+def _etherscan_empty(payload: object) -> bool:
     """Recognize an explicit empty-history response for decoding and reuse."""
     result = payload.get("result") if isinstance(payload, dict) else None
     return (
@@ -1725,7 +1727,7 @@ async def _etherscan_page(
         "apikey": api_key,
     }
 
-    async def read_page():
+    async def read_page() -> JsonValue:
         return await _get_json(
             ETHERSCAN_V2_URL,
             "Etherscan",
@@ -1786,7 +1788,7 @@ async def _get_json(
     params: dict[str, Any] | None = None,
     endpoint: str | None = None,
     deadline: float | None = None,
-) -> Any:
+) -> JsonValue:
     """One GET against a public index, retried through a momentary throttle.
 
     The source base, not its per-address path/query, defines the shared limit.
@@ -1794,14 +1796,16 @@ async def _get_json(
     return await _request_json("GET", url, label, client, endpoint=endpoint or url, deadline=deadline, params=params)
 
 
-async def _esplora(chain: Chain, path: str, client: httpx.AsyncClient | None, *, deadline: float | None = None) -> Any:
+async def _esplora(
+    chain: Chain, path: str, client: httpx.AsyncClient | None, *, deadline: float | None = None
+) -> JsonValue:
     endpoint = rpc_url(chain).rstrip("/")
     return await _get_json(f"{endpoint}{path}", "Bitcoin indexer", client, endpoint=endpoint, deadline=deadline)
 
 
-def _sats(raw: Any) -> int:
+def _sats(raw: object) -> int:
     try:
-        return int(raw)
+        return int(cast("str | float", raw))
     except TypeError, ValueError:
         return 0
 
@@ -1862,7 +1866,7 @@ async def _bitcoin_history(
         if cursor:
             path = f"{path}/chain/{cursor}"
 
-        async def read_page():
+        async def read_page() -> JsonValue:
             return await _esplora(chain, path, client, deadline=deadline)
 
         try:
@@ -2123,7 +2127,7 @@ async def token_holdings(
     return found
 
 
-def _parsed_token_account(entry: Any) -> tuple[str, Decimal] | None:
+def _parsed_token_account(entry: object) -> tuple[str, Decimal] | None:
     """A token account's mint and balance, or None when the node sent a shape we don't know."""
     if not isinstance(entry, dict):
         return None
@@ -2354,7 +2358,7 @@ async def _evm_token_holdings(
     return found
 
 
-def _decimal_or_none(raw: Any) -> Decimal | None:
+def _decimal_or_none(raw: object) -> Decimal | None:
     if raw is None or isinstance(raw, bool):
         return None
     try:
@@ -2376,7 +2380,7 @@ class OnChainProvider(BankProvider):
 
     def __init__(self, settings: Settings | None = None) -> None:
         super().__init__(settings=settings)
-        self._holdings_memo: tuple[str, asyncio.Task | None, HoldingsObservation] | None = None
+        self._holdings_memo: tuple[str, asyncio.Task[None] | None, HoldingsObservation] | None = None
         self.holdings_observation: dict[str, Any] | None = None
         self.account_holdings_observation: dict[str, Any] | None = None
 
@@ -2388,7 +2392,7 @@ class OnChainProvider(BankProvider):
     def flow_type(self) -> str:
         return "token"
 
-    async def get_oauth_url(self, *args, **kwargs) -> str:
+    async def get_oauth_url(self, *args: object, **kwargs: object) -> str:
         raise NotImplementedError("On-chain wallets are connected by pasting addresses")
 
     async def handle_oauth_callback(self, code: str) -> ConnectionData:
@@ -2409,7 +2413,7 @@ class OnChainProvider(BankProvider):
         self,
         credentials: dict[str, Any],
         account_external_id: str,
-        since=None,
+        since: date | None = None,
         payee_source: str = "auto",
     ) -> list[TransactionData]:
         # On-chain movement is a holding's ledger, not a cash-account
@@ -2480,7 +2484,7 @@ class OnChainProvider(BankProvider):
         self.holdings_observation = None
         try:
             async with asyncio.timeout(max(0, budget.deadline - time.monotonic())):
-                prices = await usd_spot_prices()
+                prices: dict[str, Decimal] = await usd_spot_prices()
             _check_deadline(budget.deadline)
         except Exception:  # noqa: BLE001 -- without prices, native holdings are reported as unreadable
             prices = {}

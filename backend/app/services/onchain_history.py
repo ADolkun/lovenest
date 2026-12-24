@@ -4,9 +4,10 @@ import copy
 import hashlib
 import json
 import uuid
+from collections.abc import Iterable, Iterator, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal, localcontext
-from typing import Any
+from typing import Any, cast
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
@@ -21,6 +22,7 @@ from app.models.workspace import Workspace
 from app.providers.onchain import (
     ACCOUNT_EXTERNAL_ID,
     CHAINS,
+    WatchedAddress,
     address_is_valid,
     normalize_address,
     parse_addresses,
@@ -36,7 +38,7 @@ MAX_WORKSPACE_BYTES = 128 * 1024 * 1024
 MAX_COLLECTIONS = 100
 
 
-def history_source_identity(chain) -> str:
+def history_source_identity(chain: str) -> str:
     if chain == "solana":
         return "solana-rpc:" + hashlib.sha256(rpc_url(resolve_chain(chain)).encode()).hexdigest()
     if chain == "bitcoin":
@@ -48,30 +50,43 @@ def history_source_identity(chain) -> str:
     return evm_source_identity(chain)
 
 
-async def collect_archive(chain, address: str, *, start_block=None, end_block=None, **kwargs):
+async def collect_archive(
+    chain: str,
+    address: str,
+    *,
+    start_block: int | None = None,
+    end_block: int | None = None,
+    **kwargs: object,
+) -> dict[str, Any]:
     """Dispatch to producer-owned decoders with one unchanged archive boundary."""
     if chain == "solana":
         from app.providers.solana_history import collect_solana_history
 
-        return await collect_solana_history(address, **kwargs)
+        return await collect_solana_history(address, **cast("dict[str, Any]", kwargs))
     if chain == "bitcoin":
         from app.providers.bitcoin_history import collect_bitcoin_history
 
-        return await collect_bitcoin_history(address, **kwargs)
+        return await collect_bitcoin_history(address, **cast("dict[str, Any]", kwargs))
     from app.providers.evm_history import collect_evm_history
 
-    return await collect_evm_history(address, chain=chain, start_block=start_block or 0, end_block=end_block, **kwargs)
+    return await collect_evm_history(
+        address,
+        chain=chain,
+        start_block=start_block or 0,
+        end_block=end_block,
+        **cast("dict[str, Any]", kwargs),
+    )
 
 
-def _error(status, code, message: str, reason: str = None) -> HTTPException:
+def _error(status: int, code: str, message: str, reason: str | None = None) -> HTTPException:
     return HTTPException(status, {"code": code, "message": message, "reason": reason})
 
 
-def _json_bytes(value) -> bytes:
+def _json_bytes(value: object) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
 
 
-def _asset_key(asset):
+def _asset_key(asset: dict[str, Any]) -> tuple[Any, bool, Any, Any]:
     return (
         asset.get("chain"),
         bool(asset.get("native")),
@@ -80,7 +95,7 @@ def _asset_key(asset):
     )
 
 
-def _instant(value) -> datetime | None:
+def _instant(value: float | str | None) -> datetime | None:
     if value is None:
         return None
     if isinstance(value, (int, float)):
@@ -88,11 +103,11 @@ def _instant(value) -> datetime | None:
     return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(UTC)
 
 
-def _db_time(value):
+def _db_time(value: datetime) -> datetime:
     return value.replace(tzinfo=UTC) if value.utcoffset() is None else value.astimezone(UTC)
 
 
-def current_versions(archive):
+def current_versions(archive: dict[str, Any]) -> Iterator[tuple[dict[str, Any], dict[str, Any]]]:
     for transaction in archive.get("transactions", {}).values():
         current = next(
             (v for v in transaction.get("versions", []) if v["version_id"] == transaction.get("canonical_version")),
@@ -102,7 +117,7 @@ def current_versions(archive):
             yield transaction, current
 
 
-def project_observations(archive, collection_id) -> list[EvidenceObservationInput]:
+def project_observations(archive: dict[str, Any], collection_id: str | uuid.UUID) -> list[EvidenceObservationInput]:
     """Lossless segments keep the existing 100-leg import boundary intact."""
     owner = archive["owner"]
     chain = archive.get("chain", "solana")
@@ -224,7 +239,7 @@ def project_observations(archive, collection_id) -> list[EvidenceObservationInpu
 
 def reconcile_history(archive: dict[str, Any]) -> list[dict[str, Any]]:
     """Exact quantities at observed transaction boundaries, separately qualified UTC scope."""
-    rows = {}
+    rows: dict[tuple[Any, ...], dict[str, Any]] = {}
     versions = list(current_versions(archive))
     for transaction, version in versions:
         if version.get("in_requested_window") is False:
@@ -235,7 +250,9 @@ def reconcile_history(archive: dict[str, Any]) -> list[dict[str, Any]]:
             if not asset or not account or observation.get("owner") != archive["owner"]:
                 continue
             key = (account, _asset_key(asset))
-            row = rows.setdefault(key, {"account": account, "asset": asset, "samples": [], "changes": []})
+            samples: list[tuple[dict[str, Any], dict[str, Any], str]] = []
+            changes: list[Decimal] = []
+            row = rows.setdefault(key, {"account": account, "asset": asset, "samples": samples, "changes": changes})
             row["samples"].append((version, observation, transaction["signature"]))
     for row in rows.values():
         account, identity = row["account"], _asset_key(row["asset"])
@@ -366,12 +383,14 @@ def reconcile_history(archive: dict[str, Any]) -> list[dict[str, Any]]:
     return list(rows.values())
 
 
-def _transaction_conflicts(archives):
+def _transaction_conflicts(
+    archives: Iterable[tuple[str | int | uuid.UUID | None, dict[str, Any]]],
+) -> dict[tuple[Any, Any, str], list[str]]:
     """Hash each content-addressed payload once for the whole authorized scope."""
     facts: dict[tuple[Any, ...], dict[str, Any]] = {}
-    payload_hashes = {}
-    prevout_fields = {}
-    spends = {}
+    payload_hashes: dict[str, str] = {}
+    prevout_fields: dict[str, dict[str, set[Any]]] = {}
+    spends: dict[str, dict[str, set[Any]]] = {}
     for collection_id, source in flatten_archives(archives):
         for key, transaction in source.get("transactions", {}).items():
             identity = (source.get("chain"), key)
@@ -464,14 +483,19 @@ def _transaction_conflicts(archives):
     }
 
 
-def flatten_archives(archives):
+def flatten_archives(
+    archives: Iterable[tuple[str | int | uuid.UUID | None, dict[str, Any]]],
+) -> Iterator[tuple[str | int | uuid.UUID | None, dict[str, Any]]]:
     for collection_id, archive in archives:
         yield collection_id, archive
         for key, retained in archive.get("investigations", {}).items():
             yield f"{collection_id}:research:{key}", retained["archive"]
 
 
-def qualify_archive(archive, peers):
+def qualify_archive(
+    archive: dict[str, Any],
+    peers: Sequence[tuple[str | int | uuid.UUID | None, dict[str, Any]]],
+) -> dict[str, Any]:
     """An overlapping older collection cannot resurrect contradicted chain facts."""
     conflicts = _transaction_conflicts([(None, archive), *peers])
     qualified = copy.deepcopy(archive)
@@ -512,7 +536,13 @@ def qualify_archive(archive, peers):
     return qualified
 
 
-async def _peer_archives(session: AsyncSession, workspace_id: uuid.UUID, connection_id, owner: str, collection_id=None):
+async def _peer_archives(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    connection_id: uuid.UUID | None,
+    owner: str,
+    collection_id: uuid.UUID | None = None,
+) -> list[tuple[uuid.UUID, dict[str, Any]]]:
     query = select(InvestmentHistoryCollection).where(
         InvestmentHistoryCollection.workspace_id == workspace_id,
     )
@@ -521,7 +551,9 @@ async def _peer_archives(session: AsyncSession, workspace_id: uuid.UUID, connect
     return [(row.id, row.payload) for row in (await session.scalars(query)).all()]
 
 
-async def _owned_context(session: AsyncSession, workspace_id: uuid.UUID, request):
+async def _owned_context(
+    session: AsyncSession, workspace_id: uuid.UUID, request: HistoryRequest
+) -> tuple[BankConnection, Account, AssetGroup | None, str]:
     try:
         chain = resolve_chain(request.chain)
     except ValueError as exc:
@@ -543,7 +575,7 @@ async def _owned_context(session: AsyncSession, workspace_id: uuid.UUID, request
     )
     if connection is None:
         raise _error(404, "history_context_unavailable", "Connected wallet not found")
-    watched = []
+    watched: list[WatchedAddress] = []
     for entry in (connection.credentials or {}).get("addresses", []):
         try:
             watched.extend(parse_addresses(str(entry)))
@@ -590,7 +622,9 @@ async def _owned_context(session: AsyncSession, workspace_id: uuid.UUID, request
     return connection, account, group, address
 
 
-async def load_history(session: AsyncSession, workspace_id: uuid.UUID, collection_id):
+async def load_history(
+    session: AsyncSession, workspace_id: uuid.UUID, collection_id: uuid.UUID
+) -> InvestmentHistoryCollection:
     row = await session.scalar(
         select(InvestmentHistoryCollection)
         .where(
@@ -604,7 +638,7 @@ async def load_history(session: AsyncSession, workspace_id: uuid.UUID, collectio
     return row
 
 
-def history_read(row, evidence=None) -> HistoryRead:
+def history_read(row: InvestmentHistoryCollection, evidence: dict[str, Any] | None = None) -> HistoryRead:
     evidence = evidence if evidence is not None else row.payload
     observations = project_observations(evidence, row.id)
     projection_gaps = {
@@ -628,7 +662,7 @@ def history_read(row, evidence=None) -> HistoryRead:
     )
 
 
-async def read_history(session: AsyncSession, workspace_id: uuid.UUID, collection_id):
+async def read_history(session: AsyncSession, workspace_id: uuid.UUID, collection_id: uuid.UUID) -> HistoryRead:
     row = await load_history(session, workspace_id, collection_id)
     peers = await _peer_archives(session, workspace_id, row.connection_id, row.request["address"], row.id)
     # revision binds the retained continuation state; current qualification also
@@ -641,7 +675,9 @@ async def read_history(session: AsyncSession, workspace_id: uuid.UUID, collectio
     return history_read(row, qualified)
 
 
-async def list_history(session: AsyncSession, workspace_id: uuid.UUID, connection_id=None):
+async def list_history(
+    session: AsyncSession, workspace_id: uuid.UUID, connection_id: uuid.UUID | None = None
+) -> list[HistorySummary]:
     query = select(InvestmentHistoryCollection).where(InvestmentHistoryCollection.workspace_id == workspace_id)
     if connection_id and (
         await session.scalar(
@@ -679,7 +715,9 @@ async def list_history(session: AsyncSession, workspace_id: uuid.UUID, connectio
     ]
 
 
-async def collect_history(session: AsyncSession, workspace_id: uuid.UUID, user_id: uuid.UUID, request: HistoryRequest):
+async def collect_history(
+    session: AsyncSession, workspace_id: uuid.UUID, user_id: uuid.UUID, request: HistoryRequest
+) -> HistoryRead:
     try:
         # Serialize quota reservation and current-version projection per workspace.
         # ponytail: workspace lock spans bounded RPC collection; move to reservations if contention matters.
@@ -711,17 +749,23 @@ async def collect_history(session: AsyncSession, workspace_id: uuid.UUID, user_i
                 )
             if row.revision != request.expected_revision:
                 raise _error(409, "history_revision_conflict", "Saved history changed; reopen before continuing")
-        used = await session.scalar(
-            select(func.coalesce(func.sum(InvestmentHistoryCollection.size_bytes), 0)).where(
-                InvestmentHistoryCollection.workspace_id == workspace_id,
-            )
+        used = cast(
+            "int",
+            await session.scalar(
+                select(func.coalesce(func.sum(InvestmentHistoryCollection.size_bytes), 0)).where(
+                    InvestmentHistoryCollection.workspace_id == workspace_id,
+                )
+            ),
         )
-        count = await session.scalar(
-            select(func.count())
-            .select_from(InvestmentHistoryCollection)
-            .where(
-                InvestmentHistoryCollection.workspace_id == workspace_id,
-            )
+        count = cast(
+            "int",
+            await session.scalar(
+                select(func.count())
+                .select_from(InvestmentHistoryCollection)
+                .where(
+                    InvestmentHistoryCollection.workspace_id == workspace_id,
+                )
+            ),
         )
         if not row and count >= MAX_COLLECTIONS:
             raise _error(413, "history_storage_limit", "Workspace has reached its durable collection count limit")

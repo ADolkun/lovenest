@@ -38,7 +38,7 @@ import time
 from collections import Counter
 from datetime import UTC, date, datetime
 from decimal import Decimal, DivisionByZero, InvalidOperation
-from typing import Any
+from typing import Any, Never, cast
 from urllib.parse import urlsplit
 
 import httpx
@@ -189,7 +189,7 @@ TX_CLASSES: dict[str, str] = {
 }
 
 
-def _classify_transaction(raw_type: Any) -> str:
+def _classify_transaction(raw_type: object) -> str:
     """What one transaction type means for a position.
 
     A type absent from the table is ``TX_UNKNOWN``, which reaches no ledger
@@ -315,7 +315,7 @@ def _sign_request(key_name: str, private_key: str, method: str, path: str) -> st
         raise SessionExpiredError(f"Coinbase API key could not sign a request: {exc}") from exc
 
 
-def _rows(payload: Any, key: str = "data") -> list[dict[str, Any]]:
+def _rows(payload: object, key: str = "data") -> list[dict[str, Any]]:
     """Read a list of objects out of a payload, tolerating a malformed shape.
 
     Coinbase wraps everything in ``{"data": [...]}``, but an error page or a
@@ -330,7 +330,7 @@ def _rows(payload: Any, key: str = "data") -> list[dict[str, Any]]:
     return [row for row in rows if isinstance(row, dict)]
 
 
-def _utc_timestamp(value: Any) -> datetime | None:
+def _utc_timestamp(value: object) -> datetime | None:
     """A v2 timestamp in UTC, or None when it isn't one.
 
     UTC rather than the user's own zone: it is what Coinbase states, and an
@@ -412,7 +412,7 @@ class CoinbaseProvider(BankProvider):
             raise RuntimeError(f"Coinbase returned a non-JSON response for {path}") from exc
         return payload if isinstance(payload, dict) else {}
 
-    def get_oauth_url(self, *args, **kwargs):
+    def get_oauth_url(self, *args: object, **kwargs: object) -> Never:
         raise NotImplementedError("Coinbase uses paste-a-key flow, not OAuth redirect")
 
     async def _assert_read_only(self, credentials: dict[str, Any]) -> str:
@@ -731,7 +731,7 @@ class CoinbaseProvider(BankProvider):
                 )
             return None
         try:
-            payload = await self._get(
+            payload: dict[str, Any] = await self._get(
                 SPOT_PRICE_PATH.format(pair=f"{code}-USD"),
                 params={"date": day.isoformat()},
             )
@@ -936,7 +936,7 @@ class CoinbaseProvider(BankProvider):
                 observation.legs[0].execution_currency = "USD"
                 native = row.get("native_amount")
                 if not isinstance(native, dict):
-                    native = {}
+                    native = cast("dict[str, Any]", {})
                 observation.legs[0].unit_price_origin = (
                     "derived_execution"
                     if _iso_currency(native.get("currency")) == "USD"
@@ -972,7 +972,13 @@ class CoinbaseProvider(BankProvider):
 
     @staticmethod
     def _source_observation(
-        raw, account, portfolio_id, tx_type, tx_class, observed_at, row_number
+        raw: dict[str, Any],
+        account: dict[str, Any],
+        portfolio_id: str,
+        tx_type: str,
+        tx_class: str,
+        observed_at: datetime,
+        row_number: int,
     ) -> EvidenceObservationInput:
         """Whitelist financial evidence before trade classification can discard it."""
         account_id = str(account["id"])
@@ -981,7 +987,7 @@ class CoinbaseProvider(BankProvider):
         native = raw.get("native_amount") if isinstance(raw.get("native_amount"), dict) else {}
         network = raw.get("network") if isinstance(raw.get("network"), dict) else {}
         currency = account.get("currency") if isinstance(account.get("currency"), dict) else {}
-        detail = raw.get(tx_type) if isinstance(raw.get(tx_type), dict) else {}
+        detail: dict[str, Any] = cast("dict[str, Any]", raw.get(tx_type)) if isinstance(raw.get(tx_type), dict) else {}
         quantity = _to_decimal(amount.get("amount"))
         time_fields, reasons = evidence_time(raw.get("created_at"))
         fields = {
@@ -990,7 +996,7 @@ class CoinbaseProvider(BankProvider):
             "valuation_currency": native.get("currency"),
         }
 
-        def money(name, reported) -> Decimal | None:
+        def money(name: str, reported: object) -> Decimal | None:
             cell = reported.get("amount") if isinstance(reported, dict) else reported
             if cell is not None:
                 fields[name] = str(cell)
