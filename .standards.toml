@@ -30,7 +30,6 @@ paths = [
 ]
 reason = "Migrations up to 140 have run, so they are history and are not edited."
 
-
 # Old lines are judged too, in files upstream does not have. These rules they may still miss; [] is the goal.
 [old_lines]
 may_miss = [

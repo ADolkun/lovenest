@@ -2482,7 +2482,7 @@ class OnChainProvider(BankProvider):
             async with asyncio.timeout(max(0, budget.deadline - time.monotonic())):
                 prices = await usd_spot_prices()
             _check_deadline(budget.deadline)
-        except Exception:  # noqa: BLE001 -- a price outage leaves holdings unpriced
+        except Exception:  # noqa: BLE001 -- without prices, native holdings are reported as unreadable
             prices = {}
         holdings: list[HoldingData] = []
         unreadable: list[str] = []
