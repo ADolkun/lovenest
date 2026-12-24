@@ -38,7 +38,7 @@ rewrite never settles; a debit-only `x < 0` reads back as the magnitude
 import copy
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
-from typing import Any, Literal
+from typing import Any, Literal, TypeGuard, cast
 
 from app.services.rule_engine import _normalize
 
@@ -85,16 +85,16 @@ class _Pair:
     copy: dict[str, Any] | None = None
 
 
-def _is_group(node: Any) -> bool:
+def _is_group(node: object) -> bool:
     return isinstance(node, dict) and isinstance(node.get("conditions"), list)
 
 
-def _join_of(op: Any) -> str:
+def _join_of(op: object) -> str:
     """The engine reads anything but "or" as "and"."""
     return "or" if op == "or" else "and"
 
 
-def _is_sign_sensitive_amount(node: Any) -> bool:
+def _is_sign_sensitive_amount(node: object) -> TypeGuard[dict[str, Any]]:
     if not isinstance(node, dict) or _is_group(node):
         return False
     if node.get("field") != "amount" or node.get("op") not in _FLIPPED_OP:
@@ -120,7 +120,7 @@ def _direction(nodes: list[Any]) -> str | None:
     return None
 
 
-def _number(value: Any) -> Decimal | None:
+def _number(value: object) -> Decimal | None:
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         return None
     try:
@@ -130,13 +130,13 @@ def _number(value: Any) -> Decimal | None:
     return parsed if parsed.is_finite() else None
 
 
-def _negated(value: Any, number: Decimal) -> Any:
+def _negated(value: float | str, number: Decimal) -> float | str:
     """`value` negated, keeping its JSON type and, for strings, its digits."""
     if number == 0:
         return value
     if isinstance(value, (int, float)):
         return -value
-    text = str(value).strip()
+    text = str(cast("object", value)).strip()
     if text.startswith("-"):
         return text[1:]
     return "-" + text.removeprefix("+")
@@ -206,7 +206,7 @@ def _magnitude(leaf: dict[str, Any]) -> Decimal | None:
     return number if number is not None and number >= 0 else None
 
 
-def _is_partner(leaf: dict[str, Any], candidate: Any, bound: Decimal) -> bool:
+def _is_partner(leaf: dict[str, Any], candidate: object, bound: Decimal) -> bool:
     return (
         _is_sign_sensitive_amount(candidate)
         and candidate["op"] == _FLIPPED_OP[leaf["op"]]
@@ -219,7 +219,7 @@ def _is_fixed_point(leaf: dict[str, Any], bound: Decimal) -> bool:
     return bound == 0 and leaf["op"] in ("equals", "not_equals")
 
 
-def _index(nodes: list[Any], node: Any) -> int:
+def _index(nodes: list[Any], node: object) -> int:
     return next(i for i, candidate in enumerate(nodes) if candidate is node)
 
 

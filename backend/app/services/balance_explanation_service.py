@@ -3,6 +3,7 @@
 import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Any, cast
 
 from sqlalchemy import and_, false, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,9 +18,9 @@ from app.services.account_service import LIABILITY_ACCOUNT_TYPES
 from app.services.asset_valuation import current_value_amount
 
 
-def _timestamp(value) -> datetime | None:
+def _timestamp(value: datetime | str | None) -> datetime | None:
     try:
-        parsed = value if isinstance(value, datetime) else datetime.fromisoformat(value)
+        parsed = value if isinstance(value, datetime) else datetime.fromisoformat(cast("str", value))
     except TypeError, ValueError:
         return None
     # Stored database clocks are UTC; source strings must declare their zone.
@@ -28,7 +29,7 @@ def _timestamp(value) -> datetime | None:
     return parsed.astimezone(UTC)
 
 
-def _number(value) -> float | None:
+def _number(value: object) -> float | None:
     if value is None:
         return None
     try:
@@ -38,7 +39,7 @@ def _number(value) -> float | None:
         return None
 
 
-def _same_amount(left, right) -> bool:
+def _same_amount(left: object, right: object) -> bool:
     try:
         first, second = Decimal(str(left)), Decimal(str(right))
         return first.is_finite() and second.is_finite() and first == second
@@ -130,7 +131,7 @@ async def explain_balance(
     )
     settings = (connection.settings or {}) if connection is not None else {}
     refresh = settings.get("holdings_observation") or {}
-    snapshot = (settings.get("account_balance_observations") or {}).get(
+    snapshot: dict[str, Any] = (settings.get("account_balance_observations") or {}).get(
         account.external_id if account is not None else None,
     ) or {}
     holdings_unconfirmed = snapshot.get("holdings_refresh_status") == "unconfirmed"

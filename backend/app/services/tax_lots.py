@@ -19,11 +19,12 @@ the Realised Gain the ledger reports. See Lovenest ADR 0003.
 """
 
 import uuid
+from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal, InvalidOperation, localcontext
-from typing import Any
+from typing import Any, cast
 
-from sqlalchemy import select
+from sqlalchemy import Row, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.app_clock import app_today
@@ -252,7 +253,7 @@ def _split_to_cents(total: Decimal, long_part: Decimal) -> tuple[float, float]:
 
 def _serialise(position: dict[str, Any]) -> dict[str, Any]:
     if "basis_complete" in position:
-        return _exact_serialise(position)
+        return cast("dict[str, Any]", _exact_serialise(position))
     realised_long, realised_short = _split_to_cents(
         sum((sale["gain"] for sale in position["sales"]), Decimal("0")),
         position["realised_long"],
@@ -296,7 +297,7 @@ def _serialise(position: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-_EMPTY = {
+_EMPTY: dict[str, Any] = {
     "lots": [],
     "long_quantity": 0.0,
     "short_quantity": 0.0,
@@ -308,7 +309,7 @@ _EMPTY = {
 }
 
 
-def _exact_serialise(value):
+def _exact_serialise(value: object) -> object:
     if isinstance(value, Decimal):
         return str(value)
     if isinstance(value, date):
@@ -320,12 +321,12 @@ def _exact_serialise(value):
     return value
 
 
-def _movement_lots(transactions, as_of):
+def _movement_lots(transactions: list[AssetTransaction], as_of: date) -> dict[str, Any]:
     from app.services.movement_replay import replay
 
     pos = replay(transactions)
 
-    def view(lot, on):
+    def view(lot: dict[str, Any], on: date) -> dict[str, Any]:
         acquired = date.fromisoformat(lot["acquired"]) if lot.get("acquired") else None
         quantity, cost = lot["quantity"], lot["acquisition_cost"]
         return {
@@ -395,7 +396,13 @@ def _movement_lots(transactions, as_of):
     }
 
 
-def _quantity_qualification(asset, connection, txs, position, sources):
+def _quantity_qualification(
+    asset: Asset,
+    connection: BankConnection | None,
+    txs: list[AssetTransaction],
+    position: dict[str, Any],
+    sources: Sequence[Row[tuple[InvestmentObservation, uuid.UUID | None]]],
+) -> dict[str, Any]:
     """Compare the last collected report with all recorded transactions, read-only.
 
     Agreement supports this quantity equation only. Neither a collection receipt
@@ -469,19 +476,22 @@ def _quantity_qualification(asset, connection, txs, position, sources):
         reasons.add("source_coverage_incomplete")
     if (settings.get("holdings_observation") or {}).get("complete") is False:
         reasons.add("partial_refresh")
-    return _exact_serialise(
-        {
-            "scope": "latest_reported_vs_recorded",
-            "comparison": comparison,
-            "quantity_supported": quantity_supported,
-            "reported_quantity": reported,
-            "stored_quantity": asset.units,
-            "replayed_quantity": replayed,
-            "discrepancy": discrepancy,
-            "tolerance": tolerance,
-            "collected_at": collected_at,
-            "reason_codes": sorted(reasons),
-        }
+    return cast(
+        "dict[str, Any]",
+        _exact_serialise(
+            {
+                "scope": "latest_reported_vs_recorded",
+                "comparison": comparison,
+                "quantity_supported": quantity_supported,
+                "reported_quantity": reported,
+                "stored_quantity": asset.units,
+                "replayed_quantity": replayed,
+                "discrepancy": discrepancy,
+                "tolerance": tolerance,
+                "collected_at": collected_at,
+                "reason_codes": sorted(reasons),
+            }
+        ),
     )
 
 

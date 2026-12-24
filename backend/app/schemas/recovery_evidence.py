@@ -10,7 +10,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_valida
 from app.schemas.investment_evidence import EvidenceLegInput, EvidenceObservationInput
 
 
-def exact_amount(value):
+def exact_amount(value: object) -> object:
     if isinstance(value, bool):
         raise ValueError("A boolean is not a financial amount")
     return EvidenceLegInput.exact_decimal(value)
@@ -166,7 +166,7 @@ class RecoveryReviewInput(Contract):
 
     @model_validator(mode="before")
     @classmethod
-    def signed_adjustment(cls, data):
+    def signed_adjustment(cls, data: object) -> object:
         if isinstance(data, dict) and data.get("quantity_adjustment") is not None:
             raw = data["quantity_adjustment"]
             if isinstance(raw, (float, bool)):

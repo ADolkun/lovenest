@@ -31,7 +31,7 @@ async def list_contributions(
     tax_year: int | None = Query(None, ge=1900, le=2200),
     ctx: WorkspaceContext = Depends(current_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> list[AssetContributionRead]:
     return await contribution_service.list_contributions(
         session, ctx.workspace.id, group_id=group_id, tax_year=tax_year, as_of=app_today()
     )
@@ -41,7 +41,7 @@ async def list_contributions(
 async def contribution_summary(
     ctx: WorkspaceContext = Depends(current_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> list[ContributionSummaryRead]:
     """Net Contribution per wallet, with the employer and vesting split and the
     per-year totals annual limits are measured against.
     """
@@ -53,7 +53,7 @@ async def create_contribution(
     data: AssetContributionCreate,
     ctx: WorkspaceContext = Depends(current_writable_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> AssetContributionRead:
     return await contribution_service.create_contribution(session, ctx.workspace.id, data, as_of=app_today())
 
 
@@ -63,7 +63,7 @@ async def update_contribution(
     data: AssetContributionUpdate,
     ctx: WorkspaceContext = Depends(current_writable_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> AssetContributionRead:
     row = await contribution_service.update_contribution(
         session, contribution_id, ctx.workspace.id, data, as_of=app_today()
     )
@@ -91,7 +91,7 @@ async def preview_contribution_import(
     date_format: str | None = Form(None),
     ctx: WorkspaceContext = Depends(current_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> ContributionImportPreview:
     """Read an account history and say what importing it would do. Writes nothing.
 
     Read-gated like the order-import preview: a viewer may look at a file
@@ -115,7 +115,7 @@ async def import_contributions(
     date_format: str | None = Form(None),
     ctx: WorkspaceContext = Depends(current_writable_workspace),
     session: AsyncSession = Depends(get_async_session),
-):
+) -> ContributionImportResult:
     return await contribution_import_service.import_contributions(
         session,
         ctx.workspace.id,

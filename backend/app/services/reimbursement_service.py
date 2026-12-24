@@ -13,7 +13,7 @@ from collections import defaultdict
 from collections.abc import Collection
 from datetime import timedelta
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
-from typing import Any
+from typing import Any, Protocol
 
 from sqlalchemy import and_, case, delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -50,6 +50,13 @@ class ReimbursementError(ValueError):
     """A link the rules refuse. The message is shown to the user as is."""
 
 
+class _EligibilityFlags(Protocol):
+    paired: bool
+    card_payment: bool
+    split: bool
+    counts: bool
+
+
 def _money(amount: Decimal, currency: str) -> str:
     return f"{amount:,.2f} {currency}"
 
@@ -71,7 +78,9 @@ def _eligible_row() -> ColumnElement[bool]:
     )
 
 
-async def _eligibility_flags(session: AsyncSession, transaction_ids: list[uuid.UUID]) -> dict[uuid.UUID, Any]:
+async def _eligibility_flags(
+    session: AsyncSession, transaction_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, _EligibilityFlags]:
     result = await session.execute(
         select(
             Transaction.id,
@@ -84,7 +93,7 @@ async def _eligibility_flags(session: AsyncSession, transaction_ids: list[uuid.U
     return {row.id: row for row in result.all()}
 
 
-def _ineligibility(tx: Transaction, flags: Any) -> str | None:
+def _ineligibility(tx: Transaction, flags: _EligibilityFlags) -> str | None:
     """Why this row can't take part in a link, phrased to follow "it"."""
     if tx.status != "posted":
         return "is still pending. Link it once it posts."
@@ -284,7 +293,7 @@ async def replace_reimbursements(
     new_expense_ids = [expense_id for expense_id in requested if expense_id not in existing]
 
     if requested:
-        flags = {}
+        flags: dict[uuid.UUID, _EligibilityFlags] = {}
         if new_expense_ids:
             flags = await _eligibility_flags(session, [credit.id, *new_expense_ids])
             reason = _ineligibility(credit, flags[credit.id])
@@ -393,7 +402,7 @@ async def reimbursement_candidates(
     if credit.type != "credit":
         raise ReimbursementError("Only a credit can reimburse expenses. This transaction is a debit.")
 
-    def linked(*conditions) -> ScalarSelect[Decimal]:
+    def linked(*conditions: ColumnElement[bool]) -> ScalarSelect[Decimal]:
         return (
             select(func.coalesce(func.sum(TransactionReimbursement.amount), 0))
             .where(TransactionReimbursement.expense_id == Transaction.id, *conditions)
