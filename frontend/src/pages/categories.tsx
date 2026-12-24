@@ -364,10 +364,10 @@ export default function CategoriesPage() {
           action={
             canWrite ? (
               <div className="flex gap-2">
-                <Button variant="outline" size="sm" className="gap-1.5 h-8" onClick={() => openGroupDialog(null)}>
+                <Button aria-label={t('groups.add')} variant="outline" size="sm" className="gap-1.5 h-8" onClick={() => openGroupDialog(null)}>
                   <Plus size={13} /> <span className="hidden sm:inline">{t('groups.add')}</span>
                 </Button>
-                <Button size="sm" className="gap-1.5 h-8" onClick={() => openCatDialog(null)}>
+                <Button aria-label={t('categories.addCategory')} size="sm" className="gap-1.5 h-8" onClick={() => openCatDialog(null)}>
                   <Plus size={13} /> <span className="hidden sm:inline">{t('categories.addCategory')}</span>
                 </Button>
               </div>

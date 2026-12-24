@@ -15,8 +15,15 @@ function hasNamingProp(element) {
   )
 }
 
+// `hidden` without a variant removes the element at the narrowest width, so its
+// text names nothing on a phone, whatever a later `sm:inline` does.
 function isHidden(element) {
-  return element.openingElement.attributes.some((attribute) => attributeName(attribute) === 'aria-hidden')
+  return element.openingElement.attributes.some((attribute) => {
+    const name = attributeName(attribute)
+    const value = attribute.value?.expression ? attribute.value.expression.value : attribute.value?.value
+    if (name === 'aria-hidden') return value !== false && value !== 'false'
+    return name === 'className' && typeof value === 'string' && value.split(/\s+/).includes('hidden')
+  })
 }
 
 function mayName(node) {
