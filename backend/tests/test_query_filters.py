@@ -25,7 +25,7 @@ def test_a_builder_returns_the_same_expression_for_the_same_entity() -> None:
     assert reimbursement_unlinked_share() is reimbursement_unlinked_share()
 
 
-def _build_for_a_fresh_alias() -> weakref.ref:
+def _build_for_a_fresh_alias() -> weakref.ref[type[Transaction]]:
     own = aliased(Transaction)
     counts_as_user_pnl(entity=own)
     return weakref.ref(own)
