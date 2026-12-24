@@ -924,7 +924,7 @@ class _BitcoinCollection:
         if block_status and block_status.get("gap"):
             version["gaps"].append(block_status["gap"])
         status = payload.get("status") if isinstance(payload.get("status"), dict) else {}
-        moment = onchain._history_time(status.get("block_time"))
+        moment = onchain.history_time(status.get("block_time"))
         version["in_requested_window"] = (
             None
             if moment is None

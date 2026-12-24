@@ -590,7 +590,7 @@ async def test_program_conflict_rejects_association_and_retained_legacy_review(
         workspace_id=wid,
         group_id=gid,
         request_key="legacy-association",
-        fingerprint=evidence._digest(c["request"].model_dump(mode="json")),
+        fingerprint=evidence.content_digest(c["request"].model_dump(mode="json")),
         created_by=uid,
         payload={
             "request": c["request"].model_dump(mode="json"),

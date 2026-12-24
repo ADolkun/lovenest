@@ -381,7 +381,7 @@ async def export_owned_history(
     """Server-serialized bytes preserve RPC u64 values beyond JavaScript precision."""
     saved = await onchain_history.read_history(session, ctx.id, collection_id)
     return Response(
-        content=onchain_history._json_bytes(saved.model_dump(mode="json")),
+        content=onchain_history.json_bytes(saved.model_dump(mode="json")),
         media_type="application/json",
         headers={
             "Cache-Control": "no-store",

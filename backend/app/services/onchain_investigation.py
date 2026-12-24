@@ -43,7 +43,7 @@ RESEARCH_VERSION = "asset-leg-window-1"
 
 
 def _digest(value: object) -> str:
-    return hashlib.sha256(history._json_bytes(value)).hexdigest()
+    return hashlib.sha256(history.json_bytes(value)).hexdigest()
 
 
 def _request(request: InvestigationRequest) -> InvestigationRequest:
@@ -151,7 +151,7 @@ def walk_evidence(
         if not _qualified(leg):
             boundaries.append({"code": "unsettled_or_unresolved_leg", "event_id": event.event_id, "leg_id": leg.leg_id})
             continue
-        if not timeline._within_window(event, since, until):
+        if not timeline.within_window(event, since, until):
             boundaries.append({"code": "outside_requested_window", "event_id": event.event_id, "leg_id": leg.leg_id})
             continue
         if event.time.event_at is None:
@@ -176,7 +176,7 @@ def walk_evidence(
                     {"code": "bridge_destination_unresolved", "event_id": event.event_id, "leg_id": leg.leg_id}
                 )
             for target, target_leg in bridges:
-                if not timeline._within_window(target, since, until):
+                if not timeline.within_window(target, since, until):
                     continue
                 queue.append((target, target_leg, depth + 1, "corroborated_bridge", since, until))
         # Reviewed producer relationships remain available even when their economics are unknown.
@@ -185,7 +185,7 @@ def walk_evidence(
             if (
                 relation.state == "confirmed"
                 and target
-                and timeline._within_window(target, since, until)
+                and timeline.within_window(target, since, until)
                 and relation.kind in {"owned_transfer", "source_corroboration", "receipt", "disposition", "transfer"}
             ):
                 for target_leg in target.legs:
@@ -207,7 +207,7 @@ def walk_evidence(
                 for other in events.values()
                 if other.event_id != event.event_id
                 and groups.intersection(account.group_id for account in other.accounts)
-                and timeline._within_window(other, since, until)
+                and timeline.within_window(other, since, until)
                 for candidate in other.legs
                 if candidate.canonical_asset_key == leg.canonical_asset_key
                 and _qualified(candidate)
@@ -230,7 +230,7 @@ def walk_evidence(
         external = (leg.chain, endpoint) not in owned_endpoints
         candidates = []
         for other in events.values():
-            if not timeline._within_window(other, since, until):
+            if not timeline.within_window(other, since, until):
                 continue
             for candidate in other.legs:
                 if leg.chain == "bitcoin":
@@ -274,7 +274,7 @@ def walk_evidence(
                 for other in events.values()
                 if other.event_id != event.event_id
                 and groups.intersection(account.group_id for account in other.accounts)
-                and timeline._within_window(other, since, until)
+                and timeline.within_window(other, since, until)
                 for candidate in other.legs
                 if candidate.canonical_asset_key == leg.canonical_asset_key
                 and candidate.direction == request.direction
@@ -360,7 +360,7 @@ def research_events(
         archive = history.qualify_archive(retained["archive"], peers or [(row.id, row.payload)])
         for transaction_key, transaction in archive.get("transactions", {}).items():
             event_id = "research:" + _digest([str(row.workspace_id), archive.get("chain"), transaction_key])
-            event = events.setdefault(event_id, timeline._new_event(event_id))
+            event = events.setdefault(event_id, timeline.new_event(event_id))
             event.reason_codes = sorted(
                 {*event.reason_codes, "external_ownership_and_allocation_unknown", *archive.get("gaps", [])}
             )
@@ -375,10 +375,10 @@ def research_events(
                 request=retained["frontier"],
                 updated_at=row.updated_at,
             )
-            coverage = timeline._coverage(proxy, archive)
+            coverage = timeline.archive_coverage(proxy, archive)
             event.coverage.append(coverage)
             for version in transaction.get("versions", []) or [{}]:
-                source, payload = timeline._archive_source(proxy, archive, transaction, version, state)
+                source, payload = timeline.archive_source(proxy, archive, transaction, version, state)
                 source.source_id = (
                     "research:"
                     + str(row.id)
@@ -387,7 +387,7 @@ def research_events(
                 )
                 source.detail_url = "/api/assets/timeline/sources/" + source.source_id
                 source.account = TimelineAccount()
-                timeline._put_source(event, source)
+                timeline.put_source(event, source)
                 details[source.source_id] = TimelineSourceDetail(
                     workspace_id=str(row.workspace_id),
                     source=source,
@@ -402,9 +402,9 @@ def research_events(
                         if relation not in event.mechanics:
                             event.mechanics.append(relation)
                 for part in version.get("legs", []):
-                    leg, asset = timeline._archive_leg(part, source, archive.get("owner"), state)
+                    leg, asset = timeline.archive_leg(part, source, archive.get("owner"), state)
                     # Source owners remain observed metadata; none are asserted to belong to this workspace.
-                    identity = timeline._archive_leg_identity(version, part, source)
+                    identity = timeline.archive_leg_identity(version, part, source)
                     leg.leg_id = "research-leg:" + _digest([event_id, identity])
                     leg.non_additive = bool(part.get("non_additive")) or (
                         leg.execution_status != "success" and leg.classification != "fee"
@@ -416,7 +416,7 @@ def research_events(
                         legs[leg.leg_id] = leg
                         event.legs.append(leg)
                         event.assets.append(asset)
-            timeline._finish(event)
+            timeline.finish_event(event)
             events[event_id] = event
     return events, details
 
@@ -430,7 +430,7 @@ async def _scope(
     InvestmentHistoryCollection | None,
     InvestigationRequest,
 ]:
-    state, events, _, _, _, _, aliases, _ = await timeline._project(session, workspace_id)
+    state, events, _, _, _, _, aliases, _ = await timeline.project_timeline(session, workspace_id)
     request = _request(request)
     request.event_id = aliases.get(request.event_id, request.event_id)
     root = events.get(request.event_id)
@@ -472,7 +472,7 @@ def _event_collection(
     }
     rows = sorted(
         (row for row in state["archives"].values() if str(row.id) in collections),
-        key=lambda row: (history._db_time(row.updated_at), str(row.id)),
+        key=lambda row: (history.db_time(row.updated_at), str(row.id)),
         reverse=True,
     )
     return rows[0] if rows else _root_collection(state, event, leg)
@@ -550,29 +550,35 @@ async def continue_investigation(
         await session.scalar(select(Workspace).where(Workspace.id == workspace_id).with_for_update(nowait=True))
         state, events, owned, row, canonical = await _scope(session, workspace_id, request)
         if row is None or row.id != request.collection_id:
-            raise history._error(
+            raise history.history_error(
                 404, "investigation_unavailable", "Selected collection is not a source of this owned event"
             )
         if row.revision != request.expected_revision:
-            raise history._error(409, "history_revision_conflict", "Saved evidence changed; reopen before continuing")
-        _, account, group, _ = await history._owned_context(
+            raise history.history_error(
+                409, "history_revision_conflict", "Saved evidence changed; reopen before continuing"
+            )
+        _, account, group, _ = await history.owned_context(
             session, workspace_id, HistoryRequest.model_validate(row.request)
         )
         if row.group_id != (group.id if group else None) or row.payload.get("ownership_assertion", {}).get(
             "account_id"
         ) != str(account.id):
-            raise history._error(409, "history_restart_required", "Owned account mapping changed; restart explicitly")
+            raise history.history_error(
+                409, "history_restart_required", "Owned account mapping changed; restart explicitly"
+            )
         _, _, frontier, _ = walk_evidence(events, canonical, owned)
         chosen = next((item for item in frontier if item["key"] == request.frontier_key), None)
         if chosen is None:
-            raise history._error(
+            raise history.history_error(
                 409, "investigation_frontier_changed", "Selected external leg or effective window changed"
             )
         root_source = history.history_source_identity(row.payload["chain"])
         if row.payload["source_identity"] != root_source:
-            raise history._error(409, "history_restart_required", "Saved collection source changed; restart explicitly")
+            raise history.history_error(
+                409, "history_restart_required", "Saved collection source changed; restart explicitly"
+            )
         if _completed_frontier(state, row, canonical, chosen):
-            raise history._error(
+            raise history.history_error(
                 409, "investigation_complete", "Selected evidence is already retained; reopen the preview"
             )
         retained = copy.deepcopy(row.payload)
@@ -586,11 +592,11 @@ async def continue_investigation(
             "root_decoder": row.payload.get("decoder_version"),
         }
         if prior and prior["binding"] != binding:
-            raise history._error(
+            raise history.history_error(
                 409, "history_restart_required", "Research asset, leg, window, decoder or anchor changed"
             )
         if not prior and len(entries) >= MAX_NODES:
-            raise history._error(413, "investigation_node_limit", "Retained external endpoint limit reached")
+            raise history.history_error(413, "investigation_node_limit", "Retained external endpoint limit reached")
         # Reserve room before upstream work, under the existing workspace quota lock.
         used = cast(
             "int",
@@ -600,18 +606,18 @@ async def continue_investigation(
                 )
             ),
         )
-        prior_size = len(history._json_bytes(prior)) if prior else 0
+        prior_size = len(history.json_bytes(prior)) if prior else 0
         available = (
             min(history.MAX_COLLECTION_BYTES - row.size_bytes, history.MAX_WORKSPACE_BYTES - used) + prior_size - 65536
         )
         if available < 65536:
-            raise history._error(413, "history_storage_limit", "Collection has insufficient evidence capacity")
+            raise history.history_error(413, "history_storage_limit", "Collection has insufficient evidence capacity")
         budget = RequestBudget(max_attempts=600)
         deadline = time.monotonic() + 45
         kwargs: dict[str, Any] = {
             "source_identity": history.history_source_identity(chosen["chain"]),
-            "since": history._instant(chosen["since"]),
-            "until": history._instant(chosen["until"]),
+            "since": history.parse_instant(chosen["since"]),
+            "until": history.parse_instant(chosen["until"]),
             "state": copy.deepcopy(prior["archive"]) if prior else None,
             "budget": budget,
             "deadline": deadline,
@@ -626,7 +632,7 @@ async def continue_investigation(
                 leg = next(item for item in event.legs if item.leg_id == chosen["leg_id"])
                 outpoint = leg.derivation.get("outpoint") or leg.derivation.get("spent_outpoint")
                 if not outpoint:
-                    raise history._error(
+                    raise history.history_error(
                         422, "investigation_outpoint_unknown", "Selected Bitcoin leg has no supported outpoint"
                     )
                 archive = await continue_bitcoin_history(
@@ -656,17 +662,19 @@ async def continue_investigation(
                     chosen["chain"], chosen.get("observed_owner") or chosen["address"], research=True, **kwargs
                 )
         except ValueError as exc:
-            raise history._error(
+            raise history.history_error(
                 409, "history_restart_required", "Research source, decoder or anchor changed; restart explicitly"
             ) from exc
         entry = {"binding": binding, "frontier": chosen, "archive": archive}
         entries[chosen["key"]] = entry
-        encoded = history._json_bytes(retained)
+        encoded = history.json_bytes(retained)
         if (
             len(encoded) > history.MAX_COLLECTION_BYTES
             or used - row.size_bytes + len(encoded) > history.MAX_WORKSPACE_BYTES
         ):
-            raise history._error(413, "history_storage_limit", "Producer exceeded its reserved evidence allowance")
+            raise history.history_error(
+                413, "history_storage_limit", "Producer exceeded its reserved evidence allowance"
+            )
         row.payload, row.size_bytes, row.revision = retained, len(encoded), hashlib.sha256(encoded).hexdigest()
         row.updated_at = datetime.now(UTC)
         await session.commit()
@@ -686,7 +694,7 @@ async def continue_investigation(
     except DBAPIError as exc:
         await session.rollback()
         if getattr(exc.orig, "sqlstate", None) == "55P03":
-            raise history._error(
+            raise history.history_error(
                 409, "history_busy", "Another operation is using this workspace; retry after it finishes"
             ) from exc
         raise
@@ -712,8 +720,8 @@ async def read_research_source(
     if group_id is not None and row.group_id != group_id:
         raise HTTPException(404, "Source unavailable in this wallet")
     # Reuse the producer's collection membership authorization.
-    state, _, _, _, _, _, _, _ = await timeline._project(session, workspace_id)
-    groups = await timeline._selected_groups(session, state, workspace_id, group_id, collection_id)
+    state, _, _, _, _, _, _, _ = await timeline.project_timeline(session, workspace_id)
+    groups = await timeline.selected_groups(session, state, workspace_id, group_id, collection_id)
     if str(row.group_id) not in groups:
         raise HTTPException(404, "Source unavailable in this collection")
     events, details = research_events(row, state)
@@ -973,7 +981,7 @@ def attach_reviewed_bridges(state: dict[str, Any], events: dict[str, TimelineEve
 
 
 async def bridge_candidates(session: AsyncSession, workspace_id: uuid.UUID, event_id: str) -> list[dict[str, Any]]:
-    state, events, _, _, _, _, aliases, _ = await timeline._project(session, workspace_id)
+    state, events, _, _, _, _, aliases, _ = await timeline.project_timeline(session, workspace_id)
     identifier = aliases.get(event_id, event_id)
     if identifier not in events:
         raise HTTPException(404, "Event unavailable in the selected workspace")
@@ -999,8 +1007,10 @@ async def review_bridge(
         await session.scalar(select(Workspace).where(Workspace.id == workspace_id).with_for_update(nowait=True))
         row = await history.load_history(session, workspace_id, request.collection_id)
         if row.revision != request.expected_revision:
-            raise history._error(409, "history_revision_conflict", "Evidence changed; reopen the bridge candidate")
-        state, events, _, _, _, _, _, _ = await timeline._project(session, workspace_id)
+            raise history.history_error(
+                409, "history_revision_conflict", "Evidence changed; reopen the bridge candidate"
+            )
+        state, events, _, _, _, _, _, _ = await timeline.project_timeline(session, workspace_id)
         fields = (
             "source_event_id",
             "source_leg_id",
@@ -1019,7 +1029,7 @@ async def review_bridge(
             None,
         )
         if candidate is None or candidate["status"] == "unresolved":
-            raise history._error(
+            raise history.history_error(
                 409,
                 "bridge_evidence_unresolved",
                 "Both independently supported executed endpoints, mappings and fees are required",
@@ -1029,7 +1039,7 @@ async def review_bridge(
         payload = copy.deepcopy(row.payload)
         reviews = payload.setdefault("bridges", [])
         if len(reviews) >= 100:
-            raise history._error(413, "bridge_review_limit", "Collection bridge review limit reached")
+            raise history.history_error(413, "bridge_review_limit", "Collection bridge review limit reached")
         review = {key: getattr(request, key) for key in fields}
         review.update(
             review_id=_digest(review),
@@ -1039,7 +1049,7 @@ async def review_bridge(
             current_validation="required_on_read",
         )
         reviews.append(review)
-        encoded = history._json_bytes(payload)
+        encoded = history.json_bytes(payload)
         used = cast(
             "int",
             await session.scalar(
@@ -1052,7 +1062,7 @@ async def review_bridge(
             len(encoded) > history.MAX_COLLECTION_BYTES
             or used - row.size_bytes + len(encoded) > history.MAX_WORKSPACE_BYTES
         ):
-            raise history._error(413, "history_storage_limit", "Bridge evidence storage limit reached")
+            raise history.history_error(413, "history_storage_limit", "Bridge evidence storage limit reached")
         row.payload, row.size_bytes, row.revision, row.updated_at = (
             payload,
             len(encoded),
@@ -1064,7 +1074,7 @@ async def review_bridge(
     except DBAPIError as exc:
         await session.rollback()
         if getattr(exc.orig, "sqlstate", None) == "55P03":
-            raise history._error(409, "history_busy", "Another operation is using this workspace") from exc
+            raise history.history_error(409, "history_busy", "Another operation is using this workspace") from exc
         raise
     except BaseException:
         await session.rollback()
@@ -1074,7 +1084,7 @@ async def review_bridge(
 async def bridge_review_statuses(
     session: AsyncSession, workspace_id: uuid.UUID, row: InvestmentHistoryCollection
 ) -> list[dict[str, Any]]:
-    state, events, _, _, _, _, _, _ = await timeline._project(session, workspace_id)
+    state, events, _, _, _, _, _, _ = await timeline.project_timeline(session, workspace_id)
     candidates = _bridge_candidates(state, events)
     result: list[dict[str, Any]] = []
     for review in row.payload.get("bridges", []):

@@ -78,11 +78,11 @@ async def collect_archive(
     )
 
 
-def _error(status: int, code: str, message: str, reason: str | None = None) -> HTTPException:
+def history_error(status: int, code: str, message: str, reason: str | None = None) -> HTTPException:
     return HTTPException(status, {"code": code, "message": message, "reason": reason})
 
 
-def _json_bytes(value: object) -> bytes:
+def json_bytes(value: object) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
 
 
@@ -95,7 +95,7 @@ def _asset_key(asset: dict[str, Any]) -> tuple[Any, bool, Any, Any]:
     )
 
 
-def _instant(value: float | str | None) -> datetime | None:
+def parse_instant(value: float | str | None) -> datetime | None:
     if value is None:
         return None
     if isinstance(value, (int, float)):
@@ -103,7 +103,7 @@ def _instant(value: float | str | None) -> datetime | None:
     return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(UTC)
 
 
-def _db_time(value: datetime) -> datetime:
+def db_time(value: datetime) -> datetime:
     return value.replace(tzinfo=UTC) if value.utcoffset() is None else value.astimezone(UTC)
 
 
@@ -187,7 +187,7 @@ def project_observations(archive: dict[str, Any], collection_id: str | uuid.UUID
         for offset in range(0, len(legs), 100):
             segment = offset // 100
             source_id = f"{transaction['signature']}:{segment}"
-            when = _instant(version.get("block_time"))
+            when = parse_instant(version.get("block_time"))
             settled = (
                 version.get("settlement") == "settled"
                 and version.get("in_requested_window") is True
@@ -206,7 +206,7 @@ def project_observations(archive: dict[str, Any], collection_id: str | uuid.UUID
                     account_external_id=ACCOUNT_EXTERNAL_ID,
                     source_local_id=source_id,
                     source_locator=f"onchain/history/{collection_id}/payloads/{version['payload_digest']}",
-                    observed_at=_instant(
+                    observed_at=parse_instant(
                         archive.get("payloads", {}).get(version["payload_digest"], {}).get("retrieved_at")
                     ),
                     event_time_raw=str(version.get("block_time")) if when else None,
@@ -421,7 +421,7 @@ def _transaction_conflicts(
                     if digest not in payload_hashes:
                         response = payload.get("response")
                         payload_hashes[digest] = hashlib.sha256(
-                            _json_bytes(response.get("result", response) if isinstance(response, dict) else response)
+                            json_bytes(response.get("result", response) if isinstance(response, dict) else response)
                         ).hexdigest()
                     fact["variants"].add(payload_hashes[digest])
                 if version.get("internal_evidence_fingerprint"):
@@ -551,18 +551,18 @@ async def _peer_archives(
     return [(row.id, row.payload) for row in (await session.scalars(query)).all()]
 
 
-async def _owned_context(
+async def owned_context(
     session: AsyncSession, workspace_id: uuid.UUID, request: HistoryRequest
 ) -> tuple[BankConnection, Account, AssetGroup | None, str]:
     try:
         chain = resolve_chain(request.chain)
     except ValueError as exc:
-        raise _error(422, "history_unsupported", "Unknown history chain") from exc
+        raise history_error(422, "history_unsupported", "Unknown history chain") from exc
     if chain.key not in {"solana", "ethereum", "base", "polygon", "bitcoin"}:
-        raise _error(422, "history_unsupported", "Historical evidence is unsupported for this chain")
+        raise history_error(422, "history_unsupported", "Historical evidence is unsupported for this chain")
     address = normalize_address(chain, request.address)
     if not address_is_valid(chain, address):
-        raise _error(422, "history_invalid_address", "Invalid address for the selected chain")
+        raise history_error(422, "history_invalid_address", "Invalid address for the selected chain")
     connection = await session.scalar(
         select(BankConnection)
         .where(
@@ -574,7 +574,7 @@ async def _owned_context(
         .execution_options(populate_existing=True)
     )
     if connection is None:
-        raise _error(404, "history_context_unavailable", "Connected wallet not found")
+        raise history_error(404, "history_context_unavailable", "Connected wallet not found")
     watched: list[WatchedAddress] = []
     for entry in (connection.credentials or {}).get("addresses", []):
         try:
@@ -582,7 +582,7 @@ async def _owned_context(
         except ValueError:
             continue
     if not any(item.chain.key == chain.key and item.address == address for item in watched):
-        raise _error(404, "history_context_unavailable", "Connected wallet not found")
+        raise history_error(404, "history_context_unavailable", "Connected wallet not found")
     account = await session.scalar(
         select(Account).where(
             Account.workspace_id == workspace_id,
@@ -591,7 +591,9 @@ async def _owned_context(
         )
     )
     if account is None:
-        raise _error(409, "history_account_unavailable", "Sync the connection to establish its account mapping first")
+        raise history_error(
+            409, "history_account_unavailable", "Sync the connection to establish its account mapping first"
+        )
     from app.services.connection_service import _wallet_external_id
 
     group = await session.scalar(
@@ -612,13 +614,13 @@ async def _owned_context(
                 and (not address_is_valid(chain, supplied.address) or supplied.address == address)
             )
         ):
-            raise _error(
+            raise history_error(
                 422,
                 "history_invalid_account",
                 "Historical token accounts require valid distinct addresses and the selected owner",
             )
     if chain.kind == "evm" and request.supplied_accounts:
-        raise _error(422, "history_invalid_account", "EVM collection supports one declared address at a time")
+        raise history_error(422, "history_invalid_account", "EVM collection supports one declared address at a time")
     return connection, account, group, address
 
 
@@ -634,7 +636,7 @@ async def load_history(
         .execution_options(populate_existing=True)
     )
     if row is None:
-        raise _error(404, "history_unavailable", "Saved history is unavailable")
+        raise history_error(404, "history_unavailable", "Saved history is unavailable")
     return row
 
 
@@ -658,7 +660,7 @@ def history_read(row: InvestmentHistoryCollection, evidence: dict[str, Any] | No
         evidence=evidence,
         observations=observations,
         group_id=row.group_id,
-        updated_at=_db_time(row.updated_at),
+        updated_at=db_time(row.updated_at),
     )
 
 
@@ -688,7 +690,7 @@ async def list_history(
         )
         is None
     ):
-        raise _error(404, "history_context_unavailable", "Connected wallet not found")
+        raise history_error(404, "history_context_unavailable", "Connected wallet not found")
     rows = (await session.scalars(query.order_by(InvestmentHistoryCollection.updated_at.desc()).limit(100))).all()
     conflicts = _transaction_conflicts([(row.id, row.payload) for row in rows])
     return [
@@ -696,7 +698,7 @@ async def list_history(
             collection_id=row.id,
             revision=row.revision,
             request=row.request,
-            updated_at=_db_time(row.updated_at),
+            updated_at=db_time(row.updated_at),
             coverage={
                 **row.payload.get("coverage", {}),
                 **(
@@ -722,7 +724,7 @@ async def collect_history(
         # Serialize quota reservation and current-version projection per workspace.
         # ponytail: workspace lock spans bounded RPC collection; move to reservations if contention matters.
         await session.scalar(select(Workspace).where(Workspace.id == workspace_id).with_for_update(nowait=True))
-        connection, account, group, address = await _owned_context(session, workspace_id, request)
+        connection, account, group, address = await owned_context(session, workspace_id, request)
         canonical = request.model_dump(mode="json", exclude={"collection_id", "expected_revision", "reobserve"})
         chain = resolve_chain(request.chain).key
         canonical.update(chain=chain, address=address)
@@ -742,13 +744,13 @@ async def collect_history(
                 or row.payload["source_identity"] != source_identity
                 or row.payload.get("ownership_assertion", {}).get("account_id") != str(account.id)
             ):
-                raise _error(
+                raise history_error(
                     409,
                     "history_restart_required",
                     "Saved collection settings changed; start a new collection explicitly",
                 )
             if row.revision != request.expected_revision:
-                raise _error(409, "history_revision_conflict", "Saved history changed; reopen before continuing")
+                raise history_error(409, "history_revision_conflict", "Saved history changed; reopen before continuing")
         used = cast(
             "int",
             await session.scalar(
@@ -768,9 +770,11 @@ async def collect_history(
             ),
         )
         if not row and count >= MAX_COLLECTIONS:
-            raise _error(413, "history_storage_limit", "Workspace has reached its durable collection count limit")
+            raise history_error(
+                413, "history_storage_limit", "Workspace has reached its durable collection count limit"
+            )
         if used - (row.size_bytes if row else 0) + MAX_COLLECTION_BYTES > MAX_WORKSPACE_BYTES:
-            raise _error(
+            raise history_error(
                 413,
                 "history_storage_limit",
                 "Workspace evidence storage cannot reserve another collection; export existing evidence",
@@ -792,7 +796,7 @@ async def collect_history(
                 end_block=request.end_block,
             )
         except ValueError as exc:
-            raise _error(
+            raise history_error(
                 409,
                 "history_restart_required",
                 "Saved source, decoder, anchor or inventory changed; restart explicitly",
@@ -819,9 +823,9 @@ async def collect_history(
             "retention": "durable_until_workspace_deletion",
             "checkpoint_expiry_independent": True,
         }
-        encoded = _json_bytes(evidence)
+        encoded = json_bytes(evidence)
         if len(encoded) > MAX_COLLECTION_BYTES:
-            raise _error(413, "history_storage_limit", "Collector exceeded its durable evidence byte limit")
+            raise history_error(413, "history_storage_limit", "Collector exceeded its durable evidence byte limit")
         revision = hashlib.sha256(encoded).hexdigest()
         if row is None:
             row = InvestmentHistoryCollection(
@@ -835,7 +839,7 @@ async def collect_history(
         row.payload, row.revision, row.size_bytes, row.updated_at = evidence, revision, len(encoded), now
         group_id = group.id if group else None
         projected = project_observations(evidence, row.id)
-        current_ids = {crosswalk._identity(group_id, connection.id, item) for item in projected}
+        current_ids = {crosswalk.identity_key(group_id, connection.id, item) for item in projected}
         saved = (
             await session.scalars(
                 select(InvestmentObservation).where(
@@ -853,11 +857,11 @@ async def collect_history(
                 and old.payload.get("order_ref") in {f"{chain}:{sig}" for sig in transaction_ids}
             ):
                 old.is_current = old.identity_key in current_ids and any(
-                    old.identity_key == crosswalk._identity(group_id, connection.id, item)
-                    and old.fingerprint == crosswalk._fingerprint(item)
+                    old.identity_key == crosswalk.identity_key(group_id, connection.id, item)
+                    and old.fingerprint == crosswalk.observation_fingerprint(item)
                     for item in projected
                 )
-        retained, _ = await crosswalk._retain(session, workspace_id, group_id, connection.id, projected)
+        retained, _ = await crosswalk.retain_observations(session, workspace_id, group_id, connection.id, projected)
         for retained_row in retained.values():
             retained_row.is_current = True
         await session.commit()
@@ -865,7 +869,7 @@ async def collect_history(
     except DBAPIError as exc:
         await session.rollback()
         if getattr(exc.orig, "sqlstate", None) == "55P03":
-            raise _error(
+            raise history_error(
                 409, "history_busy", "Another operation is using this workspace; retry after it finishes"
             ) from exc
         raise

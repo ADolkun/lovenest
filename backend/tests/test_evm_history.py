@@ -1173,7 +1173,7 @@ async def test_owned_transfer_accepts_qualified_chain_archive_and_rejects_confli
     ]
     assert selected
     assert all(
-        "archive_principal_unqualified" not in owned._movement_reasons(state, identifier) for identifier in selected
+        "archive_principal_unqualified" not in owned.movement_reasons(state, identifier) for identifier in selected
     )
     import uuid
 
@@ -1191,7 +1191,7 @@ async def test_owned_transfer_accepts_qualified_chain_archive_and_rejects_confli
     )
     state["archive_qualification"].clear()
     state["reason_cache"].clear()
-    assert all("archive_principal_unqualified" in owned._movement_reasons(state, identifier) for identifier in selected)
+    assert all("archive_principal_unqualified" in owned.movement_reasons(state, identifier) for identifier in selected)
     del state["archives"][peer_id]
     # Qualification is read-only and must still honor a retained reorg verdict.
     state["archive_qualification"].clear()
@@ -1201,5 +1201,5 @@ async def test_owned_transfer_accepts_qualified_chain_archive_and_rejects_confli
         for transaction in archive.payload["transactions"].values():
             transaction["revision_status"] = "conflicting_or_reorganized"
             transaction["canonical_version"] = None
-    assert all("archive_principal_unqualified" in owned._movement_reasons(state, identifier) for identifier in selected)
+    assert all("archive_principal_unqualified" in owned.movement_reasons(state, identifier) for identifier in selected)
     await session.rollback()  # The synthetic negative state is not persisted.

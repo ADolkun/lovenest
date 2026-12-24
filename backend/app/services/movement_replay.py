@@ -67,7 +67,7 @@ def _replay(transactions: Iterable[AssetTransaction]) -> dict[str, Any]:
         before[str(tx.id)] = deepcopy(lots)
         q = Decimal(str(tx.quantity))
         fee = Decimal(str(tx.fee or 0))
-        movement: dict[str, Any] = getattr(tx, "_movement_read", None) or tx.movement or {}
+        movement: dict[str, Any] = getattr(tx, "qualified_movement", None) or tx.movement or {}
         if tx.kind in KINDS:
             reasons: list[str] = movement.get("missing_links", [])
             missing.update(reasons)

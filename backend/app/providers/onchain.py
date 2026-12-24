@@ -844,7 +844,7 @@ def _within(timestamp: float, since: datetime | None, until: datetime | None) ->
     return until is None or timestamp <= until.timestamp()
 
 
-def _history_time(raw: object) -> datetime | None:
+def history_time(raw: object) -> datetime | None:
     """Unknown/invalid upstream timestamps never become the current instant."""
     if isinstance(raw, bool) or not isinstance(raw, (int, str)):
         return None
@@ -1140,7 +1140,7 @@ async def _solana_transfers(
                 invalid_row = True
                 continue
             cursor = row["signature"]
-            moment = _history_time(row.get("blockTime"))
+            moment = history_time(row.get("blockTime"))
             if moment is not None:
                 stamp = int(moment.timestamp())
                 if previous_time is not None and stamp > previous_time:
@@ -1269,7 +1269,7 @@ async def _solana_transfers(
             unreadable += 1
             continue
         coverage.payloads_read = (coverage.payloads_read or 0) + 1
-        moment = _history_time(tx.get("blockTime")) if isinstance(tx, dict) else None
+        moment = history_time(tx.get("blockTime")) if isinstance(tx, dict) else None
         if moment is not None:
             coverage.observe(moment, examined=True)
         elif isinstance(tx, dict):
@@ -1301,7 +1301,7 @@ async def _solana_transfers(
 
 def _solana_payload_valid(tx: object) -> bool:
     """A reusable transaction observation, independent of address attribution."""
-    if not isinstance(tx, dict) or _history_time(tx.get("blockTime")) is None:
+    if not isinstance(tx, dict) or history_time(tx.get("blockTime")) is None:
         return False
     meta, transaction = tx.get("meta"), tx.get("transaction")
     if not isinstance(meta, dict) or not _solana_error_is_valid(meta) or not isinstance(transaction, dict):
@@ -1339,7 +1339,7 @@ def _solana_deltas(chain: Chain, address: str, signature: str, tx: object) -> li
     """
     if not isinstance(tx, dict):
         return None
-    occurred_at = _history_time(tx.get("blockTime"))
+    occurred_at = history_time(tx.get("blockTime"))
     meta, transaction = tx.get("meta"), tx.get("transaction")
     if occurred_at is None or not isinstance(meta, dict) or not isinstance(transaction, dict):
         return None
@@ -1422,7 +1422,7 @@ async def _evm_transfers(
     found: list[Transfer] = []
     for row in rows:
         amount = _scale(row.get("value"), chain.decimals)
-        occurred = _history_time(row.get("timeStamp"))
+        occurred = history_time(row.get("timeStamp"))
         recipient = str(row.get("to") or "").lower()
         sender = str(row.get("from") or "").lower()
         # A contract creation has no `to`. It is a real transaction but not a
@@ -1527,7 +1527,7 @@ async def _evm_history(
                     stream.finish(False)
                     break
                 rows.extend(page)
-                times = [int(t.timestamp()) for r in page if (t := _history_time(r.get("timeStamp"))) is not None]
+                times = [int(t.timestamp()) for r in page if (t := history_time(r.get("timeStamp"))) is not None]
                 if len(times) == EVM_HISTORY_PAGE and _saturation(times, EVM_HISTORY_PAGE, None) == SATURATED_POOLED:
                     stream.gap("high_activity")
                     saturated = SATURATED_POOLED
@@ -1675,7 +1675,7 @@ async def _blockscout_history(
                     coverage.gap("invalid_row")
                 continue
             page.append(row)
-            moment = _history_time(row["timeStamp"])
+            moment = history_time(row["timeStamp"])
             if moment is not None:
                 if previous_time is not None and row["timeStamp"] > previous_time:
                     coverage.gap("invalid_row")
@@ -1760,7 +1760,7 @@ def _blockscout_row(item: object) -> dict[str, Any] | None:
     }
 
 
-def _etherscan_empty(payload: object) -> bool:
+def etherscan_empty(payload: object) -> bool:
     """Recognize an explicit empty-history response for decoding and reuse."""
     result = payload.get("result") if isinstance(payload, dict) else None
     return (
@@ -1818,7 +1818,7 @@ async def _etherscan_page(
                 isinstance(value, dict)
                 and (
                     (str(value.get("status")) == "1" and isinstance(value.get("result"), list))
-                    or _etherscan_empty(value)
+                    or etherscan_empty(value)
                 )
             ),
         )
@@ -1836,7 +1836,7 @@ async def _etherscan_page(
                 coverage.gap("invalid_row")
                 continue
             rows.append(row)
-            moment = _history_time(row.get("timeStamp"))
+            moment = history_time(row.get("timeStamp"))
             if moment is None:
                 coverage.missing_timestamps += 1
                 coverage.gap("missing_timestamp")
@@ -1846,7 +1846,7 @@ async def _etherscan_page(
         if not coverage.provider_exhausted and not coverage.since_reached:
             coverage.gap("provider_page_limit")
         return rows
-    if _etherscan_empty(payload):
+    if etherscan_empty(payload):
         coverage.pages_read += 1
         coverage.finish(True)
         return []
@@ -2029,7 +2029,7 @@ def _bitcoin_time(tx: dict[str, Any]) -> datetime | None:
     if not isinstance(status, dict) or status.get("confirmed") is not True:
         return None
     block_time = status.get("block_time") if isinstance(status, dict) else None
-    return _history_time(block_time)
+    return history_time(block_time)
 
 
 def _bitcoin_deltas(chain: Chain, tx: dict[str, Any], address: str) -> list[Transfer]:

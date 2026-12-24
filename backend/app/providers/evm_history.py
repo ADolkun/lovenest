@@ -1390,7 +1390,7 @@ async def collect_evm_history(
                                     response.get("result")
                                     if isinstance(response, dict) and str(response.get("status")) == "1"
                                     else []
-                                    if onchain._etherscan_empty(response)
+                                    if onchain.etherscan_empty(response)
                                     else None
                                 )
                                 following = (

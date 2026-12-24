@@ -520,7 +520,7 @@ async def test_coinbase_all_unpriced_reports_omitted_values_not_known_zero(monke
             ]
         ),
     )
-    monkeypatch.setattr(provider, "_usd_prices", AsyncMock(return_value={}))
+    monkeypatch.setattr(provider, "usd_prices", AsyncMock(return_value={}))
     [account] = await provider.get_accounts({})
     assert account.balance_metadata is not None
     assert account.balance_metadata["value_available"] is False
