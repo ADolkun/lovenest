@@ -142,9 +142,9 @@ checks that alone.
 
 Python files only this fork has are also formatted at 120 columns
 (`uv run --locked --project tools ruff format <file>`). Upstream's files keep their
-layout, and so do migrations up to 140, which have run. Our older files are being
-brought up to the strict rules: `.standards.toml` lists what a changed line in them
-may still miss.
+layout, and so do migrations up to 140, which have run. Old lines of those files are
+checked too; `may_miss` in `.standards.toml` lists what they may still miss, and a
+line you change meets every rule.
 
 In Claude Code, trust the folder once: that enables the `stack-intel` MCP server and
 the hooks in `.claude/settings.json`.
