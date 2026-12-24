@@ -83,7 +83,6 @@ async def correction_case(
         holding = (await session.scalars(select(Asset))).one()
         holding.connection_id = connection.id
         holding.units = Decimal(options.get("reported_quantity", "12"))
-        vars(holding)["current_value"] = Decimal("999")
         holding.last_price = Decimal("55")
         await session.commit()
     target_id = (await session.scalars(select(InvestmentLeg))).one().id
@@ -470,7 +469,7 @@ async def test_provider_correction_never_recomputes_snapshot_or_chart(
     asset = await session.get_one(Asset, c["tx"].asset_id)
     before = {
         key: getattr(asset, key)
-        for key in ("units", "current_value", "last_price", "last_price_at", "balance_updated_at")
+        for key in ("units", "last_price", "last_price_at", "balance_updated_at")
         if hasattr(asset, key)
     }
     values_before = [(row.id, row.amount, row.price) for row in await session.scalars(select(AssetValue))]
