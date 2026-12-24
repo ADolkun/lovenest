@@ -1,10 +1,10 @@
 """Synthetic clock/version regressions for independently applicable source revisions."""
 
-from typing import cast
 import uuid
 from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import AsyncMock
 
 import pytest

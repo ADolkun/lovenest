@@ -1,6 +1,5 @@
 """Synthetic collector → durable evidence → crosswalk/API, without financial writes."""
 
-from sqlalchemy.ext.asyncio import AsyncSession
 import asyncio
 import copy
 import json
@@ -15,6 +14,7 @@ import pytest
 import pytest_asyncio
 from fastapi import HTTPException
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account
 from app.models.asset import Asset

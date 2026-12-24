@@ -1,12 +1,11 @@
 """Synthetic recovery overlays preserve sources, unknowns and shared eligibility."""
 
-from app.schemas.recovery_evidence import RecoveryPackage
-from typing import cast
 import csv
 import io
 import json
 import uuid
 from decimal import Decimal
+from typing import cast
 
 import pytest
 from fastapi import HTTPException
@@ -20,6 +19,7 @@ from app.schemas.investment_evidence import EvidenceOpeningBoundary
 from app.schemas.recovery_evidence import (
     RecoveryDetails,
     RecoveryEntryInput,
+    RecoveryPackage,
     RecoveryPreviewRequest,
     RecoveryRetainRequest,
     RecoveryReviewInput,
