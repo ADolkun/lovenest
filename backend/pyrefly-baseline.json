@@ -1,0 +1,613 @@
+{
+  "errors": [
+    {
+      "column": 18,
+      "path": "tests/test_admin_delete_race_postgres.py",
+      "name": "bad-specialization",
+      "concise_description": "`Exception | bool` is not assignable to upper bound `SupportsDunderGT[Any] | SupportsDunderLT[Any]` of type variable `SupportsRichComparisonT`",
+      "severity": "error"
+    },
+    {
+      "column": 23,
+      "path": "tests/test_agent_mcp_servers.py",
+      "name": "bad-assignment",
+      "concise_description": "`str` is not assignable to attribute `commit` with type `LiteralString`",
+      "severity": "error"
+    },
+    {
+      "column": 69,
+      "path": "tests/test_agent_mcp_servers.py",
+      "name": "bad-argument-type",
+      "concise_description": "Argument `str | Unknown` is not assignable to parameter `action` with type `Literal['install', 'remove', 'update']` in function `app.plugins.service.plan`",
+      "severity": "error"
+    },
+    {
+      "column": 49,
+      "path": "tests/test_agent_mcp_servers.py",
+      "name": "bad-argument-type",
+      "concise_description": "Argument `str | Unknown` is not assignable to parameter `action` with type `Literal['install', 'remove', 'update']` in function `app.plugins.service.apply`",
+      "severity": "error"
+    },
+    {
+      "column": 12,
+      "path": "tests/test_agent_memory.py",
+      "name": "unsupported-operation",
+      "concise_description": "`None` is not subscriptable",
+      "severity": "error"
+    },
+    {
+      "column": 12,
+      "path": "tests/test_agent_memory.py",
+      "name": "unsupported-operation",
+      "concise_description": "`None` is not subscriptable",
+      "severity": "error"
+    },
+    {
+      "column": 41,
+      "path": "tests/test_agent_memory.py",
+      "name": "unsupported-operation",
+      "concise_description": "`None` is not subscriptable",
+      "severity": "error"
+    },
+    {
+      "column": 12,
+      "path": "tests/test_agent_memory.py",
+      "name": "unsupported-operation",
+      "concise_description": "`None` is not subscriptable",
+      "severity": "error"
+    },
+    {
+      "column": 15,
+      "path": "tests/test_agents_onboarding.py",
+      "name": "bad-override",
+      "concise_description": "Class member `_Scripted.chat_stream` overrides parent class `LLMProvider` in an inconsistent manner",
+      "severity": "error"
+    },
+    {
+      "column": 26,
+      "path": "tests/test_asset_order.py",
+      "name": "bad-specialization",
+      "concise_description": "`Asset` is not assignable to upper bound `_HasId` of type variable `T`",
+      "severity": "error"
+    },
+    {
+      "column": 26,
+      "path": "tests/test_asset_order.py",
+      "name": "bad-specialization",
+      "concise_description": "`Asset` is not assignable to upper bound `_HasId` of type variable `T`",
+      "severity": "error"
+    },
+    {
+      "column": 18,
+      "path": "tests/test_config.py",
+      "name": "bad-argument-type",
+      "concise_description": "Argument value `Literal[0]` violates Pydantic `ge` constraint `Literal[1]` for field `db_pool_size`",
+      "severity": "error"
+    },
+    {
+      "column": 18,
+      "path": "tests/test_config.py",
+      "name": "bad-argument-type",
+      "concise_description": "Argument value `Literal[-1]` violates Pydantic `ge` constraint `Literal[1]` for field `db_pool_size`",
+      "severity": "error"
+    },
+    {
+      "column": 18,
+      "path": "tests/test_config.py",
+      "name": "bad-argument-type",
+      "concise_description": "Argument value `Literal[-1]` violates Pydantic `ge` constraint `Literal[0]` for field `db_max_overflow`",
+      "severity": "error"
+    },
+    {
+      "column": 18,
+      "path": "tests/test_cross_workspace_group_shares.py",
+      "name": "missing-attribute",
+      "concise_description": "Object of class `object` has no attribute `id`",
+      "severity": "error"
+    },
+    {
+      "column": 37,
+      "path": "tests/test_dated_rate_book.py",
+      "name": "bad-argument-count",
+      "concise_description": "Expected 3 positional arguments, got 4 in function `app.services.fx_rate_service.DatedRateBook.rate`",
+      "severity": "error"
+    },
+    {
+      "column": 53,
+      "path": "tests/test_dated_rate_book.py",
+      "name": "bad-argument-count",
+      "concise_description": "Expected 4 positional arguments, got 5 in function `app.services.fx_rate_service.get_rate`",
+      "severity": "error"
+    },
+    {
+      "column": 9,
+      "path": "tests/test_enable_banking_background_sync.py",
+      "name": "bad-override",
+      "concise_description": "Class member `_ClockOnToday.now` overrides parent class `datetime` in an inconsistent manner",
+      "severity": "error"
+    },
+    {
+      "column": 15,
+      "path": "tests/test_first_look.py",
+      "name": "bad-override",
+      "concise_description": "Class member `_Scripted.chat_stream` overrides parent class `LLMProvider` in an inconsistent manner",
+      "severity": "error"
+    },
+    {
+      "column": 41,
+      "path": "tests/test_fx_rates.py",
+      "name": "unsupported-operation",
+      "concise_description": "Cannot set item in `dict[str, Transaction]`",
+      "severity": "error"
+    },
+    {
+      "column": 55,
+      "path": "tests/test_money_back_totals.py",
+      "name": "bad-argument-type",
+      "concise_description": "Argument `SimpleNamespace` is not assignable to parameter `manifest` with type `Manifest` in function `app.services.plugin_report_service.run_report`",
+      "severity": "error"
+    },
+    {
+      "column": 65,
+      "path": "tests/test_money_back_totals.py",
+      "name": "bad-argument-type",
+      "concise_description": "Argument `SimpleNamespace` is not assignable to parameter `report` with type `Report` in function `app.services.plugin_report_service.run_report`",
+      "severity": "error"
+    },
+    {
+      "column": 51,
+      "path": "tests/test_money_back_totals.py",
+      "name": "bad-argument-type",
+      "concise_description": "Argument `SimpleNamespace` is not assignable to parameter `manifest` with type `Manifest` in function `app.services.plugin_report_service.run_report`",
+      "severity": "error"
+    },
+    {
+      "column": 78,
+      "path": "tests/test_money_back_totals.py",
+      "name": "bad-argument-type",
+      "concise_description": "Argument `SimpleNamespace` is not assignable to parameter `report` with type `Report` in function `app.services.plugin_report_service.run_report`",
+      "severity": "error"
+    },
+    {
+      "column": 69,
+      "path": "tests/test_nul_guard.py",
+      "name": "bad-argument-type",
+      "concise_description": "Argument `() -> Coroutine[Unknown, Unknown, dict[str, bool | bytes | str] | None]` is not assignable to parameter `receive` with type `() -> Awaitable[MutableMapping[str, Any]]` in function `app.core.nul_guard.NulGuardMiddleware.__call__`",
+      "severity": "error"
+    },
+    {
+      "column": 49,
+      "path": "tests/test_oidc_auth.py",
+      "name": "bad-specialization",
+      "concise_description": "`User` is not assignable to upper bound `UserProtocol[Unknown]` of type variable `UP`",
+      "severity": "error"
+    },
+    {
+      "column": 49,
+      "path": "tests/test_operator_accounts.py",
+      "name": "bad-specialization",
+      "concise_description": "`User` is not assignable to upper bound `UserProtocol[Unknown]` of type variable `UP`",
+      "severity": "error"
+    },
+    {
+      "column": 49,
+      "path": "tests/test_password_set_at.py",
+      "name": "bad-specialization",
+      "concise_description": "`User` is not assignable to upper bound `UserProtocol[Unknown]` of type variable `UP`",
+      "severity": "error"
+    },
+    {
+      "column": 49,
+      "path": "tests/test_password_set_at.py",
+      "name": "bad-specialization",
+      "concise_description": "`User` is not assignable to upper bound `UserProtocol[Unknown]` of type variable `UP`",
+      "severity": "error"
+    },
+    {
+      "column": 15,
+      "path": "tests/test_pluggy_card_sign.py",
+      "name": "bad-override",
+      "concise_description": "Class member `_SandboxPluggy.get_holding_trades` overrides parent class `PluggyProvider` in an inconsistent manner",
+      "severity": "error"
+    },
+    {
+      "column": 30,
+      "path": "tests/test_pluggy_transfer_holder.py",
+      "name": "bad-assignment",
+      "concise_description": "`dict[Unknown, Unknown]` is not assignable to dict key `paymentData` with type `int | str`",
+      "severity": "error"
+    },
+    {
+      "column": 15,
+      "path": "tests/test_pluggy_transfer_holder.py",
+      "name": "bad-override",
+      "concise_description": "Class member `_Pluggy.get_holding_trades` overrides parent class `PluggyProvider` in an inconsistent manner",
+      "severity": "error"
+    },
+    {
+      "column": 33,
+      "path": "tests/test_plugin_routines.py",
+      "name": "bad-argument-count",
+      "concise_description": "Expected 4 positional arguments, got 5 in function `tests.test_code_plugins._apply`",
+      "severity": "error"
+    },
+    {
+      "column": 33,
+      "path": "tests/test_plugin_routines.py",
+      "name": "bad-argument-count",
+      "concise_description": "Expected 4 positional arguments, got 5 in function `tests.test_code_plugins._apply`",
+      "severity": "error"
+    },
+    {
+      "column": 9,
+      "path": "tests/test_portfolio_performance_service.py",
+      "name": "bad-argument-type",
+      "concise_description": "Argument `list[tuple[date, float, None]]` is not assignable to parameter `snapshots` with type `list[tuple[date, float, float | None]]` in function `app.services.portfolio_performance_service.snapshot_ledger_flows`",
+      "severity": "error"
+    },
+    {
+      "column": 12,
+      "path": "tests/test_price_history_backfill.py",
+      "name": "missing-attribute",
+      "concise_description": "Object of class `NoneType` has no attribute `closes`",
+      "severity": "error"
+    },
+    {
+      "column": 49,
+      "path": "tests/test_primary_restamp.py",
+      "name": "bad-specialization",
+      "concise_description": "`User` is not assignable to upper bound `UserProtocol[Unknown]` of type variable `UP`",
+      "severity": "error"
+    },
+    {
+      "column": 36,
+      "path": "tests/test_providers_pluggy_trades.py",
+      "name": "not-iterable",
+      "concise_description": "Type `None` is not iterable",
+      "severity": "error"
+    },
+    {
+      "column": 36,
+      "path": "tests/test_providers_pluggy_trades.py",
+      "name": "not-iterable",
+      "concise_description": "Type `None` is not iterable",
+      "severity": "error"
+    },
+    {
+      "column": 36,
+      "path": "tests/test_providers_pluggy_trades.py",
+      "name": "not-iterable",
+      "concise_description": "Type `None` is not iterable",
+      "severity": "error"
+    },
+    {
+      "column": 43,
+      "path": "tests/test_providers_pluggy_trades.py",
+      "name": "not-iterable",
+      "concise_description": "Type `None` is not iterable",
+      "severity": "error"
+    },
+    {
+      "column": 29,
+      "path": "tests/test_providers_pluggy_trades.py",
+      "name": "unsupported-operation",
+      "concise_description": "`None` is not subscriptable",
+      "severity": "error"
+    },
+    {
+      "column": 28,
+      "path": "tests/test_providers_pluggy_trades.py",
+      "name": "not-iterable",
+      "concise_description": "Type `None` is not iterable",
+      "severity": "error"
+    },
+    {
+      "column": 43,
+      "path": "tests/test_providers_pluggy_trades.py",
+      "name": "not-iterable",
+      "concise_description": "Type `None` is not iterable",
+      "severity": "error"
+    },
+    {
+      "column": 43,
+      "path": "tests/test_providers_pluggy_trades.py",
+      "name": "not-iterable",
+      "concise_description": "Type `None` is not iterable",
+      "severity": "error"
+    },
+    {
+      "column": 43,
+      "path": "tests/test_providers_pluggy_trades.py",
+      "name": "not-iterable",
+      "concise_description": "Type `None` is not iterable",
+      "severity": "error"
+    },
+    {
+      "column": 36,
+      "path": "tests/test_providers_pluggy_trades.py",
+      "name": "not-iterable",
+      "concise_description": "Type `None` is not iterable",
+      "severity": "error"
+    },
+    {
+      "column": 36,
+      "path": "tests/test_providers_pluggy_trades.py",
+      "name": "not-iterable",
+      "concise_description": "Type `None` is not iterable",
+      "severity": "error"
+    },
+    {
+      "column": 36,
+      "path": "tests/test_providers_pluggy_trades.py",
+      "name": "not-iterable",
+      "concise_description": "Type `None` is not iterable",
+      "severity": "error"
+    },
+    {
+      "column": 28,
+      "path": "tests/test_providers_pluggy_trades.py",
+      "name": "unsupported-operation",
+      "concise_description": "`None` is not subscriptable",
+      "severity": "error"
+    },
+    {
+      "column": 43,
+      "path": "tests/test_providers_pluggy_trades.py",
+      "name": "not-iterable",
+      "concise_description": "Type `None` is not iterable",
+      "severity": "error"
+    },
+    {
+      "column": 43,
+      "path": "tests/test_providers_pluggy_trades.py",
+      "name": "not-iterable",
+      "concise_description": "Type `None` is not iterable",
+      "severity": "error"
+    },
+    {
+      "column": 20,
+      "path": "tests/test_quota_write_postgres.py",
+      "name": "unsupported-operation",
+      "concise_description": "`None` is not subscriptable",
+      "severity": "error"
+    },
+    {
+      "column": 40,
+      "path": "tests/test_recurring_api.py",
+      "name": "unbound-name",
+      "concise_description": "`monthly_id` may be uninitialized",
+      "severity": "error"
+    },
+    {
+      "column": 46,
+      "path": "tests/test_recurring_multi_year_frequencies.py",
+      "name": "bad-argument-type",
+      "concise_description": "Argument `Literal['every_5_years']` is not assignable to parameter `frequency` with type `Literal['biennial', 'biweekly', 'fourweekly', 'monthly', 'quarterly', 'semiannual', 'triennial', 'weekly', 'yearly'] | None` in function `app.schemas.recurring_transaction.RecurringTransactionUpdate.__init__`",
+      "severity": "error"
+    },
+    {
+      "column": 40,
+      "path": "tests/test_recurring_schedule_edges.py",
+      "name": "bad-argument-type",
+      "concise_description": "Argument `SimpleNamespace` is not assignable to parameter `recurring` with type `RecurringTransaction` in function `app.services.recurring_match_service._bill_policy`",
+      "severity": "error"
+    },
+    {
+      "column": 22,
+      "path": "tests/test_recurring_schedule_edges.py",
+      "name": "bad-argument-type",
+      "concise_description": "Argument `SimpleNamespace` is not assignable to parameter `recurring` with type `RecurringTransaction` in function `app.services.recurring_match_service.advance_past`",
+      "severity": "error"
+    },
+    {
+      "column": 40,
+      "path": "tests/test_recurring_schedule_edges.py",
+      "name": "bad-argument-type",
+      "concise_description": "Argument `SimpleNamespace` is not assignable to parameter `recurring` with type `RecurringTransaction` in function `app.services.recurring_match_service._bill_policy`",
+      "severity": "error"
+    },
+    {
+      "column": 32,
+      "path": "tests/test_recurring_schedule_edges.py",
+      "name": "bad-argument-type",
+      "concise_description": "Argument `SimpleNamespace` is not assignable to parameter `recurring` with type `RecurringTransaction` in function `app.services.recurring_match_service.keyword_hit`",
+      "severity": "error"
+    },
+    {
+      "column": 28,
+      "path": "tests/test_recurring_schedule_edges.py",
+      "name": "bad-argument-type",
+      "concise_description": "Argument `SimpleNamespace` is not assignable to parameter `recurring` with type `RecurringTransaction` in function `app.services.recurring_match_service.keyword_hit`",
+      "severity": "error"
+    },
+    {
+      "column": 32,
+      "path": "tests/test_recurring_schedule_edges.py",
+      "name": "bad-argument-type",
+      "concise_description": "Argument `SimpleNamespace` is not assignable to parameter `recurring` with type `RecurringTransaction` in function `app.services.recurring_match_service.keyword_hit`",
+      "severity": "error"
+    },
+    {
+      "column": 52,
+      "path": "tests/test_reserve_assets.py",
+      "name": "bad-index",
+      "concise_description": "Cannot index into `dict[str, Asset]`",
+      "severity": "error"
+    },
+    {
+      "column": 51,
+      "path": "tests/test_reserve_assets.py",
+      "name": "bad-index",
+      "concise_description": "Cannot index into `dict[str, Asset]`",
+      "severity": "error"
+    },
+    {
+      "column": 28,
+      "path": "tests/test_reserve_assets.py",
+      "name": "bad-index",
+      "concise_description": "Cannot index into `dict[str, Asset]`",
+      "severity": "error"
+    },
+    {
+      "column": 20,
+      "path": "tests/test_reserve_assets.py",
+      "name": "bad-index",
+      "concise_description": "Cannot index into `dict[str, Asset]`",
+      "severity": "error"
+    },
+    {
+      "column": 52,
+      "path": "tests/test_reserve_assets.py",
+      "name": "bad-index",
+      "concise_description": "Cannot index into `dict[str, Asset]`",
+      "severity": "error"
+    },
+    {
+      "column": 51,
+      "path": "tests/test_reserve_assets.py",
+      "name": "bad-index",
+      "concise_description": "Cannot index into `dict[str, Asset]`",
+      "severity": "error"
+    },
+    {
+      "column": 24,
+      "path": "tests/test_reserve_assets.py",
+      "name": "invalid-argument",
+      "concise_description": "Expected a mapping, got dict[Unknown, Unknown] | None",
+      "severity": "error"
+    },
+    {
+      "column": 12,
+      "path": "tests/test_reserve_assets.py",
+      "name": "unsupported-operation",
+      "concise_description": "`None` is not subscriptable",
+      "severity": "error"
+    },
+    {
+      "column": 12,
+      "path": "tests/test_reserve_assets.py",
+      "name": "unsupported-operation",
+      "concise_description": "`None` is not subscriptable",
+      "severity": "error"
+    },
+    {
+      "column": 16,
+      "path": "tests/test_reserve_assets.py",
+      "name": "bad-index",
+      "concise_description": "Cannot index into `dict[str, Asset]`",
+      "severity": "error"
+    },
+    {
+      "column": 107,
+      "path": "tests/test_rule_pack_refresh.py",
+      "name": "bad-argument-type",
+      "concise_description": "`None` is not assignable to field `created_by_user_id` with type `UUID`",
+      "severity": "error"
+    },
+    {
+      "column": 12,
+      "path": "tests/test_shared_rows_classification_postgres.py",
+      "name": "unsupported-operation",
+      "concise_description": "`None` is not subscriptable",
+      "severity": "error"
+    },
+    {
+      "column": 12,
+      "path": "tests/test_shared_rows_classification_postgres.py",
+      "name": "unsupported-operation",
+      "concise_description": "`None` is not subscriptable",
+      "severity": "error"
+    },
+    {
+      "column": 12,
+      "path": "tests/test_shared_rows_classification_postgres.py",
+      "name": "unsupported-operation",
+      "concise_description": "`None` is not subscriptable",
+      "severity": "error"
+    },
+    {
+      "column": 12,
+      "path": "tests/test_shared_rows_classification_postgres.py",
+      "name": "unsupported-operation",
+      "concise_description": "`None` is not subscriptable",
+      "severity": "error"
+    },
+    {
+      "column": 33,
+      "path": "tests/test_shared_rows_classification_postgres.py",
+      "name": "unsupported-operation",
+      "concise_description": "`None` is not subscriptable",
+      "severity": "error"
+    },
+    {
+      "column": 12,
+      "path": "tests/test_shared_rows_classification_postgres.py",
+      "name": "unsupported-operation",
+      "concise_description": "`None` is not subscriptable",
+      "severity": "error"
+    },
+    {
+      "column": 13,
+      "path": "tests/test_shared_rows_classification_postgres.py",
+      "name": "unsupported-operation",
+      "concise_description": "`None` is not subscriptable",
+      "severity": "error"
+    },
+    {
+      "column": 32,
+      "path": "tests/test_shared_rows_classification_postgres.py",
+      "name": "unsupported-operation",
+      "concise_description": "`None` is not subscriptable",
+      "severity": "error"
+    },
+    {
+      "column": 52,
+      "path": "tests/test_shared_rows_classification_postgres.py",
+      "name": "unsupported-operation",
+      "concise_description": "`None` is not subscriptable",
+      "severity": "error"
+    },
+    {
+      "column": 13,
+      "path": "tests/test_shared_rows_classification_postgres.py",
+      "name": "unsupported-operation",
+      "concise_description": "`None` is not subscriptable",
+      "severity": "error"
+    },
+    {
+      "column": 30,
+      "path": "tests/test_shared_rows_classification_postgres.py",
+      "name": "unsupported-operation",
+      "concise_description": "`None` is not subscriptable",
+      "severity": "error"
+    },
+    {
+      "column": 48,
+      "path": "tests/test_shared_rows_classification_postgres.py",
+      "name": "unsupported-operation",
+      "concise_description": "`None` is not subscriptable",
+      "severity": "error"
+    },
+    {
+      "column": 24,
+      "path": "tests/test_sync_settled_scheduled_pending.py",
+      "name": "invalid-argument",
+      "concise_description": "Expected a mapping, got dict[Unknown, Unknown] | None",
+      "severity": "error"
+    },
+    {
+      "column": 12,
+      "path": "tests/test_transaction_fx_stamp_bounds.py",
+      "name": "missing-attribute",
+      "concise_description": "Object of class `NoneType` has no attribute `amount`",
+      "severity": "error"
+    },
+    {
+      "column": 12,
+      "path": "tests/test_transaction_fx_stamp_bounds.py",
+      "name": "missing-attribute",
+      "concise_description": "Object of class `NoneType` has no attribute `amount_primary`",
+      "severity": "error"
+    }
+  ]
+}

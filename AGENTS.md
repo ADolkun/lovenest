@@ -40,7 +40,7 @@ git push -u origin HEAD
 gh pr create --repo ADolkun/lovenest --base lovenest --head sync-main-into-lovenest-YYYYMMDD
 ```
 
-Merge upstream-sync PRs with a merge commit, not squash/rebase. When the `check` group refuses new upstream code, fix it, or list it with a reason in that check's allowlist or an inline disable.
+Merge upstream-sync PRs with a merge commit, not squash/rebase. When the `check` group refuses new upstream code, fix it, or list it with a reason in that check's allowlist or an inline disable. Type errors in upstream's own tests that we have not changed go in `backend/pyrefly-baseline.json` instead: once every other error is fixed, `(cd backend && uv run --no-sync pyrefly check --update-baseline)` rewrites it.
 
 ## Knowledge Authority & Routing
 
