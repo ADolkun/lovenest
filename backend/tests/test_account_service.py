@@ -1800,6 +1800,53 @@ async def test_account_balance_ignores_unconverted_foreign_rows(
     assert balance == pytest.approx(100.0)
 
 
+@pytest.mark.parametrize(
+    ("currency", "amount_account", "amount_primary", "balance", "unconverted"),
+    [
+        ("BRL", None, None, 100, 0),
+        ("brl", None, None, 100, 0),
+        ("CLP", Decimal("2.00"), None, 2, 0),
+        ("CLP", None, Decimal("2.00"), 0, 1),
+    ],
+)
+@pytest.mark.asyncio
+async def test_cash_balance_counts_the_foreign_rows_it_took_as_zero(
+    session: AsyncSession,
+    test_user,
+    test_workspace,
+    currency,
+    amount_account,
+    amount_primary,
+    balance,
+    unconverted,
+):
+    account = await _make_account(session, test_user.id, "Cash count", currency="BRL")
+    row = await _add_txn(session, test_user.id, account.id, 100, "credit", date.today(), currency=currency)
+    row.amount_account = amount_account
+    row.amount_primary = amount_primary
+    await session.commit()
+
+    cash = await account_service.get_cash_balance(session, test_workspace.id, account.id)
+
+    assert cash == (Decimal(balance), unconverted)
+
+
+@pytest.mark.asyncio
+async def test_one_account_reads_as_the_list_reports_it(session: AsyncSession, test_user, test_workspace):
+    account = await _make_account(session, test_user.id, "Closed read", currency="BRL")
+    await _add_txn(session, test_user.id, account.id, 100, "credit", date.today())
+    account.is_closed = True
+    await session.commit()
+
+    one = await account_service.get_account_with_balances(session, account.id, test_workspace.id)
+    listed = await get_accounts(session, test_workspace.id, include_closed=True, account_id=account.id)
+
+    assert listed == [one]
+    assert one is not None
+    assert one["balance_explanation"].coverage == "complete"
+    assert await account_service.get_cash_balance(session, uuid.uuid4(), account.id) is None
+
+
 @pytest.mark.asyncio
 async def test_balance_counts_a_same_currency_row_stored_with_other_case(
     session: AsyncSession, test_user, test_workspace
