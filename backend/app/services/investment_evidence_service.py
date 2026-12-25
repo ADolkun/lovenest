@@ -1327,16 +1327,8 @@ async def _link(
             )
         )
         if target is None:
-            tx = await session.scalar(
-                select(AssetTransaction)
-                .join(Asset)
-                .where(
-                    AssetTransaction.id == allocation.leg_id,
-                    AssetTransaction.workspace_id == workspace_id,
-                    Asset.group_id == group_id,
-                    Asset.workspace_id == workspace_id,
-                )
-            )
+            ledger = (await load_state(session, workspace_id, group_id))[5]
+            tx = next((row for row in ledger if row.id == allocation.leg_id), None)
             if tx is None:
                 raise HTTPException(404, "Target leg not found")
             if tx.kind == "split":
