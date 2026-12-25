@@ -7,6 +7,9 @@
   "prConcurrentLimit": 5,
   "labels": ["dependencies"],
   "rangeStrategy": "update-lockfile",
+  "constraints": {
+    "npm": "11.x"
+  },
   "lockFileMaintenance": {
     "enabled": true,
     "schedule": ["before 8am on the first day of the month"]
@@ -32,6 +35,12 @@
       "matchManagers": ["npm"],
       "matchPackageNames": ["typescript"],
       "allowedVersions": "<6.1.0"
+    },
+    {
+      "description": "Renovate also reads `constraints` above as a dependency and would offer npm 12. Drop this rule and the constraint together once a release of npm 12 carries npm/cli#9818.",
+      "matchManagers": ["renovate-config"],
+      "matchDepNames": ["npm"],
+      "allowedVersions": "<12"
     },
     {
       "matchManagers": ["github-actions"],
