@@ -470,9 +470,13 @@ describe('AccountsPage last sync failure', () => {
     await vi.waitFor(() => expect(toast.error).toHaveBeenCalledWith(t(key)))
   })
 
-  it('warns that a plugin connection is busy instead of calling it disconnected (#2037)', async () => {
+  it.each([
+    'connection_busy',
+    // Another sync or edit of the workspace holds the investment rows.
+    'investment_busy',
+  ])('warns that the connection is busy instead of blaming it (%s, #2037)', async (code) => {
     api.connectionsList.mockResolvedValue([makeConnection({ id: 'conn-ok', status: 'active' })])
-    api.sync.mockRejectedValue(syncError(409, { message: 'The connection is busy', code: 'connection_busy' }))
+    api.sync.mockRejectedValue(syncError(409, { message: 'The connection is busy', code }))
     const { user } = renderWithProviders(<AccountsPage />, { route: '/accounts' })
 
     await user.click(await screen.findByRole('button', { name: t('accounts.sync') }))

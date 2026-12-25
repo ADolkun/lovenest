@@ -132,6 +132,7 @@ from app.services import quota_service
 from app.services import category_line_service, notification_service, reconciliation_service, recurring_match_service
 from app.services import reimbursement_service
 from app.services import recurring_detection_service
+from app.services.owned_transfer_service import InvestmentBusyError
 from app.services.card_credits import (
     bill_closing_date,
     compute_bill_close_date,
@@ -13034,6 +13035,15 @@ async def _sync_connection(
                 created_accounts=reg_committed_accounts,
                 institution_ids=reg_committed_institution_ids,
             )
+        raise
+    except InvestmentBusyError:
+        # Another writer's turn says nothing about this connection: keep its
+        # status and diagnostic, and let the next run import what this one could not.
+        await _rollback_sync_attempt(session, sync_savepoint)
+        await _set_sync_status_if_current(
+            session, connection_id, sync_start_version, sync_start_status, sync_start_error_account_id,
+        )
+        await session.commit()
         raise
     except Exception as exc:
         # Mark connection as errored so UI shows reconnect banner. If some

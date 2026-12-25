@@ -20,6 +20,7 @@ from app.plugins.provider import PLUGIN_PROVIDER_PREFIX
 from app.providers.base import ProviderNotConfiguredError
 from app.services import connection_service, quota_service
 from app.services.connection_service import SyncOutcome
+from app.services.owned_transfer_service import InvestmentBusyError
 from app.services.workspace_status_service import in_active_workspace, is_suspended
 
 logger = logging.getLogger(__name__)
@@ -272,6 +273,10 @@ async def _sync_stale(session_maker) -> dict:
                 connection_service.ConnectionReconnectedError,
             ) as exc:
                 logger.info("Skipping connection %s: %s", conn_id, exc)
+                continue
+            except InvestmentBusyError:
+                # Another writer's turn, not a failure: no backoff, the next run retries.
+                logger.info("Skipping connection %s: the workspace's investments are being written", conn_id)
                 continue
             except ProviderNotConfiguredError as exc:
                 # Actionable one-liner instead of a buried traceback: this
