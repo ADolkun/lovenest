@@ -2055,6 +2055,7 @@ async def get_account_summary(
             Transaction.source != "opening_balance",
             forecast_condition,
             summary_filter,
+            ~credit_card_refund_filter(),
         ))
     )
     forecast_income = float(forecast_income_result.scalar() or 0)
