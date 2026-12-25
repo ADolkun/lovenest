@@ -8,7 +8,7 @@ paths:
 
 - **Shared primitives first.** Buttons, dialogs, tables, selects and tooltips come from `src/components/ui/` (Radix-backed); compose classes with `cn`, never template strings.
 - **Links that look like buttons** are `<Button asChild><Link to="...">` with `Link` from `react-router-dom` (`src/components/balance-details.tsx`).
-- **Icon-only controls need an accessible name.** `lovenest/button-has-name` (`frontend/eslint-rules/button-has-name.js`) refuses a `Button` or `button` that holds only elements and no `aria-label`, `title` or possible text; a `title` passes, `aria-label` reads better.
+- **Name an icon-only control with `aria-label`**; a `title` passes `lovenest/button-has-name` but reads worse.
 - **Classes must produce CSS.** `frontend/eslint.lovenest.js` refuses unknown and conflicting Tailwind classes in `className` and `cn`/`cva` calls. It and the button rule cover upstream files too: at a sync, fix a hit in new upstream code, or list it with the reason (the class in `eslint.lovenest.js`; for a button, `eslint-disable-next-line lovenest/button-has-name -- <reason>` in a comment).
 - **A label under `hidden sm:inline` names nothing on a phone.** Give the button an `aria-label`, or use `sr-only sm:not-sr-only`.
 - **Selectable buttons set `aria-pressed`** (`src/components/transactions-view-switcher.tsx`, `src/components/positions-tab.tsx`).
