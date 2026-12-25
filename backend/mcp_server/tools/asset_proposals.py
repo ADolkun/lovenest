@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date as _date
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Any
 
 from sqlalchemy import Numeric, func, select
@@ -86,10 +86,13 @@ def _bounded_asset_numeric(
         return value
     integer_digits = col_type.precision - col_type.scale
     quantum = Decimal(1).scaleb(-col_type.scale)
-    ceiling = Decimal(10) ** integer_digits - quantum
-    rounded = value.quantize(quantum, rounding=ROUND_HALF_UP)
-    if abs(rounded) > ceiling:
-        raise ValueError(f"{field} must be at most {ceiling}")
+    # Room for every digit of the column: the default context keeps 28.
+    with localcontext(prec=col_type.precision + 1):
+        ceiling = Decimal(10) ** integer_digits - quantum
+        # Compared first: rounding a number past the column raises.
+        rounded = value if abs(value) > ceiling else value.quantize(quantum, rounding=ROUND_HALF_UP)
+        if abs(rounded) > ceiling:
+            raise ValueError(f"{field} must be at most {ceiling}")
     if not allow_zero and rounded <= 0:
         raise ValueError(f"{field} must be greater than zero")
     return rounded

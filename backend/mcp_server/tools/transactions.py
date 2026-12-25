@@ -10,7 +10,15 @@ from app.services import transaction_service
 from app.services._query_filters import reporting_date_value, transfer_ids
 from mcp_server.auth import CallContext
 from mcp_server.registry import ToolInputError, tool
-from mcp_server.tools._helpers import num, parse_bool, parse_date, parse_uuid, parse_uuid_list, resolve_workspace_id
+from mcp_server.tools._helpers import (
+    num,
+    parse_bool,
+    parse_date,
+    parse_uuid,
+    parse_uuid_list,
+    resolve_workspace_id,
+    workspace_accounts,
+)
 
 
 _STATUS_ALIASES = {"all": None, "any": None, "both": None, "": None, "posted": "posted", "pending": "pending"}
