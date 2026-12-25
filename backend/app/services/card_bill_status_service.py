@@ -26,7 +26,7 @@ from app.models.account import Account
 from app.models.category import Category
 from app.models.credit_card_bill import CreditCardBill
 from app.models.transaction import Transaction
-from app.services._query_filters import is_not_ignored, signed_amount_expr
+from app.services._query_filters import has_valid_transfer_pair, is_not_ignored, signed_amount_expr
 from app.services.card_credits import (
     is_card_payment_credit,
     reported_closing_date,
@@ -282,7 +282,7 @@ async def _payment_credits(
         .exists()
     )
     rows = await session.execute(
-        select(Transaction, Category, posted_leg)
+        select(Transaction, Category, posted_leg, has_valid_transfer_pair())
         .outerjoin(Category, Transaction.category_id == Category.id)
         .where(
             Transaction.account_id.in_(accounts),
@@ -297,8 +297,8 @@ async def _payment_credits(
         )
     )
     payments: dict[uuid.UUID, list[PaymentCredit]] = defaultdict(list)
-    for tx, category, left_the_payer in rows.all():
-        if not is_card_payment_credit(tx, category):
+    for tx, category, left_the_payer, paired in rows.all():
+        if not is_card_payment_credit(tx, category, paired=bool(paired)):
             continue
         payments[tx.account_id].append(PaymentCredit(
             transaction_id=tx.id,
