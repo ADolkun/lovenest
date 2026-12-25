@@ -387,15 +387,17 @@ async def test_a_copy_of_a_wallet_keeps_its_account(session: AsyncSession) -> No
 
 
 @pytest.mark.asyncio
-async def test_a_settlement_of_another_workspace_keeps_the_receivers_transaction(session: AsyncSession) -> None:
-    receiver = await _owner(session)
-    payer = await _owner(session, "payer@example.com")
-    received = await _add(session, "transactions", receiver)
-    settlement = await _add(session, "group_settlements", payer, receiver_transaction_id=received)
+@pytest.mark.parametrize("restored", ["receiver", "payer"])
+async def test_a_settlement_keeps_the_receivers_transaction_of_another_workspace(
+    session: AsyncSession, restored: str
+) -> None:
+    owners = {"receiver": await _owner(session), "payer": await _owner(session, "payer@example.com")}
+    received = await _add(session, "transactions", owners["receiver"])
+    settlement = await _add(session, "group_settlements", owners["payer"], receiver_transaction_id=received)
     await session.commit()
-    archive = await _export(session, receiver)
+    archive = await _export(session, owners[restored])
 
-    await _restore_archive(session, receiver, archive)
+    await _restore_archive(session, owners[restored], archive)
 
     assert await _link(session, "group_settlements", "receiver_transaction_id", settlement) == received
 
