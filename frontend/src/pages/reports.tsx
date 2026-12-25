@@ -528,6 +528,7 @@ export default function ReportsPage() {
     if (!reportsLayout.ready || !pluginReportsSettled) return
     if (!openedOnLayout.current) {
       openedOnLayout.current = true
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- upstream's effect, kept as written so syncs stay clean
       if (activeTab !== firstShown) handleSelectTab(firstShown)
       return
     }
@@ -557,6 +558,7 @@ export default function ReportsPage() {
     // A named report is selected even if it looks current: the layout may
     // have queued its own first tab in this same render, after `activeTab`
     // was read.
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- upstream's effect, kept as written so syncs stay clean
     if (urlTab) handleSelectTab(tab.key)
     if (urlRange && tab.rangeOptions.some((r) => r.key === urlRange)) {
       setRangeKey(urlRange)

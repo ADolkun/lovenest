@@ -229,8 +229,6 @@ function transferLegFixture(pairId: string | null, over: Partial<Transaction> = 
     effective_bill_date: null,
     splits: [],
     is_ignored: false,
-    reimbursement_links: [],
-    effective_date: '2026-10-15',
     ...over,
     reporting_date_override: over.reporting_date_override ?? null,
   }

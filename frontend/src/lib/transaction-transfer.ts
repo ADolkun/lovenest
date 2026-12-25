@@ -3,7 +3,13 @@ import type { Transaction } from '@/types'
 /**
  * Whether a transaction reads as a transfer in row-level indicators.
  *
- * A transaction is a transfer when one of these holds:
+ * The server's `is_transfer` decides when the row carries it: it is the rule
+ * the totals use, and a pair id or a category alone cannot tell (a pair whose
+ * other leg is gone still counts, and so does a card refund filed under a
+ * transfer category).
+ *
+ * Without the flag (rows an endpoint did not classify, projected recurring
+ * rows) a transaction is a transfer when one of these holds:
  * - it is part of a linked transfer pair;
  * - every part of it that still counts sits in a category flagged
  *   `treat_as_transfer`: its category on a plain row, every line on a split.
@@ -23,9 +29,10 @@ import type { Transaction } from '@/types'
 export function isTransferTransaction(
   tx: Pick<
     Transaction,
-    'transfer_pair_id' | 'category' | 'has_category_lines' | 'category_lines'
+    'transfer_pair_id' | 'category' | 'has_category_lines' | 'category_lines' | 'is_transfer'
   >,
 ): boolean {
+  if (tx.is_transfer != null) return tx.is_transfer
   if (tx.transfer_pair_id) return true
   if (tx.has_category_lines && tx.category_lines?.length) {
     // The split's own category is null, so its parts are what decide. Same

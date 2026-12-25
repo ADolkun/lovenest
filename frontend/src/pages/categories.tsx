@@ -68,7 +68,6 @@ export default function CategoriesPage() {
   const [formTreatAsTransfer, setFormTreatAsTransfer] = useState(false)
   const [formIsIncome, setFormIsIncome] = useState(false)
   const [formIgnoreTransfer, setFormIgnoreTransfer] = useState(false)
-  const [formIsIncome, setFormIsIncome] = useState(false)
   const [groupDialogOpen, setGroupDialogOpen] = useState(false)
   const [editingGroup, setEditingGroup] = useState<CategoryGroup | null>(null)
   const [groupFormIcon, setGroupFormIcon] = useState('folder')
@@ -332,14 +331,6 @@ export default function CategoriesPage() {
             title={t('categories.ignoreTransferDesc')}
           >
             {t('categories.ignoreTransferBadge')}
-          </span>
-        )}
-        {cat.is_income && (
-          <span
-            className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-muted text-muted-foreground border border-border shrink-0"
-            title={t('categories.isIncomeDesc')}
-          >
-            {t('categories.isIncomeBadge')}
           </span>
         )}
       </div>
@@ -629,18 +620,6 @@ export default function CategoriesPage() {
                   <div className="flex-1 min-w-0">
                     <span className="text-sm font-medium text-foreground">{t('categories.ignoreTransfer')}</span>
                     <p className="text-xs text-muted-foreground mt-0.5">{t('categories.ignoreTransferDesc')}</p>
-                  </div>
-                </label>
-                <label className="flex items-start gap-3 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={formIsIncome}
-                    onChange={(e) => setFormIsIncome(e.target.checked)}
-                    className="h-4 w-4 mt-0.5 rounded border-border shrink-0"
-                  />
-                  <div className="flex-1 min-w-0">
-                    <span className="text-sm font-medium text-foreground">{t('categories.isIncome')}</span>
-                    <p className="text-xs text-muted-foreground mt-0.5">{t('categories.isIncomeDesc')}</p>
                   </div>
                 </label>
               </div>

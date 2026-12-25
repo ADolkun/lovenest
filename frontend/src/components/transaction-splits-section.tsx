@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useDisplayLocale } from '@/hooks/use-display-locale'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -126,7 +126,7 @@ export function TransactionSplitsSection({
   const paybackSeededRef = useRef(!value && !!settledBy?.length)
   // Once rows have been hydrated for the seeded value, stop applying
   // it — further edits are user-driven.
-  const [hydrated, setHydrated] = useState(false)
+  const hydratedRef = useRef(false)
 
   const queryClient = useQueryClient()
   const [isCreatingGroup, setIsCreatingGroup] = useState(false)
@@ -136,11 +136,10 @@ export function TransactionSplitsSection({
   const [newGroupNotes, setNewGroupNotes] = useState('')
 
   // Sync newGroupCurrency default value if currency prop changes.
-  const [previousCurrency, setPreviousCurrency] = useState(currency)
-  if (previousCurrency !== currency) {
-    setPreviousCurrency(currency)
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- upstream's effect, kept as written so syncs stay clean
     setNewGroupCurrency(currency)
-  }
+  }, [currency])
 
   const createGroupMutation = useMutation({
     mutationFn: (payload: GroupCreatePayload) => groupsApi.create(payload),
@@ -194,10 +193,13 @@ export function TransactionSplitsSection({
   }
 
   // Reset creation state if splits are disabled
-  if (!enabled && (isCreatingGroup || isAddingMember)) {
-    setIsCreatingGroup(false)
-    setIsAddingMember(false)
-  }
+  useEffect(() => {
+    if (!enabled) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- upstream's effect, kept as written so syncs stay clean
+      setIsCreatingGroup(false)
+      setIsAddingMember(false)
+    }
+  }, [enabled])
 
   const { data: groups } = useQuery({
     queryKey: ['groups'],
@@ -214,22 +216,15 @@ export function TransactionSplitsSection({
   // value (edit flow), look up which group the existing split members
   // belong to so the dialog opens on the right one. Otherwise fall back
   // to the first group.
-  if (enabled && !groupId && groups?.length) {
-    const seededIds = new Set((seed?.splits ?? []).map((s) => s.group_member_id))
-    const match = groups.find((g) => g.members.some((m) => seededIds.has(m.id)))
-    setGroupId(match?.id ?? groups[0].id)
-  }
-
-  const [previousGroup, setPreviousGroup] = useState<typeof group>(undefined)
-  if (group && group !== previousGroup) {
-    setPreviousGroup(group)
-    if (!hydrated || previousGroup?.id !== group.id) {
-      setRows(buildRows(group, hydrated ? null : seed))
-    } else {
-      const prevMap = new Map(rows.map((row) => [row.member_id, row]))
-      setRows(group.members.map((member) => prevMap.get(member.id) ?? {
-        member_id: member.id, selected: false, amount: '', percent: '',
-      }))
+  useEffect(() => {
+    if (!enabled || groupId || !groups || groups.length === 0) return
+    const seededIds = new Set((seedRef.current?.splits ?? []).map((s) => s.group_member_id))
+    if (seededIds.size > 0) {
+      const match = groups.find((g) => g.members.some((m) => seededIds.has(m.id)))
+      if (match) {
+        setGroupId(match.id)
+        return
+      }
     }
     setGroupId(groups[0].id)
   }, [enabled, groupId, groups])

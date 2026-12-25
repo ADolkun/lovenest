@@ -6,6 +6,7 @@ import {
   formatCompactCurrency,
   formatCompactNumber,
   formatCurrency,
+  formatExactDecimal,
   formatOutflow,
   formatSignedAmount,
   formatUnits,
@@ -18,11 +19,32 @@ import {
   unitsInputValue,
 } from '@/lib/format'
 
+it.each([
+  ['140.000000000000000000000000000000000000', '140'],
+  ['0.000000000000000000', '0'],
+  ['0E-18', '0'],
+  ['-0.000E+12', '0'],
+  ['+0.000', '0'],
+  ['0.00000000000000000100', '0.000000000000000001'],
+  ['9007199254740993.12345678901234567800', '9007199254740993.123456789012345678'],
+  ['-12.3400', '-12.34'],
+  ['1000', '1000'],
+  ['1E-18', '1E-18'],
+])('displays exact decimal %s as %s without numeric conversion', (value, expected) => {
+  expect(formatExactDecimal(value)).toBe(expected)
+})
+
 describe('formatUnits', () => {
   it('writes the smallest quantity as a plain decimal in the account language', () => {
     expect(formatUnits(0.00000001, 'pt-BR')).toBe('0,00000001')
     expect(formatUnits(0.00000001, 'en-US')).toBe('0.00000001')
     expect(formatUnits(1.628024, 'pt-BR')).toBe('1,628024')
+  })
+
+  it('keeps the eighteen decimals a holding is stored with', () => {
+    expect(formatUnits(1e-18, 'en-US')).toBe('0.000000000000000001')
+    expect(formatUnits(0.000000000123, 'pt-BR')).toBe('0,000000000123')
+    expect(formatUnits(0.1, 'en-US')).toBe('0.1')
   })
 
   it('keeps whole and two-decimal quantities as before', () => {
@@ -33,6 +55,11 @@ describe('formatUnits', () => {
 })
 
 describe('unitsInputValue', () => {
+  it('does not round a stored holding on the way into a form', () => {
+    expect(unitsInputValue(1e-18)).toBe('0.000000000000000001')
+    expect(unitsInputValue(0.000000000123)).toBe('0.000000000123')
+  })
+
   it('fills a number input without an exponent', () => {
     expect(unitsInputValue(0.00000001)).toBe('0.00000001')
     expect(unitsInputValue(10)).toBe('10')

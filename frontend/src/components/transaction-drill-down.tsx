@@ -11,6 +11,7 @@ import { ProjectedTransactionBadge } from '@/components/projected-transaction-ba
 import { ReportingDateBadge } from '@/components/reporting-date-badge'
 import { listDate } from '@/lib/list-date'
 import { sumDrillDownTotals } from '@/lib/drill-down-totals'
+import { compareTransactionAmountsDesc } from '@/lib/transaction-sort'
 import { hasOpenDialog, isInsideOverlayLayer } from '@/lib/overlay-layers'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useAuth } from '@/contexts/auth-context'
@@ -22,6 +23,7 @@ import { getAccountLabel } from '@/lib/account-utils'
 
 export type DrillDownFilter = {
   title: string
+  // Newest first unless the panel opened from a figure where size matters.
   sort?: 'date' | 'amount'
   category_id?: string
   // Any of several categories (e.g. every category of a group).
@@ -64,17 +66,12 @@ export type DrillDownFilter = {
   outflowTotal?: boolean
 }
 
-const PNL_GROUP_TYPE = { income: 'credit', expenses: 'debit' } as const
-
 type DisplayItem = {
   key: string
   description: string
   date: string
-  orderDate: string
   type: 'debit' | 'credit'
   amount: number
-  linkedAmount: number
-  linkCount: number
   amountPrimary: number | null
   currency: string
   categoryIcon: string | null
@@ -156,15 +153,12 @@ export function TransactionDrillDown({
         open_accounts_only: filter?.openAccountsOnly,
         account_id: filter?.account_id,
         account_ids: filter?.account_ids,
-        type: filter?.pnl_group ? undefined : filter?.type,
-        pnl_group: filter?.pnl_group,
+        type: filter?.type,
         from: filter?.from,
         to: filter?.to,
         status: filter?.realizedOnly ? 'posted' : undefined,
         limit: 200,
         user_pnl_only: true,
-        sort_by: filter?.sort ?? 'date',
-        sort_dir: 'desc' as const,
       }
       const first = await transactionsApi.list({ ...params, page: 1 })
       const items = [...first.items]
@@ -197,18 +191,12 @@ export function TransactionDrillDown({
   const loading = !noAccounts && (isLoading || projectionsLoading)
   const loadError = !noAccounts && (isError || projectionsError)
 
-  // The direction a P&L group is made of. Projections carry no category flags
-  // to place an offset by, so a group keeps only the projections of this type.
-  const groupType = filter?.pnl_group ? PNL_GROUP_TYPE[filter.pnl_group] : filter?.type
-
   // Merge real + projected transactions, filtering projected by drill-down criteria
   const displayItems = useMemo((): DisplayItem[] => {
     const items: DisplayItem[] = []
     if (noAccounts) return items
 
     for (const tx of data?.items ?? []) {
-      // An inert link moves no figure, so the panel leaves it out too.
-      const linksInEffect = tx.reimbursement_links.filter((link) => link.in_effect)
       // Category splits and group splits are mutually exclusive in the API.
       // Keep the category-matched part and its converted amount authoritative;
       // otherwise apply the viewer's group share for unfiltered Budgets.
@@ -285,8 +273,6 @@ export function TransactionDrillDown({
         // The excess of a row paid back more than in full counts on the other side.
         type: (!tx.reimbursement_excess ? tx.type : tx.type === 'debit' ? 'credit' : 'debit') as 'debit' | 'credit',
         amount,
-        linkedAmount: linkedTotal(linksInEffect) * listedFraction,
-        linkCount: linksInEffect.length,
         amountPrimary,
         currency: tx.currency,
         categoryIcon: (matchedLine?.category ?? tx.category)?.icon ?? null,
@@ -342,8 +328,6 @@ export function TransactionDrillDown({
           date: ptDate,
           type: pt.type,
           amount: share,
-          linkedAmount: 0,
-          linkCount: 0,
           amountPrimary: pt.amount_primary != null ? pt.amount_primary * ratio : null,
           currency: pt.currency,
           categoryIcon: null,
@@ -367,8 +351,6 @@ export function TransactionDrillDown({
           date: ptDate,
           type: pt.type,
           amount: share,
-          linkedAmount: 0,
-          linkCount: 0,
           amountPrimary: pt.amount_primary != null ? pt.amount_primary * ratio : null,
           currency: pt.currency,
           categoryIcon: matchedParts[0].category_icon,
@@ -390,8 +372,6 @@ export function TransactionDrillDown({
         date: ptDate,
         type: pt.type,
         amount: pt.amount,
-        linkedAmount: 0,
-        linkCount: 0,
         amountPrimary: pt.amount_primary ?? null,
         currency: pt.currency,
         categoryIcon: pt.category_icon,
@@ -406,11 +386,10 @@ export function TransactionDrillDown({
       })
     }
 
-    items.sort(filter?.sort === 'amount'
-      ? compareTransactionAmountsDesc
-      : (a, b) => b.orderDate.localeCompare(a.orderDate))
+    // Both sorts are stable: rows that tie keep the server's order.
+    items.sort(filter?.sort === 'amount' ? compareTransactionAmountsDesc : (a, b) => b.date.localeCompare(a.date))
     return items
-  }, [data, projectedTxs, filter, groupType, isAccrual, noAccounts, useViewerShare, user?.id])
+  }, [data, projectedTxs, filter, noAccounts, useViewerShare, user?.id])
 
   const accountLabels = useMemo(
     () => new Map(
@@ -643,15 +622,6 @@ export function TransactionDrillDown({
                           {mask(formatCurrency(Math.abs(item.amountPrimary), userCurrency, locale))}
                         </span>
                       </div>
-                    )}
-                    {item.linkCount > 0 && (
-                      <p className="text-[10px] text-muted-foreground tabular-nums">
-                        {item.type === 'credit'
-                          ? t('transactions.appliedToExpenses', { count: item.linkCount })
-                          : t('transactions.reimbursedAmount', {
-                              amount: mask(formatCurrency(item.linkedAmount, item.currency, locale)),
-                            })}
-                      </p>
                     )}
                   </div>
                   {onTransactionClick && item.transaction && !item.isProjected && (

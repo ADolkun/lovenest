@@ -211,10 +211,10 @@ describe('IncomeExpenseStatement', () => {
     expect(JSON.parse(screen.getByTestId('drill-down').textContent!)).toMatchObject({
       uncategorized: true,
       sharedAsUncategorized: true,
-      pnl_group: 'expenses',
+      type: 'expense',
       ownShare: true,
+      ownShareCredits: true,
     })
-    expect(JSON.parse(screen.getByTestId('drill-down').textContent!)).not.toHaveProperty('type')
   })
 
   it('lists the uncategorized income row by P&L class, not by credit type', async () => {
@@ -233,8 +233,16 @@ describe('IncomeExpenseStatement', () => {
     // A credit that offsets spending is in the expense row, so asking for
     // every credit would list more than the income cell adds up.
     const filter = JSON.parse(screen.getByTestId('drill-down').textContent!)
-    expect(filter).toMatchObject({ uncategorized: true, pnl_group: 'income' })
-    expect(filter).not.toHaveProperty('type')
+    expect(filter).toMatchObject({ uncategorized: true, type: 'income' })
+  })
+
+  it('counts only the own part of a split or settled credit in a category list', async () => {
+    const { user } = renderWithProviders(<Statement />)
+    const living = (await screen.findByText('Living')).closest('tr')!
+
+    await user.click(within(living).getAllByRole('button', { name: t('reports.statementViewTransactions') }).at(-1)!)
+
+    expect(JSON.parse(screen.getByTestId('drill-down').textContent!)).toMatchObject({ ownShare: true, ownShareCredits: true })
   })
 
   it('counts full amounts in the drill-down when the statement is scoped to accounts', async () => {
@@ -246,6 +254,7 @@ describe('IncomeExpenseStatement', () => {
     expect(JSON.parse(screen.getByTestId('drill-down').textContent!)).toMatchObject({
       account_ids: ['acct-1'],
       ownShare: false,
+      ownShareCredits: false,
     })
   })
 
