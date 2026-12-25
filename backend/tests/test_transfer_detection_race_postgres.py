@@ -74,7 +74,7 @@ async def _insert(
         user_id=user_id,
         workspace_id=account.workspace_id,
         account_id=account.id,
-        description=f"Racing {kind} {amount}",
+        description=f"Racing {kind} {amount} TRANSFER REF 55501234",
         amount=amount,
         currency=account.currency,
         date=day,
