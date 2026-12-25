@@ -19,12 +19,13 @@ import asyncio
 from collections import Counter, defaultdict
 from pathlib import Path
 import sys
-from typing import cast
+from typing import Any, cast
 from uuid import UUID
 
 from sqlalchemy import inspect, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import CursorResult
+from sqlalchemy.orm import InstrumentedAttribute
 
 # This script is called directly from ``backend/scripts``. Make the backend
 # package importable without requiring callers to configure PYTHONPATH.
@@ -82,7 +83,7 @@ async def main(apply: bool, workspace_id: UUID | None) -> int:
             account_names[account_id] = account_name
             account_types[account_id] = account_type
 
-        columns = [
+        columns: list[InstrumentedAttribute[Any]] = [
             Transaction.id,
             Transaction.workspace_id,
             Transaction.account_id,

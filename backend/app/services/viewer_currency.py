@@ -25,9 +25,9 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Optional
+from typing import Any, Optional
 
-from sqlalchemy import and_, case, func, literal, select
+from sqlalchemy import ColumnElement, SQLColumnExpression, and_, case, func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -157,7 +157,7 @@ class ViewerCurrency:
         source = _usd_rate_on(owner_stamp, on_date)
         # A pair with no stored rate reads 1:1, like `fx_rate_service.convert`.
         ratio = func.coalesce(target / func.nullif(source, 0), 1)
-        whens = []
+        whens: list[tuple[ColumnElement[bool], SQLColumnExpression[Any]]] = []
         if same_currency_shortcut:
             whens.append(
                 (
@@ -237,7 +237,7 @@ class ViewerCurrency:
 async def _usd_rate(session: AsyncSession, currency: str, on_date: date) -> Optional[Decimal]:
     if currency == "USD":
         return Decimal("1")
-    return await session.scalar(select(_usd_rate_on(currency, on_date)))
+    return await session.scalar(select(func.coalesce(*_usd_rate_lookups(currency, on_date))))
 
 
 async def viewer_currency(
