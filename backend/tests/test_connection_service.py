@@ -1,3 +1,4 @@
+import contextlib
 import uuid
 from copy import deepcopy
 from dataclasses import replace
@@ -14932,3 +14933,26 @@ async def test_a_holding_stays_counted_until_its_sale_date(
     owners = await _counted_holdings(session, conn, [holding] if fetched else None)
 
     assert [owner.value for owner in owners] == ([Decimal("300")] if counted else [])
+
+
+@pytest.mark.parametrize(
+    ("operation", "options", "refused"),
+    [("delete_connection", {}, True), ("delete_connection", {"keep_accounts": True}, False),
+     ("unlink_connection", {}, True)],
+    ids=["delete", "disconnect", "unlink"],
+)
+@pytest.mark.asyncio
+async def test_removing_a_connection_keeps_what_retained_ownership_points_at(
+    session: AsyncSession, test_user, test_workspace, operation, options, refused
+):
+    from app.services import connection_service
+
+    conn = await _make_connection(session, test_user.id, "Retained Wallet")
+    guard = AsyncMock(side_effect=RuntimeError("retained ownership"))
+    with patch("app.services.owned_transfer_service.guard_scope_mutation", guard), (
+        pytest.raises(RuntimeError, match="retained ownership") if refused else contextlib.nullcontext()
+    ):
+        await getattr(connection_service, operation)(session, conn.id, test_workspace.id, **options)
+
+    assert guard.await_count == refused
+    assert await session.get(BankConnection, conn.id) is not None
