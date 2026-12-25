@@ -300,6 +300,8 @@ export function PortfolioPerformance({
       }
     }
     if (changed) {
+      // A benchmark renamed or deleted elsewhere also has to be rewritten in storage.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setSelected(next)
       writeBenchmarkSelections(workspaceId, next)
     }
@@ -744,6 +746,9 @@ export function PortfolioPerformance({
 
   const data = performance.data
   const hasData = !!data && data.points.length >= 2 && data.portfolio_return != null
+  const leftOutNote = data?.left_out?.length
+    ? t('assets.performanceLeftOut', { names: data.left_out.join(', ') })
+    : null
   const availableBenchmarks = useMemo(
     () =>
       selected
@@ -834,6 +839,8 @@ export function PortfolioPerformance({
   } | null>(null)
   const [dragging, setDragging] = useState(false)
   const draggingRef = useRef(false)
+  // True while the keyboard has marked a start and not yet an end.
+  const [markingRange, setMarkingRange] = useState(false)
   // Touch path: two fingers on the chart, one at each end of the period. One
   // finger is left to scroll the page and move the tooltip.
   const [chartArea, setChartArea] = useState<HTMLDivElement | null>(null)
@@ -954,8 +961,7 @@ export function PortfolioPerformance({
   }, [chartArea, chartData])
   // Keyboard path: with the chart focused, the arrow keys move the tooltip;
   // Enter or Space marks the start at that date, again marks the end, and
-  // Escape clears. True while a start is marked and the end isn't yet.
-  const [markingRange, setMarkingRange] = useState(false)
+  // Escape clears.
   const activeDateRef = useRef<string | null>(null)
   const trackActiveDate = useCallback((label: string | null) => {
     activeDateRef.current = label
@@ -1735,7 +1741,7 @@ export function PortfolioPerformance({
             </Button>
           </PerformanceEmptyState>
         ) : !hasData ? (
-          <PerformanceEmptyState message={t('assets.performanceNoData')} />
+          <PerformanceEmptyState message={leftOutNote ?? t('assets.performanceNoData')} />
         ) : (
           <>
             {performance.isError && (
@@ -1831,6 +1837,9 @@ export function PortfolioPerformance({
                       })}
                     </p>
                   )}
+                {leftOutNote && (
+                  <p className="mt-1 text-xs text-muted-foreground">{leftOutNote}</p>
+                )}
               </div>
             </div>
 
