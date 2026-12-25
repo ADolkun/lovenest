@@ -242,7 +242,8 @@ def _item(
     variable: bool = False,
     whole_brand: bool = False,
 ) -> CardRecurringItem:
-    rows = sorted(rows, key=lambda r: r[0].date)
+    # A band comes sorted by amount; of two charges on one day the one stored last is the latest.
+    rows = sorted(rows, key=lambda r: (r[0].date, r[0].created_at, r[0].id))
     last_tx, last_amount = rows[-1]
     if kind == CardRecurringKindEnum.SUBSCRIPTION:
         total = sum((a for _, a in rows), Decimal("0"))
@@ -333,7 +334,6 @@ async def detect_card_recurring(
             Transaction.date >= start,
             Transaction.date <= today,
         )
-        # Two charges on one day: the one stored last is the latest, on every run.
         .order_by(Transaction.date, Transaction.created_at, Transaction.id)
     )
 
