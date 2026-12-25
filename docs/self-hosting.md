@@ -100,7 +100,8 @@ named lovenest-extras beside the clone (a missing one is logged as an error), to
 `/bin/bash tools/backup/backup.sh`. While the database does not answer it keeps
 trying until the next scheduled time, which it takes to be `02:30`; it never
 starts OrbStack or the containers. It shows a notification when the newest good
-dump is over 36 hours old, and `backups/backup.log` says what happened. The
+dump, or a failing files archive's newest good one, is over 36 hours old, and
+`backups/backup.log` says what happened. The
 `LOVENEST_*` variables at the top of the script change the folders and timings.
 The files are read from the running backend right after the dump, into a
 `securo-files-….tgz` with the dump's time in its name. With
@@ -131,8 +132,9 @@ machine, first unpack the settings into the clone with
 )
 ```
 
-Then, with the app running, put back the files archive of the same time, if
-there is one. It adds and overwrites files and removes none:
+Then, with the app running, put back the files archive of the same time, or the
+nearest one if that night has none. It adds and overwrites files and removes
+none:
 
 ```bash
 files=backups/securo-files-YYYYMMDD-HHMMSS.tgz

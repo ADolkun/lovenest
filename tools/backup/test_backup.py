@@ -49,6 +49,8 @@ case "$*" in
       cut) pack | head -c 40 ;;
       broken) pack; exit 1 ;;
       silent) ;;
+      hang) exec sleep 300 ;;
+      named) echo 'tar: attachments/ws/invented-name.pdf: Cannot open: Permission denied' >&2; pack; exit 2 ;;
       *) echo 'service "backend" is not running' >&2; exit 1 ;;
     esac
     exit
@@ -223,12 +225,41 @@ class BackupTest(unittest.TestCase):
             with self.subTest(mode=mode):
                 old = [self.seed(f"securo-files-202601{day:02}-023000.tgz").name for day in range(1, 17)]
                 self.files_plan(mode)
+                for name in self.dumps():
+                    (self.backups / name).unlink()
                 result = self.run_backup()
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("ERROR", self.log()[-1])
                 self.assertTrue(self.dumps())
                 self.assertEqual(self.files(), old)
                 self.assertEqual(list(self.backups.glob(".*.part")), [])
+
+    def test_tar_errors_are_logged_without_file_names(self) -> None:
+        self.files_plan("named")
+        result = self.run_backup()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("invented-name", "\n".join(self.log()) + result.stderr)
+        self.assertTrue(any("Permission denied" in line for line in self.log()))
+
+    def test_a_hung_files_call_is_not_repeated(self) -> None:
+        self.files_plan("hang")
+        self.assertNotEqual(self.run_backup(LOVENEST_BACKUP_DUMP_LIMIT_SECONDS="1").returncode, 0)
+        calls = (self.fake / "docker.calls").read_text().splitlines()
+        self.assertEqual(sum("backend tar" in call for call in calls), 1)
+
+    def test_old_files_archives_notify_once_a_day(self) -> None:
+        archive = self.seed("securo-files-20260101-023000.tgz", age_hours=35)
+        with tarfile.open(archive, "w:gz") as packed:
+            packed.add(self.fake / "data" / "attachments", "attachments")
+        os.utime(archive, (time.time() - 35 * 3600,) * 2)
+        self.files_plan("down")
+        self.run_backup()
+        self.assertEqual(self.notifications(), [])
+        os.utime(self.backups / "securo-files-20260101-023000.tgz", (0, 0))
+        for _ in range(2):
+            self.run_backup()
+        [message] = self.notifications()
+        self.assertIn("uploaded files", message)
 
     def test_files_archives_rotate_like_the_others(self) -> None:
         old = [self.seed(f"securo-files-202601{day:02}-023000.tgz").name for day in range(1, 17)]

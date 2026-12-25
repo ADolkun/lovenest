@@ -114,7 +114,7 @@ dump_database() {
   dumped=$(date +%Y%m%d-%H%M%S)
   final="$BACKUP_DIR/securo-db-$dumped.sql.gz"
   part="$BACKUP_DIR/.${final##*/}.part"
-  errors="$BACKUP_DIR/.dump-errors.part"
+  errors="$BACKUP_DIR/.errors.part"
   # -T still hands stdin on, and limited's process group may not read a terminal.
   if ! limited "$(call_limit)" docker compose -f "$COMPOSE" exec -T db \
     pg_dump -U postgres --clean --if-exists securo </dev/null 2>"$errors" | gzip >"$part"; then
@@ -139,20 +139,23 @@ sound_files() {
   grep -qxF 'attachments/' <<<"$listing"
 }
 
+# tar's messages name the file, and uploads keep the names people gave them.
+without_names() { sed 's/^tar: .*: /tar: /' "$1"; }
+
 # Read through the running backend, so no volume has to be known. Named with the
 # time of the dump whose rows point at these files. Sets why on failure.
 copy_files() {
-  local final="$BACKUP_DIR/securo-files-$dumped.tgz" errors="$BACKUP_DIR/.dump-errors.part"
+  local final="$BACKUP_DIR/securo-files-$dumped.tgz" errors="$BACKUP_DIR/.errors.part"
   part="$BACKUP_DIR/.${final##*/}.part"
   if ! limited "$(call_limit)" docker compose -f "$COMPOSE" exec -T backend \
     tar czf - -C /app/data attachments agent_knowledge </dev/null 2>"$errors" >"$part"; then
-    why="tar failed: $(tail -n 3 "$errors" | tr '\n' ' ')"
+    why="tar failed: $(without_names "$errors" | tail -n 3 | tr '\n' ' ')"
   elif ! sound_files "$part"; then
     why="the archive is cut short"
   elif ! mv -f "$part" "$final"; then
     why="the archive could not be renamed"
   else
-    cat "$errors" >>"$LOG"
+    without_names "$errors" >>"$LOG"
     log "files archive ok, $(($(wc -c <"$final"))) bytes"
     rm -f "$errors"
     return 0
@@ -161,8 +164,9 @@ copy_files() {
   return 1
 }
 
-# A backend still starting after the database needs a moment. The tries stay
-# short: with a good dump in hand, the run must not hold the lock all day.
+# A backend still starting after the database needs a moment. No more than that,
+# and no second try after a hang: with a good dump in hand, the run must not hold
+# the lock all day.
 archive_files() {
   local try delay=$((RETRY_SECONDS < 30 ? RETRY_SECONDS : 30))
   for try in 1 2 3 4 5; do
@@ -170,10 +174,11 @@ archive_files() {
       rotate_archives securo-files
       return 0
     fi
-    [ "$try" -lt 5 ] && [ $((SECONDS + delay)) -lt "$deadline" ] || break
+    [[ $why != *'no answer after'* ]] && [ "$try" -lt 5 ] && [ $((SECONDS + delay)) -lt "$deadline" ] || break
     pause "$delay"
   done
   log "ERROR: files archive failed: $why"
+  notify_if_stale securo-files tgz sound_files 'No good backup of the uploaded files for more than 36 hours. See backups/backup.log.'
   return 1
 }
 
@@ -186,20 +191,22 @@ pause() {
   sleeper=
 }
 
+# notify_if_stale NAME EXT CHECK MESSAGE: says MESSAGE when the newest file of
+# the set that passes CHECK is too old. One notification a day, whichever set.
 notify_if_stale() {
   local f stamp="$BACKUP_DIR/.notified" today
   while IFS= read -r f; do
-    sound "$f" || continue
+    "$3" "$f" || continue
     [ -z "$(find "$f" -mmin -"$STALE_MINUTES")" ] || return 0
     break
-  done < <(newest_first securo-db sql.gz)
+  done < <(newest_first "$1" "$2")
   today=$(date +%F)
   # notified_on also holds it when the stamp cannot be written, as on a full disk.
   [ "$notified_on" != "$today" ] && [ "$(cat "$stamp" 2>/dev/null)" != "$today" ] || return 0
-  if osascript -e 'display notification "No good database backup for more than 36 hours. Open OrbStack and start Lovenest, or see backups/backup.log." with title "Lovenest backup"' 2>>"$LOG"; then
+  if osascript -e "display notification \"$4\" with title \"Lovenest backup\"" 2>>"$LOG"; then
     notified_on=$today
     printf '%s\n' "$today" >"$stamp"
-    log "notified: no good dump for more than 36 hours"
+    log "notified: $4"
   else
     log "ERROR: the notification could not be shown"
   fi
@@ -215,7 +222,7 @@ seconds_until_next_run() {
 
 cleanup() {
   if [ -n "$sleeper" ]; then kill "$sleeper" 2>/dev/null; fi
-  if [ -n "$part" ]; then rm -f "$part" "$BACKUP_DIR/.dump-errors.part"; fi
+  if [ -n "$part" ]; then rm -f "$part" "$BACKUP_DIR/.errors.part"; fi
 }
 
 stopped() {
@@ -241,7 +248,7 @@ main() {
   TS=$(date +%Y%m%d-%H%M%S)
   trap cleanup EXIT
   trap stopped HUP INT TERM
-  rm -f "$BACKUP_DIR"/.{securo-db,securo-files,securo-config,extras,dump-errors}*.part
+  rm -f "$BACKUP_DIR"/.{securo-db,securo-files,securo-config,extras,errors}*.part
   log "backup $TS start"
   cd "$APP_DIR" || {
     log "ERROR: no folder $APP_DIR"
@@ -256,7 +263,8 @@ main() {
   # going at the next scheduled time would swallow that one.
   deadline=$((SECONDS + $(seconds_until_next_run) - 60))
   until dump_database; do
-    notify_if_stale
+    notify_if_stale securo-db sql.gz sound \
+      'No good database backup for more than 36 hours. Open OrbStack and start Lovenest, or see backups/backup.log.'
     if [ $((SECONDS + RETRY_SECONDS)) -ge "$deadline" ]; then
       log "ERROR: backup $TS gave up, no database dump before the $UNTIL run. Last: $why"
       exit 1
