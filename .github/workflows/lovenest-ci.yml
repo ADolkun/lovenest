@@ -266,6 +266,7 @@ jobs:
             /tools/checks/
             /tools/dev/
             /tools/deploy/
+            /tools/backup/
             /lefthook.yml
             /.env.example
             /tools/pyproject.toml
@@ -303,6 +304,9 @@ jobs:
 
       - name: Run the pyrefly baseline check self-check
         run: python3 -I tools/checks/test_pyrefly_baseline.py
+
+      - name: Test the nightly backup
+        run: python3 -I tools/backup/test_backup.py
 
       - name: Test sync-deps.sh
         run: python3 -I tools/dev/test_sync_deps.py
