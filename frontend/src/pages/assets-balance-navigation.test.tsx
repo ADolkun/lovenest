@@ -8,6 +8,7 @@ import { assets, assetGroups, contributions, currencies } from '@/lib/api'
 import type { Asset, AssetGroup } from '@/types'
 
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ user: { preferences: { currency_display: 'USD' } } }) }))
+vi.mock('@/hooks/use-timezone', () => ({ useEffectiveTimezone: () => 'UTC' }))
 vi.mock('@/contexts/workspace-context', () => ({ useWorkspace: () => ({ current: { id: 'workspace', name: 'Synthetic' }, canWrite: false, hasModule: () => true }) }))
 vi.mock('@/contexts/collection-filter-context', () => ({ useCollectionFilter: () => ({ activeWalletIds: null }) }))
 vi.mock('@/hooks/use-feature-flags', () => ({ useFeatureFlags: () => ({ onchainEnabled: false }) }))

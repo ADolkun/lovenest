@@ -38,7 +38,7 @@ vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({ user: { is_superuser: false, preferences: { currency_display: 'USD' } } }),
 }))
 vi.mock('@/contexts/workspace-context', () => ({
-  useWorkspace: () => ({ canWrite: true, canManage: true, current: { id: 'workspace-a' } }),
+  useWorkspace: () => ({ canWrite: true, canManage: true, current: { id: 'workspace-a' }, hasModule: () => true }),
 }))
 vi.mock('@/contexts/collection-filter-context', () => ({
   useCollectionFilter: () => ({ activeWalletIds: null }),

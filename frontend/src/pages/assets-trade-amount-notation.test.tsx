@@ -49,7 +49,7 @@ vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({ user: { is_superuser: false, preferences: { currency_display: 'BRL' } } }),
 }))
 vi.mock('@/contexts/workspace-context', () => ({
-  useWorkspace: () => ({ canWrite: true }),
+  useWorkspace: () => ({ canWrite: true, hasModule: () => true }),
 }))
 vi.mock('@/contexts/collection-filter-context', () => ({
   useCollectionFilter: () => ({ activeWalletIds: null }),
@@ -195,8 +195,8 @@ describe("a holding's buy and sell dialog", () => {
 
     await waitFor(() => expect(api.assets.addTransaction).toHaveBeenCalled())
     expect(api.assets.addTransaction).toHaveBeenCalledWith('asset-1', expect.objectContaining({
-      quantity: 0.12345679,
-      price: 1.123457,
+      quantity: 0.123456789,
+      price: 1.1234567,
       fee: 4.91,
     }))
   })
@@ -315,7 +315,7 @@ describe('the Transactions tab trade dialog', () => {
     api.assets.allTransactions.mockResolvedValue([makeTransaction({ price: 0.123456789012 })])
     const { user } = await openTransactionsTab()
     await user.click(await screen.findByTitle(t('common.edit')))
-    expect(field('assets.unitPrice').value).toBe('0,123457')
+    expect(field('assets.unitPrice').value).toBe('0,123456789012')
 
     type('assets.fee', '5,10')
     await user.click(saveButton())
@@ -333,7 +333,7 @@ describe('the Transactions tab trade dialog', () => {
     ])
     const { user } = await openTransactionsTab()
     await user.click(await screen.findByTitle(t('common.edit')))
-    expect(field('assets.unitPrice').value).toBe('0')
+    expect(field('assets.unitPrice').value).toBe('0,0000004')
 
     type('assets.fee', '1')
 

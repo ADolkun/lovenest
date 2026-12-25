@@ -9,6 +9,7 @@ import { renderWithProviders } from '@/test/utils'
 import { accounts, assets, assetGroups, contributions, currencies } from '@/lib/api'
 import type { Asset, AssetGroup, Account } from '@/types'
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ user: { preferences: { currency_display: 'USD' } } }) }))
+vi.mock('@/hooks/use-timezone', () => ({ useEffectiveTimezone: () => 'UTC' }))
 vi.mock('@/contexts/workspace-context', () => ({ useWorkspace: () => ({ current: { id: 'workspace', name: 'Investments' }, canWrite: true, hasModule: () => true }) }))
 vi.mock('@/contexts/collection-filter-context', () => ({ useCollectionFilter: () => ({activeWalletIds:null}) }))
 vi.mock('@/hooks/use-feature-flags', () => ({ useFeatureFlags: () => ({ onchainEnabled: false }) }))
@@ -34,7 +35,7 @@ it('refreshes Accounts holdings after editing a manual asset value', async () =>
   await waitFor(()=>expect(addValue).toHaveBeenCalled())
   await waitFor(()=>expect(queryClient.getQueryData<Asset[]>(['assets'])?.[0].current_value).toBe(500))
   unmount()
-  function AccountProbe() { const {data=[]}=useQuery({queryKey:['asset-groups'],queryFn:assetGroups.list});return <AccountHoldingsSummary account={{id:'account-a'} as Account} wallets={data}/> }
+  function AccountProbe() { const {data=[]}=useQuery({queryKey:['asset-groups'],queryFn:()=>assetGroups.list()});return <AccountHoldingsSummary account={{id:'account-a'} as Account} wallets={data}/> }
   renderWithProviders(<AccountProbe/>,{queryClient})
   expect(await screen.findByRole('link',{name:'Holdings: $500.00'})).toBeInTheDocument()
   expect(groupList).toHaveBeenCalledTimes(2)

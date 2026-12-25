@@ -24,3 +24,14 @@ export function exactDecimal(text: string, locale: string, parsed: number | null
   const digits = (part: string) => part.replace(/\D/g, '')
   return `${parsed < 0 ? '-' : ''}${digits(whole) || '0'}.${digits(fraction).slice(0, ASSET_DECIMALS)}`
 }
+
+// A double holds any decimal of this many significant digits exactly.
+const HELD_DIGITS = 15
+
+/**
+ * What an edit sends for a stored number the field was left at: the number, or
+ * nothing, so the stored decimal stays, when the double may have rounded it.
+ */
+export function untouched(stored: number): number | undefined {
+  return significant(formatAmountInput(stored, 'en-US', 20)).length > HELD_DIGITS ? undefined : stored
+}

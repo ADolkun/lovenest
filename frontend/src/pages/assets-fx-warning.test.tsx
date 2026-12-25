@@ -65,7 +65,7 @@ describe('Assets exchange rate setup warning', () => {
   it('links an admin to exchange rate settings when a valued asset needs conversion', async () => {
     renderWithProviders(<AssetsPage />)
 
-    const warning = (await screen.findByText(t('assets.fxRateMissing', { currencies: 'EUR' }))).closest('[role="alert"]')!
+    const warning = (await screen.findByText(t('assets.fxRateMissing', { currencies: 'EUR' }))).closest('[role="status"]')!
     expect(await within(warning as HTMLElement).findByRole('link', { name: t('assets.exchangeRateSetupLink') }))
       .toHaveAttribute('href', '/admin#provider-exchangeRates')
     expect(screen.getByRole('button', { name: t('assets.exchangeRateSetupAction', { from: 'EUR', to: 'USD' }) }))
@@ -96,7 +96,7 @@ describe('Assets exchange rate setup warning', () => {
     auth.isSuperuser = false
     renderWithProviders(<AssetsPage />)
 
-    const warning = (await screen.findByText(t('assets.fxRateMissing', { currencies: 'EUR' }))).closest('[role="alert"]')!
+    const warning = (await screen.findByText(t('assets.fxRateMissing', { currencies: 'EUR' }))).closest('[role="status"]')!
     expect(await within(warning as HTMLElement).findByText(t('assets.exchangeRateSetupContactAdmin'))).toBeVisible()
     expect(within(warning as HTMLElement).queryByRole('link')).not.toBeInTheDocument()
     await waitFor(() => expect(api.fxRates.status).toHaveBeenCalledTimes(1))
@@ -115,7 +115,7 @@ describe('Assets exchange rate setup warning', () => {
     api.assets.list.mockResolvedValue([{ ...asset('EUR'), current_value_primary: 108 }])
     renderWithProviders(<AssetsPage />)
 
-    const warning = (await screen.findByText(t('assets.exchangeRateSetupWarning'))).closest('[role="alert"]')!
+    const warning = (await screen.findByText(t('assets.exchangeRateSetupWarning'))).closest('[role="status"]')!
     expect(within(warning as HTMLElement).getByRole('link', { name: t('assets.exchangeRateSetupLink') }))
       .toHaveAttribute('href', '/admin#provider-exchangeRates')
     expect(screen.queryByText(t('assets.fxRateMissing', { currencies: 'EUR' }))).not.toBeInTheDocument()

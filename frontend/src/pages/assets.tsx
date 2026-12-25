@@ -23,7 +23,6 @@ import { accounts as accountsApi, assets, assetGroups, currencies as currenciesA
 import { dateTickFormatter, localDateString, todayInTimezone } from '@/lib/date-utils'
 import { useEffectiveTimezone } from '@/hooks/use-timezone'
 import { toast } from 'sonner'
-import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -44,13 +43,14 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { AssetRowContextMenu, AssetRowMenuButton, type AssetRowAction } from '@/components/asset-row-actions'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { DatePickerInput } from '@/components/ui/date-picker-input'
-import type { Asset, AssetGroup, AssetTransaction, AssetValue, MarketSymbolMatch, MarketSymbolQuote, PortfolioInvestedPoint } from '@/types'
+import type { Asset, AssetGroup, AssetTransaction, AssetValue, MarketSymbolMatch, MarketSymbolQuote, PortfolioInvestedPoint, TaxTreatment } from '@/types'
+import { useFeatureFlags } from '@/hooks/use-feature-flags'
 import { withInvested } from '@/lib/portfolio-invested'
 import {
   TrendingUp,
   Package,
+  Radar,
   Plus,
   Pencil,
   Trash2,
@@ -79,7 +79,7 @@ import {
   ResponsiveContainer,
   CartesianGrid,
 } from 'recharts'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { PageHeader } from '@/components/page-header'
 import { HoldingPriceHistory } from '@/components/price-history-fill'
 import { PortfolioPerformance } from '@/components/portfolio-performance'
@@ -96,7 +96,27 @@ import { useCollapsedState } from '@/contexts/collapsed-state'
 import { useCollectionFilter } from '@/contexts/collection-filter-context'
 import { getAssetProfit } from '@/lib/asset-profit'
 import { getStaleProviderValueDate } from '@/lib/asset-provider-freshness'
-import { getAssetValuePrimary, getPortfolioShare, getPortfolioTotalPrimary } from '@/lib/asset-portfolio-share'
+import { getPortfolioShare, getPortfolioTotalPrimary } from '@/lib/asset-portfolio-share'
+import PositionsTab from '@/components/positions-tab'
+import { AssetActivityPanel } from '@/components/asset-activity'
+import { HoldingsGrouping } from '@/components/asset-holdings-grouping'
+import { AssetWalletFilter, UnavailableWalletNotice } from '@/components/asset-wallet-filter'
+import {
+  WalletContribution,
+  WalletTaxBadge,
+  WalletTaxTreatmentField,
+  WalletTimelineButton,
+  WalletTotal,
+} from '@/components/asset-wallet-summary'
+import { Alert } from '@/components/ui/alert'
+import { useAssetUrl } from '@/hooks/use-asset-url'
+import { exactDecimal, roundedDecimal, untouched, ASSET_DECIMALS } from '@/lib/asset-decimal'
+import { formatMovementUnits, hasUnknownCash, isTrade, watchedAddress } from '@/lib/asset-movements'
+import { ASSET_TYPES, assetTypeFromQuoteType, assetTypeI18nKey, getTypeConfig } from '@/lib/asset-types'
+import { readAssetView, transactionsForHoldings } from '@/lib/asset-view'
+import { invalidateFinancialQueries } from '@/lib/invalidate-queries'
+import { CASH_EQUIVALENT_TYPE } from '@/lib/positions'
+import { timeline } from '@/lib/timeline-api'
 import {
   PORTFOLIO_RANGE_OPTIONS,
   filterPortfolioTrend,
@@ -116,7 +136,6 @@ import {
   formatPercent,
   formatUnits,
   parseAmountInput,
-  roundHalfUp,
 } from '@/lib/format'
 import { assetErrorMessage } from '@/lib/asset-error-message'
 import { SurfacePointerSensor } from '@/lib/drag-surface'
@@ -188,41 +207,6 @@ function formatRelativeTime(dateInput: string | null | undefined, locale: string
   if (absSec < 86400) return rtf.format(Math.round(diffSec / 3600), 'hour')
   return rtf.format(Math.round(diffSec / 86400), 'day')
 }
-
-type PortfolioTrend = Awaited<ReturnType<typeof assets.portfolioTrend>>
-
-// Trend rows are keyed by asset id, so narrowing the chart to a subset means
-// dropping the other columns and recomputing each row's `_total`.
-function narrowPortfolioTrend(
-  data: PortfolioTrend,
-  keep: (asset: PortfolioTrend['assets'][number]) => boolean,
-): PortfolioTrend {
-  const keptAssets = data.assets.filter(keep)
-  const keptIds = new Set(keptAssets.map((a) => a.id))
-  const trend = data.trend.map((row) => {
-    const next: Record<string, unknown> = { date: (row as { date: unknown }).date }
-    let total = 0
-    for (const [k, v] of Object.entries(row)) {
-      if (k === 'date' || k === '_total') continue
-      if (keptIds.has(k)) {
-        next[k] = v
-        total += Number(v) || 0
-      }
-    }
-    next._total = total
-    return next
-  })
-  const lastTotal = trend.length ? Number((trend[trend.length - 1] as { _total?: number })._total) || 0 : 0
-  return { ...data, assets: keptAssets, trend, total: lastTotal }
-}
-
-const TAX_TREATMENTS: readonly TaxTreatment[] = [
-  'taxable',
-  'roth',
-  'traditional',
-  'hsa',
-  'other',
-]
 
 const VALUATION_METHODS = ['manual', 'growth_rule', 'market_price'] as const
 const GROWTH_TYPES = ['percentage', 'absolute'] as const
@@ -372,11 +356,15 @@ function readInitialAssetsTab(): AssetsTab {
 type FormNumber = { value: number | null; invalid: boolean }
 
 /** Decimal places the asset form keeps per field, the scale of its column:
- *  money to cents, a unit price and a growth rate to 6, a quantity to 8. */
+ *  money to cents, a growth rate to 6, a unit price and a quantity to 18. */
 const MONEY_PLACES = 2
-const PRICE_PLACES = 6
+const PRICE_PLACES = ASSET_DECIMALS
 const RATE_PLACES = 6
-const UNITS_PLACES = 8
+const UNITS_PLACES = ASSET_DECIMALS
+
+/** A market quote without the float noise past the digits a feed means. */
+const quoteText = (price: number, locale: string) =>
+  formNumberText(price >= 1 ? roundedDecimal(price, 6) : Number(price.toPrecision(8)), locale, PRICE_PLACES)
 
 /**
  * A number typed in the asset form, read in the display format like the
@@ -387,7 +375,7 @@ const UNITS_PLACES = 8
 function readFormNumber(text: string, locale: string, places: number): FormNumber {
   if (text.trim() === '') return { value: null, invalid: false }
   const parsed = parseAmountInput(text, locale)
-  const value = parsed == null ? null : roundHalfUp(parsed, places)
+  const value = parsed == null ? null : roundedDecimal(parsed, places)
   return value == null ? { value: null, invalid: true } : { value, invalid: false }
 }
 
@@ -395,6 +383,7 @@ function readFormNumber(text: string, locale: string, places: number): FormNumbe
 function formNumberText(value: number | null | undefined, locale: string, places: number): string {
   return value == null ? '' : formatAmountInput(value, locale, places)
 }
+
 
 /** A text field for one of the asset form's numbers, with its message when
  *  the text cannot be read. */
@@ -469,7 +458,7 @@ function useDraftLocale(
 }
 
 /** A buy or sell's quantity, unit price and fee, read in the display format
- *  like the asset form (#2518): quantity to 8 places, unit price to 6, fee
+ *  like the asset form (#2518): quantity and unit price to 18 places, fee
  *  to cents. `invalid` when a field holds text that cannot be read. */
 function readTradeNumbers(quantity: string, price: string, fee: string, locale: string) {
   const quantityReading = readFormNumber(quantity, locale, UNITS_PLACES)
@@ -566,7 +555,7 @@ export default function AssetsPage() {
   const dateLocale = useDateLocale()
   const { mask } = usePrivacyMode()
   const { user } = useAuth()
-  const { canWrite, canManage, current: workspace } = useWorkspace()
+  const { canWrite, canManage, current: workspace, hasModule } = useWorkspace()
   // The day the server keeps the books in, so the staleness badge agrees with
   // the dates it writes, not the browser's clock. Until that timezone is known
   // there is no day to compare against, so the badge waits for it instead of
@@ -583,7 +572,11 @@ export default function AssetsPage() {
   })
 
   // Reopen on the tab used last; `?tab=performance` links straight to one.
-  const [activeTab, setActiveTabState] = useState<AssetsTab>(readInitialAssetsTab)
+  const url = useAssetUrl()
+  const location = useLocation()
+  const [activeTab, setActiveTabState] = useState<AssetsTab>(
+    () => readAssetView(new URLSearchParams(location.search)).tab ?? readInitialAssetsTab(),
+  )
   // When Performance was last opened: an inventory read before that is not
   // trusted to prune a selection (see performanceInventory).
   const [performanceOpenedAt, setPerformanceOpenedAt] = useState(() => Date.now())
@@ -596,17 +589,23 @@ export default function AssetsPage() {
       // Storage unavailable: the tab just isn't remembered.
     }
   }
+  /** Changes to the page's URL, which keeps naming the tab on screen. */
+  const show = (changes: Record<string, string | null>) => url.show({ tab: activeTab, ...changes })
+  const openTab = (tab: AssetsTab) => {
+    setActiveTab(tab)
+    show({ tab })
+  }
   // A link to another tab while the page is open (the assistant can send
   // one, ADR 0073) switches to it; the first render already read it.
   // Keyed on the navigation, not the address: the same link opened again
   // brings its tab back after a tab was picked by hand.
-  const location = useLocation()
   const firstNavigation = useRef(location.key)
   useEffect(() => {
     if (location.key === firstNavigation.current) return
     firstNavigation.current = location.key
-    const linked = new URLSearchParams(location.search).get('tab')
-    if (ASSETS_TABS.includes(linked as AssetsTab)) setActiveTab(linked as AssetsTab)
+    const linked = readAssetView(new URLSearchParams(location.search)).tab
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the tab follows the navigation
+    if (linked) setActiveTab(linked)
     // setActiveTab changes each render; what matters is the navigation.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.key])
@@ -618,8 +617,8 @@ export default function AssetsPage() {
   const [editingAsset, setEditingAsset] = useState<Asset | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
   const [pendingGrowthSave, setPendingGrowthSave] = useState<Record<string, unknown> | null>(null)
-  const expandedId = searchParams.get('holding')
-  const setExpandedId = (id: string | null) => setView({ holding: id })
+  const expandedId = url.holdingId
+  const setExpandedId = (id: string | null) => show({ holding: id })
 
   // Wallet (AssetGroup) dialog state
   const [walletDialogOpen, setWalletDialogOpen] = useState(false)
@@ -637,9 +636,8 @@ export default function AssetsPage() {
   // Form state
   const [formName, setFormName] = useState('')
   const [formType, setFormType] = useState<string>('other')
-  // A class the dropdown does not offer is one the app assigns and the user
-  // must not overwrite — an option contract, whose basis is per contract of a
-  // hundred shares. Shown, not hidden, so the dialog still says what it is.
+  // A type the list does not offer is one the app assigned (an option contract,
+  // whose basis is per contract of a hundred shares) and must not be overwritten.
   const typeLocked = !(ASSET_TYPES as readonly string[]).includes(formType)
   const [formCurrency, setFormCurrency] = useState(userCurrency)
   const [formGroupId, setFormGroupId] = useState<string>('')
@@ -676,8 +674,9 @@ export default function AssetsPage() {
   // fallback format, with its number fields closed since: write the
   // prefilled numbers again in the locale the drafts are fixed to.
   const numberLocale = useDraftLocale(dialogOpen, locale, localeSettled, (fixed) => {
+    // eslint-disable-next-line react-hooks/immutability -- called after a later render, never before the declaration runs
     if (editingAsset) fillAssetNumbers(editingAsset, fixed)
-    else if (selectedQuote) setFormUnitPrice(formNumberText(selectedQuote.price, fixed, PRICE_PLACES))
+    else if (selectedQuote) setFormUnitPrice(quoteText(selectedQuote.price, fixed))
   })
   // The quote lands after the request: it is written in the drafts' locale
   // then, not in the one of the render that asked for it.
@@ -719,7 +718,7 @@ export default function AssetsPage() {
   }
   // The default list stays loaded underneath the archived one, so a failed
   // archived request leaves the page as it was instead of emptying it.
-  const { data: defaultAssets, isLoading } = useQuery({
+  const { data: defaultAssets, isLoading, isError: assetsError } = useQuery({
     queryKey: ['assets'],
     queryFn: () => assets.list(false),
   })
@@ -738,7 +737,12 @@ export default function AssetsPage() {
   // Active Collection filter (issue #105): when a collection is active, scope
   // the Assets page to the assets in its wallets (asset_groups). A collection
   // with no wallets → no assets shown. "All accounts" (null) → show everything.
-  const { activeWalletIds } = useCollectionFilter()
+  const { activeWalletIds: collectionWalletIds, activeCollectionId } = useCollectionFilter()
+  // The wallet in the URL narrows the collection further, for everything below.
+  const activeWalletIds = useMemo(() => {
+    if (!url.walletId) return collectionWalletIds
+    return !collectionWalletIds || collectionWalletIds.includes(url.walletId) ? [url.walletId] : []
+  }, [collectionWalletIds, url.walletId])
   const visibleArchivedCount =
     activeWalletIds === null
       ? (archivedCounts?.count ?? 0)
@@ -747,12 +751,10 @@ export default function AssetsPage() {
   // error never locks the user out of archived holdings behind a false zero.
   const canShowArchived = visibleArchivedCount > 0 || archivedCountsQuery.isError
   const assetsList = useMemo(() => {
-    const allowed = activeWalletIds ? new Set(activeWalletIds) : null
-    return rawAssetsList?.filter((a) =>
-      (!allowed || (!!a.group_id && allowed.has(a.group_id))) &&
-      (!selectedWalletId || a.group_id === selectedWalletId),
-    )
-  }, [rawAssetsList, activeWalletIds, selectedWalletId])
+    if (!activeWalletIds) return rawAssetsList
+    const allowed = new Set(activeWalletIds)
+    return (rawAssetsList ?? []).filter((a) => a.group_id && allowed.has(a.group_id))
+  }, [rawAssetsList, activeWalletIds])
 
   const exchangeRatesNeedSetup = useExchangeRatesNeedSetup(assetsList, userCurrency)
 
@@ -775,14 +777,29 @@ export default function AssetsPage() {
     queryFn: () => accountsApi.list(),
   })
   // Scope the portfolio chart + total to the active collection's wallets too.
+  // Trend rows are keyed by asset id, so we keep only the in-collection asset
+  // columns and recompute each row's `_total`.
   const portfolioData = useMemo(() => {
-    if (!rawPortfolioData) return rawPortfolioData
-    const allowed = activeWalletIds ? new Set(activeWalletIds) : null
-    return narrowPortfolioTrend(rawPortfolioData, (a) =>
-      (!allowed || (!!a.group_id && allowed.has(a.group_id))) &&
-      (!selectedWalletId || a.group_id === selectedWalletId),
-    )
-  }, [rawPortfolioData, activeWalletIds, selectedWalletId])
+    if (!activeWalletIds || !rawPortfolioData) return rawPortfolioData
+    const allowed = new Set(activeWalletIds)
+    const keptAssets = rawPortfolioData.assets.filter((a) => a.group_id && allowed.has(a.group_id))
+    const keptIds = new Set(keptAssets.map((a) => a.id))
+    const trend = rawPortfolioData.trend.map((row) => {
+      const next: Record<string, unknown> = { date: (row as { date: unknown }).date }
+      let total = 0
+      for (const [k, v] of Object.entries(row)) {
+        if (k === 'date' || k === '_total') continue
+        if (keptIds.has(k)) {
+          next[k] = v
+          total += Number(v) || 0
+        }
+      }
+      next._total = total
+      return next
+    })
+    const lastTotal = trend.length ? Number((trend[trend.length - 1] as { _total?: number })._total) || 0 : 0
+    return { ...rawPortfolioData, assets: keptAssets, trend, total: lastTotal }
+  }, [rawPortfolioData, activeWalletIds])
 
   // Publish a snapshot of what's on the Assets page so the global chat
   // (⌘J) can answer "what does this chart mean / what are these
@@ -800,11 +817,6 @@ export default function AssetsPage() {
     (acc: number, a: { current_value?: number | null }) => acc + Number(a.current_value || 0),
     0,
   )
-  // Two denominators for the "% da carteira" column, because the column was
-  // answering two questions with one number. Everything the user owns is the
-  // share of net worth; the invested total is the share of what carries market
-  // risk, which is the figure the Positions tab's weight column reports and
-  // the one a concentration question is actually about (CONTEXT.md).
   const byType: Record<string, number> = {}
   for (const a of countedAssets as Array<{ type?: string; current_value?: number | null }>) {
     if (!a.type) continue
@@ -945,19 +957,23 @@ export default function AssetsPage() {
     },
   })
 
+  const onActivity = activeTab === 'transactions' && !!workspace
   const { data: rawWalletsList } = useQuery({
-    queryKey: activeTab === 'activity' ? ['asset-groups', current?.id, 'activity'] : ['asset-groups'],
-    queryFn: ({ signal }) => activeTab === 'activity' ? timeline.wallets(current!.id, signal) : assetGroups.list(),
-    enabled: activeTab !== 'activity' || !!current,
+    queryKey: onActivity ? ['asset-groups', workspace.id, 'activity'] : ['asset-groups'],
+    queryFn: ({ signal }) => (onActivity ? timeline.wallets(workspace.id, signal) : assetGroups.list()),
   })
-  const collectionWallets = useMemo(() => {
+  const walletsList = useMemo(() => {
     if (!activeWalletIds) return rawWalletsList
     const allowed = new Set(activeWalletIds)
     return (rawWalletsList ?? []).filter((w) => allowed.has(w.id))
   }, [rawWalletsList, activeWalletIds])
-  const walletsList = useMemo(() =>
-    selectedWalletId ? collectionWallets?.filter((w) => w.id === selectedWalletId) : collectionWallets,
-  [collectionWallets, selectedWalletId])
+  // What the wallet filter, the move picker and the asset form offer: every wallet of the collection.
+  const collectionWallets = useMemo(
+    () => (rawWalletsList ?? [])
+      .filter((w) => !collectionWalletIds || collectionWalletIds.includes(w.id))
+      .sort(compareWallets),
+    [rawWalletsList, collectionWalletIds],
+  )
 
   const createWalletMutation = useMutation({
     mutationFn: (data: { name: string; color: string; tax_treatment: TaxTreatment }) =>
@@ -991,6 +1007,7 @@ export default function AssetsPage() {
     mutationFn: (id: string) => assetGroups.delete(id),
     onSuccess: () => {
       // Deleting a wallet un-groups its assets (backend sets group_id=null).
+      invalidateFinancialQueries(queryClient)
       queryClient.refetchQueries({ queryKey: ['asset-groups'] })
       queryClient.refetchQueries({ queryKey: ['assets'] })
       queryClient.refetchQueries({ queryKey: ['portfolio-trend'] })
@@ -1052,6 +1069,7 @@ export default function AssetsPage() {
     mutationFn: ({ id, groupId }: { id: string; groupId: string | null }) =>
       assets.update(id, { group_id: groupId } as Partial<Asset>),
     onSuccess: () => {
+      invalidateFinancialQueries(queryClient)
       queryClient.refetchQueries({ queryKey: ['assets'] })
       queryClient.refetchQueries({ queryKey: ['asset-groups'] })
       queryClient.refetchQueries({ queryKey: ['portfolio-trend'] })
@@ -1141,20 +1159,16 @@ export default function AssetsPage() {
     return [...currencies].sort()
   }, [activeAssets, userCurrency])
 
-  const tickerSearchQuery = formMethod === 'market_price' && formTickerQuery.trim() !== selectedQuote?.symbol
-    ? formTickerQuery.trim() : ''
-  const [previousTickerQuery, setPreviousTickerQuery] = useState(tickerSearchQuery)
-  if (previousTickerQuery !== tickerSearchQuery) {
-    setPreviousTickerQuery(tickerSearchQuery)
-    setTickerSearchLoading(!!tickerSearchQuery)
-    if (!tickerSearchQuery) setTickerMatches([])
-  }
+  // Debounced ticker search. Runs only when the market-price method is
+  // selected and the query is non-trivial — keeps the autocomplete snappy
+  // without flooding the yfinance-backed endpoint.
   useEffect(() => {
     // Every path that leaves without issuing a request has to clear the
     // spinner: a search already on the wire had its `ignored` set by the
     // cleanup, so its `finally` never resets it. Clearing the input in the
     // middle of a search used to leave the loading label up forever.
     if (formMethod !== 'market_price') {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- upstream's search effect
       setTickerSearchLoading(false)
       return
     }
@@ -1203,8 +1217,8 @@ export default function AssetsPage() {
       setSelectedQuote(quote)
       // Prefill the unit price with the live quote — "buying at market now"
       // is the common case; the user overrides it with their real cost.
-      // Trim float noise to the DB's 6-decimal scale (39.41999… → 39.42).
-      setFormUnitPrice(formNumberText(quote.price, numberLocaleRef.current, PRICE_PLACES))
+      // Float noise is trimmed (39.41999… → 39.42).
+      setFormUnitPrice(quoteText(quote.price, numberLocaleRef.current))
       // Auto-fill name/currency from the authoritative quote so the user
       // doesn't have to think about it — they can still edit name after.
       if (!formName || formName === (selectedQuote?.name ?? selectedQuote?.symbol ?? '')) {
@@ -1255,7 +1269,7 @@ export default function AssetsPage() {
     setFormName('')
     setFormType('other')
     setFormCurrency(userCurrency)
-    setFormGroupId(walletsList?.some((wallet) => wallet.id === selectedWalletId) ? selectedWalletId! : '')
+    setFormGroupId(collectionWallets.some((wallet) => wallet.id === url.walletId) ? url.walletId! : '')
     setFormMethod('manual')
     setFormPurchaseDate('')
     setFormPurchasePrice('')
@@ -1377,12 +1391,14 @@ export default function AssetsPage() {
       payload.ticker = (selectedQuote?.symbol || formTickerQuery || '').toUpperCase()
       payload.ticker_exchange = selectedQuote?.exchange ?? null
       if (!ledgerBacked) {
-        payload.units = unitsReading.value
+        payload.units = editingAsset && formUnits === formNumberText(editingAsset.units, numberLocale, UNITS_PLACES)
+          ? untouched(editingAsset.units ?? 0)
+          : exactDecimal(formUnits, numberLocale, unitsReading.value)
       }
       // Opening buy price per unit (defaults to the live quote on the server
       // when omitted). Only meaningful on create.
       if (!editingAsset) {
-        payload.unit_price = unitPriceReading.value
+        payload.unit_price = exactDecimal(formUnitPrice, numberLocale, unitPriceReading.value)
       }
     }
 
@@ -1432,13 +1448,24 @@ export default function AssetsPage() {
 
   // The row's actions, shared by its "⋯" button and its right-click menu.
   function holdingActions(asset: Asset, orderedRows?: Asset[]): AssetRowAction[] {
-    if (!canWrite) return []
+    // A trace reads public chain data and writes nothing, so a viewer may run one.
+    const watched = onchainEnabled ? watchedAddress(asset) : null
+    const trace: AssetRowAction[] = watched
+      ? [{
+          key: 'trace',
+          label: t('assets.traceOnChain'),
+          icon: Radar,
+          onSelect: () => navigate(`/trace?chain=${encodeURIComponent(watched[0])}&address=${encodeURIComponent(watched[1])}`),
+        }]
+      : []
+    if (!canWrite) return trace
     const isMarketPriced = asset.valuation_method === 'market_price'
     // A bank connection owns the position (units) even once the holding is
     // priced from the market through a linked ticker.
     const isConnectionSynced = asset.connection_id != null
     const isProviderOwned = isConnectionSynced || (asset.source !== 'manual' && !isMarketPriced)
     const actions: AssetRowAction[] = [
+      ...trace,
       {
         key: 'edit',
         label: t('common.edit'),
@@ -1452,10 +1479,7 @@ export default function AssetsPage() {
       actions.push({ key: 'link-ticker', label: t('assets.linkTicker'), icon: Link2, onSelect: () => setLinkingAsset(asset) })
     }
     if (isMarketPriced) {
-      // A bank-synced holding takes its buys and sells from the connection.
-      if (!isConnectionSynced) {
-        actions.push({ key: 'add-transaction', label: t('assets.addTransaction'), icon: Plus, onSelect: () => openAddTransaction(asset.id) })
-      }
+      actions.push({ key: 'add-transaction', label: t('assets.addTransaction'), icon: Plus, onSelect: () => openAddTransaction(asset.id) })
       if (asset.ticker && !asset.is_sold) {
         actions.push({
           key: 'refresh-price',
@@ -1534,7 +1558,11 @@ export default function AssetsPage() {
     // Archived holdings sit outside the portfolio total, so a share of it
     // would be meaningless (issue #1046).
     const pctOfPortfolio = asset.is_sold || asset.is_archived ? null : getPortfolioShare(asset, portfolioTotalPrimary, userCurrency)
-    const needsBuys = isMarketPriced && !hasCost && !asset.is_sold && !isConnectionSynced
+    const needsBuys = isMarketPriced && !hasCost && !asset.is_sold
+    // A Cash Equivalent is not invested, so it has no share of the invested total.
+    const pctOfInvested = asset.type === CASH_EQUIVALENT_TYPE || pctOfPortfolio == null
+      ? null
+      : getPortfolioShare(asset, investedTotalPrimary, userCurrency)
     const needsExchangeRate = exchangeRatesNeedSetup && needsConversion(asset, userCurrency)
     // The API only fills the date while the provider's own figure is on
     // screen, so the row just asks how old it is.
@@ -1572,11 +1600,18 @@ export default function AssetsPage() {
             <AssetIcon logoUrl={asset.logo_url} Icon={Icon} colorClass={config.color} bgClass={config.bg} size={16} tile="w-8 h-8" />
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="font-semibold text-foreground truncate">{displayName}</span>
+                <button
+                  type="button"
+                  aria-expanded={isExpanded}
+                  onClick={(e) => { e.stopPropagation(); setExpandedId(isExpanded ? null : asset.id) }}
+                  className="truncate rounded-sm text-start font-semibold text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                >
+                  {displayName}
+                </button>
                 {needsBuys && (
                   <Badge
-                    variant="warning"
-                    className="text-[9px] px-1 py-0 gap-0.5 shrink-0"
+                    variant="outline"
+                    className="text-[9px] px-1 py-0 text-amber-600 border-amber-300 bg-amber-50 dark:bg-amber-950/30 gap-0.5 shrink-0"
                     title={t('assets.noPriceWarning')}
                   >
                     <AlertTriangle size={9} />
@@ -1585,8 +1620,8 @@ export default function AssetsPage() {
                 )}
                 {unconverted && (
                   <Badge
-                    variant="warning"
-                    className="text-[9px] px-1 py-0 gap-0.5 shrink-0"
+                    variant="outline"
+                    className="text-[9px] px-1 py-0 text-amber-600 border-amber-300 bg-amber-50 dark:bg-amber-950/30 gap-0.5 shrink-0"
                     title={t('assets.noFxRateTitle')}
                   >
                     <AlertTriangle size={9} />
@@ -1612,7 +1647,7 @@ export default function AssetsPage() {
                   <Badge variant="outline" className="text-[9px] px-1 py-0 text-sky-600 border-sky-200">{t('assets.synced')}</Badge>
                 )}
               </div>
-              <span className="text-[11px] text-muted-foreground truncate block">{label.secondary ?? t(`assets.type${asset.type.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase()).replace(/^./, c => c.toUpperCase())}`)}</span>
+              <span className="text-[11px] text-muted-foreground truncate block">{label.secondary ?? t(assetTypeI18nKey(asset.type))}</span>
             </div>
           </div>
           {variant === 'sold' ? (
@@ -1652,11 +1687,20 @@ export default function AssetsPage() {
             {asset.units != null ? mask(formatUnits(asset.units, locale)) : '—'}
           </div>
           {/* Preço Médio */}
-          <div className="hidden lg:block text-end tabular-nums">
-            {averagePrice}
+          <div className="text-end tabular-nums">
+            {asset.average_price != null ? mask(formatCurrency(asset.average_price, asset.currency, locale)) : (
+              needsBuys && canWrite ? (
+                <button
+                  onClick={(e) => { e.stopPropagation(); openAddTransaction(asset.id) }}
+                  className="text-[11px] font-medium text-primary hover:underline"
+                >
+                  + {t('assets.addBuys')}
+                </button>
+              ) : <span className="text-muted-foreground">—</span>
+            )}
           </div>
           {/* Preço Atual */}
-          <div className="hidden lg:block text-end tabular-nums text-muted-foreground">
+          <div className="text-end tabular-nums text-muted-foreground">
             {asset.last_price != null ? mask(formatCurrency(asset.last_price, asset.currency, locale)) : '—'}
           </div>
           {/* Rentabilidade */}
@@ -1698,12 +1742,11 @@ export default function AssetsPage() {
                   <span className="block text-[10px] text-muted-foreground">{mask(formatCurrency(asset.current_value_primary, userCurrency, locale))}</span>
                 )}
                 {unconverted && (
-                  <span className="block text-[10px] text-warning-foreground">{t('assets.noFxRate')}</span>
+                  <span className="block text-[10px] text-amber-600 dark:text-amber-400">{t('assets.noFxRate')}</span>
                 )}
-                {/* Hand-valued holdings have no quote to age them, so the
-                    balance carries its own staleness (#68). */}
+                {/* A hand-valued holding has no quote to age it (#68). */}
                 {asset.value_updated_at && (
-                  <span className="block text-[10px] text-muted-foreground/70 font-normal">
+                  <span className="block text-[10px] text-muted-foreground">
                     {t('assets.lastUpdated', { when: formatRelativeTime(asset.value_updated_at, dateLocale) })}
                   </span>
                 )}
@@ -1713,6 +1756,11 @@ export default function AssetsPage() {
           {/* % carteira */}
           <div className="text-end tabular-nums text-muted-foreground">
             {pctOfPortfolio != null ? mask(formatPercent(pctOfPortfolio, locale)) : '—'}
+            {pctOfInvested != null && (
+              <span className="block text-[10px]">
+                {t('assets.colPctInvestedValue', { pct: mask(formatPercent(pctOfInvested, locale)) })}
+              </span>
+            )}
           </div>
             </>
           )}
@@ -1728,6 +1776,20 @@ export default function AssetsPage() {
           // The row is 720px wide and scrolls sideways on a phone; the
           // detail stays pinned to the visible part of the card instead.
           <div data-testid="asset-detail-panel" className="sticky start-0 w-[100cqw]">
+          <div className="border-t border-border px-3 py-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="min-h-11 sm:min-h-8"
+              onClick={() => {
+                setActiveTab('transactions')
+                url.show({ tab: 'transactions', activity: 'timeline', wallet: asset.group_id, asset_id: asset.id, canonical_asset_key: null })
+              }}
+            >
+              {t('timeline.openHolding')}
+            </Button>
+          </div>
           {LOAN_COLLATERAL_TYPES.includes(asset.type) && (
             <PropertyEquitySummary
               asset={asset}
@@ -1746,13 +1808,13 @@ export default function AssetsPage() {
                 locale={locale}
                 dateLocale={dateLocale}
                 mask={mask}
-                canWrite={canWrite && !isConnectionSynced}
+                canWrite={canWrite}
                 onAdd={() => openAddTransaction(asset.id)}
                 onChanged={refetchAssetViews}
               />
             </>
           ) : (
-            <AssetDetail assetId={asset.id} currency={asset.currency} locale={locale} dateLocale={dateLocale} purchasePrice={asset.purchase_price} purchaseDate={asset.purchase_date} valuationMethod={asset.valuation_method} transactionCount={asset.transaction_count ?? 0} canWrite={canWrite} />
+            <AssetDetail assetId={asset.id} currency={asset.currency} locale={locale} dateLocale={dateLocale} purchasePrice={asset.purchase_price} purchaseDate={asset.purchase_date} valuationMethod={asset.valuation_method} transactionCount={asset.transaction_count ?? 0} canWrite={canWrite} providerOwned={isProviderOwned} />
           )}
           </div>
         )}
@@ -1924,10 +1986,14 @@ export default function AssetsPage() {
   }
 
   const ungroupedAssets = assetsByGroup.get(null) ?? []
+  // By asset needs something to consolidate: a ticker, or a wallet's account balance.
+  const hasPortfolioBalance = activeAssets.some((asset) => asset.ticker?.trim())
+    || (!assetsError && sortedWallets.some((wallet) => wallet.account_balance != null))
+  const grouping = hasPortfolioBalance ? url.grouping : 'wallets'
 
   function toggleWalletCollapse(id: string) {
     setCollapsedWallets(prev => {
-      const next = new Set(prev ?? sortedWallets.filter((wallet) => wallet.id !== selectedWalletId).map((wallet) => wallet.id))
+      const next = new Set(prev)
       if (next.has(id)) next.delete(id)
       else next.add(id)
       return next
@@ -1980,32 +2046,16 @@ export default function AssetsPage() {
     walletIndex: number,
     drag: DragParts,
   ) {
-    const isCollapsed = collapsedWallets.has(wallet.id)
+    // A wallet stays open while a holding of it is, so a link to the holding shows it.
+    const holdsExpanded = walletAssets.some((asset) => asset.id === expandedId)
+    const isCollapsed = collapsedWallets.has(wallet.id) && !holdsExpanded
     const isSynced = wallet.source !== 'manual'
-    // Use the visible, currently valued holdings. A stale snapshot is not a
-    // fallback for a real zero; missing valuations remain an explicit subtotal.
-    const priced = walletAssets.filter((asset) => valueInCurrency(asset, userCurrency) !== null)
-    const total = priced.reduce((sum, asset) => sum + valueInCurrency(asset, userCurrency)!, 0)
-    const partial = assetsError || priced.length !== walletAssets.length || (wallet.unvalued_count ?? 0) > 0 || (wallet.unconverted_count ?? 0) > 0
-    // Native values of assets the backend could not convert (no FX rate),
-    // grouped by currency and listed below the total. They are deliberately
-    // NOT added to the number above: that would mix unconverted currencies
-    // (issue #574).
-    const unconvertedSums = new Map<string, number>()
-    for (const a of walletAssets) {
-      if (valueInCurrency(a, userCurrency) === null && a.current_value != null && a.currency !== userCurrency) {
-        unconvertedSums.set(a.currency, (unconvertedSums.get(a.currency) ?? 0) + Number(a.current_value))
-      }
-    }
-
     // Only show the institution as a subtitle when it's actually
     // additional information — if the user hasn't renamed the wallet,
     // name and institution are identical and the subtitle would be
     // redundant noise.
     const showInstitutionSubtitle =
       !!wallet.institution_name && wallet.institution_name !== wallet.name
-
-    const walletContribution = contributionByWallet.get(wallet.id)
 
     return (
       <>
@@ -2024,9 +2074,12 @@ export default function AssetsPage() {
             </button>
           )}
           <button
-            onClick={() => toggleWalletCollapse(wallet.id)}
+            onClick={() => {
+              if (holdsExpanded) setExpandedId(null)
+              toggleWalletCollapse(wallet.id)
+            }}
             aria-expanded={!isCollapsed}
-            className="flex min-h-9 flex-1 items-center gap-2 min-w-0 group rounded-md text-start focus-visible:outline-2 focus-visible:outline-ring"
+            className="flex items-center gap-2 flex-1 min-w-0 group"
           >
             {isCollapsed ? (
               <ChevronRight size={14} className="text-muted-foreground" />
@@ -2042,15 +2095,10 @@ export default function AssetsPage() {
             <div className="flex flex-col items-start min-w-0 flex-1">
               <div className="flex items-center gap-2 min-w-0 w-full">
                 <span className="text-sm font-semibold text-foreground truncate">{wallet.name}</span>
-                <span className="hidden sm:inline text-xs text-muted-foreground shrink-0">
+                <span className="text-xs text-muted-foreground shrink-0">
                   · {walletAssets.length} {t('assets.itemsCount')}
                 </span>
-                {/* Taxable is the default; labelling every wallet would be noise. */}
-                {wallet.tax_treatment !== 'taxable' && (
-                  <Badge variant="secondary" className="hidden sm:inline-flex shrink-0 text-[10px]">
-                    {t(`assets.taxTreatment.${wallet.tax_treatment}`)}
-                  </Badge>
-                )}
+                <WalletTaxBadge treatment={wallet.tax_treatment} />
               </div>
               {showInstitutionSubtitle && (
                 <span className="text-[11px] text-muted-foreground truncate flex items-center gap-1">
@@ -2060,30 +2108,25 @@ export default function AssetsPage() {
               )}
             </div>
           </button>
-          {/* A wallet with no contribution history has no Net Contribution at
-              all, which is a different statement from zero — so it says nothing. */}
-          {walletContribution && (
-            <span className="hidden md:inline text-[11px] text-muted-foreground shrink-0 tabular-nums whitespace-nowrap">
-              {t('assets.contribNetShort')} {mask(formatCurrency(walletContribution.net, userCurrency, locale))}
-            </span>
-          )}
-          <div className="text-end shrink-0">
-            <span className="text-sm font-semibold tabular-nums text-foreground">
-              {priced.length > 0 || (!assetsError && walletAssets.length === 0) ? mask(formatCurrency(total, userCurrency, locale)) : '—'}
-            </span>
-            <span className="block text-[10px] text-muted-foreground">
-              {t(partial ? 'assets.knownHoldingsValue' : 'assets.holdingsValue')}
-            </span>
-            {[...unconvertedSums.entries()].map(([currency, amount]) => (
-              <span key={currency} className="block text-[10px] text-warning-foreground tabular-nums">
-                + {mask(formatCurrency(amount, currency, locale))} {currency} · {t('assets.noFxRate')}
-              </span>
-            ))}
-            <BalanceDetails canWrite={canWrite} wallets={[wallet]} holdings={walletAssets} workspaceId={current?.id} holdingsError={assetsError} canOpenAccounts={hasModule('accounts')} />
-          </div>
-          <Button variant="outline" className="min-h-11" onClick={() => setView({ tab: 'activity', activity: 'timeline', wallet: wallet.id, canonical_asset_key: null })}>
-            {t('timeline.openWallet', 'Wallet timeline')}
-          </Button>
+          <WalletContribution walletId={wallet.id} currency={userCurrency} locale={locale} mask={mask} />
+          <WalletTotal
+            wallet={wallet}
+            assets={walletAssets}
+            currency={userCurrency}
+            locale={locale}
+            mask={mask}
+            assetsError={assetsError}
+            canWrite={canWrite}
+            workspaceId={workspace?.id}
+            canOpenAccounts={hasModule('accounts')}
+          />
+          <WalletTimelineButton
+            walletName={wallet.name}
+            onClick={() => {
+              setActiveTab('transactions')
+              url.show({ tab: 'transactions', activity: 'timeline', wallet: wallet.id, canonical_asset_key: null })
+            }}
+          />
           {canWrite && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -2136,7 +2179,7 @@ export default function AssetsPage() {
           </div>
         )}
         {!isCollapsed && walletAssets.length === 0 && (
-          <div className="px-4 py-3 text-xs text-muted-foreground italic">
+          <div className="ps-4 py-3 text-xs text-muted-foreground italic">
             {t('assets.emptyWallet')}
           </div>
         )}
@@ -2181,27 +2224,26 @@ export default function AssetsPage() {
           ) : undefined
         }
       />
-    ) : null
 
       {/* Holdings (consolidated by ticker) vs. the buy/sell ledger (#235) */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-lg border border-border p-0.5 bg-muted/40">
           <button
-            onClick={() => setActiveTab('holdings')}
+            onClick={() => openTab('holdings')}
             aria-pressed={activeTab === 'holdings'}
             className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${activeTab === 'holdings' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
           >
             {t('assets.tabHoldings')}
           </button>
           <button
-            onClick={() => setActiveTab('transactions')}
+            onClick={() => openTab('transactions')}
             aria-pressed={activeTab === 'transactions'}
             className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${activeTab === 'transactions' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
           >
             {t('assets.tabTransactions')}
           </button>
           <button
-            onClick={() => setActiveTab('performance')}
+            onClick={() => openTab('performance')}
             aria-pressed={activeTab === 'performance'}
             className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors inline-flex items-center gap-1.5 ${activeTab === 'performance' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
           >
@@ -2209,6 +2251,11 @@ export default function AssetsPage() {
             {t('assets.tabPerformance')}
           </button>
         </div>
+        <AssetWalletFilter
+          wallets={collectionWallets}
+          selectedId={url.walletId}
+          onSelect={(wallet) => show({ wallet })}
+        />
         {/* Archived holdings never enter performance, and the toggle is only
             shown when archived holdings exist (or while already on so it can be
             turned back off). */}
@@ -2225,15 +2272,35 @@ export default function AssetsPage() {
         )}
       </div>
 
+      <UnavailableWalletNotice wallets={rawWalletsList && collectionWallets} selectedId={url.walletId} />
+      {assetsError && <Alert variant="warning">{t('assets.loadError')}</Alert>}
+
       {activeTab === 'transactions' ? (
-        <AssetTransactionsTab
-          holdings={assetsList ?? []}
+        <AssetActivityPanel
+          activity={url.activity}
+          onActivityChange={(activity) => show({ activity })}
+          collectionId={activeCollectionId ?? null}
+          walletId={url.walletId}
+          scoped={activeWalletIds !== null}
           wallets={sortedWallets}
+          holdings={assetsList ?? []}
+          currency={userCurrency}
           locale={locale}
           dateLocale={dateLocale}
           mask={mask}
-          canWrite={canWrite}
-          onChanged={refetchAssetViews}
+          trades={
+            <AssetTransactionsTab
+              key={`${workspace?.id}:${activeWalletIds?.join(',') ?? ''}`}
+              holdings={assetsList ?? []}
+              wallets={sortedWallets}
+              scopeWalletIds={activeWalletIds}
+              locale={locale}
+              dateLocale={dateLocale}
+              mask={mask}
+              canWrite={canWrite}
+              onChanged={refetchAssetViews}
+            />
+          }
         />
       ) : activeTab === 'performance' && workspace ? (
         <PortfolioPerformance
@@ -2269,10 +2336,7 @@ export default function AssetsPage() {
             {exchangeRatesNeedSetup && <ExchangeRateSetupAction isAdmin={Boolean(user?.is_superuser)} />}
           </div>
         </div>
-        {selectedWalletId && !selectedWallet && !isLoading && (
-          <Alert>{t('assets.walletUnavailableHint')}</Alert>
-        )}
-        {assetsError && <Alert variant="warning">{t('assets.loadError')}</Alert>}
+      )}
 
       {/* Portfolio Chart */}
       {portfolioData && portfolioData.trend.length > 0 && (
@@ -2295,8 +2359,48 @@ export default function AssetsPage() {
         </div>
       ) : (
         <div className="space-y-6">
+          {hasPortfolioBalance && (
+            <HoldingsGrouping
+              value={url.grouping}
+              onChange={(view) => {
+                url.rememberGrouping(view)
+                show({ view })
+              }}
+            />
+          )}
+          {grouping === 'assets' && (
+            <>
+              <PositionsTab
+                key={`${workspace?.id}:${activeWalletIds?.join(',') ?? ''}`}
+                holdings={countedAssets}
+                workspaceId={workspace?.id}
+                holdingsError={assetsError}
+                canOpenAccounts={hasModule('accounts')}
+                wallets={sortedWallets}
+                currency={userCurrency}
+                locale={locale}
+                dateLocale={dateLocale}
+                mask={mask}
+                canWrite={canWrite}
+                onClassify={(id, type) => updateMutation.mutate({ id, type })}
+                onOpenHolding={(id) => {
+                  const holding = assetsList?.find((asset) => asset.id === id)
+                  show({ view: 'wallets', wallet: holding?.group_id ?? null, holding: id })
+                }}
+              />
+              {activeAssets.some((asset) => !asset.ticker?.trim()) && (
+                <section className="space-y-2">
+                  <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider px-1">
+                    {t('assets.otherAssets')}
+                  </h3>
+                  {renderHoldingsTable(activeAssets.filter((asset) => !asset.ticker?.trim()))}
+                </section>
+              )}
+            </>
+          )}
+
           {/* Wallets (active assets grouped) */}
-          {(sortedWallets.length > 0 || ungroupedAssets.length > 0) && (
+          {grouping === 'wallets' && (sortedWallets.length > 0 || ungroupedAssets.length > 0) && (
             <div className="space-y-4">
               <DndContext sensors={sortSensors} collisionDetection={closestCenter} onDragEnd={handleWalletDragEnd}>
                 <SortableContext items={sortedWallets.map(w => w.id)} strategy={verticalListSortingStrategy}>
@@ -2323,27 +2427,8 @@ export default function AssetsPage() {
                   {renderHoldingsTable(ungroupedAssets, 'holding', { orderable: true })}
                 </div>
               )}
-              {soldAssets.length > 0 && (
-                <details className="rounded-xl border border-border bg-card">
-                  <summary className="cursor-pointer px-4 py-4 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring sm:px-5">{t('assets.soldAssets')} ({soldAssets.length})</summary>
-                  <div className="border-t border-border">{renderHoldingsTable(soldAssets, true)}</div>
-                </details>
-              )}
-            </>
-          )}
-          {!isLoading && !assetsError && !hasPortfolioBalance && activeAssets.length === 0 && soldAssets.length === 0 && (
-            <div className="py-10 text-center">
-              <Package className="mx-auto mb-3 size-8 text-muted-foreground" />
-              <p className="text-sm text-muted-foreground">{t('assets.noAssets')}</p>
             </div>
           )}
-          {portfolioData && portfolioData.trend.length > 0 && (
-            <details className="rounded-xl border border-border bg-card">
-              <summary className="cursor-pointer px-4 py-4 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring sm:px-5">{t('assets.valueHistory')}</summary>
-              <div className="border-t border-border p-4 sm:p-5">{renderPortfolioChart(portfolioData)}</div>
-            </details>
-          )}
-        </TabsContent>
 
           {/* Sold Assets */}
           {soldAssets.length > 0 && (
@@ -2401,7 +2486,7 @@ export default function AssetsPage() {
             </div>
           )}
 
-          {activeAssets.length === 0 && soldAssets.length === 0 && archivedAssets.length === 0 && !archivedFailed && (
+          {!assetsError && !hasPortfolioBalance && activeAssets.length === 0 && soldAssets.length === 0 && archivedAssets.length === 0 && !archivedFailed && (
             <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden text-center py-16 text-muted-foreground">
               <Package size={32} className="mx-auto mb-2 opacity-50" />
               <p>{t('assets.noAssets')}</p>
@@ -2453,39 +2538,39 @@ export default function AssetsPage() {
                   + {t('assets.newWallet')}
                 </button>
               </div>
-              <NativeSelect
+              <select
                 className="bg-card border border-border focus:outline-none focus:ring-2 focus:ring-primary px-3 py-2 rounded-lg text-foreground text-sm w-full"
                 value={formGroupId}
                 onChange={e => setFormGroupId(e.target.value)}
               >
                 <option value="">{t('assets.noWallet')}</option>
-                {(collectionWallets ?? []).map(w => (
+                {collectionWallets.map(w => (
                   <option key={w.id} value={w.id}>{w.name}</option>
                 ))}
-              </NativeSelect>
+              </select>
             </div>
 
             {/* Type + Currency */}
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label>{t('assets.type')}</Label>
-                <NativeSelect
+                <select
                   className="bg-card border border-border focus:outline-none focus:ring-2 focus:ring-primary px-3 py-2 rounded-lg text-foreground text-sm w-full"
                   value={formType}
-                  onChange={e => setFormType(e.target.value)}
                   disabled={typeLocked}
                   title={typeLocked ? t('assets.typeNotEditable') : undefined}
+                  onChange={e => setFormType(e.target.value)}
                 >
                   {(typeLocked ? [formType] : ASSET_TYPES).map(at => (
                     <option key={at} value={at}>
-                      {t(assetTypeI18nKey(at))}
+                      {t(`assets.type${at.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase()).replace(/^./, c => c.toUpperCase())}`)}
                     </option>
                   ))}
-                </NativeSelect>
+                </select>
               </div>
               <div className="space-y-2">
                 <Label>{t('assets.currency')}</Label>
-                <NativeSelect
+                <select
                   className="bg-card border border-border focus:outline-none focus:ring-2 focus:ring-primary px-3 py-2 rounded-lg text-foreground text-sm w-full disabled:opacity-60 disabled:cursor-not-allowed"
                   value={formCurrency}
                   disabled={formMethod === 'market_price'}
@@ -2494,7 +2579,7 @@ export default function AssetsPage() {
                   {(supportedCurrencies ?? [{ code: userCurrency, symbol: userCurrency, name: userCurrency, flag: '' }]).map((c) => (
                     <option key={c.code} value={c.code}>{c.flag} {c.name}</option>
                   ))}
-                </NativeSelect>
+                </select>
               </div>
             </div>
 
@@ -2640,7 +2725,7 @@ export default function AssetsPage() {
                 )}
 
                 {!editingAsset ? (
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="grid grid-cols-2 gap-3">
                     <div className="space-y-2">
                       <Label htmlFor={`${formNumberIds}-units`}>{t('assets.quantity')}</Label>
                       <FormNumberInput
@@ -2708,10 +2793,10 @@ export default function AssetsPage() {
             {/* Growth Rule Settings */}
             {formMethod === 'growth_rule' && (
               <div className="space-y-3 p-3.5 rounded-xl border border-primary/20 bg-primary/5">
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-2">
                     <Label>{t('assets.growthType')}</Label>
-                    <NativeSelect
+                    <select
                       className="bg-card border border-border focus:outline-none focus:ring-2 focus:ring-primary px-3 py-2 rounded-lg text-foreground text-sm w-full"
                       value={formGrowthType}
                       onChange={e => setFormGrowthType(e.target.value)}
@@ -2719,7 +2804,7 @@ export default function AssetsPage() {
                       {GROWTH_TYPES.map(gt => (
                         <option key={gt} value={gt}>{t(`assets.${gt}`)}</option>
                       ))}
-                    </NativeSelect>
+                    </select>
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor={`${formNumberIds}-growth-rate`}>{t('assets.growthRate')}</Label>
@@ -2737,10 +2822,10 @@ export default function AssetsPage() {
                     />
                   </div>
                 </div>
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-2">
                     <Label>{t('assets.growthFrequency')}</Label>
-                    <NativeSelect
+                    <select
                       className="bg-card border border-border focus:outline-none focus:ring-2 focus:ring-primary px-3 py-2 rounded-lg text-foreground text-sm w-full"
                       value={formGrowthFrequency}
                       onChange={e => setFormGrowthFrequency(e.target.value)}
@@ -2748,7 +2833,7 @@ export default function AssetsPage() {
                       {GROWTH_FREQUENCIES.map(gf => (
                         <option key={gf} value={gf}>{t(`assets.${gf}`)}</option>
                       ))}
-                    </NativeSelect>
+                    </select>
                   </div>
                   <div className="space-y-2">
                     <Label>{t('assets.growthStartDate')}</Label>
@@ -2761,7 +2846,7 @@ export default function AssetsPage() {
             {/* Purchase Info. For tickers the cost comes from the unit-price
                 buy above, so we only ask for the purchase (buy) date here and
                 hide the total-price field. Manual assets keep both. */}
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label>{t('assets.purchaseDate')}</Label>
                 <DatePickerInput value={formPurchaseDate} onChange={setFormPurchaseDate} disabled={editingIsLedgerBacked} />
@@ -2785,7 +2870,7 @@ export default function AssetsPage() {
             {/* Sell Info — manual assets only. Tickers record sells through the
                 buy/sell ledger, not the create form. */}
             {formMethod !== 'market_price' && (
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label>{t('assets.sellDate')}</Label>
                   <DatePickerInput value={formSellDate} onChange={setFormSellDate} />
@@ -2942,21 +3027,7 @@ export default function AssetsPage() {
                 </p>
               )}
             </div>
-            <div className="space-y-2">
-              <Label>{t('assets.walletTaxTreatment')}</Label>
-              <NativeSelect
-                className="bg-card border border-border focus:outline-none focus:ring-2 focus:ring-primary px-3 py-2 rounded-lg text-foreground text-sm w-full"
-                value={walletFormTaxTreatment}
-                onChange={e => setWalletFormTaxTreatment(e.target.value as TaxTreatment)}
-              >
-                {TAX_TREATMENTS.map(tt => (
-                  <option key={tt} value={tt}>{t(`assets.taxTreatment.${tt}`)}</option>
-                ))}
-              </NativeSelect>
-              <p className="text-[11px] text-muted-foreground">
-                {t('assets.walletTaxTreatmentHint')}
-              </p>
-            </div>
+            <WalletTaxTreatmentField value={walletFormTaxTreatment} onChange={setWalletFormTaxTreatment} />
             <div className="space-y-2">
               <Label>{t('assets.walletColor')}</Label>
               <Input
@@ -3022,7 +3093,7 @@ export default function AssetsPage() {
               </div>
               <span className="text-sm text-foreground">{t('assets.noWallet')}</span>
             </button>
-            {(collectionWallets ?? []).map(w => (
+            {collectionWallets.map(w => (
               <button
                 key={w.id}
                 onClick={() => movingAsset && moveAssetMutation.mutate({ id: movingAsset.id, groupId: w.id })}
@@ -3039,7 +3110,7 @@ export default function AssetsPage() {
                 <span className="text-xs text-muted-foreground">{w.asset_count}</span>
               </button>
             ))}
-            {(collectionWallets ?? []).length === 0 && (
+            {collectionWallets.length === 0 && (
               <p className="text-xs text-muted-foreground italic px-3 py-2">
                 {t('assets.noWalletsHint')}
               </p>
@@ -3512,12 +3583,14 @@ function renderAssetTradeDot(props: {
 function tradeCash(trades: AssetTransaction[] | undefined, after: string, upTo: string) {
   let bought = 0
   let sold = 0
+  let unknown = false
   for (const tx of trades ?? []) {
     if (tx.date <= after || tx.date > upTo) continue
-    if (tx.kind === 'buy') bought += tx.quantity * tx.price + tx.fee
-    else if (tx.kind === 'sell') sold += tx.quantity * tx.price - tx.fee
+    if (hasUnknownCash(tx)) unknown = true
+    else if (tx.kind === 'buy') bought += tx.quantity * tx.price! + tx.fee
+    else if (tx.kind === 'sell') sold += tx.quantity * tx.price! - tx.fee
   }
-  return { bought, sold }
+  return { bought, sold, unknown }
 }
 
 // Where a holding with trades starts: its first buy's date and what that
@@ -3526,12 +3599,13 @@ function openingPurchase(trades: AssetTransaction[] | undefined): { date: string
   const buys = (trades ?? []).filter(tx => tx.kind === 'buy')
   if (buys.length === 0) return null
   const date = buys.reduce((first, tx) => (tx.date < first ? tx.date : first), buys[0].date)
+  // Units moved in before the first buy, or a buy without a price, leave the opening unknown.
   const day = tradeCash(trades, '', date)
   const amount = day.bought - day.sold
-  return amount > 0 ? { date, amount } : null
+  return !day.unknown && amount > 0 ? { date, amount } : null
 }
 
-function AssetDetail({ assetId, currency, locale: loc, dateLocale: dateLoc, purchasePrice, purchaseDate, valuationMethod, transactionCount = 0, canWrite, chartOnly = false }: {
+function AssetDetail({ assetId, currency, locale: loc, dateLocale: dateLoc, purchasePrice, purchaseDate, valuationMethod, transactionCount = 0, canWrite, chartOnly = false, providerOwned = false }: {
   assetId: string; currency: string; locale: string; dateLocale: string
   purchasePrice: number | null; purchaseDate: string | null
   valuationMethod: string
@@ -3539,18 +3613,11 @@ function AssetDetail({ assetId, currency, locale: loc, dateLocale: dateLoc, purc
   // purchase to show, and a day's trades move money in or out of its value.
   transactionCount?: number
   canWrite: boolean
-  onChanged: () => void
-  /**
-   * How much of the panel this is:
-   *   `full`        — chart, manual value form and value history.
-   *   `chart`       — the chart alone, above the ledger that carries the rest
-   *                   of the row; silent until the series has two points.
-   *   `chart-alone` — the chart is the whole expanded row, because a provider
-   *                   restates the balance on every sync and the value list is
-   *                   then a run of rows nobody can add to or delete. An empty
-   *                   series has to say so rather than leave a blank strip.
-   */
-  variant?: 'full' | 'chart' | 'chart-alone'
+  // When true, render only the value-evolution chart (used above the ledger
+  // for market-priced holdings) — no manual value form / value-history list.
+  chartOnly?: boolean
+  // A provider restates this balance on every sync, so no value is added by hand.
+  providerOwned?: boolean
 }) {
   const { t } = useTranslation()
   const { mask } = usePrivacyMode()
@@ -3564,7 +3631,7 @@ function AssetDetail({ assetId, currency, locale: loc, dateLocale: dateLoc, purc
     queryFn: () => assets.values(assetId),
   })
 
-  const { data: trend, isLoading: trendLoading } = useQuery({
+  const { data: trend } = useQuery({
     queryKey: ['asset-trend', assetId],
     queryFn: () => assets.valueTrend(assetId),
   })
@@ -3642,8 +3709,7 @@ function AssetDetail({ assetId, currency, locale: loc, dateLocale: dateLoc, purc
       amount: opening.amount,
       date: opening.date,
       source: 'purchase',
-      // Synthetic row — the purchase was never "recorded" as a value.
-      recorded_at: purchaseDate,
+      recorded_at: opening.date,
     }
     return [...values, purchaseEntry]
   }, [values, purchasePrice, purchaseDate, hasTrades, assetTrades, assetId])
@@ -3652,7 +3718,8 @@ function AssetDetail({ assetId, currency, locale: loc, dateLocale: dateLoc, purc
     mutationFn: ({ assetId: id, ...data }: { assetId: string; amount: number; date: string }) =>
       assets.addValue(id, data),
     onSuccess: () => {
-      onChanged()
+      invalidateFinancialQueries(queryClient)
+      queryClient.refetchQueries({ queryKey: ['assets'] })
       queryClient.refetchQueries({ queryKey: ['asset-values', assetId] })
       queryClient.refetchQueries({ queryKey: ['asset-trend', assetId] })
       queryClient.refetchQueries({ queryKey: ['portfolio-trend'] })
@@ -3669,7 +3736,8 @@ function AssetDetail({ assetId, currency, locale: loc, dateLocale: dateLoc, purc
   const deleteValueMutation = useMutation({
     mutationFn: (valueId: string) => assets.deleteValue(valueId),
     onSuccess: () => {
-      onChanged()
+      invalidateFinancialQueries(queryClient)
+      queryClient.refetchQueries({ queryKey: ['assets'] })
       queryClient.refetchQueries({ queryKey: ['asset-values', assetId] })
       queryClient.refetchQueries({ queryKey: ['asset-trend', assetId] })
       queryClient.refetchQueries({ queryKey: ['portfolio-trend'] })
@@ -3751,13 +3819,17 @@ function AssetDetail({ assetId, currency, locale: loc, dateLocale: dateLoc, purc
                           {new Date(String(label) + 'T00:00:00').toLocaleDateString(dateLoc, { day: 'numeric', month: 'long', year: 'numeric' })}
                         </p>
                         <div style={{ fontVariantNumeric: 'tabular-nums' }}>{mask(formatCurrency(pt.amount ?? 0, currency, loc))}</div>
-                        {pt.trades?.map((tx) => tx.kind === 'split' ? (
+                        {pt.trades?.map((tx) => !isTrade(tx) && tx.kind !== 'split' ? (
                           <div key={tx.id} style={{ marginTop: 3, fontSize: 11, fontWeight: 500 }}>
+                            {t(TX_KIND_CONFIG[tx.kind].labelKey)} {mask(formatMovementUnits(tx, loc))}
+                          </div>
+                        ) : tx.kind === 'split' ? (
+                          <div key={tx.id} style={{ marginTop: 3, fontSize: 11, fontWeight: 500, color: '#6366F1' }}>
                             {t('assets.txSplit')} {splitRatio(tx, loc)}
                           </div>
                         ) : (
                           <div key={tx.id} style={{ marginTop: 3, fontSize: 11, fontWeight: 500, color: tx.kind === 'buy' ? '#10B981' : '#F43F5E' }}>
-                            {tx.kind === 'buy' ? t('assets.txBuy') : t('assets.txSell')} {mask(formatUnits(tx.quantity, loc))} × {mask(formatCurrency(tx.price, currency, loc))}
+                            {tx.kind === 'buy' ? t('assets.txBuy') : t('assets.txSell')} {mask(formatUnits(tx.quantity, loc))} × {tx.price === null ? t('evidence.unknown') : mask(formatCurrency(tx.price, currency, loc))}
                           </div>
                         ))}
                       </div>
@@ -3784,7 +3856,7 @@ function AssetDetail({ assetId, currency, locale: loc, dateLocale: dateLoc, purc
 
       {/* Add Value Form — only for manual assets */}
       {/* Stacked on a phone, each field the card's width; one line from sm up. */}
-      {!chartOnly && valuationMethod === 'manual' && canWrite && <div data-testid="asset-add-value-form" className="flex flex-col gap-2 sm:flex-row sm:items-end">
+      {!chartOnly && !providerOwned && valuationMethod === 'manual' && canWrite && <div data-testid="asset-add-value-form" className="flex flex-col gap-2 sm:flex-row sm:items-end">
         <div className="sm:flex-1">
           <Label className="text-[11px] text-muted-foreground">{t('assets.amount')}</Label>
           <Input
@@ -3821,7 +3893,8 @@ function AssetDetail({ assetId, currency, locale: loc, dateLocale: dateLoc, purc
 
       {/* Value History */}
       {!chartOnly && <div>
-        <p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider mb-2">{t('assets.valueHistory')}</p>
+        <p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">{t('assets.valueHistory')}</p>
+        <p className="mb-2 text-[11px] text-muted-foreground">{t('assets.valueHistoryHint')}</p>
         {tradesFailed ? (
           tradesFailedNotice
         ) : valuesLoading || tradesPending ? (
@@ -3836,11 +3909,12 @@ function AssetDetail({ assetId, currency, locale: loc, dateLocale: dateLoc, purc
               // stored on the first buy's date (filled in from market history,
               // or entered) still reads as that purchase. The opening purchase
               // row is that buy already.
-              const { bought, sold } = prev
+              const { bought, sold, unknown } = prev
                 ? tradeCash(assetTrades, prev.date, v.date)
-                : isPurchase ? { bought: 0, sold: 0 } : tradeCash(assetTrades, '', v.date)
-              const change = prev ? v.amount - prev.amount - bought + sold : null
-              const changePct = prev && prev.amount !== 0 ? (change! / prev.amount) * 100 : null
+                : isPurchase ? { bought: 0, sold: 0, unknown: false } : tradeCash(assetTrades, '', v.date)
+              // No gain is read across a movement or a trade without a price.
+              const change = prev && !unknown ? v.amount - prev.amount - bought + sold : null
+              const changePct = change !== null && prev.amount !== 0 ? (change / prev.amount) * 100 : null
 
               return (
                 // Two lines on a phone (amounts, then badges and date); one
@@ -3887,10 +3961,9 @@ function AssetDetail({ assetId, currency, locale: loc, dateLocale: dateLoc, purc
                     <span className="text-[11px] text-muted-foreground tabular-nums">
                       {new Date(v.date + 'T00:00:00').toLocaleDateString(dateLoc)}
                     </span>
-                    {/* A hand-set figure is only as good as its age, and the
-                        day it values doesn't say when it was typed (#68). */}
+                    {/* The day a hand-set figure values does not say when it was typed (#68). */}
                     {v.source === 'manual' && v.recorded_at && (
-                      <span className="text-[11px] text-muted-foreground/70">
+                      <span className="text-[11px] text-muted-foreground">
                         {t('assets.lastUpdated', { when: formatRelativeTime(v.recorded_at, dateLoc) })}
                       </span>
                     )}
@@ -3933,6 +4006,7 @@ function AssetTransactionsTab({
 }: {
   holdings: Asset[]
   wallets: AssetGroup[]
+  /** The wallets the collection and wallet filter leave, or null for everything. */
   scopeWalletIds: string[] | null
   locale: string
   dateLocale: string
@@ -3948,21 +4022,29 @@ function AssetTransactionsTab({
     queryFn: () => assets.allTransactions(),
   })
   // A trade of an archived holding is listed even while Show archived is off, so its holding comes from the archived list.
-  const { data: archivedHoldings } = useQuery({
+  const needsArchived = (txs ?? []).some((tx) => !holdings.some((h) => h.id === tx.asset_id))
+  const { data: archivedHoldings, isLoading: archivedLoading, isError: archivedError } = useQuery({
     queryKey: ['assets', 'archived'],
     queryFn: () => assets.list(true),
-    enabled: (txs ?? []).some((tx) => !holdings.some((h) => h.id === tx.asset_id)),
+    enabled: needsArchived,
   })
   const holdingOf = (tx: AssetTransaction) =>
     holdings.find((h) => h.id === tx.asset_id) ?? archivedHoldings?.find((h) => h.id === tx.asset_id)
+  // The ledger endpoint covers the workspace; a filter leaves the trades of the holdings in its wallets.
+  const listed = scopeWalletIds === null
+    ? (txs ?? [])
+    : transactionsForHoldings(
+        txs ?? [],
+        [...holdings, ...(archivedHoldings ?? [])].filter((h) => !!h.group_id && scopeWalletIds.includes(h.group_id)),
+      )
+  const scopeFailed = scopeWalletIds !== null && needsArchived && archivedError
+  const scopeLoading = scopeWalletIds !== null && needsArchived && archivedLoading
 
-  // Bank-synced holdings are left out: their position comes from the
-  // connection, so buys and sells can't be recorded against them by hand.
   const marketHoldings = useMemo(
-    () => holdings.filter((h) => h.valuation_method === 'market_price' && !h.is_sold && h.connection_id == null),
+    () => holdings.filter((h) => h.valuation_method === 'market_price' && !h.is_sold),
     [holdings],
   )
-  // Market holdings that exist but have no recorded buys → flagged as a warning so
+  // Market holdings that exist but have no recorded buys → flagged in amber so
   // the user knows their average price / return can't be computed yet.
   const holdingsWithoutCost = useMemo(
     () => marketHoldings.filter((h) => h.average_price == null && h.units != null),
@@ -3989,11 +4071,14 @@ function AssetTransactionsTab({
   // The stored price keeps up to 12 decimals, more than the field shows: an
   // edit that leaves the price as it was prefilled sends the stored one back
   // instead of its rounding.
-  const [storedPrice, setStoredPrice] = useState<{ text: string; value: number } | null>(null)
+  const [storedPrice, setStoredPrice] = useState<{ text: string; value: number | null } | null>(null)
+  const [storedQuantity, setStoredQuantity] = useState<{ text: string; value: number } | null>(null)
 
   function fillTradeNumbers(tx: AssetTransaction, loc: string) {
     const priceText = formNumberText(tx.price, loc, PRICE_PLACES)
-    setFormQuantity(formNumberText(tx.quantity, loc, UNITS_PLACES))
+    const quantityText = formNumberText(tx.quantity, loc, UNITS_PLACES)
+    setFormQuantity(quantityText)
+    setStoredQuantity({ text: quantityText, value: tx.quantity })
     setFormPrice(priceText)
     setStoredPrice({ text: priceText, value: tx.price })
     setFormFee(tx.fee ? formNumberText(tx.fee, loc, MONEY_PLACES) : '')
@@ -4025,11 +4110,16 @@ function AssetTransactionsTab({
       const quantity = trade.quantityReading.value!
       const price = tradePrice!
       const fee = trade.feeReading.value ?? 0
+      const typed = {
+        quantity: exactDecimal(formQuantity, numberLocale, quantity)!,
+        price: exactDecimal(formPrice, numberLocale, price)!,
+      }
       if (editingTx) {
+        // A field left alone goes back as it came, or not at all when a double may have rounded it.
         return assets.updateTransaction(editingTx.id, {
           kind: formKind,
-          quantity,
-          price,
+          quantity: storedQuantity?.text === formQuantity ? untouched(storedQuantity.value) : typed.quantity,
+          price: storedPrice?.text === formPrice && storedPrice.value !== null ? untouched(storedPrice.value) : typed.price,
           fee,
           date: formDate,
         })
@@ -4037,14 +4127,13 @@ function AssetTransactionsTab({
       if (formHolding === '__new__') {
         return assets.buy({
           ticker: formTicker.trim().toUpperCase(),
-          quantity,
-          price,
+          ...typed,
           fee,
           date: formDate,
           group_id: formGroupId || null,
         })
       }
-      return assets.addTransaction(formHolding, { kind: formKind, quantity, price, fee, date: formDate })
+      return assets.addTransaction(formHolding, { kind: formKind, ...typed, fee, date: formDate })
     },
     onSuccess: () => {
       afterChange()
@@ -4134,7 +4223,7 @@ function AssetTransactionsTab({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex items-center justify-between">
         <p className="text-xs text-muted-foreground">{t('assets.txTabHint')}</p>
         {canWrite && (
           <Button onClick={openAdd} className="gap-1.5">
@@ -4144,13 +4233,16 @@ function AssetTransactionsTab({
         )}
       </div>
 
-      {/* Holdings with no recorded buys — flagged as a warning so the user knows
+      {/* Holdings with no recorded buys — flagged in amber so the user knows
           the average price / return is missing until they add their purchases. */}
       {holdingsWithoutCost.length > 0 && (
         <div className="space-y-1.5">
           {holdingsWithoutCost.map((h) => (
-            <Alert key={h.id} variant="warning" className="items-center gap-3 px-4 py-2.5">
-              <AlertTriangle size={16} />
+            <div
+              key={h.id}
+              className="flex items-center gap-3 px-4 py-2.5 rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/20"
+            >
+              <AlertTriangle size={16} className="text-amber-500 shrink-0" />
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-medium text-amber-900 dark:text-amber-200 truncate">
                   {getAssetLabel(h).primary}
@@ -4163,39 +4255,35 @@ function AssetTransactionsTab({
                 <Button
                   size="sm"
                   variant="outline"
-                  className="h-7 px-2.5 text-xs border-warning/40 text-warning-foreground hover:bg-warning/15 shrink-0"
+                  className="h-7 px-2.5 text-xs border-amber-400 text-amber-700 hover:bg-amber-100 dark:text-amber-300 dark:hover:bg-amber-900/40 shrink-0"
                   onClick={() => openAddForHolding(h.id)}
                 >
                   {t('assets.addBuys')}
                 </Button>
               )}
-            </Alert>
+            </div>
           ))}
         </div>
       )}
 
-      {isError || (scopeWalletIds !== null && historyError) ? (
+      {isError || scopeFailed ? (
         <Alert variant="warning">{t('assets.loadActivityError')}</Alert>
-      ) : isLoading || (scopeWalletIds !== null && historyLoading) ? (
+      ) : isLoading || scopeLoading ? (
         <div className="space-y-2">
           {Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-12 rounded-lg" />)}
         </div>
-      ) : visibleTransactions.length === 0 ? (
+      ) : listed.length === 0 ? (
         holdingsWithoutCost.length === 0 ? (
-          <div className="py-10 text-center">
-            <TrendingUp className="mx-auto mb-3 size-8 text-muted-foreground" />
-            <p className="text-sm text-muted-foreground">{t('assets.noTransactions')}</p>
+          <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden text-center py-16 text-muted-foreground">
+            <TrendingUp size={32} className="mx-auto mb-2 opacity-50" />
+            <p>{t('assets.noTransactions')}</p>
           </div>
         ) : null
       ) : (
         <div className="rounded-xl border border-border overflow-hidden divide-y divide-border">
-          {visibleTransactions.map((tx) => {
-            const isTrade = tx.kind === 'buy' || tx.kind === 'sell'
-            const total = isTrade && tx.price != null ? tx.quantity * tx.price : null
+          {listed.map((tx) => {
+            const total = isTrade(tx) && tx.price !== null ? tx.quantity * tx.price : null
             const cur = tx.currency ?? 'USD'
-            // A provider wrote this row and will write it again next sync, so
-            // editing or deleting it only looks like it worked.
-            const isSyncedTx = tx.source !== 'manual' && tx.source !== 'import'
             return (
               <div key={tx.id} className="flex items-center gap-3 px-4 py-3 hover:bg-muted/20 transition-colors">
                 <Badge
@@ -4212,14 +4300,25 @@ function AssetTransactionsTab({
                     {new Date(tx.date + 'T00:00:00').toLocaleDateString(dateLocale)} ·{' '}
                     {tx.kind === 'split'
                       ? splitRatio(tx, locale)
-                      : <>{mask(formatUnits(tx.quantity, locale))} × {mask(formatCurrency(tx.price, cur, locale))}</>}
+                      : !isTrade(tx)
+                        ? mask(formatMovementUnits(tx, locale))
+                        : <>{mask(formatUnits(tx.quantity, locale))} × {tx.price === null ? t('evidence.unknown') : mask(formatCurrency(tx.price, cur, locale))}</>}
                   </p>
-                  {!isTrade && (tx.transfer_id || tx.source_leg_id) && <Link className="inline-flex min-h-11 items-center text-xs underline underline-offset-4" to={`/assets?${new URLSearchParams({ tab: 'activity', activity: 'transfers', ...(tx.transfer_id ? { transfer: tx.transfer_id } : { movement: tx.source_leg_id! }) })}`}>{t('ownedTransfers.reviewMovement', 'Review movement and ownership')}</Link>}
+                  {!isTrade(tx) && (tx.transfer_id || tx.source_leg_id) && (
+                    <Link
+                      className="inline-flex min-h-11 items-center text-xs underline underline-offset-4"
+                      to={`/assets?${new URLSearchParams({ tab: 'activity', activity: 'transfers', ...(tx.transfer_id ? { transfer: tx.transfer_id } : { movement: tx.source_leg_id! }) })}`}
+                    >
+                      {t('ownedTransfers.reviewMovement')}
+                    </Link>
+                  )}
                 </div>
                 {tx.kind !== 'split' && (
                   <div className="text-end shrink-0">
                     <p className="text-sm font-semibold tabular-nums text-foreground">
-                      {total == null ? (isTrade ? t('evidence.unknown', 'Unknown') : t('ownedTransfers.noSale', 'No sale gain')) : mask(formatCurrency(total, cur, locale))}
+                      {total !== null
+                        ? mask(formatCurrency(total, cur, locale))
+                        : isTrade(tx) ? t('evidence.unknown') : t('ownedTransfers.noSale')}
                     </p>
                     {tx.fee > 0 && (
                       <p className="text-[10px] text-muted-foreground tabular-nums">
@@ -4229,21 +4328,19 @@ function AssetTransactionsTab({
                   </div>
                 )}
                 {isSyncedTransaction(tx, holdingOf(tx)) && <SyncedTransactionBadge />}
-                {canWrite && !isSyncedTransaction(tx, holdingOf(tx)) && (
+                {canWrite && (isTrade(tx) || tx.kind === 'split') && !isSyncedTransaction(tx, holdingOf(tx)) && (
                   <div className="flex items-center gap-1 shrink-0">
                     <button
-                      onClick={() => { if (!isSyncedTx) openEdit(tx) }}
-                      disabled={isSyncedTx}
-                      title={isSyncedTx ? t('assets.syncedReadOnly') : t('common.edit')}
-                      className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                      onClick={() => openEdit(tx)}
+                      title={t('common.edit')}
+                      className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
                     >
                       <Pencil size={14} />
                     </button>
                     <button
-                      onClick={() => { if (!isSyncedTx) setDeletingId(tx.id) }}
-                      disabled={isSyncedTx}
-                      title={isSyncedTx ? t('assets.syncedReadOnly') : t('common.delete')}
-                      className="p-1.5 rounded-lg text-muted-foreground hover:text-rose-600 hover:bg-rose-50 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                      onClick={() => setDeletingId(tx.id)}
+                      title={t('common.delete')}
+                      className="p-1.5 rounded-lg text-muted-foreground hover:text-rose-600 hover:bg-rose-50 transition-colors"
                     >
                       <Trash2 size={14} />
                     </button>
@@ -4266,7 +4363,7 @@ function AssetTransactionsTab({
             {!editingTx && (
               <div className="space-y-2">
                 <Label>{t('assets.holding')}</Label>
-                <NativeSelect
+                <select
                   className="bg-card border border-border focus:outline-none focus:ring-2 focus:ring-primary px-3 py-2 rounded-lg text-foreground text-sm w-full"
                   value={formHolding}
                   onChange={(e) => {
@@ -4284,12 +4381,12 @@ function AssetTransactionsTab({
                       {h.ticker || h.name}
                     </option>
                   ))}
-                </NativeSelect>
+                </select>
               </div>
             )}
 
             {isNewTicker && (
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label>{t('assets.ticker')}</Label>
                   <Input
@@ -4300,7 +4397,7 @@ function AssetTransactionsTab({
                 </div>
                 <div className="space-y-2">
                   <Label>{t('assets.wallet')}</Label>
-                  <NativeSelect
+                  <select
                     className="bg-card border border-border focus:outline-none focus:ring-2 focus:ring-primary px-3 py-2 rounded-lg text-foreground text-sm w-full"
                     value={formGroupId}
                     onChange={(e) => setFormGroupId(e.target.value)}
@@ -4309,7 +4406,7 @@ function AssetTransactionsTab({
                     {wallets.map((w) => (
                       <option key={w.id} value={w.id}>{w.name}</option>
                     ))}
-                  </NativeSelect>
+                  </select>
                 </div>
               </div>
             )}
@@ -4472,9 +4569,7 @@ export function HoldingLedger({
         <p className="text-xs text-muted-foreground py-2">{t('assets.noLedgerYet')}</p>
       ) : (
         <div className="rounded-lg border border-border overflow-hidden divide-y divide-border bg-card">
-          {(txs ?? []).map((tx) => {
-            const isTrade = tx.kind === 'buy' || tx.kind === 'sell'
-            return (
+          {(txs ?? []).map((tx) => (
             <div key={tx.id} className="flex items-center gap-3 px-3 py-2">
               <Badge
                 variant="outline"
@@ -4482,19 +4577,23 @@ export function HoldingLedger({
               >
                 {t(TX_KIND_CONFIG[tx.kind].labelKey)}
               </Badge>
-              <span className="min-w-0 text-[11px] text-muted-foreground tabular-nums flex-1">
+              <span className="text-[11px] text-muted-foreground tabular-nums flex-1">
                 {new Date(tx.date + 'T00:00:00').toLocaleDateString(dateLocale)} ·{' '}
                 {tx.kind === 'split'
                   ? splitRatio(tx, locale)
-                  : <>{mask(formatUnits(tx.quantity, locale))} × {mask(formatCurrency(tx.price, asset.currency, locale))}</>}
+                  : !isTrade(tx)
+                    ? mask(formatMovementUnits(tx, locale))
+                    : <>{mask(formatUnits(tx.quantity, locale))} × {tx.price === null ? t('evidence.unknown') : mask(formatCurrency(tx.price, asset.currency, locale))}</>}
               </span>
               {tx.kind !== 'split' && (
                 <span className="text-xs font-semibold tabular-nums text-foreground">
-                  {isTrade ? (tx.price == null ? t('evidence.unknown', 'Unknown') : mask(formatCurrency(tx.quantity * tx.price, asset.currency, locale))) : t('ownedTransfers.noSale', 'No sale gain')}
+                  {!isTrade(tx)
+                    ? t('ownedTransfers.noSale')
+                    : tx.price === null ? t('evidence.unknown') : mask(formatCurrency(tx.quantity * tx.price, asset.currency, locale))}
                 </span>
               )}
               {isSyncedTransaction(tx, asset) && <SyncedTransactionBadge />}
-              {canWrite && !isSyncedTransaction(tx, asset) && (
+              {canWrite && (isTrade(tx) || tx.kind === 'split') && !isSyncedTransaction(tx, asset) && (
                 <button
                   onClick={() => deleteMutation.mutate(tx.id)}
                   disabled={deleteMutation.isPending}
@@ -4505,7 +4604,7 @@ export function HoldingLedger({
                 </button>
               )}
             </div>
-          )})}
+          ))}
         </div>
       )}
     </div>
@@ -4631,8 +4730,8 @@ export function AddHoldingTransactionDialog({
       // The save button stays disabled until quantity and price read.
       return assets.addTransaction(assetId!, {
         kind,
-        quantity: tradeQuantity!,
-        price: tradePrice!,
+        quantity: exactDecimal(quantity, numberLocale, tradeQuantity)!,
+        price: exactDecimal(price, numberLocale, tradePrice)!,
         fee: trade.feeReading.value ?? 0,
         date,
       })
