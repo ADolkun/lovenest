@@ -1,3 +1,4 @@
+import { AccountBalanceAmount, AccountBalanceBasis, BalanceDetails } from '@/components/balance-details'
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { getAccountName } from '@/lib/account-utils'
 import { useParams, useLocation, Link } from 'react-router-dom'
@@ -15,8 +16,7 @@ import { isTransferTransaction } from '@/lib/transaction-transfer'
 import { billNotice, isBillCovered } from '@/lib/card-bill-status'
 import { closeDateForBill, isOpenCycleWindow } from '@/lib/credit-card-cycle'
 import { toast } from 'sonner'
-import type { AccountCard, BillSettlement, CreditCardBill, ProjectedTransaction, Transaction, TransactionApplyScope } from '@/types'
-import { Badge } from '@/components/ui/badge'
+import type { AccountCard, BillSettlement, CreditCardBill, ProjectedTransaction, Rule, RuleAction, RuleCondition, Transaction, TransactionApplyScope } from '@/types'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Button } from '@/components/ui/button'
 import { ArrowLeft, ArrowLeftRight, CalendarClock, ChevronLeft, ChevronRight, Clock, CreditCard, EyeClosed, HelpCircle, Paperclip, Pencil, Plus, Users, X } from 'lucide-react'
@@ -355,7 +355,7 @@ export default function AccountDetailPage() {
   const { canWrite, hasModule, current } = useWorkspace()
   const walletsQuery = useQuery({
     queryKey: ['asset-groups'],
-    queryFn: assetGroups.list,
+    queryFn: () => assetGroups.list(),
     enabled: hasModule('assets'),
   })
   const userCurrency = user?.preferences?.currency_display ?? 'USD'
@@ -726,7 +726,7 @@ export default function AccountDetailPage() {
 
   const { data: payeesList } = useQuery({
     queryKey: ['payees'],
-    queryFn: payeesApi.list,
+    queryFn: () => payeesApi.list(),
   })
 
   const updateMutation = useMutation({
@@ -1136,7 +1136,7 @@ export default function AccountDetailPage() {
                 const tone =
                   notice.days == null ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400'
                   : notice.days <= 3 ? 'bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-400'
-                  : 'bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-400'
+                  : 'bg-warning/15 text-warning-foreground'
                 return (
                   <>
                     <span className="text-muted-foreground text-xs">·</span>
@@ -1281,7 +1281,6 @@ export default function AccountDetailPage() {
               variant="ghost"
               size="sm"
               className="text-muted-foreground hover:text-foreground min-h-[44px] min-w-[44px] px-3 shrink-0"
-              aria-label={t('transactions.clearFilters')}
               title={t('transactions.clearFilters')}
               onClick={() => {
                 setFilterTouched(false)
@@ -1338,6 +1337,7 @@ export default function AccountDetailPage() {
 
       {/* Bill timeline (last 6 cycles) — only for CC with cycle metadata */}
       {isCreditCard && timelineCycles.length > 0 && (() => {
+        const dfLocale = resolveDateFnsLocale(i18n.resolvedLanguage ?? i18n.language)
         const totals = timelineQueries.map((q, i) => {
           const c = timelineCycles[i]
           // Single source of truth: live debit sum from the summary endpoint,
@@ -2111,10 +2111,10 @@ export default function AccountDetailPage() {
                               {mask(formatCurrency(Math.abs(tx.amount_primary), userCurrency, locale))}
                             </span>
                           )}
-                        </td>
+                        </TableCell>
                         {/* A card's column holds the balance, not cycle spend,
                             so debt is negative here like everywhere else (#920). */}
-                        <td className={`px-4 py-3 text-end tabular-nums text-sm hidden sm:table-cell whitespace-nowrap ${tx.runningBalance < 0 ? 'text-rose-500' : 'text-muted-foreground'}`}>
+                        <TableCell className={`hidden px-4 py-3 text-end text-sm tabular-nums sm:table-cell ${tx.runningBalance < 0 ? 'text-rose-500' : 'text-muted-foreground'}`}>
                           {mask(formatCurrency(tx.runningBalance, displayCurrency, locale))}
                         </TableCell>
                       </TableRow>
@@ -2174,19 +2174,20 @@ export default function AccountDetailPage() {
         isSynced={editingTx?.source === 'sync'}
       />
 
-      <RuleDialog
-        key={createRuleOpen ? 'rule-open' : 'rule-closed'}
-        open={createRuleOpen}
-        onClose={() => { setCreateRuleOpen(false); setCreateRuleInitialData(undefined) }}
-        rule={null}
-        categories={categoriesList ?? []}
-        categoryGroups={categoryGroupsList ?? []}
-        accounts={accountsList ?? []}
-        payees={payeesList ?? []}
-        onSave={(data) => createRuleMutation.mutate(data as Omit<Rule, 'id' | 'user_id'>)}
-        loading={createRuleMutation.isPending}
-        initialData={createRuleInitialData}
-      />
+      {createRuleOpen && (
+        <RuleDialog
+          open
+          onClose={() => { setCreateRuleOpen(false); setCreateRuleInitialData(undefined) }}
+          rule={null}
+          categories={categoriesList ?? []}
+          categoryGroups={categoryGroupsList ?? []}
+          accounts={accountsList ?? []}
+          payees={payeesList ?? []}
+          onSave={(data) => createRuleMutation.mutate(data as Omit<Rule, 'id' | 'user_id'>)}
+          loading={createRuleMutation.isPending}
+          initialData={createRuleInitialData}
+        />
+      )}
 
       <TransferDialog
         open={transferDialogOpen}
@@ -2301,6 +2302,7 @@ export function CreditCardSettingsDialog({
   // Cards can arrive after the dialog opens. Add their labels without
   // resetting what the user already typed in the settings fields.
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- cards can load after the dialog opens
     setCardLabels((current) => {
       let next: Record<string, string> | null = null
       for (const card of linkedCards) {

@@ -1,3 +1,5 @@
+import { AccountBalanceAmount, AccountBalanceBasis, BalanceDetails } from '@/components/balance-details'
+import { getAccountTypeConfig } from '@/lib/account-type-config'
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { formatAccountMask, getAccountLabel, getAccountName } from '@/lib/account-utils'
 import { getConnectionName } from '@/lib/connection-utils'
@@ -7,13 +9,13 @@ import {
   syncFailureAction,
   syncFailureCodeFromResponse,
 } from '@/lib/sync-failure'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useDisplayLocale, useDisplayLocaleSettled, useDateLocale } from '@/hooks/use-display-locale'
 import { useEffectiveTimezone } from '@/hooks/use-timezone'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import axios from 'axios'
-import { accounts, assets, connections, currencies, plugins as pluginsApi } from '@/lib/api'
+import { accounts, assetGroups, assets, connections, currencies, plugins as pluginsApi } from '@/lib/api'
 import { localDateString, todayInTimezone } from '@/lib/date-utils'
 import { extractApiError } from '@/lib/api-errors'
 import { fullCounter } from '@/lib/quota'
@@ -127,10 +129,9 @@ export default function AccountsPage() {
   const dateLocale = useDateLocale()
   const { mask } = usePrivacyMode()
   const { user } = useAuth()
-  const { canWrite, hasModule, current } = useWorkspace()
   const { onchainEnabled, pluginsEnabled } = useFeatureFlags()
   const { activeAccountIds } = useCollectionFilter()
-  const { canWrite, current: currentWorkspace } = useWorkspace()
+  const { canWrite, hasModule, current: currentWorkspace } = useWorkspace()
   const quotaNotice = useQuotaNotice()
   // A new connection fills the number of the workspace's creator. When that is
   // this account and it is already full, say so instead of opening the flow:
@@ -188,7 +189,7 @@ export default function AccountsPage() {
 
   const walletsQuery = useQuery({
     queryKey: ['asset-groups'],
-    queryFn: assetGroups.list,
+    queryFn: () => assetGroups.list(),
     enabled: hasModule('assets'),
   })
   const wallets = hasModule('assets') ? walletsQuery.data ?? [] : []
@@ -328,7 +329,7 @@ export default function AccountsPage() {
         toast.info(t('accounts.mergedCount', { count: merged }))
       }
     },
-    onError: (error) => {
+    onError: (err) => {
       queryClient.invalidateQueries({ queryKey: ['connections'] })
       // A gateway timeout (504) means a proxy stopped waiting for a long sync,
       // not that the bank failed — the backend may still finish it (#2016).
@@ -604,9 +605,9 @@ export default function AccountsPage() {
                         <div>
                           {(acc.type === 'investment' || hasManualHoldings) && <p className="mb-1 text-xs font-medium text-muted-foreground">{t('accountHoldings.cashLedger')}</p>}
                           <p className={`font-semibold tabular-nums ${hasManualHoldings ? 'text-sm text-muted-foreground' : 'text-base text-foreground'} ${(acc.type === 'credit_card' ? bal > 0 : bal < 0) ? 'text-rose-500' : ''}`}>
-                            <AccountBalanceAmount account={acc} workspaceId={current?.id} />
+                            <AccountBalanceAmount account={acc} workspaceId={currentWorkspace?.id} />
                           </p>
-                          {(acc.type === 'investment' || acc.balance_explanation) && <BalanceDetails canWrite={canWrite} account={acc} workspaceId={current?.id} canOpenAssets={hasModule('assets')} />}
+                          {(acc.type === 'investment' || acc.balance_explanation) && <BalanceDetails canWrite={canWrite} account={acc} workspaceId={currentWorkspace?.id} canOpenAssets={hasModule('assets')} />}
                           {isCC && acc.available_credit != null ? (
                             <p className="text-[10px] text-muted-foreground tabular-nums">
                               {t('accounts.availableCredit')}: {mask(formatCurrency(Number(acc.available_credit), acc.currency, locale))}
@@ -655,7 +656,13 @@ export default function AccountsPage() {
                   (a) => a.connection_id === conn.id || activeLinkedIds.has(a.id),
                 )
                 const pendingLinks = (conn.account_links ?? []).filter((l) => l.status === 'pending')
-                const needsReconnect = conn.status !== 'active'
+                const needsAttention = conn.status !== 'active'
+                const needsReconnect = conn.status === 'error' || conn.status === 'expired' || conn.status === 'disconnected'
+                const failedAccount = connAccounts.find((a) => a.id === conn.last_sync_error_account_id)
+                // The failure line under the name already says why a sync failed;
+                // the note adds only what that line can't.
+                const showStatusNote = needsAttention
+                  && (conn.status === 'disconnected' || !conn.last_sync_failure || !!failedAccount)
                 // An error state does not always mean the token is dead: an
                 // upstream auth issue can be fixed without re-pasting, so the
                 // sync button reads as a retry next to the reconnect action.
@@ -784,6 +791,22 @@ export default function AccountsPage() {
                         </div>
                       )}
                     </div>
+                    {showStatusNote && (
+                      <div className="flex items-center gap-2 border-b border-warning/20 bg-warning/5 px-5 py-2 text-xs text-warning-foreground">
+                        <TriangleAlert size={14} className="shrink-0" />
+                        <p>
+                          {conn.status === 'expired'
+                            ? t('accounts.connectionExpired')
+                            : conn.status === 'disconnected'
+                              ? t('accounts.connectionDisconnected')
+                              : conn.status === 'error'
+                                ? t('accounts.connectionError')
+                                : failedAccount
+                                  ? t('accounts.connectionAccountError', { account: getAccountLabel(failedAccount) })
+                                  : t('accounts.connectionSyncError')}
+                        </p>
+                      </div>
+                    )}
                     {/* Pending joint-account link candidates */}
                     {pendingLinks.length > 0 && (
                       <div
@@ -878,7 +901,7 @@ export default function AccountsPage() {
                                 <AccountIcon account={acc} />
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-center gap-1.5 min-w-0">
-                                    <p className="text-sm font-medium text-foreground truncate">{getAccountName(acc)}</p>
+                                    <p className="text-sm font-medium text-foreground truncate" title={getAccountName(acc)}>{getAccountName(acc)}</p>
                                     {isJoint && (
                                       <Badge variant="secondary" className="text-[10px] px-1.5 py-0 h-4 shrink-0 inline-flex items-center gap-1">
                                         <Users className="h-2.5 w-2.5" />
@@ -896,11 +919,11 @@ export default function AccountsPage() {
                               </Link>
                               <div className="col-span-2 row-start-2 flex flex-wrap items-start gap-x-6 gap-y-3 sm:col-span-1 sm:col-start-2 sm:row-start-1 sm:justify-end sm:text-end">
                                 <div>
-                                  {acc.type === 'investment' && <p className="mb-1 text-xs font-medium text-muted-foreground"><AccountBalanceBasis account={acc} workspaceId={current?.id} /></p>}
+                                  {acc.type === 'investment' && <p className="mb-1 text-xs font-medium text-muted-foreground"><AccountBalanceBasis account={acc} workspaceId={currentWorkspace?.id} /></p>}
                                   <p className={`text-base font-semibold tabular-nums ${(acc.type === 'credit_card' ? bal > 0 : bal < 0) ? 'text-rose-500' : 'text-foreground'}`}>
-                                    <AccountBalanceAmount account={acc} workspaceId={current?.id} />
+                                    <AccountBalanceAmount account={acc} workspaceId={currentWorkspace?.id} />
                                   </p>
-                                  {(acc.type === 'investment' || acc.balance_explanation) && <BalanceDetails canWrite={canWrite} account={acc} workspaceId={current?.id} canOpenAssets={hasModule('assets')} />}
+                                  {(acc.type === 'investment' || acc.balance_explanation) && <BalanceDetails canWrite={canWrite} account={acc} workspaceId={currentWorkspace?.id} canOpenAssets={hasModule('assets')} />}
                                   {isCC && acc.available_credit != null ? (
                                     <p className="text-[10px] text-muted-foreground tabular-nums">
                                       {t('accounts.availableCredit')}: {mask(formatCurrency(Number(acc.available_credit), acc.currency, locale))}
@@ -1170,9 +1193,9 @@ export default function AccountsPage() {
             : false
         }
         hasReservedBalances={
-          !!settingsConnection &&
+          !!openSettingsConnection &&
           (accountsList ?? []).some(
-            (a) => a.connection_id === settingsConnection.id && (a.reserved_balances?.length ?? 0) > 0,
+            (a) => a.connection_id === openSettingsConnection.id && (a.reserved_balances?.length ?? 0) > 0,
           )
         }
       />
