@@ -114,6 +114,7 @@ def _matches_any(t: str, prefix: str) -> str:
 
 # Ledger query fragments over a transaction alias, its account and its
 # category (LEFT JOINed), mirroring backend/app/services/_query_filters.py.
+# A split row has no category of its own, so `c` is each line's in turn.
 def _card_payment_sql(t: str, a: str) -> str:
     """What the bank calls a card credit comes first; without its word, the description decides."""
     return f"""(
@@ -152,7 +153,7 @@ def _counts_as_user_pnl_sql(t: str, a: str, c: str) -> str:
     AND NOT {_card_payment_sql(t, a)}
     AND {t}.exclude_from_pnl = false
     AND {t}.source <> 'settlement'
-    AND ({t}.category_id IS NULL OR (
+    AND ({c}.id IS NULL OR (
         {c}.is_ignored = false
         AND ({c}.treat_as_transfer = false OR ({a}.type = 'credit_card' AND {t}.type = 'credit'))
     ))
@@ -165,8 +166,8 @@ _CARD_PAYMENT_SQL = _card_payment_sql("t", "a")
 # refund, is money back on spending rather than income.
 _SPENDING_OFFSET_SQL = f"""(
     t.type = 'credit' AND NOT {_CARD_PAYMENT_SQL} AND (
-        (t.category_id IS NOT NULL AND c.is_income = false)
-        OR (t.category_id IS NULL AND a.type = 'credit_card')
+        (c.id IS NOT NULL AND c.is_income = false)
+        OR (c.id IS NULL AND a.type = 'credit_card')
     )
 )"""
 
@@ -207,9 +208,18 @@ _ALLOCATED_JOIN = f"""
     ) allocated ON true
 """  # noqa: S608 -- this module's SQL only; values are bound
 
-# What the row still counts for in its own direction; below zero once an expense was
-# paid back more than in full, and then the rest counts the other way.
-_PNL_AMOUNT_SQL = "(ABS(COALESCE(t.amount_primary, t.amount)) - COALESCE(allocated.amount, 0))"
+# One row of the query for each part of `t`, with the part's category.
+_PARTS_JOIN = """
+    LEFT JOIN transaction_category_lines l ON l.transaction_id = t.id
+    LEFT JOIN categories c ON c.id = COALESCE(l.category_id, t.category_id)
+"""
+
+# What the part still counts for in the row's own direction; below zero once an
+# expense was paid back more than in full, and then the rest counts the other way.
+_PNL_AMOUNT_SQL = (
+    "((ABS(COALESCE(t.amount_primary, t.amount)) - COALESCE(allocated.amount, 0))"
+    " * COALESCE(l.amount / NULLIF(ABS(t.amount), 0), 1))"
+)
 
 app = FastAPI(title="Lovenest — Tax & Planning")
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
@@ -399,10 +409,10 @@ def writeoffs(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[st
             cur.execute(
                 # pyrefly: ignore[bad-argument-type] -- assembled from this module's literals only
                 f"""
-                SELECT c.name, t.date, t.description, {signed_amount}
+                SELECT c.name, t.date, t.description, SUM({signed_amount})
                 FROM transactions t
                 JOIN accounts a ON a.id = t.account_id
-                JOIN categories c ON c.id = t.category_id
+                {_PARTS_JOIN}
                 JOIN category_groups g ON g.id = c.group_id
                 {_ALLOCATED_JOIN}
                 WHERE (t.type = 'debit' OR {_SPENDING_OFFSET_SQL})
@@ -412,6 +422,7 @@ def writeoffs(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[st
                   AND t.date < %(end)s
                   AND g.name = 'Business / Schedule C'
                   {ws_sql}
+                GROUP BY c.name, t.id
                 ORDER BY c.name, t.date DESC
             """,  # noqa: S608 -- this module's SQL only; values are bound
                 params,
@@ -429,10 +440,10 @@ def writeoffs(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[st
             cur.execute(
                 # pyrefly: ignore[bad-argument-type] -- assembled from this module's literals only
                 f"""
-                SELECT t.notes, t.date, t.description, {signed_amount}
+                SELECT t.notes, t.date, t.description, SUM({signed_amount})
                 FROM transactions t
                 JOIN accounts a ON a.id = t.account_id
-                LEFT JOIN categories c ON c.id = t.category_id
+                {_PARTS_JOIN}
                 {_ALLOCATED_JOIN}
                 WHERE (t.type = 'debit' OR {_SPENDING_OFFSET_SQL})
                   AND t.is_ignored = false
@@ -441,6 +452,7 @@ def writeoffs(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[st
                   AND t.date < %(end)s
                   AND t.notes ILIKE '%%#ded%%'
                   {ws_sql}
+                GROUP BY t.id
                 ORDER BY t.date DESC
             """,  # noqa: S608 -- this module's SQL only; values are bound
                 params,
@@ -581,8 +593,8 @@ def prefill(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[str,
     uncategorized and not a card refund. Refunds and reimbursements filed
     under a spending category are money back, not income, and a credit linked
     to the expense it repaid counts only for the part the link leaves over.
-    interest_income: credits in a category named 'Income' or whose description
-    mentions 'interest' — heuristic, surfaced as a suggestion only.
+    interest_income: the part of that whose description mentions 'interest' —
+    heuristic, surfaced as a suggestion only.
     reportable_gain: Realised Gain arising in Taxable Wallets only.
     ordinary_dividends / other_ordinary_income: investment income arising in
     Taxable Wallets only. Qualified dividends are not derived — the holding
@@ -611,13 +623,15 @@ def prefill(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[str,
             # counts_as_user_pnl for credits and for debits paid back more than in
             # full, plus the posted / not-opening-balance filters every user P&L
             # figure adds.
+            counted = f"GREATEST(CASE WHEN t.type = 'credit' THEN 1 ELSE -1 END * {_PNL_AMOUNT_SQL}, 0)"
             income_sql = f"""
-                SELECT COALESCE(SUM(GREATEST(
-                    CASE WHEN t.type = 'credit' THEN 1 ELSE -1 END * {_PNL_AMOUNT_SQL}, 0
-                )), 0)::float8
+                SELECT COALESCE(SUM({counted}), 0)::float8,
+                    COALESCE(SUM({counted}) FILTER (
+                        WHERE t.type = 'credit' AND t.description ILIKE '%%interest%%'
+                    ), 0)::float8
                 FROM transactions t
                 JOIN accounts a ON a.id = t.account_id
-                LEFT JOIN categories c ON c.id = t.category_id
+                {_PARTS_JOIN}
                 {_ALLOCATED_JOIN}
                 WHERE (t.type = 'debit' OR NOT {_SPENDING_OFFSET_SQL})
                   AND t.status = 'posted'
@@ -632,25 +646,10 @@ def prefill(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[str,
                 income_sql,
                 {"start": YTD_START, "end": _ytd_end(), **ws_params, **_LEDGER_PARAMS},
             )
-            # pyrefly: ignore[unsupported-operation] -- an aggregate without GROUP BY returns one row
-            result["total_income"] = round(cur.fetchone()[0], 2)
-
-            interest_sql = f"""
-                SELECT COALESCE(SUM(COALESCE(t.amount_primary, t.amount)), 0)::float8
-                FROM transactions t
-                LEFT JOIN categories c ON c.id = t.category_id
-                WHERE t.type = 'credit'
-                  AND t.is_ignored = false
-                  AND t.status = 'posted'
-                  AND t.date >= %(start)s
-                  AND t.date < %(end)s
-                  AND t.description ILIKE '%%interest%%'
-                  {ws_sql}
-            """  # noqa: S608 -- this module's SQL only; values are bound
-            # pyrefly: ignore[bad-argument-type] -- assembled from this module's literals only
-            cur.execute(interest_sql, {"start": YTD_START, "end": _ytd_end(), **ws_params})
-            # pyrefly: ignore[unsupported-operation] -- an aggregate without GROUP BY returns one row
-            result["interest_income"] = round(cur.fetchone()[0], 2)
+            # pyrefly: ignore[not-iterable] -- an aggregate without GROUP BY returns one row
+            total, interest = cur.fetchone()
+            result["total_income"] = round(total, 2)
+            result["interest_income"] = round(interest, 2)
 
     except Exception:
         logger.exception("Projection feed query failed")

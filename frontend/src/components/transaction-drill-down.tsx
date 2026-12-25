@@ -298,7 +298,8 @@ export function TransactionDrillDown({
         filter?.type === 'income' || filter?.type === 'expense'
           ? (direction ?? (pt.type === 'credit' ? 'income' : 'expense')) === filter.type
           : !filter?.type || pt.type === filter.type
-      if (!pt.has_category_lines && !inFilterType(pt.pnl_direction)) continue
+      const pnlView = filter?.type === 'income' || filter?.type === 'expense'
+      if (!pt.has_category_lines && (!inFilterType(pt.pnl_direction) || (pnlView && pt.category_treat_as_transfer))) continue
       // A split template counts in a category through its part there, and in
       // income or expenses through the parts on that side.
       const parts = pt.has_category_lines

@@ -13,12 +13,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.app_clock import app_today
 from app.models.account import Account
 from app.models.category import Category
+from app.models.import_log import ImportLog
 from app.models.reconciliation import ReconciliationSuggestion
 from app.models.reimbursement_allocation import ReimbursementAllocation
 from app.models.transaction import Transaction
 from app.models.user import User
 from app.models.workspace import Workspace
-from app.services import transfer_detection_service
+from app.services import account_service, import_log_service, transfer_detection_service
 from app.services._query_filters import counts_as_pnl
 from app.services.transfer_detection_service import (
     detect_transfer_pairs,
@@ -931,3 +932,30 @@ async def test_detect_rechecks_links_saved_before_it_writes_the_pair(
     await session.refresh(into)
     assert (out.transfer_pair_id, into.transfer_pair_id) == (None, None)
     assert (await session.execute(select(ReconciliationSuggestion))).first() is None
+
+
+@pytest.mark.parametrize("removal", ["import undo", "account deletion"])
+async def test_deleting_one_leg_in_bulk_frees_the_other(
+    session: AsyncSession, test_user: User, test_workspace: Workspace, removal: str
+) -> None:
+    stays = await _make_account(session, test_user.id, "Stays")
+    goes = await _make_account(session, test_user.id, "Goes")
+    kept = await _add_txn(session, test_user.id, stays.id, 500, "debit", app_today())
+    other = await _add_txn(session, test_user.id, goes.id, 500, "credit", app_today())
+    log = ImportLog(
+        user_id=test_user.id, workspace_id=test_workspace.id, account_id=goes.id,
+        filename="statement.csv", format="csv", transaction_count=1,
+    )
+    session.add(log)
+    await session.flush()
+    other.import_id = log.id
+    kept.transfer_pair_id = other.transfer_pair_id = uuid.uuid4()
+    await session.commit()
+
+    if removal == "import undo":
+        await import_log_service.undo_transaction_import(session, test_workspace.id, log)
+    else:
+        assert await account_service.delete_account(session, goes.id, test_workspace.id)
+
+    await session.refresh(kept)
+    assert kept.transfer_pair_id is None

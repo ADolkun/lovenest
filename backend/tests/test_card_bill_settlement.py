@@ -234,6 +234,13 @@ async def test_refund_does_not_settle(card, session):
     assert _state(await card.current()) == ("open", 0, 0, 1000)
 
 
+async def test_a_credit_whose_pair_lost_its_other_leg_does_not_settle(card: _Card) -> None:
+    """A leg left alone is no transfer: it lowers spending, so it pays no bill."""
+    await card.bill()
+    await card.row("1000", date(2026, 12, 8), description="Store return", transfer_pair_id=uuid.uuid4())
+    assert _state(await card.current()) == ("open", 0, 0, 1000)
+
+
 async def test_ignored_payment_does_not_settle(card):
     await card.bill()
     await card.pay("1000", date(2026, 12, 8), is_ignored=True)

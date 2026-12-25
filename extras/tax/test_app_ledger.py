@@ -59,6 +59,12 @@ CREATE TEMP TABLE transactions (
     transfer_pair_id uuid,
     card_credit_kind text
 );
+CREATE TEMP TABLE transaction_category_lines (
+    id uuid PRIMARY KEY,
+    transaction_id uuid NOT NULL,
+    category_id uuid NOT NULL,
+    amount numeric(15, 2) NOT NULL CHECK (amount > 0)
+);
 CREATE TEMP TABLE transaction_splits (
     id uuid PRIMARY KEY,
     transaction_id uuid NOT NULL
@@ -322,6 +328,36 @@ class LedgerQueryTest(unittest.TestCase):
         writeoffs = self._call(app.writeoffs)
 
         self.assertEqual(writeoffs["totals"]["ded_total"], 100 - sum(case[3] for case in cases))
+
+    def _split(self, row: object, *parts: tuple[object, float]) -> None:
+        for category, amount in parts:
+            self._row("transaction_category_lines", transaction_id=row, category_id=category, amount=amount)
+
+    def test_a_split_row_counts_line_by_line(self) -> None:
+        moves = self._row("categories", name="Moves", treat_as_transfer=True)
+        self._split(self._txn("debit", 100, notes="#ded-gift"), (self.software, 40), (self.dining, 60))
+        # On a card, a split credit is not one uncategorized refund: the salary
+        # line is income, the other two give spending back or move money.
+        credit = self._txn("credit", 100, None, self.card, description="INTEREST AND MORE", notes="#ded-gift")
+        self._split(credit, (self.salary, 70), (self.software, 30))
+        self._split(self._txn("credit", 50), (self.salary, 20), (moves, 30))
+
+        income = self._call(app.prefill)
+        result = self._call(app.writeoffs)
+
+        self.assertEqual((income["total_income"], income["interest_income"]), (90, 70))
+        self.assertEqual([(c["category"], c["total"], c["count"]) for c in result["schedule_c"]], [("Software", 10, 2)])
+        self.assertEqual([(t["tag"], t["total"], t["count"]) for t in result["deduction_tags"]], [("#ded-gift", 70, 2)])
+
+    def test_interest_is_income_that_says_so(self) -> None:
+        moves = self._row("categories", name="Moves", treat_as_transfer=True)
+        self._txn("credit", 3, self.salary, description="INTEREST PAID")
+        self._txn("credit", 5, description="Interest earned")
+        self._txn("credit", 100, moves, description="TRANSFER OF INTEREST")
+        self._txn("credit", 7, self.dining, description="INTEREST CHARGE REFUND")
+        self._txn("credit", 2, None, self.card, description="INTEREST CHARGE REVERSAL")
+
+        self.assertEqual(self._call(app.prefill)["interest_income"], 8)
 
     def test_writeoffs_keep_the_full_expense_when_its_link_is_inert(self) -> None:
         """Both directions: a repaying credit out of user P&L, and a deductible

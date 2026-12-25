@@ -27,8 +27,6 @@ from app.services.dashboard_service import (
     _get_forecast_transactions,
     _installment_purchase_effects_by_date,
     _is_held_installment,
-    _is_money_back_rule,
-    _money_back_rule_categories,
 )
 from app.services._query_filters import (
     line_cents,
@@ -38,6 +36,8 @@ from app.services._query_filters import (
     part_pnl_direction,
     reporting_date_col,
     reporting_date_value,
+    rule_part_is_transfer,
+    rule_part_pnl_direction,
     transfer_ids,
 )
 from app.services.admin_service import get_credit_card_accounting_mode
@@ -305,12 +305,12 @@ async def get_transaction_calendar(
         # must not move a projected balance that will not move once it posts.
         if not item.is_ignored:
             # A split template lands part by part, like a split actual.
-            for category, part_delta, money_back in parts:
-                if category and category.treat_as_transfer:
+            for part_delta, direction in parts:
+                if direction is None:
                     day.transfer_net += part_delta
                     day.projected_transfer_net += part_delta
                     day.has_transfer = True
-                elif item.type == "credit" and not money_back:
+                elif direction == "income":
                     day.income += part_delta
                     day.projected_income += part_delta
                     day.has_income = True
@@ -533,20 +533,6 @@ def _part_amounts(tx: Transaction, amount: float, share: Decimal = Decimal("1"))
     ]
 
 
-def _all_parts_are_transfers(
-    parts: Sequence[tuple[Optional[Category], float]],
-) -> bool:
-    """Every part left to count is transfer-like, and at least one is left.
-
-    The empty case is the point: `all([])` is True, so a split whose lines
-    were all dropped (their categories are ignored) used to read as a
-    transfer even though nothing of it counts as a transfer at all.
-    """
-    return bool(parts) and all(
-        bool(category and category.treat_as_transfer) for category, _ in parts
-    )
-
-
 def _activity_date(
     tx: Transaction,
     date_basis: Literal["reporting", "bank"],
@@ -713,10 +699,11 @@ async def _project_recurring_items(
     end: date,
     account_ids: Optional[list[uuid.UUID]],
 ) -> tuple[
-    list[tuple[TransactionCalendarItem, float, list[tuple[Category | None, float, bool]]]], dict[date, float], float
+    list[tuple[TransactionCalendarItem, float, list[tuple[float, str | None]]]], dict[date, float], float
 ]:
-    """Each occurrence with its signed delta and, per part, `(category,
-    signed delta of that part, whether it is money back)`."""
+    """Each occurrence with its signed delta and, per part, `(signed delta of
+    that part, the total it counts in)`, None for a transfer.
+    """
     stmt = (
         select(RecurringTransaction)
         .join(Account, RecurringTransaction.account_id == Account.id)
@@ -737,9 +724,7 @@ async def _project_recurring_items(
     result = await session.execute(stmt)
     recurring_rows = list(result.scalars().all())
 
-    money_back_categories = await _money_back_rule_categories(session, recurring_rows)
-
-    items: list[tuple[TransactionCalendarItem, float, list[tuple[Category | None, float, bool]]]] = []
+    items: list[tuple[TransactionCalendarItem, float, list[tuple[float, str | None]]]] = []
     deltas: dict[date, float] = {}
     carried_delta = 0.0
     for rec in recurring_rows:
@@ -760,7 +745,8 @@ async def _project_recurring_items(
             session, rec.amount, rec.currency, primary_currency, rec.amount_primary
         )
         signed_delta = amount_primary if rec.type == "credit" else -amount_primary
-        is_transfer = bool(category and category.treat_as_transfer)
+        account_type = account.type if account else None
+        is_transfer = rule_part_is_transfer(rec, category, account_type)
         is_ignored = bool(category and category.is_ignored)
         template_total = abs(float(rec.amount or 0))
         part_deltas: list[tuple[Category | None, float]]
@@ -771,8 +757,8 @@ async def _project_recurring_items(
             ]
             # Same rule as a posted split: nothing left to count is not a
             # transfer (issue #993).
-            is_transfer = _all_parts_are_transfers(
-                [(line.category, float(line.amount) / template_total) for line in kept]
+            is_transfer = bool(kept) and all(
+                rule_part_is_transfer(rec, line.category, account_type) for line in kept
             )
             sign = 1.0 if rec.type == "credit" else -1.0
             part_deltas = [
@@ -781,11 +767,7 @@ async def _project_recurring_items(
             ]
         else:
             part_deltas = [(category, signed_delta)]
-        account_type = account.type if account else None
-        parts = [
-            (part, delta, _is_money_back_rule(rec, part.id if part else None, money_back_categories, account_type))
-            for part, delta in part_deltas
-        ]
+        parts = [(delta, rule_part_pnl_direction(rec, part, account_type)) for part, delta in part_deltas]
         if not is_ignored:
             carried_delta += _count_occurrences_before(rec, start) * signed_delta
         for occ_date in occurrences:

@@ -45,13 +45,13 @@ Non-mutual pairs are not dropped. They become suggestions, which is the
 honest description of them: two rows that look like a transfer, and a
 reason we will not say so on our own.
 """
-import uuid
+import uuid  # noqa: I001 -- the imports below keep upstream's order
 from collections import defaultdict
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Callable, Optional, cast
 
-from sqlalchemy import CursorResult, exists, select, update
+from sqlalchemy import ColumnElement, CursorResult, exists, select, update
 from sqlalchemy.orm import noload
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -783,6 +783,19 @@ async def detect_transfer_pairs(
         )
 
     return pairs_created
+
+
+async def release_transfer_partners(session: AsyncSession, leaving: ColumnElement[bool]) -> None:
+    """Unpair the rows paired with those `leaving` matches, before those go:
+    `transfer_pair_id` has no foreign key, and a row paired with nothing
+    cannot be paired again.
+    """
+    pair_ids = select(Transaction.transfer_pair_id).where(leaving, Transaction.transfer_pair_id.is_not(None))
+    await session.execute(
+        update(Transaction)
+        .where(Transaction.transfer_pair_id.in_(pair_ids.correlate(None)))
+        .values(transfer_pair_id=None)
+    )
 
 
 async def unlink_transfer_pair(

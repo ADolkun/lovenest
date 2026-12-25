@@ -40,6 +40,10 @@ WHOLE_ROW: dict[tuple[str, str], str] = {
         "owner and member group-split offsets",
     ("app/services/plugin_report_service.py", "_owner_share_offsets"):
         "group-split shares; a group-split row cannot be split by category",
+    ("app/services/reimbursement_service.py", "link_block_reason"):
+        "which row can be linked; a split row is linked whole and netting reads its parts",
+    ("app/services/reimbursement_service.py", "find_candidates"):
+        "which row can be linked; a split row is linked whole and netting reads its parts",
     ("app/services/transaction_service.py", "_shared_lines_share"):
         "shared split rows whose lines row security hides; Postgres gives their parts' amounts",
 }
