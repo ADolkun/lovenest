@@ -59,7 +59,7 @@ async def _insert(
         user_id=user_id,
         workspace_id=account.workspace_id,
         account_id=account.id,
-        description=f"Old {kind} {amount}",
+        description=f"Old {kind} {amount} TRANSFER REF 55501234",
         amount=Decimal(amount),
         currency=account.currency,
         date=day,
@@ -163,7 +163,7 @@ async def test_a_pair_that_cannot_be_written_becomes_a_suggestion(
         headers=auth_headers,
         json={
             "account_id": str(savings.id),
-            "description": "Losing credit",
+            "description": "Losing credit TRANSFER REF 55501234",
             "amount": "300.00",
             "date": day.isoformat(),
             "type": "credit",
