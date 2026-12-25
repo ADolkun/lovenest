@@ -9,8 +9,11 @@ from typing import Iterable, Literal, Optional, ParamSpec, TypeVar, cast
 
 from sqlalchemy import (
     ARRAY,
+    CompoundSelect,
     CursorResult,
     Numeric,
+    Select,
+    Subquery,
     Uuid,
     and_,
     any_,
@@ -1266,14 +1269,14 @@ async def get_transactions(
         # dashboard, which drop the split rules there.
         account_filtered = bool(account_ids) or account_id is not None
         viewer_share_fraction = case(
-            # Another member's expense of this workspace: the viewer's share
-            # when they are in its split.
+            # Another member's expense of this workspace, or money back on
+            # one: the viewer's share when they are in its split.
             (
                 and_(
                     literal(not account_filtered),
                     Transaction.workspace_id == workspace_id,
                     Transaction.user_id != user_id,
-                    Transaction.type == "debit",
+                    or_(Transaction.type == "debit", is_money_back(Transaction.category_id)),
                     own_member_share.is_not(None),
                 ),
                 own_member_share / func.nullif(func.abs(Transaction.amount), 0),
@@ -1662,17 +1665,18 @@ async def _footer_reimbursements(
     session: AsyncSession,
     user_id: uuid.UUID,
     workspace_id: uuid.UUID,
-    scope_ids,
-    parts,
+    scope_ids: Select[tuple[uuid.UUID]] | CompoundSelect[tuple[uuid.UUID]],
+    parts: Subquery,
     *,
     accounting_mode: str,
-    primary_currency: Optional[str],
+    primary_currency: str | None,
     category_ids: set[uuid.UUID],
-    side: Optional[str],
+    side: str | None,
 ) -> tuple[Decimal, Decimal]:
     """What reimbursement links take off the list footer's income and expense, as
     off the dashboard's: posted rows by the parts those totals take, pending and
-    future ones by the share their projections leave them."""
+    future ones by the share their projections leave them.
+    """
     income = expense = Decimal("0")
     for part in await reimbursement_offset_parts(
         session, user_id, date.min, date.max,

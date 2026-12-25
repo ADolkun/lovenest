@@ -37,7 +37,7 @@ async def list_categories(
             "id": str(c.id),
             "name": c.name,
             "group_id": str(c.group_id) if c.group_id else None,
-            "group_name": group_names.get(c.group_id),
+            "group_name": group_names.get(c.group_id) if c.group_id else None,
             "icon": c.icon,
             "color": c.color,
             "is_system": bool(c.is_system),

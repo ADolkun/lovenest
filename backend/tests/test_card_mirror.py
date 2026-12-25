@@ -122,7 +122,9 @@ async def test_card_copy_of_a_purchase_is_ignored_and_account_copy_kept(session,
 
 
 @pytest.mark.asyncio
-async def test_setting_aside_a_pending_card_copy_takes_it_from_sync(session, bank):
+async def test_setting_aside_a_pending_card_copy_takes_it_from_sync(
+    session: AsyncSession, bank: tuple[BankConnection, Account, Account]
+) -> None:
     conn, checking, card = bank
     copies = [_tx(session, card, "card-1", "25.00"), _tx(session, card, "card-2", "7.44")]
     originals = [_tx(session, checking, "acct-1", "25.00"), _tx(session, checking, "acct-2", "7.44")]
@@ -131,7 +133,8 @@ async def test_setting_aside_a_pending_card_copy_takes_it_from_sync(session, ban
 
     await _ignore(session, conn, [row.id for row in (*copies, *originals)])
 
-    assert copies[0].is_ignored and copies[1].is_ignored
+    assert copies[0].is_ignored
+    assert copies[1].is_ignored
     assert copies[0].sync_metadata == {"pending_manual_override": True, "pending_ignore_owned": False}
     # A posted row has no hold for sync to reconcile.
     assert copies[1].sync_metadata is None
