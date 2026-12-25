@@ -33,12 +33,15 @@ export function getAssetProfitAndCost(
     return { amount, cost: asset.sold_cost ?? asset.purchase_price ?? null }
   }
 
+  // A quoted holding keeps its gain when its value history has been deleted.
   const gainIsAvailable =
+    asset.valuation_method === 'market_price' ||
     asset.value_count > 0 ||
     asset.average_price != null ||
     asset.total_invested != null
   const unrealized = gainIsAvailable ? asset.gain_loss : null
-  if (unrealized == null && asset.realized_gain == null) return null
+  // A zero realized gain alone would read as break-even on an unknown cost.
+  if (unrealized == null && !asset.realized_gain) return null
 
   const amount = (unrealized ?? 0) + (asset.realized_gain ?? 0)
   const heldCost = asset.total_invested ?? asset.purchase_price

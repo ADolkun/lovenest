@@ -5834,5 +5834,8 @@
     "lastCharge": "Poslední platba: {{amount}}",
     "habitsHint": "Častá útrata na stejném místě, různé částky.",
     "onlyActive": "Jen aktivní"
+  },
+  "evidence": {
+    "standaloneWarning": "Samostatné importy provádějí pokyny přímo. Před použitím tohoto režimu zkontrolujte v kontrole zdrojů překrývající se podklady z API, CSV a položek nákupů."
   }
 }

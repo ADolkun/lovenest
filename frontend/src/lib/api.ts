@@ -2135,7 +2135,8 @@ export const assets = {
   addTransaction: async (
     id: string,
     tx:
-      | { kind: 'buy' | 'sell'; quantity: number; price: number; fee?: number; date: string; notes?: string }
+      // A quantity or price with more digits than a double holds is sent as its text.
+      | { kind: 'buy' | 'sell'; quantity: number | string; price: number | string; fee?: number; date: string; notes?: string }
       | { kind: 'split'; old_units: number; new_units: number; date: string; notes?: string },
   ): Promise<Asset> => {
     const { data } = await api.post(`/assets/${id}/transactions`, tx)
@@ -2143,7 +2144,7 @@ export const assets = {
   },
   updateTransaction: async (
     txId: string,
-    tx: Partial<{ kind: 'buy' | 'sell' | 'split'; quantity: number; price: number; fee: number; old_units: number; new_units: number; date: string; notes: string }>,
+    tx: Partial<{ kind: 'buy' | 'sell' | 'split'; quantity: number | string; price: number | string; fee: number; old_units: number; new_units: number; date: string; notes: string }>,
   ): Promise<Asset> => {
     const { data } = await api.patch(`/assets/transactions/${txId}`, tx)
     return data
@@ -2153,7 +2154,7 @@ export const assets = {
     return data
   },
   buy: async (
-    tx: { ticker: string; quantity: number; price: number; fee?: number; date: string; name?: string; group_id?: string | null; notes?: string },
+    tx: { ticker: string; quantity: number | string; price: number | string; fee?: number; date: string; name?: string; group_id?: string | null; notes?: string },
   ): Promise<Asset> => {
     const { data } = await api.post('/assets/buy', tx)
     return data

@@ -104,6 +104,20 @@ beforeEach(() => {
 })
 
 describe('AssetImportPanel column mapping', () => {
+  it('says why a preview failed and reads the file again on retry', async () => {
+    api.previewImport.mockRejectedValueOnce(new Error('unreadable')).mockResolvedValue(successPreview)
+    const rendered = renderWithProviders(<AssetImportPanel />)
+    await uploadFile(rendered)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(t('assetImport.previewError'))
+
+    await rendered.user.click(screen.getByRole('button', { name: t('common.retry') }))
+
+    await screen.findByText(t('assetImport.confirm', { count: 2 }))
+    expect(api.previewImport).toHaveBeenCalledTimes(2)
+    expect(screen.queryByText(t('assetImport.previewError'))).not.toBeInTheDocument()
+  })
+
   it('keeps the column mapping reachable after a successful preview', async () => {
     // Like the real backend: the preview only succeeds once every required
     // column is mapped, so the grid stays open through the whole mapping.
@@ -136,7 +150,7 @@ describe('AssetImportPanel column mapping', () => {
     await user.selectOptions(screen.getByRole('combobox', { name: 'Price' }), 'Px')
 
     // The preview now succeeds: two orders ready, two rows that will be skipped.
-    await screen.findByText(t('assetImport.rowsSkipped', { count: 2 }))
+    await screen.findByText(t('assetImport.rowsRefused', { count: 2 }))
     // The refused row is in the list, where the file has it.
     expect(screen.getAllByText(t('assetImport.reason.missing_ticker')).length).toBeGreaterThan(0)
 
@@ -220,6 +234,25 @@ function bodyRow(rendered: ReturnType<typeof renderWithProviders>, row: number):
   expect(found).not.toBeUndefined()
   return found as HTMLTableRowElement
 }
+
+describe('AssetImportPanel lot reports', () => {
+  it('offers the cost, sale date and proceeds columns and lists rows that create nothing apart', async () => {
+    api.previewImport.mockResolvedValue({
+      ...successPreview,
+      errors: [],
+      skips: [{ row: 12, reason: 'transfer', ticker: 'XPTO', detail: null }],
+    })
+    const rendered = renderWithProviders(<AssetImportPanel />)
+    await uploadFile(rendered)
+    await screen.findByText(t('assetImport.rowsNotImported', { count: 1 }))
+    expect(screen.queryByText(t('assetImport.rowsRefused', { count: 1 }))).not.toBeInTheDocument()
+
+    await rendered.user.click(screen.getByRole('button', { name: /Column mapping/ }))
+    for (const field of ['cost_basis', 'date_sold', 'proceeds'] as const) {
+      expect(screen.getByRole('combobox', { name: t(`assetImport.field.${field}`) })).toBeInTheDocument()
+    }
+  })
+})
 
 describe('AssetImportPanel refused rows', () => {
   it('lists a refused row in the table with its reason instead of only counting it', async () => {
@@ -370,7 +403,7 @@ describe('AssetImportPanel refused rows', () => {
     const { user } = rendered
     await uploadFile(rendered)
 
-    await screen.findByText(t('assetImport.rowsSkipped', { count: 1 }))
+    await screen.findByText(t('assetImport.rowsRefused', { count: 1 }))
     expect(screen.queryByText('#99')).not.toBeInTheDocument()
 
     await user.click(
@@ -470,5 +503,31 @@ describe('AssetImportPanel currencies', () => {
     expect(row).toHaveTextContent('100.00 GBp')
     expect(row).toHaveTextContent('£1.00')
     expect(row).not.toHaveTextContent('£100.00')
+  })
+})
+
+describe('AssetImportPanel preview requests', () => {
+  it('keeps the newest file preview when requests complete out of order', async () => {
+    let first!: (result: AssetImportPreview) => void
+    api.previewImport
+      .mockImplementationOnce(() => new Promise((resolve) => { first = resolve }))
+      .mockResolvedValueOnce(singleOrderPreview('NEW'))
+    const rendered = renderWithProviders(<AssetImportPanel />)
+    await uploadFile(rendered, new File(['first'], 'first.csv', { type: 'text/csv' }))
+    await uploadFile(rendered, new File(['second'], 'second.csv', { type: 'text/csv' }))
+    await screen.findByText('NEW')
+    await act(async () => { first(singleOrderPreview('OLD')) })
+    expect(screen.queryByText('OLD')).not.toBeInTheDocument()
+    expect(screen.getByText('NEW')).toBeInTheDocument()
+  })
+
+  it('does not restore a removed file after its preview completes', async () => {
+    let finish!: (result: AssetImportPreview) => void
+    api.previewImport.mockImplementation(() => new Promise((resolve) => { finish = resolve }))
+    const rendered = renderWithProviders(<AssetImportPanel />)
+    await uploadFile(rendered, new File(['first'], 'first.csv', { type: 'text/csv' }))
+    await rendered.user.click(screen.getByRole('button', { name: t('import.removeFile') }))
+    await act(async () => { finish(singleOrderPreview('REMOVED')) })
+    expect(screen.queryByText('REMOVED')).not.toBeInTheDocument()
   })
 })

@@ -30,7 +30,7 @@ vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({ user: { is_superuser: false, preferences: { currency_display: 'USD' } } }),
 }))
 vi.mock('@/contexts/workspace-context', () => ({
-  useWorkspace: () => ({ canWrite: workspace.canWrite }),
+  useWorkspace: () => ({ canWrite: workspace.canWrite, hasModule: () => true }),
 }))
 vi.mock('@/contexts/collection-filter-context', () => ({
   useCollectionFilter: () => ({ activeWalletIds: null }),
@@ -43,7 +43,7 @@ function wallet(name: string, position: number): AssetGroup {
   return {
     id: name.toLowerCase(), user_id: 'user-1', name, icon: 'wallet', color: '#0EA5E9', position,
     source: 'manual', connection_id: null, institution_name: null, asset_count: 0,
-    current_value: 0, current_value_primary: 0,
+    current_value: 0, current_value_primary: 0, tax_treatment: 'taxable', account_type: null, account_balance: null, currency: null,
   }
 }
 

@@ -52,7 +52,7 @@ export function ContributionImportPanel() {
 
   const { data: wallets } = useQuery({
     queryKey: ['asset-groups'],
-    queryFn: assetGroupsApi.list,
+    queryFn: () => assetGroupsApi.list(),
   })
 
   const previewSeq = useRef(0)

@@ -3,7 +3,7 @@ import type { BalanceExplanation } from '@/types/balance-explanation'
 
 /** Invented source snapshot for the existing allocation fixtures. */
 export function reportedWallet(wallet: AssetGroup, assets: Asset[] = []): AssetGroup {
-  const holdings = assets.filter((asset) => asset.group_id === wallet.id && !asset.is_archived && !asset.sell_date).map((asset) => ({
+  const holdings = assets.filter((asset) => asset.group_id === wallet.id && !asset.is_archived && !asset.is_sold).map((asset) => ({
     asset_id: asset.id, wallet_id: wallet.id, name: asset.name, ticker: asset.ticker, type: asset.type,
     quantity: asset.units ?? null, value: asset.current_value ?? asset.current_value_primary ?? null,
     currency: asset.currency ?? 'USD', observed_at: '2026-01-01T00:00:00Z',

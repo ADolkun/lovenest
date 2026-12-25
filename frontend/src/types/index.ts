@@ -1999,7 +1999,7 @@ export interface Asset {
   ticker_exchange: string | null
   last_price: number | null
   last_price_at: string | null
-  value_updated_at: string | null
+  value_updated_at?: string | null
   logo_url: string | null
   // Date the sync provider says current_value refers to (YYYY-MM-DD), when it
   // reports one. A stale date is the sign that a position stopped updating.

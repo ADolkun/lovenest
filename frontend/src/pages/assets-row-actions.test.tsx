@@ -33,7 +33,7 @@ vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({ user: { is_superuser: false, preferences: { currency_display: 'USD' } } }),
 }))
 vi.mock('@/contexts/workspace-context', () => ({
-  useWorkspace: () => ({ canWrite: workspace.canWrite }),
+  useWorkspace: () => ({ canWrite: workspace.canWrite, hasModule: () => true }),
 }))
 vi.mock('@/contexts/collection-filter-context', () => ({
   useCollectionFilter: () => ({ activeWalletIds: null }),
@@ -266,9 +266,7 @@ describe('Holding row actions menu', () => {
     fireEvent.contextMenu(row)
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
   })
-  it('offers a ticker link instead of manual buys for a bank-synced holding', async () => {
-    // A Pluggy B3 position priced by its ticker: the connection still owns
-    // the units, so buys and sells can't be recorded by hand.
+  it('offers a ticker link and trades by hand for a bank-synced holding', async () => {
     api.assets.list.mockResolvedValue([asset({ name: 'Petrobras PN', ticker: 'PETR4.SA', source: 'pluggy', connection_id: 'conn-1' })])
     renderWithProviders(<AssetsPage />)
     await screen.findByText('Petrobras PN')
@@ -277,8 +275,8 @@ describe('Holding row actions menu', () => {
 
     await screen.findByRole('menu')
     expect(menuNames()).toEqual([
-      expect.stringContaining(t('common.edit')), t('assets.linkTicker'), t('assets.refreshPrice'),
-      t('assets.moveToWallet'), t('common.delete'),
+      expect.stringContaining(t('common.edit')), t('assets.linkTicker'), t('assets.addTransaction'),
+      t('assets.refreshPrice'), t('assets.moveToWallet'), t('common.delete'),
     ])
   })
 

@@ -2600,7 +2600,7 @@
     "colBalance": "Totaal",
     "colRealized": "Gerealiseerd",
     "colPortfolioPct": "% poort.",
-    "colPctInvestedValue": "{{pct}}% belegd",
+    "colPctInvestedValue": "{{pct}} belegd",
     "colDates": "Periode",
     "colAvgBuyPrice": "Gem. koop",
     "colAvgSellPrice": "Gem. verkoop",
@@ -3072,7 +3072,37 @@
     "priceHistorySearchFailed": "Het zoeken is mislukt.",
     "priceHistoryResultAdjustedUnits": "De transacties staan in de eenheden van vandaag, gecorrigeerd voor een latere split, terwijl koersen worden bewaard zoals ze elke dag noteerden. Voer de eerdere transacties in de eenheden van hun dag in en leg de split vast, vul daarna opnieuw aan.",
     "priceHistoryResultTradesDisagree": "Niets vóór {{date}} kan worden aangevuld: de koersen van dit symbool daarvoor komen niet overeen met de transacties van de positie. Als de transacties kloppen, heeft de bron haar oudere koersen waarschijnlijk aangepast voor een gebeurtenis die ze niet als split meldt, zoals een claimemissie.",
-    "performanceExcludesDividends": "Rendementen bevatten geen dividenden: alleen aankopen, verkopen en splitsingen worden vastgelegd."
+    "performanceExcludesDividends": "Rendementen bevatten geen dividenden: alleen aankopen, verkopen en splitsingen worden vastgelegd.",
+    "lotQualificationUnavailable": "Vergelijking van aantallen niet beschikbaar",
+    "lotQuantityMatch": "Geregistreerd en gemeld aantal komen overeen",
+    "lotQuantityTolerance": "De aantallen komen binnen de tolerantie overeen",
+    "lotQuantityMismatch": "De geregistreerde lots wijken af van het gemelde aantal",
+    "lotQuantityNotComparable": "Het gemelde aantal kan niet worden vergeleken",
+    "lotQualificationScope": "Alle geregistreerde transacties worden vergeleken met het laatst opgehaalde aantal. De datum van een lot bepaalt de ouderdom van de positie, niet de voorraad in het verleden. Een overeenkomst bewijst geen huidig eigendom, volledige geschiedenis, aanschafwaarde of gereedheid voor de belasting.",
+    "lotRecordedQuantity": "Geregistreerd aantal",
+    "lotReportedQuantity": "Gemeld aantal",
+    "lotStoredQuantity": "Opgeslagen aantal van de positie",
+    "lotQuantityDifference": "Geregistreerd min gemeld",
+    "lotQuantityAllowedDifference": "Vergelijkingstolerantie",
+    "lotQuantityCollectedAt": "Opgehaald op (niet de peildatum van de bron)",
+    "lotQuantityUnverified": "Deze geregistreerde lots zijn niet gecontroleerd tegen de gemelde voorraad. Eerdere aankopen blijven bewaard.",
+    "lotQualificationReasons": {
+      "quantity_observation_missing": "Er is geen aantal bij de aanbieder opgehaald",
+      "reported_quantity_unavailable": "De aanbieder heeft geen aantal gemeld",
+      "independent_quantity_unavailable": "Deze positie heeft geen onafhankelijk aantal om mee te vergelijken",
+      "connection_unavailable": "De verbinding is niet beschikbaar",
+      "refresh_failed": "De laatste verversing is mislukt",
+      "quantity_observation_stale": "Het opgehaalde aantal is verouderd",
+      "holding_archived": "De positie is gearchiveerd",
+      "holding_closed": "De positie is gesloten",
+      "recorded_transactions_missing": "Er zijn geen transacties geregistreerd",
+      "oversell": "De registraties stoten meer eenheden af dan ze verwerven",
+      "movement_settlement_unqualified": "Een mutatie is nog niet afgewikkeld",
+      "source_activity_unqualified": "Een deel van de bronactiviteit is niet actueel of afgewikkeld",
+      "acquisition_basis_incomplete": "De aanschafwaarde is onvolledig",
+      "source_coverage_incomplete": "De bron dekt niet de hele geschiedenis",
+      "partial_refresh": "De laatste verversing was onvolledig"
+    }
   },
   "reports": {
     "section": "Analyses",
@@ -6081,5 +6111,16 @@
     "lastCharge": "Laatste afschrijving: {{amount}}",
     "habitsHint": "Vaak uitgaven op dezelfde plek, wisselende bedragen.",
     "onlyActive": "Alleen actieve"
+  },
+  "evidence": {
+    "standaloneWarning": "Losse imports voeren orders direct door. Controleer in Bronnencontrole overlappend bewijs uit API, CSV en loten voordat u deze modus gebruikt."
+  },
+  "recovery": {
+    "title": "Herstelbewijs"
+  },
+  "timeline": {
+    "openHolding": "Bewijstijdlijn bekijken",
+    "openWallet": "Tijdlijn van portemonnee",
+    "title": "Bewijstijdlijn"
   }
 }
