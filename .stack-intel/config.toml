@@ -53,6 +53,11 @@ paths = ["docs/automatic-bank-sync.md", "docs/rfc-235-investment-ledger.md"]
 checks = ["links"]
 reason = "Upstream-owned docs: fixing their code references would edit upstream files on every sync."
 
+[[docs.rules]]
+paths = ["docs/adr/0024-client-ip-behind-trusted-proxies.md"]
+checks = ["links", "paths", "routes", "commands"]
+reason = "stack-intel verify counts the line of a bold name with its file in brackets one too far; upstream's text is right."
+
 [[docs.ignore]]
 file = "docs/adr/0042-admin-actions-on-accounts-leave-a-record.md"
 kind = "route"
