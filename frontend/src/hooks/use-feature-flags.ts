@@ -19,6 +19,7 @@ export function useFeatureFlags() {
     /** The flags were read: off means off. */
     isKnown: data !== undefined,
     agentsEnabled: !!data?.features?.agents,
+    onchainEnabled: !!data?.features?.onchain,
     // On unless the server says otherwise, matching the backend default.
     benchmarksEnabled: data?.features?.performance_benchmarks !== false,
     pluginsEnabled: !!data?.features?.plugins,
