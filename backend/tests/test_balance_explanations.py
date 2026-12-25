@@ -565,6 +565,18 @@ async def test_cross_workspace_same_names_and_external_ids_do_not_leak(
     assert await asset_group_service.get_group(session, group.id, other.id, test_user.id) is None
 
 
+async def test_holdings_list_in_the_order_the_holding_list_uses(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+) -> None:
+    _, group, _, holdings = await _portfolio(session, test_user, test_workspace)
+    holdings[0].position, holdings[1].position = 2, 1
+    await session.commit()
+    read = await asset_group_service.get_group(session, group.id, test_workspace.id, test_user.id)
+    assert read is not None
+    assert read.balance_explanation is not None
+    assert [h.asset_id for h in read.balance_explanation.holdings] == [holdings[1].id, holdings[0].id]
+
+
 @pytest.mark.parametrize(
     "observation",
     [
