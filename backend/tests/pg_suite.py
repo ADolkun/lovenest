@@ -8,6 +8,7 @@ Foreign keys are off, as in SQLite: the tests are written for that.
 
 import os
 import socket
+import time
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
@@ -22,9 +23,7 @@ from app.core.database import Base
 
 SWITCH = "SUITE_DATABASE"
 
-_SQLITE_FUNCTION = "registers a SQL function on a SQLite connection"
 _CASCADE = "reads a cascade: foreign keys are off here, and SQLite's create_all installs triggers in their place"
-_NAIVE_TIME = "compares a stored time with a naive one, which only SQLite returns"
 _ONE_CONNECTION = "opens a second session over its own open transaction, and SQLite shares one connection"
 _TEXT_IN_INTEGER = "writes text into an integer column, which only SQLite takes"
 # Not strict: either order is a pass.
@@ -35,27 +34,17 @@ _OVERFLOW = "upstream's bug: the row is flushed before its size check, so Postgr
 _IMPORT = "tests/test_asset_import_service.py::"
 _TRADE = "tests/test_asset_transaction_service.py::"
 _CONNECTIONS = "tests/test_connections_api.py::"
-_DASHBOARD = "tests/test_dashboard_service_coverage.py::"
 FAILS_ON_POSTGRES = {
     f"{_IMPORT}test_a_row_that_would_overflow_the_holding_is_refused[rows0]": _OVERFLOW,
     f"{_IMPORT}test_a_row_that_would_overflow_the_holding_is_refused[rows1]": _OVERFLOW,
     f"{_IMPORT}test_undo_is_refused_when_the_position_left_would_be_too_large": _OVERFLOW,
     f"{_IMPORT}test_a_distinct_order_at_a_converted_rows_price_is_imported": _TIE,
+    f"{_IMPORT}test_legacy_converted_duplicates_match_the_source_price": _TIE,
     f"{_TRADE}test_a_reverse_split_that_lifts_the_average_past_its_column_is_refused": _OVERFLOW,
-    f"{_TRADE}test_a_split_after_the_last_quote_stores_no_price_for_today": _NAIVE_TIME,
-    f"{_TRADE}test_the_refresh_skips_a_close_from_before_the_split": _NAIVE_TIME,
-    f"{_TRADE}test_the_refresh_reads_split_dates_after_locking_the_holdings": _NAIVE_TIME,
-    f"{_TRADE}test_the_single_refresh_skips_a_close_from_before_the_split": _NAIVE_TIME,
-    f"{_TRADE}test_the_single_refresh_survives_a_failed_close_lookup": _NAIVE_TIME,
-    f"{_TRADE}test_the_refresh_fallback_skips_a_quote_on_the_split_day": _NAIVE_TIME,
-    f"{_TRADE}test_a_trade_without_splits_updates_today_but_not_the_quote_time": _NAIVE_TIME,
     f"{_CONNECTIONS}test_sync_connection_rate_limited_after_mid_sync_delete_returns_404": _ONE_CONNECTION,
     f"{_CONNECTIONS}test_oauth_callback_suspended_workspace_returns_403": _ONE_CONNECTION,
     "tests/test_connection_service.py::test_sync_connection_enable_banking_keeps_hold_without_evidence"
     "[invoice-allocated]": _TEXT_IN_INTEGER,
-    "tests/test_dashboard_service.py::test_spending_and_trend_keep_closed_account_history": _SQLITE_FUNCTION,
-    f"{_DASHBOARD}test_dashboard_projects_pending_owner_share_only": _SQLITE_FUNCTION,
-    f"{_DASHBOARD}test_monthly_trend": _SQLITE_FUNCTION,
     "tests/test_mortgage_payments_api.py::test_deleting_payment_removes_its_principal_entry": _CASCADE,
     "tests/test_reimbursement_service.py::test_deleting_a_row_removes_its_allocations": _CASCADE,
 }
@@ -108,6 +97,9 @@ def use(conftest: dict[str, object]) -> None:
     server = server_url()
     if server is None:
         return
+    # asyncpg reads a naive time as local time, and CI's clock is UTC: a local run has to answer as CI does.
+    os.environ["TZ"] = "UTC"
+    time.tzset()
     database = f"{server.database}_suite_{uuid.uuid4().hex[:12]}"
     engine = _engine(server, database)
 
@@ -151,6 +143,11 @@ def use_in_sweep(conftest: dict[str, object]) -> None:
     assert isinstance(engine, AsyncEngine)
     store = conftest["_WorldStore"]
     assert isinstance(store, type)
+    # The routes upstream's sweep skips because their SQL needs PostgreSQL. Imported here: only the sweep has them.
+    from tests.api_contract import cases, harness  # noqa: PLC0415 -- the contract package imports this module
+
+    harness.BASELINE[cases.VARIANT_OK].update({f"{method} {path}": 200 for method, path in cases.POSTGRES_ONLY})
+    cases.POSTGRES_ONLY.clear()
 
     class Image:
         """Stands where upstream has SQLite's in-memory copy: `live.backup(image)` and back."""

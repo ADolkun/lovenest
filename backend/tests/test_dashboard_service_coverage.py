@@ -561,6 +561,8 @@ async def _register_sqlite_to_char(session):
     we install the shared conftest emulation on the underlying connection.
     """
     raw = await session.connection()
+    if raw.dialect.name != "sqlite":
+        return
 
     def _install(dbapi_conn):
         dbapi_conn.create_function("to_char", 2, sqlite_to_char)

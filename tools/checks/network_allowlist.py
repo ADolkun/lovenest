@@ -26,7 +26,7 @@ def git(*args: str) -> subprocess.CompletedProcess[str]:
 
 def listed(source: str) -> list[str] | None:
     """The files the list names, or None unless each line of it is one entry: a key built in code would pass unseen."""
-    body = re.search(r"networkAllowlist[^=]*=\s*\{(.*?)\}", source, re.DOTALL)
+    body = re.search(r"networkAllowlist[^=]*=\s*\{(.*?)\n\}", source, re.DOTALL)
     if not body:
         return None
     lines = [line.strip() for line in body[1].splitlines()]

@@ -75,6 +75,7 @@ class AllowlistTests(unittest.TestCase):
         for extra in (
             "",
             "  ['src/pages/' + 'ours.test.ts']: 'why',",
+            "  // uses {x}\n  ...more,",
             "  ...more,",
             f"  '{THEIRS}': 'why', '{OURS}': 'why',",
         ):
