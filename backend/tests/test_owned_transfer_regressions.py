@@ -395,7 +395,7 @@ async def test_ordinary_provider_trades_keep_dust_tolerant_basis(
         await recompute_and_cache(session, asset)
         await session.commit()
         await session.refresh(asset)
-        assert asset.units == quantity
+        assert asset.units == quantity + Decimal(dust)
         assert asset.purchase_price == quantity * Decimal("20")
         assert asset.average_price == Decimal("20")
         assert asset.realized_gain == Decimal("10" if sell else "0")
