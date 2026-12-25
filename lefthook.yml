@@ -33,6 +33,11 @@ check:
       fail_text: "Run `uv run --locked --project tools ruff format <file>` on each file named."
     - name: new-lines
       run: uv run --locked --project tools python .standards/new_lines.py
+      # After an upstream merge git's default diff reports moved upstream lines as ours.
+      env:
+        GIT_CONFIG_COUNT: "1"
+        GIT_CONFIG_KEY_0: diff.algorithm
+        GIT_CONFIG_VALUE_0: histogram
       fail_text: "Fix what it names; a line you keep needs its code and a reason."
     - name: shared-copy
       run: cd .standards && shasum -a 256 -c --quiet SHA256
