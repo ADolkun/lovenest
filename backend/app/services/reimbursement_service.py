@@ -26,6 +26,7 @@ from typing import Iterable, Literal, Optional
 from sqlalchemy import delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
+from sqlalchemy.sql.elements import ColumnElement
 
 from app.models.category import Category
 from app.models.mortgage_payment_allocation import MORTGAGE_PRINCIPAL_SOURCE
@@ -38,7 +39,7 @@ from app.schemas.reimbursement import (
     ReimbursementLinkedTransaction,
     TransactionReimbursementsRead,
 )
-from app.services._query_filters import moves_between_own_accounts
+from app.services._query_filters import is_transfer, moves_between_own_accounts
 
 _CENT = Decimal("0.01")
 _ZERO = Decimal("0")
@@ -68,16 +69,22 @@ async def link_block_reason(session: AsyncSession, tx: Transaction) -> Optional[
         return "This transaction cannot be linked as a reimbursement"
     if not _magnitude(tx):
         return "A transaction with no amount cannot be linked as a reimbursement"
-    if tx.category_id is not None:
-        category = await session.get(Category, tx.category_id)
-        if category is not None and (category.is_ignored or category.treat_as_transfer):
-            return "A transaction in an ignored or transfer category cannot be linked as a reimbursement"
+    blocked = select(Transaction.id).where(
+        Transaction.id == tx.id,
+        or_(is_transfer(Transaction.category_id), _in_ignored_category()),
+    )
+    if await session.scalar(blocked) is not None:
+        return "A transaction in an ignored or transfer category cannot be linked as a reimbursement"
     has_group_split = await session.scalar(
         select(TransactionSplit.id).where(TransactionSplit.transaction_id == tx.id).limit(1)
     )
     if has_group_split is not None:
         return "A transaction split among people cannot be linked as a reimbursement"
     return None
+
+
+def _in_ignored_category() -> ColumnElement[bool]:
+    return exists().where(Category.id == Transaction.category_id, Category.is_ignored.is_(True))
 
 
 def linked_clause():
@@ -437,10 +444,6 @@ async def find_candidates(
 
     is_anchor = exists().where(ReimbursementAllocation.anchor_id == Transaction.id)
     is_counterpart = exists().where(ReimbursementAllocation.counterpart_id == Transaction.id)
-    blocked_category = exists().where(
-        Category.id == Transaction.category_id,
-        or_(Category.is_ignored.is_(True), Category.treat_as_transfer.is_(True)),
-    )
     stmt = (
         select(Transaction)
         .outerjoin(Payee, Transaction.payee_id == Payee.id)
@@ -450,12 +453,14 @@ async def find_candidates(
             Transaction.type != tx.type,
             # An old row stored with another type would be refused on save.
             Transaction.type.in_(_DIRECTIONS),
-            ~moves_between_own_accounts(),
+            # A card refund filed under a transfer category still lowers
+            # spending, so it can pay a purchase back.
+            ~is_transfer(Transaction.category_id),
             Transaction.is_ignored.is_(False),
             Transaction.exclude_from_pnl.is_(False),
             Transaction.source.not_in(_UNLINKABLE_SOURCES),
             Transaction.amount != 0,
-            ~blocked_category,
+            ~_in_ignored_category(),
             ~exists().where(TransactionSplit.transaction_id == Transaction.id),
             ~(is_counterpart if looking_for == "anchors" else is_anchor),
         )

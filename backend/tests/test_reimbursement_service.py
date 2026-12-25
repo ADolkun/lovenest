@@ -5,19 +5,25 @@ edits it refuses, and the links' read model.
 """
 
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import date
 from decimal import Decimal
 
 import pytest
 import pytest_asyncio
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account
 from app.models.category import Category
 from app.models.reimbursement_allocation import ReimbursementAllocation
 from app.models.transaction import Transaction
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.schemas.reimbursement import ReimbursementAllocationInput
 from app.services import reimbursement_service, transaction_service, transfer_detection_service
+
+MakeTx = Callable[..., Awaitable[Transaction]]
 
 
 @pytest.fixture
@@ -27,7 +33,7 @@ def make_tx(session, test_user, test_account, test_workspace):
             id=uuid.uuid4(),
             user_id=test_user.id,
             workspace_id=extra.pop("workspace_id", test_workspace.id),
-            account_id=test_account.id,
+            account_id=extra.pop("account_id", test_account.id),
             description=extra.pop("description", "Dinner"),
             amount=Decimal(str(amount)),
             currency=extra.pop("currency", test_account.currency),
@@ -211,6 +217,30 @@ async def test_refuses_a_row_in_an_ignored_or_transfer_category(
 
         with pytest.raises(ValueError, match="ignored or transfer category"):
             await reimbursement_service.replace_allocations(session, dinner, [_alloc(blocked, 30)])
+
+
+async def test_links_a_card_refund_filed_under_a_transfer_category(
+    session: AsyncSession, make_tx: MakeTx, test_user: User, test_workspace: Workspace
+) -> None:
+    """It lowers spending like any refund, so it can pay its purchase back."""
+    card = Account(
+        user_id=test_user.id, workspace_id=test_workspace.id, name="Card", type="credit_card",
+        balance=Decimal(0), currency="BRL",
+    )
+    moves = Category(
+        user_id=test_user.id, workspace_id=test_workspace.id, name="Moves", icon="x", color="#000000",
+        treat_as_transfer=True,
+    )
+    session.add_all([card, moves])
+    await session.flush()
+    purchase = await make_tx(100, account_id=card.id)
+    refund = await make_tx(30, "credit", account_id=card.id, category_id=moves.id, description="Store return")
+
+    found = await reimbursement_service.find_candidates(session, purchase, looking_for="counterparts")
+    await reimbursement_service.replace_allocations(session, purchase, [_alloc(refund, 30)])
+
+    assert [candidate.id for candidate in found] == [refund.id]
+    assert await _allocations(session, purchase.id) == [(refund.id, Decimal("30.00"))]
 
 
 @pytest.mark.asyncio
