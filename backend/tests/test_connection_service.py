@@ -45,6 +45,7 @@ from app.services.connection_service import (
     _eb_scored_pair,
     _merge_sync_metadata,
     _match_pluggy_category,
+    _record_balance_observation,
     _set_sync_status_if_current,
     _sync_duplicate_description_match,
     _sync_row_is_frozen,
@@ -14889,3 +14890,20 @@ async def test_sync_settles_onto_a_hidden_hold_only_when_the_user_hid_it(
 
     rows = (await session.scalars(select(Transaction).where(Transaction.source == "sync"))).all()
     assert sorted((row.external_id, row.status, row.is_ignored) for row in rows) == expected
+
+
+@pytest.mark.parametrize(
+    ("account_type", "stored"), [("credit_card", "40.00"), ("checking", "25.00")],
+)
+def test_a_balance_observation_reads_the_balance_the_stored_type_takes(account_type, stored):
+    connection = BankConnection(provider="pluggy", settings={})
+    account = AccountData(
+        external_id="obs-acc", name="Card", type="credit_card", balance=Decimal("40.00"),
+        non_card_balance=Decimal("25.00"), currency="BRL", balance_metadata={"value_available": True},
+    )
+
+    _record_balance_observation(
+        connection, [account], MagicMock(), account_types={"obs-acc": account_type},
+    )
+
+    assert connection.settings["account_balance_observations"]["obs-acc"]["amount"] == stored
