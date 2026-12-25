@@ -128,6 +128,7 @@ from app.services._query_filters import (
     any_line_in,
     any_unmapped_pnl_line,
     counts_as_pnl,
+    counts_as_user_pnl,
     counts_as_user_pnl_row,
     in_bill_window,
     is_not_ignored,
@@ -1576,8 +1577,10 @@ async def get_transactions(
             split_ids = [tx.id for tx in transactions if tx.has_category_lines]
             if split_ids:
                 matched_rows = await session.execute(
-                    select(CATEGORY_LINE.transaction_id, func.sum(CATEGORY_LINE.amount))
-                    .join(Transaction, Transaction.id == CATEGORY_LINE.transaction_id)
+                    with_category_lines(
+                        select(CATEGORY_LINE.transaction_id, func.sum(CATEGORY_LINE.amount))
+                        .select_from(Transaction)
+                    )
                     .join(Category, Category.id == CATEGORY_LINE.category_id)
                     .where(
                         CATEGORY_LINE.transaction_id.in_(split_ids),
@@ -1587,10 +1590,19 @@ async def get_transactions(
                             Transaction.type != "credit",
                             Category.is_income.is_(txn_type == "income"),
                         )] if txn_type in ("income", "expense") else []),
+                        # A report's list leaves out the lines its figure does.
+                        *([counts_as_user_pnl(line_category_id())] if user_pnl_only else []),
                     )
                     .group_by(CATEGORY_LINE.transaction_id)
                 )
                 matched = {row[0]: row[1] for row in matched_rows.all()}
+                if user_pnl_only:
+                    # A split row none of whose listed lines counts adds nothing.
+                    # Another workspace's lines can be hidden from this query.
+                    matched = dict.fromkeys(
+                        (tx.id for tx in transactions if tx.has_category_lines and tx.workspace_id == workspace_id),
+                        Decimal("0"),
+                    ) | matched
                 for tx in transactions:
                     if tx.id in matched:
                         _set_matched_part(tx, Decimal(str(matched[tx.id])))
@@ -1614,7 +1626,9 @@ async def get_transactions(
                 if part != abs(Decimal(str(tx.amount))):
                     _set_matched_part(tx, part)
 
-        if user_pnl_only and total_side:
+        # A statement cell's list asks by category alone. Picked accounts
+        # count full amounts there, so nothing is netted for them.
+        if user_pnl_only and (total_side or (filter_category_ids and not (account_ids or account_id))):
             await tag_reimbursed_parts(
                 session, transactions, user_id, workspace_id, total_side,
                 accounting_mode=accounting_mode or "cash",
@@ -1743,7 +1757,7 @@ def _set_matched_part(tx: Transaction, part: Decimal) -> None:
 def _tag_settled_lines(
     transactions: list[Transaction],
     settled_by: dict[uuid.UUID | None, list[GroupSettlement]],
-    direction: str,
+    direction: Optional[str],
     category_ids: Optional[set[uuid.UUID]],
 ) -> None:
     """Add to `reimbursed_part` what settlements take off the listed lines of
@@ -1759,7 +1773,8 @@ def _tag_settled_lines(
         listed = {
             line.category_id
             for line in tx.category_lines or ()
-            if part_pnl_direction(tx, line.category) == direction
+            if (side := part_pnl_direction(tx, line.category))
+            and direction in (None, side)
             and (category_ids is None or line.category_id in category_ids)
         }
 
