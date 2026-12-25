@@ -10,7 +10,7 @@ from fractions import Fraction
 from typing import Any, Concatenate, cast
 
 from fastapi import HTTPException
-from sqlalchemy import Select, select
+from sqlalchemy import Select, and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account
@@ -251,7 +251,16 @@ async def load_state(
                 select(Asset)
                 .where(
                     Asset.workspace_id == workspace_id,
-                    Asset.group_id == group_id,
+                    or_(
+                        Asset.group_id == group_id,
+                        # A holding moved elsewhere keeps its evidence, and so its ledger, in view.
+                        and_(
+                            Asset.external_id.in_(
+                                {o.payload.get("holding_external_id") for o in observations} - {None}
+                            ),
+                            Asset.connection_id.in_({o.connection_id for o in observations} - {None}),
+                        ),
+                    ),
                 )
                 .execution_options(populate_existing=True)
             )
@@ -405,6 +414,24 @@ def _comparison_fields(
     if left.source_kind == "tax_workpaper" and item.classification not in {"lot", other.classification}:
         fields.append("classification")
     return fields
+
+
+def matching_holdings(
+    observation: EvidenceObservationInput, item: EvidenceLegInput, assets: Sequence[Asset]
+) -> list[Asset]:
+    """The provider's own holding id decides; a symbol only when there is none, as two may share it."""
+    if item.asset_id:
+        return [asset for asset in assets if asset.id == item.asset_id]
+    own = [
+        asset
+        for asset in assets
+        if observation.holding_external_id and asset.external_id == observation.holding_external_id
+    ]
+    return own or [
+        asset
+        for asset in assets
+        if asset.ticker and item.asset_symbol and asset.ticker.upper() == item.asset_symbol.upper()
+    ]
 
 
 def holding_conflicts(item: EvidenceLegInput, asset: Asset) -> list[str]:
@@ -677,15 +704,7 @@ async def preview_evidence(
             application_reversed = any(
                 part.applied_at and part.asset_transaction_id is None for part in application_legs
             )
-            matches = (
-                [asset for asset in assets if asset.id == item.asset_id]
-                if item.asset_id
-                else [
-                    asset
-                    for asset in assets
-                    if asset.ticker and item.asset_symbol and asset.ticker.upper() == item.asset_symbol.upper()
-                ]
-            )
+            matches = matching_holdings(observation, item, assets)
             asset = matches[0] if len(matches) == 1 else None
             conflicts = _conflicts(observation, item, asset)
             if observation.reference in conflicting_sources:
@@ -1308,16 +1327,8 @@ async def _link(
             )
         )
         if target is None:
-            tx = await session.scalar(
-                select(AssetTransaction)
-                .join(Asset)
-                .where(
-                    AssetTransaction.id == allocation.leg_id,
-                    AssetTransaction.workspace_id == workspace_id,
-                    Asset.group_id == group_id,
-                    Asset.workspace_id == workspace_id,
-                )
-            )
+            ledger = (await load_state(session, workspace_id, group_id))[5]
+            tx = next((row for row in ledger if row.id == allocation.leg_id), None)
             if tx is None:
                 raise HTTPException(404, "Target leg not found")
             if tx.kind == "split":
@@ -1490,17 +1501,7 @@ async def _apply(
         not opening_boundary.overlap_reviewed or cast("date", observation.event_date) > opening_boundary.as_of
     ):
         raise HTTPException(422, "Opening lots require a reviewed as-of and overlap boundary")
-    assets = list(
-        (
-            await session.scalars(
-                select(Asset).where(
-                    Asset.workspace_id == workspace_id,
-                    Asset.group_id == group.id,
-                    Asset.id == item.asset_id if item.asset_id else Asset.ticker == item.asset_symbol,
-                )
-            )
-        ).all()
-    )
+    assets = matching_holdings(observation, item, (await load_state(session, workspace_id, group.id))[4])
     if len(assets) > 1:
         raise HTTPException(422, "Asset identity is ambiguous in this wallet")
     asset = assets[0] if assets else None
@@ -1873,6 +1874,26 @@ async def undo_evidence_import(session: AsyncSession, workspace_id: uuid.UUID, l
     await session.commit()
 
 
+async def _filing_wallet(session: AsyncSession, connection: BankConnection, asset: Asset) -> uuid.UUID | None:
+    """Where this connection files a holding's evidence, wherever the holding now sits.
+
+    A link from one wallet to a leg in another is invisible to both, and only the
+    connection's own wallets can be filed into.
+    """
+    synced = select(AssetGroup.id).where(
+        AssetGroup.workspace_id == connection.workspace_id, AssetGroup.connection_id == connection.id
+    )
+    filed = await session.scalar(
+        select(InvestmentEvent.group_id)
+        .join(InvestmentLeg, InvestmentLeg.event_id == InvestmentEvent.id)
+        .join(AssetTransaction, AssetTransaction.id == InvestmentLeg.asset_transaction_id)
+        .where(AssetTransaction.asset_id == asset.id, InvestmentEvent.group_id.in_(synced))
+        .order_by(InvestmentLeg.applied_at)
+        .limit(1)
+    )
+    return filed or await session.scalar(synced.where(AssetGroup.id == asset.group_id))
+
+
 async def sync_evidence(
     session: AsyncSession,
     connection: BankConnection,
@@ -1888,11 +1909,14 @@ async def sync_evidence(
     """
     touched: dict[uuid.UUID, Asset] = {}
     grouped: dict[uuid.UUID, list[EvidenceObservationInput]] = {}
+    filed: dict[uuid.UUID, uuid.UUID | None] = {}
     for observation in observations:
         if synced_account_ids is not None and observation.account_external_id not in synced_account_ids:
             continue
         asset = holdings.get(cast("str", observation.holding_external_id))
-        group_id = asset.group_id if asset else None
+        if asset and asset.id not in filed:
+            filed[asset.id] = await _filing_wallet(session, connection, asset)
+        group_id = filed[asset.id] if asset else None
         if group_id is None:
             group_id = await session.scalar(
                 select(AssetGroup.id).where(
@@ -2006,7 +2030,11 @@ async def sync_evidence(
                                 InvestmentObservationLink.leg_id == already_bound.id,
                             )
                         )
-                        if compatible and linked is None:
+                        bound_wallet = await session.scalar(
+                            select(InvestmentEvent.group_id).where(InvestmentEvent.id == already_bound.event_id)
+                        )
+                        # A link into another wallet would be invisible there and fatal here.
+                        if compatible and linked is None and bound_wallet == group_id:
                             session.add(
                                 InvestmentObservationLink(
                                     workspace_id=connection.workspace_id,
