@@ -468,7 +468,7 @@ _MERGE_NEEDS_RATE = (
     "for their month to combine them."
 )
 
-# (amount, amount_primary, currency) of one member's limit.
+# (amount, amount_primary, currency) of one category's limit.
 _Limit = tuple[Decimal, Decimal | None, str | None]
 
 
@@ -511,64 +511,45 @@ async def _merge_budgets(
         .scalars()
         .all()
     )
-    # Readers resolve budgets by workspace/category, regardless of who wrote
-    # each row. Keep the surviving row's attribution without splitting its limit.
+    # Readers take one row per category and slot, whoever wrote it, so each
+    # (month, kind) slot is left with one row holding both categories' limits.
     ordered = sorted([*moving, *existing], key=lambda b: (b.month, not b.is_recurring))
-    recurring: dict[uuid.UUID, dict[uuid.UUID, _Limit]] = {}
+    recurring: dict[uuid.UUID, _Limit] = {}
     for (month, is_recurring), slot in groupby(ordered, key=lambda b: (b.month, b.is_recurring)):
         rows = list(slot)
-        limits: dict[uuid.UUID, dict[uuid.UUID, _Limit]] = {}
-        for budget in rows:
-            limits.setdefault(budget.category_id, {})[budget.user_id] = (
-                budget.amount, budget.amount_primary, budget.currency,
-            )
+        limits: dict[uuid.UUID, _Limit] = {b.category_id: (b.amount, b.amount_primary, b.currency) for b in rows}
         if is_recurring:
             # Store immutable amounts before changing any ORM row. An
             # override below must still see each original category's limit.
             recurring.update(limits)
         effective = recurring if is_recurring else recurring | limits
 
-        # Keeping the destination row means no source row is moved onto a
-        # slot the same member still holds, which would fail at flush.
-        kept: dict[uuid.UUID, Budget] = {}
-        for budget in sorted(rows, key=lambda b: b.category_id != destination_id):
-            kept.setdefault(budget.user_id, budget)
-        fallback = next(iter(kept))
-        shares: dict[uuid.UUID, list[_Limit]] = {user_id: [] for user_id in kept}
-        for by_user in effective.values():
-            for user_id, limit in by_user.items():
-                shares[user_id if user_id in kept else fallback].append(limit)
-
-        for user_id, target in kept.items():
-            target.category_id = destination_id
-            # Limits keep the currency they were typed in, so each part is
-            # brought into the kept row's currency, at the slot's rate, before
-            # the sum: US$ 100 onto R$ 1,000 is R$ 1,500 at 5, not 1,100.
-            currency = target.currency or next(
-                (c for _, _, c in shares[user_id] if c), None
+        target = next((b for b in rows if b.category_id == destination_id), rows[0])
+        target.category_id = destination_id
+        # Limits keep the currency they were typed in, so each part is brought
+        # into the kept row's currency, at the slot's rate, before the sum:
+        # US$ 100 onto R$ 1,000 is R$ 1,500 at 5, not 1,100.
+        currency = target.currency or next((c for _, _, c in effective.values() if c), None)
+        total = Decimal("0")
+        for amount, _, share_currency in effective.values():
+            if not currency or not share_currency or share_currency == currency:
+                total += amount
+                continue
+            # A missing rate must stop the move: the 1:1 read fallback would
+            # store US$ 100 onto R$ 1,000 as 1,100. Stored rates only: the
+            # on-demand sync commits the session, which would keep the moves
+            # made so far even when the transfer is refused.
+            converted, _ = await convert_or_none(
+                session, amount, share_currency, currency, min(month, app_today()),
+                allow_fetch=False,
             )
-            total = Decimal("0")
-            for amount, _, share_currency in shares[user_id]:
-                if not currency or not share_currency or share_currency == currency:
-                    total += amount
-                    continue
-                # A missing rate must stop the move: the 1:1 read fallback
-                # would store US$ 100 onto R$ 1,000 as 1,100. Stored rates
-                # only: the on-demand sync commits the session, which would
-                # keep the moves made so far even when the transfer is refused.
-                converted, _ = await convert_or_none(
-                    session, amount, share_currency, currency, min(month, app_today()),
-                    allow_fetch=False,
-                )
-                if converted is None:
-                    raise CategoryTransferError(_MERGE_NEEDS_RATE)
-                total += converted
-            target.amount = total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-            target.currency = currency
-            primary = [value for _, value, _ in shares[user_id] if value is not None]
-            target.amount_primary = (
-                sum(primary, Decimal("0")) if len(primary) == len(shares[user_id]) else None
-            )
+            if converted is None:
+                raise CategoryTransferError(_MERGE_NEEDS_RATE)
+            total += converted
+        target.amount = total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        target.currency = currency
+        primary = [value for _, value, _ in effective.values() if value is not None]
+        target.amount_primary = sum(primary, Decimal("0")) if len(primary) == len(effective) else None
         for budget in rows:
             if budget is not target:
                 await session.delete(budget)

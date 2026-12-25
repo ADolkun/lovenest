@@ -8,10 +8,9 @@ path picks them up.
 Each entry has a stable internal key and the shape
 ``{"names": {lang: display_name}, "icon": ..., "color": ...}``; groups
 also carry ``position``, categories carry ``group`` (the group's
-internal key) and optionally ``treat_as_transfer`` or ``is_income``. Any
-entry may list ``aliases``: former display names that are matched but
-never seeded, so workspaces created before a rename aren't given a
-duplicate.
+internal key) and optionally ``treat_as_transfer``. Any entry may list
+``aliases``: former display names that are matched but never seeded, so
+workspaces created before a rename aren't given a duplicate.
 """
 
 import json

@@ -73,3 +73,4 @@ async def delete_group(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Group not found",
         )
+

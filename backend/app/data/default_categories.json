@@ -463,8 +463,7 @@
       },
       "group": "income",
       "icon": "banknote",
-      "color": "#16A34A",
-      "is_income": true
+      "color": "#16A34A"
     },
     "shopping": {
       "names": {
