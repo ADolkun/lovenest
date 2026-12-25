@@ -23,7 +23,7 @@ ROUTES = [
     for router in (contributions_router, recovery_router)
     for route in router.routes
     if isinstance(route, APIRoute)
-    for method in sorted(route.methods)
+    for method in sorted(route.methods or ())
 ]
 
 
