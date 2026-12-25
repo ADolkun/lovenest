@@ -74,7 +74,6 @@ function tx(index: number, date: string, runningBalance: number | null): Transac
     total_installments: null, installment_total_amount: null,
     installment_purchase_date: null, installment_series_id: null, bill_id: null,
     effective_bill_date: null, reporting_date_override: null, splits: [], is_ignored: false,
-    reimbursement_links: [], effective_date: date,
     running_balance: runningBalance, running_balance_primary: null,
   }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { MobileTransactionRow } from './mobile-transaction-row'
 import type { Account, Category, Transaction } from '@/types'
 
@@ -22,7 +22,6 @@ function makeCategory(overrides: Partial<Category> = {}): Category {
     is_hidden: false,
     treat_as_transfer: false,
     is_ignored: false,
-    is_income: false,
     ...overrides,
   }
 }
@@ -60,8 +59,6 @@ function makeTx(overrides: Partial<Transaction> = {}): Transaction {
     effective_bill_date: null,
     splits: [],
     is_ignored: false,
-    reimbursement_links: [],
-    effective_date: '2026-10-20',
     ...overrides,
     reporting_date_override: overrides.reporting_date_override ?? null,
   }
@@ -217,5 +214,31 @@ describe('MobileTransactionRow reporting date indicator', () => {
   it('does not mark an unchanged date as moved', () => {
     renderRow(makeTx({ reporting_date_override: '2026-10-20' }))
     expect(screen.queryByText(/^transactions.reportingDate:/)).not.toBeInTheDocument()
+  })
+})
+
+describe('MobileTransactionRow shared row', () => {
+  it.each([
+    ['opens a row shared through a group, even without write access', { group_id: 'group-1' }, 1],
+    ['stays put when a shared row names no group', { group_id: null }, 0],
+  ])('%s', (_, group, clicks) => {
+    const onClick = vi.fn()
+    render(
+      <MobileTransactionRow
+        tx={makeTx({ is_shared: true, ...group })}
+        account={makeAccount()}
+        groupName={undefined}
+        selected={false}
+        selectable={false}
+        canWrite={false}
+        highlighted={false}
+        locale="en"
+        userCurrency="USD"
+        onSelect={() => {}}
+        onClick={onClick}
+      />,
+    )
+    fireEvent.click(screen.getByText('STORE PURCHASE'))
+    expect(onClick).toHaveBeenCalledTimes(clicks)
   })
 })
