@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Info } from 'lucide-react'
 import { useDisplayLocale } from '@/hooks/use-display-locale'
 import { usePrivacyMode } from '@/hooks/use-privacy-mode'
-import { formatCurrency } from '@/lib/format'
+import { formatCurrency, formatUnits } from '@/lib/format'
 import { accountBalance, accountBasis, holdingComponents, holdingsMatchSnapshot, knownAmount, scopedExplanation } from '@/lib/balance-explanation'
 import { getAccountName } from '@/lib/account-utils'
 import { Button } from '@/components/ui/button'
@@ -55,13 +55,13 @@ export function BalanceDetails({ account, wallets = [], holdings, holdingIds, ho
   const rows: { id: string; name: string; detail: BalanceExplanation | null; invalid?: boolean }[] = account
     ? [{ id: account.id, name: getAccountName(account), detail: scopedExplanation(account, workspaceId), invalid: !!account.balance_explanation && !scopedExplanation(account, workspaceId) }]
     : wallets.map((wallet) => ({ id: wallet.id, name: wallet.name, detail: scopedExplanation(wallet, workspaceId), invalid: !!wallet.balance_explanation && !scopedExplanation(wallet, workspaceId) }))
-  const activeHoldings = (holdings ?? []).filter((holding) => !holding.sell_date && !holding.is_archived)
+  const activeHoldings = (holdings ?? []).filter((holding) => !holding.is_sold && !holding.is_archived)
   if (!account && (rows.length === 0 || rows.some((row) => !row.invalid))) {
     if (holdingIds && activeHoldings.length > 0) rows.push({ id: 'selected-holdings', name: t('balanceExplanation.selectedHoldings'), detail: null })
     else if (activeHoldings.some((holding) => holding.group_id === null)) rows.push({ id: 'unassigned', name: t('assets.noWallet'), detail: null })
   }
   const currentHoldings = (id: string) => activeHoldings.filter((holding) => account || id === 'selected-holdings' || (id === 'unassigned' ? holding.group_id === null : holding.group_id === id))
-  const fallbackHoldings = (id: string): BalanceHolding[] => currentHoldings(id).map((holding) => ({ asset_id: holding.id, wallet_id: holding.group_id, name: holding.name, ticker: holding.ticker, type: holding.type, quantity: holding.units, value: holding.current_value, currency: holding.currency, observed_at: holding.last_price_at ?? holding.value_updated_at, observation_basis: holding.last_price_at ? 'quote' : holding.value_updated_at ? 'recorded' : 'unknown' }))
+  const fallbackHoldings = (id: string): BalanceHolding[] => currentHoldings(id).map((holding) => ({ asset_id: holding.id, wallet_id: holding.group_id, name: holding.name, ticker: holding.ticker, type: holding.type, quantity: holding.units, value: holding.current_value, currency: holding.currency, observed_at: holding.last_price_at ?? holding.value_updated_at ?? null, observation_basis: holding.last_price_at ? 'quote' : holding.value_updated_at ? 'recorded' : 'unknown' }))
 
   return (
     <Dialog open={openScope === scope} onOpenChange={(open) => setOpenScope(open ? scope : null)}>
@@ -108,7 +108,7 @@ export function BalanceDetails({ account, wallets = [], holdings, holdingIds, ho
               {items.length > 0 && <div>
                 <h4 className="text-sm font-medium">{t('balanceExplanation.holdings')}</h4>
                 <ul className="mt-2 divide-y divide-border">{items.map((holding) => <li key={holding.asset_id} className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 py-3 text-sm">
-                  <div className="min-w-0 flex-1 basis-48"><p className="break-words font-medium">{holding.name}</p><p className="mt-1 text-xs text-muted-foreground">{t('balanceExplanation.quantity')}: {knownAmount(holding.quantity) === null ? t('balanceExplanation.unavailable') : mask(String(holding.quantity))}</p><p className="mt-1 text-xs text-muted-foreground">{t(holding.observation_basis === 'recorded' ? 'balanceExplanation.recordedAt' : holding.observation_basis === 'quote' ? 'balanceExplanation.quoteAt' : 'balanceExplanation.observedAt')}: {age(holding.observed_at)}</p>{holding.value_date && <p className="mt-1 text-xs text-muted-foreground">{t('balanceExplanation.valueDate')}: {holding.value_date}</p>}</div>
+                  <div className="min-w-0 flex-1 basis-48"><p className="break-words font-medium">{holding.name}</p><p className="mt-1 text-xs text-muted-foreground">{t('balanceExplanation.quantity')}: {knownAmount(holding.quantity) === null ? t('balanceExplanation.unavailable') : mask(formatUnits(holding.quantity!, locale))}</p><p className="mt-1 text-xs text-muted-foreground">{t(holding.observation_basis === 'recorded' ? 'balanceExplanation.recordedAt' : holding.observation_basis === 'quote' ? 'balanceExplanation.quoteAt' : 'balanceExplanation.observedAt')}: {age(holding.observed_at)}</p>{holding.value_date && <p className="mt-1 text-xs text-muted-foreground">{t('balanceExplanation.valueDate')}: {holding.value_date}</p>}</div>
                   <div className="text-right"><p className="tabular-nums">{money(holding.value, holding.currency)} {holding.currency}</p>{knownAmount(holding.value) === null && <p className="mt-1 text-xs text-warning-foreground">{t('balanceExplanation.missingValue')}</p>}{canOpenAssets && <Link className="mt-1 inline-flex min-h-9 items-center text-xs font-medium text-primary hover:underline focus-visible:outline-2 focus-visible:outline-ring" onClick={() => setOpenScope(null)} to={`/assets?tab=portfolio&view=wallets${holding.wallet_id ? `&wallet=${encodeURIComponent(holding.wallet_id)}` : ''}&holding=${encodeURIComponent(holding.asset_id)}`}>{t('balanceExplanation.openHolding')}</Link>}</div>
                 </li>)}</ul>
               </div>}
