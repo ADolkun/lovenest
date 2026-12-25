@@ -211,7 +211,7 @@ export function AssetImportPanel({ mode = 'orders' }: { mode?: 'orders' }) {
     if (autoSelected.current || groupId || wallets?.length !== 1) return
     autoSelected.current = true
     handleWalletChange(wallets[0].id)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the handler is new every render and the latch runs it once
   }, [wallets, groupId])
 
   function handleAllowUnpricedChange(value: boolean) {
