@@ -155,11 +155,12 @@ async def _restore(
 
 
 async def _child_row(session: AsyncSession, owner: tuple[User, Workspace], parent: str, child: str) -> None:
-    [column] = [
+    # An allocation points at an invoice twice, and only `credit_note_id`, the first by name, makes a valid row alone.
+    column = min(
         key.parent.name
         for key in Base.metadata.tables[child].foreign_keys
         if key.column.table.name == parent and key.ondelete == "CASCADE"
-    ][:1]
+    )
     await _add(session, child, owner, **{column: await _add(session, parent, owner)})
     await session.commit()
 
