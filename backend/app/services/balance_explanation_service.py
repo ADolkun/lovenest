@@ -8,13 +8,15 @@ from typing import Any, cast
 from sqlalchemy import and_, false, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.app_clock import app_today
 from app.models.account import Account
 from app.models.asset import Asset
 from app.models.asset_group import AssetGroup
-from app.models.asset_value import AssetValue, latest_value_first
+from app.models.asset_value import AssetValue, latest_value_first, reported_values
 from app.models.bank_connection import BankConnection
 from app.schemas.balance_explanation import BalanceExplanation, BalanceHolding
 from app.services.account_service import LIABILITY_ACCOUNT_TYPES
+from app.services.asset_service import held_on
 from app.services.asset_valuation import current_value_amount
 
 
@@ -255,7 +257,7 @@ async def explain_balance(
                 select(Asset).where(
                     Asset.workspace_id == workspace_id,
                     Asset.is_archived == False,  # noqa: E712 -- SQLAlchemy builds SQL from ==
-                    Asset.sell_date.is_(None),
+                    held_on(),
                     or_(account_filter, Asset.group_id == group.id if group is not None else false()),
                 )
             )
@@ -303,6 +305,9 @@ async def explain_balance(
                 .where(
                     AssetValue.asset_id == asset.id,
                     AssetValue.workspace_id == workspace_id,
+                    # The value the holding list shows: reported, and not dated ahead.
+                    AssetValue.date <= app_today(),
+                    reported_values(),
                 )
                 .order_by(*latest_value_first())
                 .limit(1)

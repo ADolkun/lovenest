@@ -16,7 +16,11 @@ class AssetOrderImport(BaseModel):
     row: int  # 1-based line in the source file, so an error can point at it
     ticker: str
     date: date
-    kind: str  # buy | sell | split
+    #: `expire` is the one kind that never reaches the ledger: an option
+    #: expiry closes the position in whichever direction it runs, which the
+    #: file cannot know, so `import_orders` resolves it to a buy or a sell
+    #: while replaying.
+    kind: str  # buy | sell | split | expire
     quantity: Decimal  # 0 on a split
     price: Decimal  # 0 on a split
     fee: Decimal = Decimal("0")
@@ -39,10 +43,11 @@ class AssetImportRowError(BaseModel):
     """A row that will not be imported, and why, named by its line number."""
 
     row: int
-    # missing_ticker | invalid_date | invalid_quantity | invalid_price | invalid_fee | invalid_kind
-    # | invalid_split | unknown_ticker | oversell | split_not_allowed | split_in_future
-    # | nothing_held_before_split | too_large | no_fx_rate | possible_duplicate | holding_moved
-    # | ambiguous_holding
+    # missing_ticker | invalid_date | invalid_quantity | below_ledger_scale | invalid_price
+    # | invalid_proceeds | invalid_fee | invalid_kind | invalid_split | unknown_ticker | oversell
+    # | option_assignment_unsupported | expiry_without_position | split_not_allowed
+    # | split_in_future | nothing_held_before_split | too_large | no_fx_rate | possible_duplicate
+    # | holding_moved | ambiguous_holding
     reason: str
     ticker: Optional[str] = None
     detail: Optional[str] = None

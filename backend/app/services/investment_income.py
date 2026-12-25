@@ -47,6 +47,7 @@ from app.models.asset_transaction import AssetTransaction
 from app.models.transaction import Transaction
 from app.providers.base import INCOME_AT_RECEIPT_NOTE
 from app.schemas.asset_group import REPORTABLE_TAX_TREATMENTS
+from app.services.asset_service import held_on
 
 #: What a payout is on a tax return, which is not the same as what the broker
 #: calls it. A money-market fund pays *dividends* (1099-DIV box 1a) even though
@@ -178,7 +179,7 @@ async def collect_payouts(
             .where(
                 Asset.workspace_id == workspace_id,
                 Asset.is_archived.is_(False),
-                Asset.sell_date.is_(None),
+                held_on(),
                 Asset.ticker.isnot(None),
             )
         )
