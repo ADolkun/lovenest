@@ -60,6 +60,7 @@ from app.services.import_service import (
     normalize_amount,
 )
 from app.services.option_contract import describe, expiry_of
+from app.services.owned_transfer_service import guard_asset_mutation
 from app.services.rule_engine import _strip_accents
 
 logger = logging.getLogger(__name__)
@@ -1887,7 +1888,7 @@ async def import_orders(
     to_create = sorted({a.order.ticker for a in accepted if a.order.ticker not in holdings})
     summary.update({
         'imported': len(accepted),
-        'skipped': len(skips),
+        "skipped": len(skips),
         "skipped_rows": [skip.row for skip in skips],
         "orders": _preview_rows(accepted, priced_in, quotes),
         'holdings_created': len(to_create),
@@ -1970,8 +1971,6 @@ async def _guard_recorded_movements(
     """Refuse a file that would alter recorded movement or lot decisions."""
     if not accepted:
         return
-    from app.services.owned_transfer_service import guard_asset_mutation
-
     await guard_asset_mutation(
         session,
         workspace_id,
@@ -2146,8 +2145,6 @@ async def undo_import(
         # before it may have been edited while it waited.
         ledger_rows = await _ledger_rows(session, asset_ids, refresh=True)
         rows = [row for row in ledger_rows if row.import_id == log.id]
-    from app.services.owned_transfer_service import guard_asset_mutation
-
     # After the holdings' own lock, which waits; the guard's never do.
     await guard_asset_mutation(session, workspace_id, set(asset_ids), transaction_ids={row.id for row in rows})
 

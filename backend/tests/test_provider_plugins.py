@@ -12,6 +12,7 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.user import User
 from app.plugins import service
 from app.plugins.manifest import parse_manifest
 from tests import test_code_plugins as code_plugins
@@ -1410,7 +1411,9 @@ async def test_a_plugin_sync_survives_a_failing_queue(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("reported", ["wallet", "cash"])
-async def test_a_wallet_account_is_stored_as_cash(session: AsyncSession, bank_connection, test_user, reported):
+async def test_a_wallet_account_is_stored_as_cash(
+    session: AsyncSession, bank_connection: BankConnection, test_user: User, reported: str
+) -> None:
     """Upstream's contract calls the cash account type "wallet"; this fork calls it "cash"."""
     data = payload_data(holdings=[])
     data["accounts"][0].update(type=reported, transactions=[])

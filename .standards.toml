@@ -111,6 +111,32 @@ paths = [
 ]
 reason = "Upstream's migrations under the fork's numbers: only the number on the line is ours."
 
+[[off]]
+rules = ["I001"]
+paths = [
+  "backend/app/api/assets.py",
+  "backend/app/api/transactions.py",
+  "backend/app/services/account_service.py",
+  "backend/app/services/asset_service.py",
+  "backend/app/services/backup_service.py",
+  "backend/app/services/cashflow_forecast_service.py",
+  "backend/app/services/category_statement_service.py",
+  "backend/app/services/connection_service.py",
+  "backend/app/services/dashboard_service.py",
+  "backend/app/services/plugin_report_service.py",
+  "backend/app/services/portfolio_performance_service.py",
+  "backend/app/services/report_service.py",
+  "backend/app/services/transaction_calendar_service.py",
+  "backend/app/services/transaction_service.py",
+  "backend/mcp_server/tools/transactions.py",
+  "backend/scripts/backfill_transaction_card_numbers.py",
+  "backend/tests/test_account_service.py",
+  "backend/tests/test_connection_service.py",
+  "backend/tests/test_dashboard_service_coverage.py",
+  "backend/tests/test_report_service_coverage.py",
+]
+reason = "Upstream's own import block is unsorted in these files, so placing ours right would mean moving its lines."
+
 # Old lines are judged too, in files upstream does not have. These rules they may still miss; [] is the goal.
 [old_lines]
 may_miss = []

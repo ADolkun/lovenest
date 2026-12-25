@@ -31,6 +31,30 @@ function normalizeDirectives(nginxSource: string): string[] {
     .filter((line) => line.length > 0 && !line.startsWith('#'))
 }
 
+// Served by the fork's image alone: the chart deploys no tax planner and no canonical host redirect.
+const FORK_ONLY = [
+  'set $canonical_url "${FRONTEND_CANONICAL_URL}";',
+  'set $canonical_host "${FRONTEND_CANONICAL_HOST}";',
+  'set $canonical_redirect "";',
+  'if ($canonical_url != "") {',
+  'if ($host = $canonical_host) {',
+  'if ($canonical_redirect = "1") {',
+  'location = /tax {',
+  'location /tax/ {',
+]
+
+/** Drop the directive or `{ }` block that starts at `opening`, which has to be there. */
+function without(directives: string[], opening: string): string[] {
+  const start = directives.indexOf(opening)
+  expect(start, `${opening} is not in the Docker template`).toBeGreaterThanOrEqual(0)
+  let end = start
+  for (let depth = 0; end < directives.length; end++) {
+    depth += directives[end].split('{').length - directives[end].split('}').length
+    if (depth <= 0) break
+  }
+  return [...directives.slice(0, start), ...directives.slice(end + 1)]
+}
+
 describe('configurable nginx upload limit (#1259)', () => {
   const dockerTemplate = readRepoFile('frontend/default.conf.template')
   const helmConfigMap = readRepoFile('charts/securo/templates/frontend/configmap-nginx.yaml')
@@ -52,7 +76,7 @@ describe('configurable nginx upload limit (#1259)', () => {
     }
 
     // Keep Docker and Helm nginx templates directive-for-directive identical.
-    expect(normalizeDirectives(helmTemplate)).toEqual(normalizeDirectives(dockerTemplate))
+    expect(normalizeDirectives(helmTemplate)).toEqual(FORK_ONLY.reduce(without, normalizeDirectives(dockerTemplate)))
   })
 
   it('defaults NGINX_CLIENT_MAX_BODY_SIZE to 30m in the frontend Dockerfile and entrypoint guard', () => {

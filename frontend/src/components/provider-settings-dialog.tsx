@@ -79,6 +79,7 @@ function ProviderEditor({ provider, name, description, icon, guideUrl, onClose }
       } catch (error) {
         // Do not retain Axios errors containing the credential request body.
         const detail = (error as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
+        // eslint-disable-next-line preserve-caught-error -- a cause would keep the credential request body
         throw new Error(detail === 'provider_account_change' ? 'accountChange' : 'failed')
       }
     },

@@ -6,7 +6,8 @@ from typing import Protocol, TypeVar
 
 
 class _HasId(Protocol):
-    id: uuid.UUID
+    @property
+    def id(self) -> uuid.UUID: ...
 
 
 T = TypeVar("T", bound=_HasId)

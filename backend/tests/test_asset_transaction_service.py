@@ -127,6 +127,7 @@ def test_closed_position_of_a_single_round_trip():
         _tx("buy", "10", "100", date(2026, 1, 1), fee="5"),
         _tx("sell", "10", "120", date(2026, 2, 1), fee="3"),
     ])
+    assert pos is not None
     assert pos == {
         "average_buy_price": Decimal("100.5"),
         "average_sell_price": Decimal("120"),
@@ -1872,6 +1873,7 @@ async def test_a_split_recorded_the_day_it_was_quoted_keeps_today_at_the_old_val
 
     read = await _add_split(session, test_workspace, market_asset, 1, 100, today)
 
+    assert read is not None
     assert read.units == 300
     stored = await _today_value(session, market_asset)
     assert stored is not None

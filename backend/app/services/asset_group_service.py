@@ -22,9 +22,9 @@ from app.schemas.asset_group import (
     AssetGroupUpdate,
     TaxTreatment,
 )
-from app.services.fx_rate_service import convert_or_none
-from app.services.asset_valuation import current_value_amount
 from app.schemas.balance_explanation import BalanceExplanation
+from app.services.asset_valuation import current_value_amount
+from app.services.fx_rate_service import convert_or_none
 from app.services.ordering import place_in_order
 
 
@@ -206,8 +206,7 @@ async def ungrouped_value(
     it cannot be bucketed, and any total built from tax character has to say
     how much it left behind rather than quietly shrink.
     """
-    # Local import: asset_service imports this module.
-    from app.services.asset_service import held_on
+    from app.services.asset_service import held_on  # noqa: PLC0415 -- asset_service imports this module
 
     primary = await _primary_currency_for(session, user_id)
     result = await session.execute(
@@ -258,8 +257,7 @@ async def _account_for_group(session: AsyncSession, group: AssetGroup) -> Option
             Account.id == group.account_id,
             Account.workspace_id == group.workspace_id,
         ))).scalar_one_or_none()
-    # Local import: asset_service imports this module.
-    from app.services.asset_service import held_on
+    from app.services.asset_service import held_on  # noqa: PLC0415 -- asset_service imports this module
 
     query = (
         select(Account)

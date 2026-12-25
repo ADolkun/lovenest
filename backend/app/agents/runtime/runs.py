@@ -65,7 +65,7 @@ def _mine(user_id: str, workspace_id: str) -> str:
     return f"agentuser:{user_id}:{workspace_id}:runs"
 
 
-async def _redis():
+async def _redis() -> Any:  # noqa: ANN401 -- redis-py types every reply `bytes | str`, and get_redis decodes them
     from app.core.redis import get_redis
 
     return await get_redis()

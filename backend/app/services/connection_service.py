@@ -1644,7 +1644,7 @@ class _HoldingsFetch:
     not answer for (see ``PartialHoldings``).
     """
 
-    holdings: Optional[list[HoldingData]]
+    holdings: list[HoldingData] | None
     unreadable: tuple[str, ...] = ()
 
 
@@ -10624,7 +10624,7 @@ async def _derive_unpublished_credit_card_balance(
                     and tx.type == "credit"
                     and (tx.currency or "").upper() == account.currency.upper()
                 ):
-                    is_payment = is_card_payment_credit(tx, cat)
+                    is_payment = is_card_payment_credit(tx)
                     if is_payment or (tx.status == "posted" and not is_card_refund(tx)):
                         foreign_bill_credits.append((amt, is_payment))
                     continue
@@ -10635,7 +10635,7 @@ async def _derive_unpublished_credit_card_balance(
                     and (latest_closed_bill.currency or account.currency).upper()
                     == account.currency.upper()
                 ):
-                    is_payment = is_card_payment_credit(tx, cat) or (
+                    is_payment = is_card_payment_credit(tx) or (
                         tx.date > latest_close_date
                         and tx.status == "posted"
                         and prior_bill_owed > 0
@@ -10653,7 +10653,7 @@ async def _derive_unpublished_credit_card_balance(
                 debits += amt
                 debit_amounts.add(amt)
             elif tx.type == "credit":
-                if is_card_payment_credit(tx, cat):
+                if is_card_payment_credit(tx):
                     payment_credits += amt
                 else:
                     other_credits.append((tx, amt))
@@ -10761,7 +10761,7 @@ async def _derive_unpublished_credit_card_balance(
         amt = tx_amount_in_account_currency(tx, account.currency)
         if amt <= 0:
             continue
-        if is_card_payment_credit(tx, cat):
+        if is_card_payment_credit(tx):
             payment_credits += amt
         else:
             other_credits.append((tx, amt))
@@ -10786,7 +10786,7 @@ async def _derive_unpublished_credit_card_balance(
             )
         ).all()
         for tx, cat in linked_credit_rows:
-            if is_card_payment_credit(tx, cat) and prior_bill_owed > 0:
+            if is_card_payment_credit(tx) and prior_bill_owed > 0:
                 amt = tx_amount_in_account_currency(tx, account.currency)
                 prior_bill_owed = max(Decimal("0"), prior_bill_owed - amt)
     else:
@@ -10813,7 +10813,7 @@ async def _derive_unpublished_credit_card_balance(
             if tx.type == "debit":
                 prior_debits += amt
             elif tx.type == "credit":
-                if is_card_payment_credit(tx, cat):
+                if is_card_payment_credit(tx):
                     prior_payments += amt
                 else:
                     prior_refunds += amt
@@ -12798,7 +12798,7 @@ async def _sync_connection(
                 or connection_had_links
                 or connection.last_sync_at is not None
             ):
-                connection.last_sync_at = datetime.now(timezone.utc)
+                connection.last_sync_at = datetime.now(UTC)
             else:
                 connection.settings = _with_incomplete_attempt(connection.settings)
             # A failed re-read leaves the catch-up due, so the next sync retries it.
@@ -12938,7 +12938,7 @@ async def _sync_connection(
         # than returning the expired ORM instance after session.rollback().
         refreshed = await get_connection(session, connection_id, workspace_id)
         if refreshed is None:
-            raise ConnectionSyncValidationError("Connection not found")
+            raise ConnectionSyncValidationError("Connection not found") from exc
         # Report "rate_limited" so the caller (manual sync endpoint, UI) knows
         # no fresh data was pulled and can say so instead of a success toast.
         return refreshed, 0, "rate_limited"
@@ -13020,8 +13020,8 @@ async def _set_sync_status_if_current(
     error_account_id: uuid.UUID | None = None,
     *,
     keep: tuple[str, ...] = (),
-    retry_after: Optional[float] = None,
-    failure: Optional[dict] = None,
+    retry_after: float | None = None,
+    failure: dict[str, object] | None = None,
 ) -> None:
     """The one write of the status a sync that ended early leaves (not committed).
 
