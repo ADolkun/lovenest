@@ -694,14 +694,14 @@ export default function DashboardPage() {
         ?? Object.values(summary.investment_accounts ?? {}).reduce((a, b) => a + Number(b), 0))
       : (selectedMonth === currentMonth() ? investmentAccountsFromList : 0)
 
-  // Available balance: checking/savings/wallet — spendable / near-liquid cash.
+  // Available balance: checking/savings/cash — spendable / near-liquid money.
   // Investment brokerage accounts are excluded (issue #959); they show under
   // net worth as "Investment accounts", not as available cash. Scoped to the
   // active Collection filter, same as the rest of the dashboard.
   const availableBalanceAccounts = useMemo(() => {
     const all = accountsList ?? []
     const scoped = activeAccountIds ? all.filter((a) => activeAccountIds.includes(a.id)) : all
-    return scoped.filter((a) => a.type === 'checking' || a.type === 'savings' || a.type === 'wallet')
+    return scoped.filter((a) => a.type === 'checking' || a.type === 'savings' || a.type === 'cash')
   }, [accountsList, activeAccountIds])
   const availableBalanceFromAccounts = availableBalanceAccounts.reduce(
     (sum, a) => sum + Number(a.balance_primary ?? a.current_balance), 0,
