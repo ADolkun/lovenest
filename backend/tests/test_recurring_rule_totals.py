@@ -75,6 +75,12 @@ def _moved(rule: Rule) -> Decimal:
     return moved if rule.kind.type == "credit" else -moved
 
 
+def _balance_change(rule: Rule) -> Decimal:
+    """What the posted row does to the balance: transfers move money too."""
+    amount = sum((amount for kind, amount in rule.parts if kind.category != "ignored"), ZERO)
+    return amount if rule.kind.type == "credit" else -amount
+
+
 def _day(index: int) -> date:
     return date(2030 + index // 12, index % 12 + 1, 10)
 
@@ -147,6 +153,14 @@ async def _calendar(session: AsyncSession, book: Book, day: date) -> tuple[Figur
     )
 
 
+async def _chart(session: AsyncSession, book: Book, day: date) -> Decimal:
+    history = await dashboard_service.get_balance_history(
+        session, book.workspace.id, book.user.id, month=day.replace(day=1)
+    )
+    before, after = (history.current[index].balance for index in (day.day - 2, day.day - 1))
+    return _money(after) - _money(before)
+
+
 async def _upcoming(session: AsyncSession, book: Book, day: date) -> Figures:
     totals = {"income": ZERO, "expense": ZERO}
     rows = await dashboard_service.get_projected_transactions(
@@ -179,11 +193,13 @@ async def _check(session: AsyncSession) -> None:
             "month summary": await _summary(session, book, day),
             "projections": await _projections(session, book, day),
             "calendar": await _calendar(session, book, day),
+            "balance chart": await _chart(session, book, day),
         }
         wanted = {
             "month summary": (expected, bool(moved)),
             "projections": expected,
             "calendar": (expected, ZERO if plain_ignored else moved),
+            "balance chart": _balance_change(rule),
         }
         # An ignored rule is listed nowhere upcoming.
         if not plain_ignored:

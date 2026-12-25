@@ -3301,7 +3301,7 @@ async def get_balance_history(
 
         projections = await _get_recurring_projections(
             session, workspace_id, proj_start, month_end, account_ids,
-            accounting_mode=accounting_mode,
+            include_transfer_like=True, accounting_mode=accounting_mode,
         )
         for proj in projections:
             if proj["account_id"] in loan_ids:
