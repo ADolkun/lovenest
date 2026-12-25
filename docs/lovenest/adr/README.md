@@ -4,7 +4,9 @@ Decisions this fork made about how Lovenest differs from upstream Securo: invest
 
 `docs/adr/` is upstream's and upstream-owned: the fork never edits it, so a sync merges cleanly. Lovenest decisions go here.
 
-Upstream's ADRs and docs cite upstream's migration numbers: ours are upstream's + 21 for 099 to 118, and + 22 from 119 on.
+Upstream's ADRs and docs cite upstream's migration numbers: ours are upstream's + 21 for 099 to 118, and + 22 from 119 on. `docs/provider-settings.md` carries ours, because its rollback commands are run as written.
+
+The fork also enforces two things upstream's records call unchecked: ruff refuses `date.today()` outside tests (ADR 0009; `backend/pyproject.toml`), and import-linter holds the layers (ADR 0011; `backend/.importlinter`).
 
 ## Adding one
 

@@ -65,11 +65,18 @@ class ImportContractTests(unittest.TestCase):
         # import-linter refuses a listed exception that matches nothing.
         config = configparser.ConfigParser()
         config.read(ROOT / "backend/.importlinter")
+        listed: dict[str, list[str]] = {}
         for section in config.sections():
             for line in config[section].get("ignored_imports", "").split("\n"):
                 if line.strip():
                     importer, imported = (part.strip() for part in line.split("->"))
-                    cls.write(importer.replace(".", "/"), f"import {imported}\n")
+                    listed.setdefault(importer, []).append(imported)
+        # An import of a module the tree lacks counts as one of its package, which matches no line.
+        for imported in {name for names in listed.values() for name in names}:
+            if imported.startswith(("app.", "mcp_server.")) and imported.replace(".", "/") not in MODULES:
+                cls.write(imported.replace(".", "/"), "")
+        for importer, names in listed.items():
+            cls.write(importer.replace(".", "/"), "".join(f"import {name}\n" for name in names))
 
     @classmethod
     def write(cls, module: str, body: str) -> None:

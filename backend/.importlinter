@@ -19,6 +19,13 @@ source_modules =
 forbidden_modules =
     app.services
     app.agents.services
+# Upstream's schemas, which import inside the function that needs the service:
+# the next due date and holiday calendar of a recurring record, and a managed
+# assistant's temperature.
+ignored_imports =
+    app.schemas.recurring_transaction -> app.services.business_days
+    app.schemas.recurring_transaction -> app.services.recurring_transaction_service
+    app.agents.schemas.agent -> app.agents.services.managed_assistant
 
 [importlinter:contract:routers-on-top]
 name = Only app.main imports the routers
@@ -28,9 +35,11 @@ protected_modules =
     app.agents.api
 allowed_importers =
     app.main
-# The rules tool reuses a helper that still lives in the router (ADR 0011).
+# The rules tool, and upstream's tool that runs a routine, reuse a helper that
+# still lives in the router (ADR 0011).
 ignored_imports =
     mcp_server.tools.rules -> app.api.rules
+    mcp_server.tools.proposals -> app.agents.api.routines
 
 [importlinter:contract:services-without-fastapi]
 name = Services import no FastAPI or Starlette (ADR 0011: routers handle HTTP)
@@ -42,9 +51,20 @@ forbidden_modules =
     fastapi
     starlette
 allow_indirect_imports = True
-# Services that raised HTTPException or took UploadFile before this check.
+# Services that raised HTTPException or took UploadFile before this check,
+# upstream's services that do, and investment_backup, the fork's part of
+# backup_service, which refuses a restore as the rest of it does.
 # Remove a line when its service stops importing FastAPI.
 ignored_imports =
+    app.agents.services.managed_assistant -> fastapi
+    app.services.backup_service -> fastapi
+    app.services.investment_backup -> fastapi
+    app.services.invitation_service -> fastapi
+    app.services.onboarding_service -> fastapi
+    app.services.portfolio_performance_service -> fastapi
+    app.services.price_history_service -> fastapi
+    app.services.quota_service -> fastapi
+    app.services.workspace_status_service -> fastapi
     app.services.asset_group_service -> fastapi
     app.services.asset_import_service -> fastapi
     app.services.asset_service -> fastapi

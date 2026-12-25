@@ -4,7 +4,7 @@ FROM python:3.14-slim AS builder
 # and stays in this stage: it is a build tool, not a runtime dependency.
 # Renovate bumps the tag from PyPI, together with the other uv pins.
 # renovate: datasource=pypi depName=uv
-COPY --from=ghcr.io/astral-sh/uv:0.13.10 /uv /bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /bin/uv
 
 # The environment lives outside /app so the development bind mount of
 # ./backend (docker-compose.yml) can't hide it, nor a host .venv leak in.
@@ -18,14 +18,14 @@ WORKDIR /app
 # Dependencies come from uv.lock (the source of truth — see scripts/lock.sh).
 # --locked fails the build if the lock is out of date with pyproject.toml, and
 # uv checks every download against the hashes recorded in the lock, so the
-# image only ever contains the exact audited versions. Extras (dev) are left
+# image only ever contains the exact audited versions. The dev group is left
 # out. This layer is cached until pyproject.toml or uv.lock change; the cache
 # mount keeps downloads across builds even then. `RUN --mount` needs BuildKit
 # (the default in Docker Engine 23+ and Docker Desktop; Podman supports it too).
 RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=uv.lock,target=uv.lock \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
-    uv sync --locked --no-install-project
+    uv sync --locked --no-dev --no-install-project
 
 # The runtime image: the environment and the code, no compiler, no uv.
 FROM python:3.14-slim
