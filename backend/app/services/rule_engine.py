@@ -472,6 +472,9 @@ def apply_rule_actions(
                     tx.notes = notes
 
         elif op == "ignore" and not is_transfer_leg:
+            # A rule is user intent, not a reversible sync-owned ignore.
+            from app.services.pending_transaction_service import preserve_pending_override
+            preserve_pending_override(tx)
             tx.is_ignored = True
 
     return category_already_set
