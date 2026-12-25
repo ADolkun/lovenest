@@ -6,7 +6,7 @@ signal) only need to be made here.
 """
 import functools  # noqa: I001 - the imports below keep upstream's order and wrapping
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from itertools import accumulate
 from types import SimpleNamespace
@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
-from app.core.app_clock import app_today
+from app.core.app_clock import app_timezone, app_today
 from app.core import row_security
 from app.core.money import as_stored_amount
 from app.core.shared_scope import (
@@ -1147,13 +1147,12 @@ def _viewer_member_ids(user_id: uuid.UUID):
 
 
 def member_shares(user_id: uuid.UUID):
-    """Subquery: what the user owes of each split row, as a linked member.
+    """Subquery: what the user owes of each split row, through any of their
+    member entries (`_viewer_member_ids`).
 
     The share other people's rows of a shared workspace count for the viewer.
-    The self-member of a group they own is left out on purpose, as in the
-    category statement: those rows keep counting whole for the owner.
+    A row they hold no share of counts whole.
     """
-    from app.models.group import GroupMember
     from app.models.transaction_split import TransactionSplit
 
     return (
@@ -1161,8 +1160,7 @@ def member_shares(user_id: uuid.UUID):
             TransactionSplit.transaction_id,
             func.sum(TransactionSplit.share_amount).label("share"),
         )
-        .join(GroupMember, GroupMember.id == TransactionSplit.group_member_id)
-        .where(GroupMember.linked_user_id == user_id, GroupMember.is_self.is_(False))
+        .where(TransactionSplit.group_member_id.in_(_viewer_member_ids(user_id)))
         .group_by(TransactionSplit.transaction_id)
         .subquery()
     )
@@ -1175,7 +1173,7 @@ async def member_split_rows(
     viewer: Optional["ViewerCurrency"] = None,
     lead: tuple = (),
 ):
-    """One row per split expense another member of the workspace paid and the
+    """One row per split row another member of the workspace paid and the
     viewer is part of: the part that is not the viewer's share.
 
     The workspace totals hold these rows at their full amount, so this comes
@@ -1183,7 +1181,6 @@ async def member_split_rows(
     statement does it. Same columns as :func:`_owner_split_rows`, after the
     ``lead`` ones; the stamp is read in the viewer's currency, with the
     totals' own fallback, so the share comes off at the value they added.
-    Credits stay whole, as in the statement.
     """
     shares = member_shares(user_id)
     stamp = viewer.amount() if viewer is not None else Transaction.amount_primary
@@ -1203,7 +1200,7 @@ async def member_split_rows(
         .where(
             *filters,
             Transaction.user_id != user_id,
-            Transaction.type == "debit",
+            Transaction.type.in_(("credit", "debit")),
         )
     )
     return result.all()
@@ -1544,7 +1541,7 @@ async def forecast_owner_share_fractions(
 ) -> dict[uuid.UUID, Decimal]:
     """Map split forecast rows to the fraction that is the user's cost.
 
-    Their own rows keep what the other members' shares leave; a split expense
+    Their own rows keep what the other members' shares leave; a split row
     another member of the workspace paid keeps the user's share, as
     :func:`member_split_rows` does for posted rows.
 
@@ -1577,7 +1574,7 @@ async def forecast_owner_share_fractions(
     for tx in rows:
         if tx.user_id == user_id:
             own_rows[tx.id] = tx
-        elif tx.type == "debit":
+        else:
             others_rows[tx.id] = tx
 
     fractions: dict[uuid.UUID, Decimal] = {}
@@ -2043,39 +2040,6 @@ async def matching_foreign_category_ids(
     }
 
 
-def has_transfer_part_row() -> ColumnElement[bool]:
-    return is_transfer_row()
-
-
-def user_pnl_income_amount(
-    amount_expr: SQLColumnExpression[Decimal], category_id: SQLColumnExpression[uuid.UUID | None] | None = None
-) -> ColumnElement[Decimal]:
-    if category_id is None:
-        category_id = Transaction.category_id
-    return income_amount(category_id, func.abs(amount_expr))
-
-
-def user_pnl_expense_amount(
-    amount_expr: SQLColumnExpression[Decimal], category_id: SQLColumnExpression[uuid.UUID | None] | None = None
-) -> ColumnElement[Decimal]:
-    if category_id is None:
-        category_id = Transaction.category_id
-    return case(
-        (Transaction.type == "debit", func.abs(amount_expr)),
-        else_=-money_back_amount(category_id, func.abs(amount_expr)),
-    )
-
-
-def user_pnl_group(category_id: SQLColumnExpression[uuid.UUID | None] | None = None) -> ColumnElement[str]:
-    if category_id is None:
-        category_id = Transaction.category_id
-    return case(
-        (is_money_back(category_id), "expenses"),
-        (Transaction.type == "credit", "income"),
-        else_="expenses",
-    )
-
-
 def viewer_share_of_row(viewer_id: Optional[uuid.UUID] = None):
     """SQL expression: the fraction of a row that is the viewer's own cost.
 
@@ -2168,7 +2132,18 @@ def split_projection_ids(user_id: uuid.UUID, workspace_id: uuid.UUID):
     )
 
 
-def holding_inside_account_balance(account_id: Optional[uuid.UUID] = None):
+def holding_account_join() -> tuple[ColumnElement[bool], ...]:
+    """How a Holding is matched to the Account the provider attributed it to."""
+    return (
+        Account.connection_id == Asset.connection_id,
+        Account.external_id == Asset.account_external_id,
+        Account.workspace_id == Asset.workspace_id,
+    )
+
+
+def holding_inside_account_balance(
+    account_id: uuid.UUID | None = None, *, open_on: date | None = None
+) -> ColumnElement[bool]:
     """SQL predicate: a Holding its own Account's balance already carries.
 
     An Account's balance is the account's *total* — the Liquid Cash and the
@@ -2181,7 +2156,8 @@ def holding_inside_account_balance(account_id: Optional[uuid.UUID] = None):
     the provider could not attribute (Pluggy files investments at the item, not
     the account) matches nothing and stays counted, as does one whose account
     is closed — a closed account is left out of the balance sum entirely, so
-    its Holdings are the only place its value is left.
+    its Holdings are the only place its value is left. A snapshot of a past day
+    passes it as `open_on`: an account closed since still counted then.
 
     `account_id` narrows the same join to one account, which is how a caller
     asks the question from the Account's side ("does this account's balance
@@ -2190,12 +2166,12 @@ def holding_inside_account_balance(account_id: Optional[uuid.UUID] = None):
     transaction ledger cannot be reconciled against its balance
     (``account_service.sync_opening_balance_for_connected_account``).
     """
-    conditions = [
-        Account.connection_id == Asset.connection_id,
-        Account.external_id == Asset.account_external_id,
-        Account.workspace_id == Asset.workspace_id,
-        Account.is_closed == False,  # noqa: E712 — SQL, not Python truth
-    ]
+    counted = Account.is_closed == False  # noqa: E712 — SQL, not Python truth
+    if open_on is not None:
+        # Closed on a later day of the app's calendar (`dashboard_service._open_on`).
+        next_day = datetime.combine(open_on + timedelta(days=1), time.min, app_timezone())
+        counted = or_(counted, Account.closed_at >= next_day.astimezone(UTC))
+    conditions = [*holding_account_join(), counted]
     if account_id is not None:
         conditions.append(Account.id == account_id)
     return exists(select(1).where(*conditions))

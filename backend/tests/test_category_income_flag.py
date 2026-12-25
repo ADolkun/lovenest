@@ -14,11 +14,16 @@ from datetime import timedelta
 from decimal import Decimal
 
 import pytest
+from httpx import AsyncClient
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.app_clock import app_today
+from app.models.account import Account
 from app.models.category import Category
 from app.models.transaction import Transaction
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.services import budget_service, dashboard_service
 from app.services.report_service import get_income_expenses_report
 
@@ -257,8 +262,9 @@ async def test_percentages_leave_out_a_category_with_more_back_than_spent(
         session, test_workspace.id, test_user.id
     )
 
-    assert [(row.category_id, row.percentage) for row in spending] == [
-        (str(month["groceries"].id), pytest.approx(100.0))
+    assert [(row.category_id, row.total, row.percentage) for row in spending] == [
+        (str(month["groceries"].id), 70.0, pytest.approx(100.0)),
+        (str(travel.id), -50.0, 0.0),
     ]
 
 
@@ -883,9 +889,10 @@ async def test_the_expenses_drill_down_takes_off_what_reimbursements_do(
 
 
 async def _panel(client, auth_headers, type_, **params):
-    """What a drill-down adds up to in primary, and its rows."""
+    """What a drill-down adds up to in primary, and its rows. Without a type it
+    is a statement cell's list: credits less debits."""
     items = (await client.get("/api/transactions", headers=auth_headers, params={
-        "type": type_, "user_pnl_only": True, "from": MONTH.isoformat(),
+        **({"type": type_} if type_ else {}), "user_pnl_only": True, "from": MONTH.isoformat(),
         "to": (MONTH + timedelta(days=31)).replace(day=1).isoformat(), **params,
     })).json()["items"]
     total = Decimal("0")
@@ -894,8 +901,8 @@ async def _panel(client, auth_headers, type_, **params):
         part = item["amount"] if part is None else part
         left = abs(Decimal(str(part))) - Decimal(str(item["reimbursed_part_primary"] or 0))
         credit = (item["type"] == "credit") != item["reimbursement_excess"]
-        total += -left if type_ == "expense" and credit else left
-    return float(total), {item["id"]: item for item in items}
+        total += -left if type_ != "income" and credit else left
+    return float(total if type_ else -total), {item["id"]: item for item in items}
 
 
 @pytest.mark.asyncio
@@ -942,6 +949,194 @@ async def _pay_back(session, anchor, counterpart):
     for row in (await session.execute(select(Transaction))).scalars():
         row.amount_primary = row.amount if row.amount_primary is None else row.amount_primary
     await session.commit()
+
+
+async def _category(
+    session: AsyncSession, month: dict[str, Category], name: str, **extra: uuid.UUID | bool
+) -> Category:
+    template = month["groceries"]
+    category = Category(
+        user_id=template.user_id, workspace_id=template.workspace_id,
+        name=name, icon="x", color="#000000", **extra,
+    )
+    session.add(category)
+    await session.flush()
+    month[name.lower()] = category
+    return category
+
+
+async def _lines(
+    session: AsyncSession, row: Transaction, month: dict[str, Category], parts: list[tuple[str, str]]
+) -> None:
+    from app.models.transaction_category_line import TransactionCategoryLine
+
+    row.has_category_lines = True
+    for position, (name, amount) in enumerate(parts):
+        session.add(TransactionCategoryLine(
+            workspace_id=row.workspace_id, transaction_id=row.id, category_id=month[name].id,
+            amount=Decimal(amount), position=position,
+        ))
+    await session.flush()
+
+
+async def _statement_cells(
+    client: AsyncClient, auth_headers: dict[str, str], **params: str
+) -> dict[tuple[str, ...], float]:
+    """The month's cell of every category row, by category id."""
+    response = await client.get("/api/reports/category-statement", headers=auth_headers, params={
+        "month": MONTH.strftime("%Y-%m"), "months": 1, **params,
+    })
+    statement = response.json()
+    cells = {}
+    for section in (statement["income"], statement["expenses"]):
+        for row in section["rows"]:
+            for one in (row, *(row.get("children") or [])):
+                if one["kind"] != "uncategorized":
+                    cells[tuple(sorted(one["category_ids"]))] = one["values"][0]
+    return cells
+
+
+@pytest.mark.asyncio
+async def test_a_statement_cell_is_the_sum_of_its_drill_down(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    session: AsyncSession,
+    test_user: User,
+    test_account: Account,
+    test_workspace: Workspace,
+    month: dict[str, Category],
+) -> None:
+    """A category row asks its list by category alone, and the rows less what
+    was reimbursed or settled add up to the cell, which is the dashboard's
+    spending for that category."""
+
+    async def row(amount: str, type_: str, category: str | None = None) -> Transaction:
+        category_id = month[category].id if category else None
+        return await _row(session, test_user, test_account, amount, type_, category_id)
+
+    async def last_month(amount: str, type_: str, category: str | None = None) -> Transaction:
+        old = await row(amount, type_, category)
+        old.date = old.effective_date = MONTH - timedelta(days=1)
+        return old
+
+    for name in ("Dining", "Travel", "Returns", "Gifts"):
+        await _category(session, month, name)
+    # A part reimbursement: 15 of a dinner of 50.
+    dinner = await row("50", "debit", "groceries")
+    friend = await row("15", "credit")
+    # The month's refund of 30 pays back 20 of last month's trip.
+    refund = (await session.execute(select(Transaction).where(Transaction.amount == Decimal("30")))).scalar_one()
+    trip = await last_month("200", "debit", "groceries")
+    # A split expense paid back in part.
+    split = await row("100", "debit")
+    await _lines(session, split, month, [("groceries", "40"), ("dining", "60")])
+    repaid = await row("50", "credit")
+    # A split credit with money back, part of which pays back an old expense.
+    mixed = await row("85", "credit")
+    await _lines(session, mixed, month, [("salary", "60"), ("dining", "25")])
+    old_meal = await last_month("17", "debit", "dining")
+    # A split credit with money back that a group payback settled in part.
+    settled = await row("40", "credit")
+    await _lines(session, settled, month, [("salary", "30"), ("dining", "10")])
+    # A category that comes out negative: 80 back on 10 spent.
+    await row("10", "debit", "travel")
+    await row("80", "credit", "travel")
+    # A refund of 100 that 150 was paid out of: 50 spent.
+    returned = await row("100", "credit", "returns")
+    paid_out = await row("150", "debit", "returns")
+    await session.flush()
+    for anchor, counterpart in ((dinner, friend), (split, repaid), (old_meal, mixed), (returned, paid_out)):
+        await _pay_back(session, anchor, counterpart)
+    from app.schemas.reimbursement import ReimbursementAllocationInput
+    from app.services import reimbursement_service
+
+    await reimbursement_service.replace_allocations(
+        session, trip, [ReimbursementAllocationInput(counterpart_id=refund.id, amount=Decimal("20"))],
+    )
+    await _settle(session, test_workspace, test_account, settled, "20")
+    await session.commit()
+
+    cells = await _statement_cells(client, auth_headers)
+    spending = {
+        item.category_id: item.total
+        for item in await dashboard_service.get_spending_by_category(session, test_workspace.id, test_user.id)
+    }
+    checked = {}
+    for name in ("groceries", "dining", "travel", "returns"):
+        category_id = str(month[name].id)
+        cell = cells[(category_id,)]
+        listed, _ = await _panel(
+            client, auth_headers, None, category_ids=category_id, status="posted",
+        )
+        assert listed == pytest.approx(cell), name
+        assert -cell == pytest.approx(spending[category_id]), name
+        checked[name] = cell
+    assert checked["travel"] == 70.0
+    assert checked["returns"] == -50.0
+
+    # Picked accounts count full amounts: nothing is turned into an excess.
+    for name in ("groceries", "returns"):
+        _, rows = await _panel(
+            client, auth_headers, None,
+            category_ids=str(month[name].id), account_ids=str(test_account.id), status="posted",
+        )
+        assert not any(item["reimbursement_excess"] for item in rows.values())
+
+
+@pytest.mark.asyncio
+async def test_an_overpaid_expense_nets_into_its_category_cell(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    session: AsyncSession,
+    test_user: User,
+    test_account: Account,
+    test_workspace: Workspace,
+    month: dict[str, Category],
+) -> None:
+    """A gift of 100 paid back 150: the statement nets the 50 into Gifts."""
+    await _category(session, month, "Gifts")
+    gift = await _row(session, test_user, test_account, "100", "debit", month["gifts"].id)
+    payback = await _row(session, test_user, test_account, "150", "credit", month["salary"].id)
+    await _pay_back(session, gift, payback)
+
+    category_id = str(month["gifts"].id)
+    cell = (await _statement_cells(client, auth_headers))[(category_id,)]
+    listed, rows = await _panel(client, auth_headers, None, category_ids=category_id, status="posted")
+    assert listed == pytest.approx(cell) == pytest.approx(50.0)
+    assert rows[str(gift.id)]["reimbursement_excess"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_group_cell_leaves_out_the_parts_its_list_leaves_out(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    session: AsyncSession,
+    test_user: User,
+    test_account: Account,
+    test_workspace: Workspace,
+    month: dict[str, Category],
+) -> None:
+    """A split row under a group with an ignored category lists only the parts
+    the group's cell counts."""
+    from app.models.category_group import CategoryGroup
+
+    group = CategoryGroup(
+        user_id=test_user.id, workspace_id=test_workspace.id, name="Home", icon="x", color="#000000",
+    )
+    session.add(group)
+    await session.flush()
+    await _category(session, month, "Kept", group_id=group.id)
+    await _category(session, month, "Ignored", group_id=group.id, is_ignored=True)
+    split = await _row(session, test_user, test_account, "100", "debit", None)
+    await _lines(session, split, month, [("kept", "70"), ("ignored", "30")])
+    for row in (await session.execute(select(Transaction))).scalars():
+        row.amount_primary = row.amount
+    await session.commit()
+
+    ids = sorted(str(month[name].id) for name in ("kept", "ignored"))
+    cell = (await _statement_cells(client, auth_headers))[tuple(ids)]
+    listed, _ = await _panel(client, auth_headers, None, category_ids=ids, status="posted")
+    assert listed == pytest.approx(cell) == pytest.approx(-70.0)
 
 
 @pytest.mark.asyncio
@@ -997,7 +1192,7 @@ async def test_an_excess_lists_only_in_the_category_that_has_it(
     await session.flush()
     await _pay_back(session, trip, payback)
 
-    listed = {}
+    listed: dict[str, float | None] = {}
     for name in ("groceries", "salary"):
         _, rows = await _panel(client, auth_headers, "income", category_id=str(month[name].id))
         listed[name] = float(rows[str(trip.id)]["matched_amount"]) if str(trip.id) in rows else None
