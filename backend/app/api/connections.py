@@ -328,6 +328,9 @@ async def sync_connection(
         raise HTTPException(status_code=status.HTTP_410_GONE, detail=str(e))
     except ProviderNotConfiguredError as e:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(e))
+    except HTTPException:
+        # Already shaped for the client, such as another writer holding the investment rows.
+        raise
     except Exception:
         raise _unexpected(status.HTTP_500_INTERNAL_SERVER_ERROR, SYNC_FAILED, "sync")
 
@@ -432,7 +435,7 @@ async def list_provider_accounts(
         from app.services.provider_settings import resolve_settings
 
         return await connection_service.list_provider_accounts(
-            connection, await resolve_settings(session)
+            connection, await resolve_settings(session, ctx.workspace.id)
         )
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))

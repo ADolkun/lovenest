@@ -33,6 +33,10 @@ export function syncFailureAction(code: SyncFailureCode): SyncFailureAction {
 // backend files them under consent_expired on the connection too.
 const RECONNECT_CODES = new Set(['credentials_invalid', 'setup_token_used', 'no_accounts_linked'])
 
+// Another task holds the connection (a plugin's routine or sync) or the
+// workspace's investments; the same sync succeeds once it is done.
+export const BUSY_CODES = new Set(['connection_busy', 'investment_busy'])
+
 /**
  * Whether a manual sync failed with HTTP 504 (gateway timeout). The proxy
  * stopped waiting for a response while the backend may still finish the sync
@@ -63,9 +67,9 @@ export function syncFailureCodeFromResponse(
     // A 409 without a code is the connection disconnected meanwhile, and
     // `connection_reconnected` means another request reconnected it mid-sync:
     // neither is a bank refusal, so the caller picks the matching toast. The
-    // same goes for `connection_busy`: a plugin's routine or sync is running.
+    // same goes for `BUSY_CODES`.
     if (typeof code !== 'string') return null
-    if (code === 'connection_reconnected' || code === 'connection_busy') return null
+    if (code === 'connection_reconnected' || BUSY_CODES.has(code)) return null
     if (code === 'psu_present_required') return 'psu_present_required'
     if (RECONNECT_CODES.has(code)) return 'consent_expired'
     return 'provider_error'

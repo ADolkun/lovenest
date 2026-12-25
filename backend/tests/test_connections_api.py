@@ -16,6 +16,7 @@ from app.providers.base import (
     ProviderUserActionRequired,
     SessionExpiredError,
 )
+from app.services import owned_transfer_service
 
 
 @pytest.mark.asyncio
@@ -410,6 +411,21 @@ async def test_sync_connection_hides_internal_error(
     assert resp.status_code == 500
     assert resp.json()["detail"] == "The sync failed. Try again in a moment."
     assert "secret database details" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_sync_connection_answers_409_while_investments_are_busy(
+    client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
+    with patch(
+        "app.api.connections.connection_service.sync_connection",
+        new_callable=AsyncMock,
+        side_effect=owned_transfer_service.InvestmentBusyError(),
+    ):
+        resp = await client.post(f"/api/connections/{uuid.uuid4()}/sync", headers=auth_headers)
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"]["code"] == "investment_busy"
 
 
 @pytest.mark.asyncio

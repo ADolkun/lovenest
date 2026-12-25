@@ -5,7 +5,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -635,8 +635,15 @@ async def asset_import_template(
     )
 
 
+def _refuse_evidence_by_token(request: Request, mode: str) -> None:
+    """Every import mode but ``orders`` reads or writes investment evidence, closed to access tokens."""
+    if mode != "orders" and getattr(request.state, "access_token", None) is not None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "An access token can only import orders.")
+
+
 @router.post("/import/preview", response_model=AssetImportPreview)
 async def preview_asset_import(
+    request: Request,
     file: UploadFile = File(...),
     column_mapping: str | None = Form(None),
     date_format: str | None = Form(None),
@@ -656,6 +663,7 @@ async def preview_asset_import(
     Read-gated on purpose, like the transaction preview: a viewer may look at
     a file without being able to commit it.
     """
+    _refuse_evidence_by_token(request, mode)
     content = await file.read()
     mapping = None
     if column_mapping:
@@ -732,11 +740,13 @@ async def preview_asset_import(
 
 @router.post("/import", response_model=AssetImportResult)
 async def import_asset_orders(
+    request: Request,
     data: AssetImportRequest,
     ctx: WorkspaceContext = Depends(current_writable_workspace),
     session: AsyncSession = Depends(get_async_session),
 ):
     """Apply the previewed orders to the workspace's holdings."""
+    _refuse_evidence_by_token(request, data.mode)
     if data.mode in {"evidence", "opening_lots"}:
         if data.group_id is None or not data.expected_revision:
             raise HTTPException(422, "A destination wallet and preview revision are required")

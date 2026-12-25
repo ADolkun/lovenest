@@ -88,8 +88,9 @@ async def test_routes_use_the_workspace_client(client, auth_headers, own_client,
         "/api/connections/oauth/callback", headers=auth_headers, json={"code": "item-2", "provider": "pluggy"}
     )
     await client.post(f"/api/connections/{own_client.id}/sync", headers=auth_headers)
-    # connect token, reconnect token, institutions, OAuth URL, callback, sync
-    assert len(built) >= 6
+    await client.get(f"/api/connections/{own_client.id}/provider-accounts", headers=auth_headers)
+    # connect token, reconnect token, institutions, OAuth URL, callback, sync, account picker
+    assert len(built) >= 7
     assert set(built) == {"own-client"}
 
 
@@ -113,7 +114,8 @@ async def test_sync_reauth_holdings_and_trades_use_the_workspace_client(
     await connection_service._sync_holdings(
         session, user_id, own_client, own_client.credentials, holdings=[]
     )
-    assert len(built) >= 4
+    await connection_service._sync_trades(session, own_client, own_client.credentials)
+    assert len(built) >= 5
     assert set(built) == {"own-client"}
 
 

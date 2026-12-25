@@ -273,6 +273,10 @@ async def _sync_stale(session_maker) -> dict:
             ) as exc:
                 logger.info("Skipping connection %s: %s", conn_id, exc)
                 continue
+            except connection_service.InvestmentBusyError:
+                # Another writer's turn, not a failure: no backoff, the next run retries.
+                logger.info("Skipping connection %s: the workspace's investments are being written", conn_id)
+                continue
             except ProviderNotConfiguredError as exc:
                 # Actionable one-liner instead of a buried traceback: this
                 # means THIS process is missing the provider's configuration.

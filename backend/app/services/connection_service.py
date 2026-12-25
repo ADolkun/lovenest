@@ -46,7 +46,7 @@ from app.models.asset import (
 from app.models.asset_contribution import AssetContribution
 from app.models.asset_group import AssetGroup
 from app.models.asset_transaction import AssetTransaction
-from app.models.asset_value import AssetValue, reported_values
+from app.models.asset_value import AssetValue, latest_value_first, reported_values
 from app.models.bank_connection import LAST_SYNC_FAILURE_KEY, BankConnection
 from app.models.account import Account
 from app.models.account_card import AccountCard
@@ -132,6 +132,7 @@ from app.services import quota_service
 from app.services import category_line_service, notification_service, reconciliation_service, recurring_match_service
 from app.services import reimbursement_service
 from app.services import recurring_detection_service
+from app.services.owned_transfer_service import InvestmentBusyError
 from app.services.card_credits import (
     bill_closing_date,
     compute_bill_close_date,
@@ -1804,7 +1805,7 @@ async def _counted_holdings(
     latest_value = (
         select(AssetValue.amount)
         .where(AssetValue.asset_id == Asset.id, reported_values())
-        .order_by(AssetValue.date.desc())
+        .order_by(*latest_value_first())
         .limit(1)
         .scalar_subquery()
     )
@@ -2658,7 +2659,7 @@ async def _sync_trades(
     await lock_workspace(session, connection.workspace_id)
     try:
         provider = provider or get_provider(
-            connection.provider, settings=await resolve_settings(session)
+            connection.provider, settings=await resolve_settings(session, connection.workspace_id)
         )
         activity = await provider.get_investment_activity(credentials)
         trades = activity.trades
@@ -13034,6 +13035,15 @@ async def _sync_connection(
                 created_accounts=reg_committed_accounts,
                 institution_ids=reg_committed_institution_ids,
             )
+        raise
+    except InvestmentBusyError:
+        # Another writer's turn says nothing about this connection: keep its
+        # status and diagnostic, and let the next run import what this one could not.
+        await _rollback_sync_attempt(session, sync_savepoint)
+        await _set_sync_status_if_current(
+            session, connection_id, sync_start_version, sync_start_status, sync_start_error_account_id,
+        )
+        await session.commit()
         raise
     except Exception as exc:
         # Mark connection as errored so UI shows reconnect banner. If some
