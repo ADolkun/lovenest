@@ -970,10 +970,14 @@ async def test_evidence_already_in_another_wallet_is_not_linked_to(venue: Simple
     assert sorted(row.quantity for row in await _rows(venue, AssetTransaction)) == [3, 12]
 
 
-async def test_a_reviewed_ledger_link_survives_moving_the_holding(venue: SimpleNamespace) -> None:
+@pytest.mark.parametrize("moved_first", [False, True], ids=["moved-after-linking", "moved-before-linking"])
+async def test_a_typed_trade_can_be_linked_wherever_the_holding_sits(venue: SimpleNamespace, moved_first: bool) -> None:
     await _sync(venue)
     [asset] = await _rows(venue, Asset)
     venue.session.add(_manual_buy(venue, asset))
+    other = (await _own_wallet(venue)).id
+    if moved_first:
+        asset.group_id = other
     await venue.session.commit()
     stored = await _upload(venue, [_csv_row(Quantity="3", Price="10")])
     linked = await _confirm(
@@ -988,7 +992,7 @@ async def test_a_reviewed_ledger_link_survives_moving_the_holding(venue: SimpleN
     )
     assert linked["linked"] == 1
     [asset] = await _rows(venue, Asset)
-    asset.group_id = (await _own_wallet(venue)).id
+    asset.group_id = other
     await venue.session.commit()
     venue.history[WALLET] = [_api_row(), _api_row("api-trade-B", quantity="5", amount="50")]
 
