@@ -1,5 +1,9 @@
 """The same round trips on PostgreSQL, which enforces the foreign keys between the records."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
@@ -13,22 +17,29 @@ from tests.test_backup_investment_records import (  # noqa: F401 -- rerun on Pos
 )
 from tests.test_owned_transfers_integration import transfers as transfers
 
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
 
 @pytest_asyncio.fixture
-async def session(postgres_sessions):
+async def session(postgres_sessions: async_sessionmaker[AsyncSession]) -> AsyncIterator[AsyncSession]:
     async with postgres_sessions() as session:
         yield session
         await session.rollback()
 
 
 @pytest.fixture
-def clean_db(postgres_sessions):
+def clean_db(postgres_sessions: async_sessionmaker[AsyncSession]) -> None:
     """Each test starts in a fresh per-test PostgreSQL schema."""
 
 
 @pytest_asyncio.fixture
-async def client(postgres_sessions, monkeypatch):
-    async def pg_session():
+async def client(
+    postgres_sessions: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[AsyncClient]:
+    async def pg_session() -> AsyncIterator[AsyncSession]:
         async with postgres_sessions() as session:
             yield session
 

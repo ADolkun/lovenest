@@ -300,8 +300,7 @@ export function PortfolioPerformance({
       }
     }
     if (changed) {
-      // A benchmark renamed or deleted elsewhere also has to be rewritten in storage.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- storage is rewritten with it
       setSelected(next)
       writeBenchmarkSelections(workspaceId, next)
     }
