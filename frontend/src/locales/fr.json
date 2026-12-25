@@ -2919,6 +2919,7 @@
     "performanceReturnOnCostHelp": "Le gain par rapport au prix payé, depuis le premier achat, comme dans la liste des positions. Il ne dépend pas de la période sélectionnée et n'inclut pas les dividendes.",
     "performanceReturnOnCostByHolding": "Par position ({{total}})",
     "performanceValuationCoverage": "Les valorisations sont observées à partir du {{date}}. Les valeurs antérieures du portefeuille peuvent être incomplètes.",
+    "performanceLeftOut": "Absents de ce rendement : {{names}}. Des unités ont été déplacées, ou négociées sans prix, un jour sans cours de clôture.",
     "benchmarkReturn": "Rendement de l’indice",
     "excessReturn": "Surperformance",
     "performanceNoData": "L’historique du portefeuille est insuffisant pour cette période.",

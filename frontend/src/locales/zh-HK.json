@@ -2908,6 +2908,7 @@
     "performanceReturnOnCostHelp": "自首次買入以來相對已付成本的盈虧，與持倉列表一致。它不受所選期間影響，亦不包括股息。",
     "performanceReturnOnCostByHolding": "按持倉（{{total}}）",
     "performanceValuationCoverage": "估值從 {{date}} 開始觀測。先前的投資組合數值可能不完整。",
+    "performanceLeftOut": "未計入此回報：{{names}}。這些持倉在沒有收市價的日子轉移了單位，或進行了沒有價格的交易。",
     "benchmarkReturn": "基準指數收益",
     "excessReturn": "超額收益",
     "performanceNoData": "該時間段內的投資組合歷史數據不足。",

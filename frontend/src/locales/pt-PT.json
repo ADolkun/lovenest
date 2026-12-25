@@ -2918,6 +2918,7 @@
     "performanceReturnOnCostHelp": "Lucro sobre o valor pago, desde a primeira compra, como na lista de ativos. Não depende do período selecionado e não inclui dividendos.",
     "performanceReturnOnCostByHolding": "Por ativo ({{total}})",
     "performanceValuationCoverage": "As avaliações começam em {{date}}. Os valores anteriores da carteira podem estar incompletos.",
+    "performanceLeftOut": "Fora desta rendibilidade: {{names}}. Foram movidas unidades, ou transacionadas sem preço, num dia sem preço de fecho.",
     "benchmarkReturn": "Rentabilidade do índice",
     "excessReturn": "Retorno excedente",
     "performanceNoData": "Não existe histórico suficiente da carteira para este período.",

@@ -2745,6 +2745,7 @@
     "performanceReturnOnCostHelp": "最初の購入以降、支払った金額に対する損益です（保有銘柄一覧と同じ数値）。選択した期間には左右されず、配当は含みません。",
     "performanceReturnOnCostByHolding": "銘柄別（{{total}}）",
     "performanceValuationCoverage": "評価額の観測は{{date}}からです。以前のポートフォリオ評価額は不完全な場合があります。",
+    "performanceLeftOut": "このリターンに含まれないもの: {{names}}。終値のない日に数量が移動されたか、価格なしで取引されました。",
     "benchmarkReturn": "ベンチマークリターン",
     "excessReturn": "超過リターン",
     "performanceNoData": "この期間のポートフォリオ履歴が不足しています。",
