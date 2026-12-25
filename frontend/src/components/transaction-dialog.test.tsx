@@ -433,6 +433,53 @@ it('reads the split against the payment, not against the parts entered so far', 
   ).toBeInTheDocument()
 })
 
+it('keeps the mortgage split out of privacy mode until amounts are shown', async () => {
+  localStorage.setItem('privacyMode', 'true')
+  vi.spyOn(currencies, 'list').mockResolvedValue([])
+  vi.spyOn(payees, 'list').mockResolvedValue([])
+  vi.spyOn(groups, 'list').mockResolvedValue([])
+  vi.spyOn(assets, 'list').mockResolvedValue([])
+  vi.spyOn(mortgagePayments, 'get').mockResolvedValue({
+    payment_transaction_id: 'tx-1160-leg',
+    payment_amount: 250,
+    currency: 'USD',
+    payment_account_name: 'Zeta Bank',
+    allocations: [{ loan_account_id: 'loan-1', principal_amount: 200, interest_amount: 50 }],
+    principal_total: 200,
+    interest_total: 50,
+    principal_percentage: 80,
+    interest_percentage: 20,
+  } as Awaited<ReturnType<typeof mortgagePayments.get>>)
+  const securedLoan = {
+    id: 'loan-1',
+    name: 'Mortgage',
+    type: 'loan',
+    currency: 'USD',
+    secured_asset_id: 'property-1',
+  } as Account
+  const { user } = renderWithProviders(
+    <TransactionDialog
+      open
+      onClose={vi.fn()}
+      transaction={transferLegFixture('pair-1160', { source: 'sync', transfer_pair_id: null })}
+      categories={[]}
+      categoryGroups={[]}
+      accounts={[...accountFixtures, securedLoan]}
+      onSave={vi.fn()}
+      loading={false}
+      error={null}
+    />,
+  )
+
+  // The section's heading renders at once, its fields only once the stored split arrives.
+  expect(screen.queryByRole('button', { name: t('transactions.mortgageAllocation') })).not.toBeInTheDocument()
+
+  await user.click(screen.getByRole('button', { name: t('privacy.show') }))
+
+  expect(await screen.findByLabelText(t('transactions.mortgagePrincipal'))).toHaveValue(200)
+  localStorage.clear()
+})
+
 it('does not submit the transaction when Enter is pressed in a mortgage split field', async () => {
   vi.spyOn(currencies, 'list').mockResolvedValue([])
   vi.spyOn(payees, 'list').mockResolvedValue([])
