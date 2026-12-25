@@ -1305,7 +1305,6 @@ export function ReconciliationRules({ canWrite }: { canWrite: boolean }) {
             <div className="flex items-center gap-1.5 shrink-0">
               <Hint label={t('rules.export')}>
                 <Button
-                  aria-label={t('rules.import')}
                   size="sm"
                   variant="outline"
                   className="gap-1.5 h-8"
