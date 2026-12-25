@@ -82,6 +82,7 @@ export interface ProposalData {
   transaction_ids?: string[]
   transfer_pair_id?: string
   legs?: TransferLeg[]
+  corroborated?: boolean
   /** The display currency of the row's owner: `target` and `derived` are converted
    * to it. What `changes` sends is in the editor's, and the save converts it. */
   primary_currency?: string | null

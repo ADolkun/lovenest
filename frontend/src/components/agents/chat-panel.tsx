@@ -268,6 +268,7 @@ export function ChatPanel({ agent, conversationId, onConversationCreated, focusS
   // the existing finally{} clears the draft anyway.
   useEffect(() => {
     if (!streaming) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- another thread was picked
       setDraft(null)
       setPendingUser(null)
       setLastError(null)
