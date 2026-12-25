@@ -88,7 +88,7 @@ class CardPaymentMarkersTest(unittest.TestCase):
         ]
         # Some are built from the word lists beside them, so the assignments are run, not read.
         needed = {*names, "CARD_REFUND_PREFIXES", "CARD_PAYMENT_WORDS"}
-        assignments = [
+        assignments: list[ast.stmt] = [
             node
             for node in ast.parse(SEMANTICS.read_text()).body
             if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) and node.targets[0].id in needed

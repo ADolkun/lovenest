@@ -45,7 +45,6 @@ from app.plugins.contract import PayloadError, parse_payload
 from app.plugins.manifest import FormField, Integration, Manifest, localized, parse_manifest
 from app.plugins.provider import PluginPayloadProvider, provider_name
 from app.services import access_token_service, notification_service, oauth_state, quota_service
-from app.services.owned_transfer_service import InvestmentBusyError
 
 logger = logging.getLogger(__name__)
 
@@ -762,7 +761,7 @@ async def _write_payload(
             # the connection is left as it is, as if the check at the start had refused.
             await session.rollback()
             raise
-        except InvestmentBusyError:
+        except connection_service.InvestmentBusyError:
             # Another writer's turn: nothing failed, the cursor does not move.
             await session.rollback()
             raise

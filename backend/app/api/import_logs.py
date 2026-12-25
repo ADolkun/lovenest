@@ -39,7 +39,11 @@ async def list_import_logs(
     logs = result.scalars().unique().all()
     # Investment evidence is closed to access tokens, its record counts included.
     by_token = getattr(request.state, "access_token", None) is not None
-    evidence = {log.id: {"observations": 0, "applications": 0, "links": 0} for log in logs if log.entity == "asset_evidence" and not by_token}
+    evidence = {
+        log.id: {"observations": 0, "applications": 0, "links": 0}
+        for log in logs
+        if log.entity == "asset_evidence" and not by_token
+    }
     if evidence:
         for model, field in ((InvestmentObservation, "observations"), (AssetTransaction, "applications"), (InvestmentObservationLink, "links")):
             query = select(model.import_id, func.count()).where(

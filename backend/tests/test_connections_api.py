@@ -414,7 +414,9 @@ async def test_sync_connection_hides_internal_error(
 
 
 @pytest.mark.asyncio
-async def test_sync_connection_answers_409_while_investments_are_busy(client: AsyncClient, auth_headers):
+async def test_sync_connection_answers_409_while_investments_are_busy(
+    client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
     with patch(
         "app.api.connections.connection_service.sync_connection",
         new_callable=AsyncMock,
