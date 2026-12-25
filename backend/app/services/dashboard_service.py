@@ -171,6 +171,15 @@ def _dated_occurrences(
     return [(occ_date, due) for occ_date, due in dated if range_start <= due < range_end]
 
 
+def _moves_on_its_day(rule: RecurringTransaction, account_type: str | None) -> bool:
+    """Whether `_balance_history_tx_date` keeps the rule's row on its own day
+    in accrual mode: a payment does not wait for a bill's due date.
+    """
+    return rule_part_is_transfer(rule, None, account_type) or bool(
+        account_type == "credit_card" and rule.type == "credit" and rule.category and rule.category.treat_as_transfer
+    )
+
+
 async def _get_recurring_projections(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -194,8 +203,8 @@ async def _get_recurring_projections(
 
     ``accounting_mode`` is for the P&L callers: in ``"accrual"`` a rule on a
     credit card is reported on its bill's due date, like the real rows those
-    callers sum (#1379). Balance callers keep the default, the day the card's
-    balance moves."""
+    callers sum (#1379), and so is a purchase in the balance chart. The other
+    balance callers keep the default, the day the card's balance moves."""
     if account_ids is not None and len(account_ids) == 0:
         return []
     filters = [
@@ -243,13 +252,16 @@ async def _get_recurring_projections(
     for rec in recurring_list:
         # Compute occurrences from the nominal pointer; linked rows are
         # filtered explicitly below because the pointer can lag materialization.
+        account_type = account_types[rec]
         occurrences = _dated_occurrences(
-            rec, month_start, month_end, card_cycles.get(rec.account_id)
+            rec,
+            month_start,
+            month_end,
+            None if include_transfer_like and _moves_on_its_day(rec, account_type) else card_cycles.get(rec.account_id),
         )
         # A split template projects one row per part, in its own category,
         # so totals by category read the parts; every other total adds the
         # parts back up to the template amount.
-        account_type = account_types[rec]
         lines = (
             [(line.category_id, line.category, float(line.amount)) for line in rec.category_lines]
             if rec.has_category_lines and rec.category_lines
