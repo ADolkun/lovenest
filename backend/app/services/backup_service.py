@@ -399,6 +399,13 @@ EXCLUDED_WORKSPACE_TABLES: dict[str, str] = {
 }
 
 
+def _table_name(entity: str) -> str:
+    """The table an archive entity fills; the two collection associations are named after theirs."""
+    spec = MODEL_SPECS.get(entity)
+    model: Any = spec.model if spec else None
+    return model.__table__.name if model is not None else entity
+
+
 def uncovered_workspace_tables() -> set[str]:
     """Workspace tables that are neither backed up nor explicitly excluded."""
     models: list[Any] = [spec.model for spec in MODEL_SPECS.values() if spec.model is not None]
@@ -2122,7 +2129,12 @@ async def restore_backup_bytes(
                     target_workspace.id,
                     target_user_id,
                 )
-                await investment_backup.refuse_to_drop(session, target_workspace.id, names)
+                await investment_backup.refuse_to_drop(
+                    session,
+                    target_workspace.id,
+                    cleared={_table_name(name) for name in names},
+                    never_backed_up=set(EXCLUDED_WORKSPACE_TABLES),
+                )
                 (
                     stale_storage_keys,
                     preserved_references,
