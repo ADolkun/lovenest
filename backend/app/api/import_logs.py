@@ -4,9 +4,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from app.core.access_token_scopes import import_undo_allowed
-from app.core.module_gate import assert_module, require_module
-from app.services.module_service import ModuleId
 from app.core.database import get_async_session
+from app.core.module_gate import assert_module, require_module
 from app.core.workspace_context import (
     WorkspaceContext,
     current_workspace,
@@ -17,6 +16,7 @@ from app.models.import_log import ImportLog
 from app.models.investment_evidence import InvestmentObservation, InvestmentObservationLink
 from app.schemas.import_log import ImportLogRead
 from app.services import asset_import_service, contribution_service, import_log_service
+from app.services.module_service import ModuleId
 
 router = APIRouter(
     prefix="/api/import-logs", tags=["import-logs"],
