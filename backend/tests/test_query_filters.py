@@ -5,7 +5,8 @@ over loaded rows. Every kind of row goes through both, and both must give what
 the rules say: upstream's (ADR 0086) with the fork's four inside them.
 
 - A pair whose other leg is gone is not a transfer.
-- A card payment recognised by its text is a transfer, paired or not.
+- A card payment recognised by its text is a transfer, paired or not. Under a
+  transfer category a card credit's own words are enough.
 - An uncategorised card credit that is no payment is money back.
 - A card refund filed under a transfer category still lowers spending.
 """
@@ -82,6 +83,7 @@ class Kind:
     category: str | None = None
     pair: str = "none"  # "paired", or "orphan": a pair id with no second leg
     payment_text: bool = False
+    says_payment: bool = False  # a payment in words only, no bank's marker
     bank_says: str | None = None
     ignored: bool = False
     excluded: bool = False
@@ -89,6 +91,8 @@ class Kind:
 
     @property
     def description(self) -> str:
+        if self.says_payment:
+            return "Payment thank you"
         if not self.payment_text:
             return "Corner shop"
         return BANK_PAYMENT_TEXT if self.type == "debit" else CARD_PAYMENT_TEXT
@@ -102,7 +106,8 @@ class Kind:
         """A side of a card payment: the card's credit or the bank's debit."""
         if self.bank_says is not None and self.type == "credit":
             return self.bank_says == "payment"
-        return self.payment_text and self.on_card == (self.type == "credit")
+        filed = self.says_payment and self.on_card and self.type == "credit" and self.category == "transfer"
+        return filed or (self.payment_text and self.on_card == (self.type == "credit"))
 
     @property
     def refund(self) -> bool:
@@ -149,6 +154,8 @@ CHANGES: list[dict[str, Any]] = [
     {"bank_says": "refund", "payment_text": True},
     {"bank_says": "payment"},
     {"bank_says": "refund", "pair": "paired"},
+    {"says_payment": True},
+    {"says_payment": True, "bank_says": "refund"},
 ]
 VARIANTS = [
     replace(kind, **change)

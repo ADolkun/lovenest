@@ -120,7 +120,8 @@ from app.providers.base import (
     fingerprints_match,
     prefer_fingerprint,
 )
-from app.providers.market_price import MarketPriceRateLimitedError
+from app.providers.market_price import MarketPriceRateLimitedError, get_market_price_provider
+from app.schemas.asset import MarketSymbolQuote
 from app.schemas.bank_connection import ProviderAccountRead
 from app.services.provider_settings import ensure_account_unchanged, resolve_settings
 from app.services import asset_service
@@ -2022,17 +2023,20 @@ async def _sync_holdings(
     cannot validate a total against retained holdings from an older read.
     """
     from app.services.owned_transfer_service import lock_workspace
-    await lock_workspace(session, connection.workspace_id)
     # A cycle receipt, not a provider as-of time. Missing/failed/excluded reads
     # leave older holding receipts behind, even when cached units are retained.
     quantity_collected_at = datetime.now(timezone.utc).isoformat()
-    connection.settings = {**(connection.settings or {}),
-                           "holdings_quantity_attempt_at": quantity_collected_at}
     if fetched is None:
         fetched = (
             _HoldingsFetch(holdings) if holdings is not None
             else await _fetch_holdings(session, connection, credentials, provider)
         )
+    ticker_linker = _QuotableTickerLinker()
+    if fetched.holdings is not None:
+        await ticker_linker.look_up(session, connection, fetched.holdings, synced_account_ids)
+    await lock_workspace(session, connection.workspace_id)
+    connection.settings = {**(connection.settings or {}),
+                           "holdings_quantity_attempt_at": quantity_collected_at}
     if fetched.holdings is None:
         return False
     holdings = fetched.holdings
@@ -2357,7 +2361,6 @@ async def _sync_holdings(
     existing_by_external: dict[str, Asset] = {
         asset.external_id: asset for asset in existing_assets if asset.external_id
     }
-    ticker_linker = _QuotableTickerLinker()
     trade_provider: BankProvider | None = None
     if _HOLDING_TRADES in (connection.settings or {}):
         try:
@@ -3432,13 +3435,71 @@ class _QuotableTickerLinker:
     the quote. A failed lookup leaves the holding valued by the provider and is
     retried on the next sync. After a rate limit the remaining holdings wait
     for the next sync instead of piling on requests.
+
+    The quotes are asked for (``look_up``) before the sync locks the
+    workspace's holdings, and stored (``link``) under that lock, so no request
+    waits on the market data source.
     """
 
     def __init__(self) -> None:
-        self._rate_limited = False
+        self._quotes: dict[str, MarketSymbolQuote] = {}
+
+    async def look_up(
+        self,
+        session: AsyncSession,
+        connection: BankConnection,
+        holdings: list[HoldingData],
+        synced_account_ids: set[str] | None,
+    ) -> None:
+        quotable = [
+            holding
+            for holding in holdings
+            if holding.ticker_quotable and holding.ticker and not holding.is_withdrawn
+            and (synced_account_ids is None or holding.account_external_id in synced_account_ids)
+        ]
+        if not quotable:
+            return
+        stored = await session.scalars(
+            select(Asset).where(
+                Asset.workspace_id == connection.workspace_id,
+                Asset.source == connection.provider,
+                Asset.external_id.in_([holding.external_id for holding in quotable]),
+            )
+        )
+        settled = {
+            asset.external_id
+            for asset in stored
+            if asset.ticker
+            or (
+                asset.sell_date is not None
+                and not _provider_sell_date_reverts(asset)
+                and not _archive_sell_date_reverts(asset, connection.id)
+            )
+        }
+        provider = get_market_price_provider()
+        for symbol in dict.fromkeys(
+            holding.ticker for holding in quotable if holding.ticker and holding.external_id not in settled
+        ):
+            try:
+                quote = await provider.get_quote(symbol.strip().upper())
+            except MarketPriceRateLimitedError:
+                logger.warning("Market data rate-limited; ticker linking resumes next sync")
+                return
+            # A quote failure must never fail the sync.
+            except Exception:
+                logger.warning("Ticker lookup failed for %s", symbol, exc_info=True)
+                continue
+            if quote is None or quote.price is None:
+                logger.info("No quote for %s; its holding keeps provider valuation", symbol)
+                continue
+            self._quotes[symbol] = quote
 
     async def link(self, session: AsyncSession, asset: Asset, holding: HoldingData) -> None:
-        if self._rate_limited or asset.ticker or not (holding.ticker_quotable and holding.ticker):
+        symbol = holding.ticker
+        if asset.ticker or not (holding.ticker_quotable and symbol):
+            return
+        quote = self._quotes.get(symbol)
+        if quote is None:
             return
         # Read before the savepoint: a rollback expires the asset's attributes.
         external_id = asset.external_id
@@ -3449,19 +3510,17 @@ class _QuotableTickerLinker:
             # next sync never retries.
             async with session.begin_nested():
                 await asset_service.link_market_ticker(
-                    session, asset, holding.ticker, keep_existing=True
+                    session, asset, symbol, keep_existing=True, quote=quote
                 )
             return
         except asset_service.TickerLinkError as exc:
             logger.info(
                 "Holding %s keeps provider valuation: %s", external_id, exc
             )
-        except MarketPriceRateLimitedError:
-            self._rate_limited = True
-            logger.warning("Market data rate-limited; ticker linking resumes next sync")
-        except Exception:  # noqa: BLE001 - a quote failure must never fail the sync
+        # A failed link must never fail the sync.
+        except Exception:
             logger.warning(
-                "Ticker lookup failed for holding %s", external_id, exc_info=True
+                "Ticker link failed for holding %s", external_id, exc_info=True
             )
         # The rolled-back savepoint expired what the link had set on the asset;
         # reload it so the rest of the sync reads the stored (unlinked) state.

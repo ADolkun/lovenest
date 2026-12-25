@@ -353,17 +353,16 @@ async def test_a_negative_exact_share_on_an_unstamped_row_lowers_the_total(
 async def test_dashboard_counts_a_third_party_row_in_the_owners_workspace_once(
     session: AsyncSession, test_user, test_workspace, linked_self
 ):
-    """A member's expense in the owner's workspace is already in the
-    workspace total, whole. Projecting the owner's self-member share of
-    that same row would count it twice, so the projection must leave the
-    current workspace out while still adding the invited member's row
-    from theirs."""
+    """A row counts once for each person, at their share. A member's expense
+    in the owner's workspace comes into its total down to the owner's share,
+    so the projection leaves the current workspace out while still adding the
+    share of the invited member's row from theirs."""
     _group, me, friend, guest, guest_ws = await _trip_group(
         session, test_user, test_workspace, linked_self=linked_self
     )
     # 100 paid by the invited member inside the owner's workspace, split
-    # with the owner's self-member: someone other than the owner paid, but
-    # the row already sits in the dashboard base total, whole.
+    # with the owner's self-member: the row sits in the dashboard base total,
+    # and only the owner's 50 of it is the owner's.
     await _record_split_expense(
         session, guest, test_workspace, [me, friend], "100.00", "Team lunch"
     )
@@ -379,12 +378,18 @@ async def test_dashboard_counts_a_third_party_row_in_the_owners_workspace_once(
     summary = await dashboard_service.get_summary(
         session, test_workspace.id, test_user.id, month=month
     )
-    assert summary.monthly_expenses == pytest.approx(150.0)
+    assert summary.monthly_expenses == pytest.approx(100.0)
 
     by_category = await dashboard_service.get_spending_by_category(
         session, test_workspace.id, test_user.id, month=month
     )
-    assert sum(item.total for item in by_category) == pytest.approx(150.0)
+    assert sum(item.total for item in by_category) == pytest.approx(100.0)
+
+    # The payer reads the other half of the lunch there, not the whole row.
+    payers = await dashboard_service.get_summary(
+        session, test_workspace.id, guest.id, month=month
+    )
+    assert payers.monthly_expenses == pytest.approx(50.0)
 
 
 @pytest.mark.asyncio
@@ -394,8 +399,8 @@ async def test_report_category_totals_count_the_owners_shared_share(
 ):
     """The report summary already counted the owner's share of the invited
     member's expense; the composition and the per-category trend were still
-    workspace-only (#242). A row inside the owner's workspace stays whole,
-    and the share of a row in the member's workspace is added."""
+    workspace-only (#242). A row inside the owner's workspace and a row in
+    the member's both count at the owner's share."""
     _group, me, friend, guest, guest_ws = await _trip_group(
         session, test_user, test_workspace, linked_self=linked_self
     )
@@ -417,14 +422,14 @@ async def test_report_category_totals_count_the_owners_shared_share(
     )
 
     expenses = next(b for b in report.summary.breakdowns if b.key == "expenses")
-    assert expenses.value == pytest.approx(150.0)
+    assert expenses.value == pytest.approx(100.0)
 
     composition = {
         item.label: item.value
         for item in report.composition
         if item.group == "expenses"
     }
-    assert composition["Lunch"] == pytest.approx(100.0)
+    assert composition["Lunch"] == pytest.approx(50.0)
     assert composition["Groceries"] == pytest.approx(50.0)
 
     trend = {

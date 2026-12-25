@@ -19,6 +19,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
+from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,6 +27,12 @@ from app.core.app_clock import app_today
 from app.models.account import Account
 from app.models.reconciliation import ReconciliationSuggestion
 from app.models.transaction import Transaction
+from app.models.user import User
+from app.models.workspace import Workspace
+
+#: A pair needs both legs to say it is one transfer (`_has_transfer_evidence`):
+#: the same provider word and the same reference.
+EVIDENCE = "TRANSFER REF 55501234"
 
 
 async def _account(
@@ -54,7 +61,7 @@ async def _post(
         headers=auth_headers,
         json={
             "account_id": str(account.id),
-            "description": f"Manual {kind} {amount}",
+            "description": f"Manual {kind} {amount} {EVIDENCE}",
             "amount": amount,
             "date": day.isoformat(),
             "type": kind,
@@ -78,7 +85,7 @@ async def _insert(
         user_id=user_id,
         workspace_id=account.workspace_id,
         account_id=account.id,
-        description=f"Old {kind} {amount}",
+        description=f"Old {kind} {amount} {EVIDENCE}",
         amount=Decimal(amount),
         currency=account.currency,
         date=day,
@@ -118,6 +125,42 @@ async def test_second_manual_leg_pairs_with_the_first(
 
     assert debit_pair is not None
     assert debit_pair == credit_pair
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("debit_text", "credit_text", "paired"),
+    [
+        ("Transfer to savings", "Transfer from checking", False),
+        ("Transfer to savings REF 55501", "Transfer from checking REF 55501", True),
+        ("Transfer to savings REF 55501", "Transfer from checking REF 77702", False),
+    ],
+)
+async def test_hand_typed_legs_pair_only_on_a_shared_reference(
+    client: AsyncClient, auth_headers: dict[str, str], session: AsyncSession, test_user: User,
+    test_workspace: Workspace, debit_text: str, credit_text: str, paired: bool,
+) -> None:
+    checking = await _account(session, test_user.id, test_workspace.id, "Checking")
+    savings = await _account(session, test_user.id, test_workspace.id, "Savings")
+    legs = []
+    for account, kind, text in ((savings, "credit", credit_text), (checking, "debit", debit_text)):
+        response = await client.post(
+            "/api/transactions",
+            headers=auth_headers,
+            json={
+                "account_id": str(account.id),
+                "description": text,
+                "amount": "100.00",
+                "date": app_today().isoformat(),
+                "type": kind,
+            },
+        )
+        assert response.status_code == 201, response.text
+        legs.append(response.json()["id"])
+
+    pair_ids = [await _pair_id(session, leg) for leg in legs]
+
+    assert (pair_ids[0] is not None and pair_ids[0] == pair_ids[1]) is paired
 
 
 @pytest.mark.asyncio
@@ -386,7 +429,7 @@ async def test_import_second_file_pairs_with_the_first(
         checking,
         [
             {
-                "description": "Transfer to savings",
+                "description": f"Transfer to savings {EVIDENCE}",
                 "amount": "100.00",
                 "date": day.isoformat(),
                 "type": "debit",
@@ -403,7 +446,7 @@ async def test_import_second_file_pairs_with_the_first(
         savings,
         [
             {
-                "description": "Transfer from checking",
+                "description": f"Transfer from checking {EVIDENCE}",
                 "amount": "100.00",
                 "date": day.isoformat(),
                 "type": "credit",
@@ -436,7 +479,7 @@ async def test_import_never_pairs_two_old_rows(
         third,
         [
             {
-                "description": "Unrelated",
+                "description": f"Unrelated {EVIDENCE}",
                 "amount": "999.00",
                 "date": day.isoformat(),
                 "type": "credit",
@@ -469,13 +512,13 @@ async def test_import_pairs_legs_far_apart_in_one_file(
         checking,
         [
             {
-                "description": "Old transfer",
+                "description": f"Old transfer {EVIDENCE}",
                 "amount": "100.00",
                 "date": day.isoformat(),
                 "type": "debit",
             },
             {
-                "description": "Recent transfer",
+                "description": f"Recent transfer {EVIDENCE}",
                 "amount": "200.00",
                 "date": (day + timedelta(days=1000)).isoformat(),
                 "type": "debit",
@@ -509,7 +552,7 @@ async def test_import_asks_when_two_legs_claim_the_same_one(
         checking,
         [
             {
-                "description": "Transfer out",
+                "description": f"Transfer out {EVIDENCE}",
                 "amount": "100.00",
                 "date": day.isoformat(),
                 "type": "debit",
