@@ -3091,7 +3091,37 @@
     "priceHistorySearchFailed": "搜尋失敗。",
     "priceHistoryResultAdjustedUnits": "這些交易是按今天的份額記錄（已按之後的拆股調整），而價格是按每天的報價保存。請按當日的份額輸入較早的交易並記錄拆股，然後重新補全。",
     "priceHistoryResultTradesDisagree": "{{date}}之前的數據無法補全:此代碼在該日期之前的價格與持倉的交易不符。如果交易無誤,數據源很可能就一項未作為拆股報告的事件(例如供股)調整了較早的價格。",
-    "performanceExcludesDividends": "回報不包括股息：只記錄買入、賣出和拆股。"
+    "performanceExcludesDividends": "回報不包括股息：只記錄買入、賣出和拆股。",
+    "lotQualificationUnavailable": "無法比較數量",
+    "lotQuantityMatch": "記錄數量與報告數量一致",
+    "lotQuantityTolerance": "數量在容差範圍內一致",
+    "lotQuantityMismatch": "記錄的批次與報告數量不符",
+    "lotQuantityNotComparable": "報告數量無法比較",
+    "lotQualificationScope": "所有已記錄的交易會與最近收集的數量作比較。批次日期決定持有時間，而非過往庫存。數量一致並不能證明現時擁有權、紀錄完整、取得成本或已可用於報稅。",
+    "lotRecordedQuantity": "記錄數量",
+    "lotReportedQuantity": "報告數量",
+    "lotStoredQuantity": "持倉儲存數量",
+    "lotQuantityDifference": "記錄減報告",
+    "lotQuantityAllowedDifference": "比較容差",
+    "lotQuantityCollectedAt": "收集時間（並非資料來源截至時間）",
+    "lotQuantityUnverified": "這些記錄的批次未與報告庫存核對。過往取得紀錄會保留。",
+    "lotQualificationReasons": {
+      "quantity_observation_missing": "尚未從供應商收集到數量",
+      "reported_quantity_unavailable": "供應商未報告數量",
+      "independent_quantity_unavailable": "此持倉沒有可供比較的獨立數量",
+      "connection_unavailable": "連接無法使用",
+      "refresh_failed": "上次更新失敗",
+      "quantity_observation_stale": "收集的數量已過時",
+      "holding_archived": "持倉已封存",
+      "holding_closed": "持倉已結清",
+      "recorded_transactions_missing": "沒有已記錄的交易",
+      "oversell": "紀錄中處置的單位多於取得的單位",
+      "movement_settlement_unqualified": "有一項變動尚未結算",
+      "source_activity_unqualified": "部分來源活動並非最新或尚未結算",
+      "acquisition_basis_incomplete": "取得成本不完整",
+      "source_coverage_incomplete": "資料來源未涵蓋全部紀錄",
+      "partial_refresh": "上次更新不完整"
+    }
   },
   "reports": {
     "section": "統計分析",
@@ -6103,5 +6133,13 @@
   },
   "evidence": {
     "standaloneWarning": "獨立匯入會直接套用訂單。使用此模式前，請在來源審核中檢查 API、CSV 與批次中重疊的憑證。"
+  },
+  "recovery": {
+    "title": "復原"
+  },
+  "timeline": {
+    "openHolding": "打開持倉",
+    "openWallet": "打開憑證時間軸",
+    "title": "憑證時間軸"
   }
 }

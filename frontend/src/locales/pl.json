@@ -3226,7 +3226,37 @@
     "priceHistorySearchFailed": "Wyszukiwanie nie powiodło się.",
     "priceHistoryResultAdjustedUnits": "Transakcje są w dzisiejszych jednostkach, skorygowanych o późniejszy podział, a ceny są zapisywane tak, jak notowano je każdego dnia. Wprowadź wcześniejsze transakcje w jednostkach ich dnia i zapisz podział, potem uzupełnij ponownie.",
     "priceHistoryResultTradesDisagree": "Nie można uzupełnić niczego przed {{date}}: ceny tego symbolu sprzed tej daty nie zgadzają się z transakcjami pozycji. Jeśli transakcje są poprawne, źródło prawdopodobnie skorygowało starsze ceny o zdarzenie, którego nie podaje jako podziału, na przykład emisję z prawem poboru.",
-    "performanceExcludesDividends": "Stopy zwrotu nie obejmują dywidend: rejestrowane są tylko zakupy, sprzedaże i podziały akcji."
+    "performanceExcludesDividends": "Stopy zwrotu nie obejmują dywidend: rejestrowane są tylko zakupy, sprzedaże i podziały akcji.",
+    "lotQualificationUnavailable": "Porównanie ilości niedostępne",
+    "lotQuantityMatch": "Ilość zapisana i zgłoszona są zgodne",
+    "lotQuantityTolerance": "Ilości są zgodne w granicach tolerancji",
+    "lotQuantityMismatch": "Zapisane partie różnią się od zgłoszonej ilości",
+    "lotQuantityNotComparable": "Zgłoszonej ilości nie można porównać",
+    "lotQualificationScope": "Wszystkie zapisane transakcje są porównywane z ostatnio pobraną ilością. Data partii określa wiek pozycji, a nie historyczny stan. Zgodność nie potwierdza obecnej własności, pełnej historii, kosztu nabycia ani gotowości do rozliczenia podatku.",
+    "lotRecordedQuantity": "Ilość zapisana",
+    "lotReportedQuantity": "Ilość zgłoszona",
+    "lotStoredQuantity": "Przechowywana ilość pozycji",
+    "lotQuantityDifference": "Zapisana minus zgłoszona",
+    "lotQuantityAllowedDifference": "Tolerancja porównania",
+    "lotQuantityCollectedAt": "Pobrano (to nie data stanu w źródle)",
+    "lotQuantityUnverified": "Te zapisane partie nie zostały zweryfikowane ze zgłoszonym stanem. Historyczne nabycia są zachowane.",
+    "lotQualificationReasons": {
+      "quantity_observation_missing": "Nie pobrano żadnej ilości od dostawcy",
+      "reported_quantity_unavailable": "Dostawca nie zgłosił ilości",
+      "independent_quantity_unavailable": "Ta pozycja nie ma niezależnej ilości do porównania",
+      "connection_unavailable": "Połączenie jest niedostępne",
+      "refresh_failed": "Ostatnie odświeżenie nie powiodło się",
+      "quantity_observation_stale": "Pobrana ilość jest nieaktualna",
+      "holding_archived": "Pozycja jest zarchiwizowana",
+      "holding_closed": "Pozycja jest zamknięta",
+      "recorded_transactions_missing": "Brak zapisanych transakcji",
+      "oversell": "Zapisy zbywają więcej jednostek, niż nabywają",
+      "movement_settlement_unqualified": "Jeden z ruchów nie został jeszcze rozliczony",
+      "source_activity_unqualified": "Część aktywności źródłowej jest nieaktualna lub nierozliczona",
+      "acquisition_basis_incomplete": "Koszt nabycia jest niepełny",
+      "source_coverage_incomplete": "Źródło nie obejmuje całej historii",
+      "partial_refresh": "Ostatnie odświeżenie było niepełne"
+    }
   },
   "reports": {
     "section": "Analityka",
@@ -6311,5 +6341,13 @@
   },
   "evidence": {
     "standaloneWarning": "Samodzielne importy stosują zlecenia bezpośrednio. Przed użyciem tego trybu sprawdź w Przeglądzie źródeł nakładające się dowody z API, CSV i partii."
+  },
+  "recovery": {
+    "title": "Odzyskiwanie"
+  },
+  "timeline": {
+    "openHolding": "Otwórz pozycję",
+    "openWallet": "Otwórz oś czasu dowodów",
+    "title": "Oś czasu dowodów"
   }
 }

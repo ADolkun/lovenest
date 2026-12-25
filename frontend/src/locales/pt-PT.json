@@ -3103,7 +3103,37 @@
     "priceHistorySearchFailed": "A pesquisa falhou.",
     "priceHistoryResultAdjustedUnits": "As transações estão nas unidades de hoje, ajustadas por um desdobramento posterior, e os preços são guardados como foram cotados em cada dia. Registe as transações antigas nas unidades da época e o desdobramento, depois preencha novamente.",
     "priceHistoryResultTradesDisagree": "Nada antes de {{date}} pode ser preenchido: os preços deste símbolo antes dessa data não coincidem com as operações do ativo. Se as operações estiverem corretas, a fonte terá ajustado os preços antigos por um evento que não indica como desdobramento, como um aumento de capital por subscrição.",
-    "performanceExcludesDividends": "Os retornos não incluem dividendos: só são registadas compras, vendas e desdobramentos."
+    "performanceExcludesDividends": "Os retornos não incluem dividendos: só são registadas compras, vendas e desdobramentos.",
+    "lotQualificationUnavailable": "Comparação de quantidades indisponível",
+    "lotQuantityMatch": "A quantidade registada e a comunicada coincidem",
+    "lotQuantityTolerance": "As quantidades coincidem dentro da tolerância",
+    "lotQuantityMismatch": "Os lotes registados diferem da quantidade comunicada",
+    "lotQuantityNotComparable": "Não é possível comparar a quantidade comunicada",
+    "lotQualificationScope": "Todas as transações registadas são comparadas com a última quantidade recolhida. A data do lote define a antiguidade da posição, não o inventário histórico. Uma coincidência não comprova a titularidade atual, o histórico completo, o custo de aquisição nem que os dados estejam prontos para o imposto.",
+    "lotRecordedQuantity": "Quantidade registada",
+    "lotReportedQuantity": "Quantidade comunicada",
+    "lotStoredQuantity": "Quantidade guardada da posição",
+    "lotQuantityDifference": "Registada menos comunicada",
+    "lotQuantityAllowedDifference": "Tolerância da comparação",
+    "lotQuantityCollectedAt": "Recolhida em (não é a data de referência da fonte)",
+    "lotQuantityUnverified": "Estes lotes registados não foram verificados face ao inventário comunicado. As aquisições históricas são mantidas.",
+    "lotQualificationReasons": {
+      "quantity_observation_missing": "Não foi recolhida qualquer quantidade do fornecedor",
+      "reported_quantity_unavailable": "O fornecedor não comunicou a quantidade",
+      "independent_quantity_unavailable": "Esta posição não tem uma quantidade independente para comparação",
+      "connection_unavailable": "A ligação está indisponível",
+      "refresh_failed": "A última atualização falhou",
+      "quantity_observation_stale": "A quantidade recolhida está desatualizada",
+      "holding_archived": "A posição está arquivada",
+      "holding_closed": "A posição está encerrada",
+      "recorded_transactions_missing": "Não há transações registadas",
+      "oversell": "Os registos alienam mais unidades do que adquirem",
+      "movement_settlement_unqualified": "Um movimento ainda não foi liquidado",
+      "source_activity_unqualified": "Parte da atividade da fonte não está atual ou liquidada",
+      "acquisition_basis_incomplete": "O custo de aquisição está incompleto",
+      "source_coverage_incomplete": "A fonte não abrange todo o histórico",
+      "partial_refresh": "A última atualização ficou incompleta"
+    }
   },
   "reports": {
     "section": "Análises",
@@ -6130,5 +6160,13 @@
   },
   "evidence": {
     "standaloneWarning": "As importações autónomas aplicam as ordens diretamente. Antes de usar este modo, reveja em Revisão de fontes as evidências sobrepostas de API, CSV e lotes."
+  },
+  "recovery": {
+    "title": "Recuperação"
+  },
+  "timeline": {
+    "openHolding": "Abrir posição",
+    "openWallet": "Abrir cronologia de comprovativos",
+    "title": "Cronologia de comprovativos"
   }
 }

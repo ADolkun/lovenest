@@ -3091,7 +3091,37 @@
     "priceHistorySearchFailed": "搜索失败。",
     "priceHistoryResultAdjustedUnits": "这些交易是按今天的单位记录的（已按之后的拆股调整），而价格按每天的报价保存。请按当日单位录入早期交易并记录拆股，然后重新补全。",
     "priceHistoryResultTradesDisagree": "{{date}}之前的数据无法补全:此代码在该日期之前的价格与持仓的交易不符。如果交易无误,数据源很可能针对一项未作为拆股报告的事件(例如配股)调整了较早的价格。",
-    "performanceExcludesDividends": "收益不包含股息：只记录买入、卖出和拆股。"
+    "performanceExcludesDividends": "收益不包含股息：只记录买入、卖出和拆股。",
+    "lotQualificationUnavailable": "无法比较数量",
+    "lotQuantityMatch": "记录数量与报告数量一致",
+    "lotQuantityTolerance": "数量在容差范围内一致",
+    "lotQuantityMismatch": "记录的批次与报告数量不符",
+    "lotQuantityNotComparable": "报告数量无法比较",
+    "lotQualificationScope": "所有已记录的交易会与最近采集的数量进行比较。批次日期决定持有时长，而非历史库存。数量一致并不能证明当前所有权、历史完整、取得成本或已可用于报税。",
+    "lotRecordedQuantity": "记录数量",
+    "lotReportedQuantity": "报告数量",
+    "lotStoredQuantity": "持仓存储数量",
+    "lotQuantityDifference": "记录减报告",
+    "lotQuantityAllowedDifference": "比较容差",
+    "lotQuantityCollectedAt": "采集时间（并非数据源截止时间）",
+    "lotQuantityUnverified": "这些记录的批次未与报告库存核对。历史取得记录会保留。",
+    "lotQualificationReasons": {
+      "quantity_observation_missing": "尚未从提供方采集到数量",
+      "reported_quantity_unavailable": "提供方未报告数量",
+      "independent_quantity_unavailable": "此持仓没有可供比较的独立数量",
+      "connection_unavailable": "连接不可用",
+      "refresh_failed": "上次刷新失败",
+      "quantity_observation_stale": "采集的数量已过期",
+      "holding_archived": "持仓已归档",
+      "holding_closed": "持仓已结清",
+      "recorded_transactions_missing": "没有已记录的交易",
+      "oversell": "记录中处置的单位多于取得的单位",
+      "movement_settlement_unqualified": "有一笔变动尚未结算",
+      "source_activity_unqualified": "部分来源活动不是最新或尚未结算",
+      "acquisition_basis_incomplete": "取得成本不完整",
+      "source_coverage_incomplete": "数据源未覆盖全部历史",
+      "partial_refresh": "上次刷新不完整"
+    }
   },
   "reports": {
     "section": "统计分析",
@@ -6103,5 +6133,13 @@
   },
   "evidence": {
     "standaloneWarning": "独立导入会直接应用订单。使用此模式前，请在来源审核中检查 API、CSV 与批次中重叠的凭证。"
+  },
+  "recovery": {
+    "title": "恢复"
+  },
+  "timeline": {
+    "openHolding": "打开持仓",
+    "openWallet": "打开凭证时间线",
+    "title": "凭证时间线"
   }
 }

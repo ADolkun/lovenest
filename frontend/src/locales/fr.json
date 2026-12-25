@@ -3104,7 +3104,37 @@
     "priceHistorySearchFailed": "La recherche a échoué.",
     "priceHistoryResultAdjustedUnits": "Les transactions sont dans les unités d'aujourd'hui, ajustées d'une division ultérieure, alors que les prix sont gardés tels que cotés chaque jour. Saisissez les anciennes transactions dans les unités de leur jour et enregistrez la division, puis complétez à nouveau.",
     "priceHistoryResultTradesDisagree": "Rien avant le {{date}} ne peut être complété : les cours de ce symbole avant cette date ne correspondent pas aux opérations de la position. Si les opérations sont justes, la source a probablement ajusté ses anciens cours pour un événement qu'elle ne signale pas comme une division, comme une augmentation de capital avec droits préférentiels.",
-    "performanceExcludesDividends": "Les rendements n'incluent pas les dividendes : seuls les achats, les ventes et les divisions sont enregistrés."
+    "performanceExcludesDividends": "Les rendements n'incluent pas les dividendes : seuls les achats, les ventes et les divisions sont enregistrés.",
+    "lotQualificationUnavailable": "Comparaison des quantités indisponible",
+    "lotQuantityMatch": "La quantité enregistrée et la quantité déclarée concordent",
+    "lotQuantityTolerance": "Les quantités concordent dans la tolérance",
+    "lotQuantityMismatch": "Les lots enregistrés diffèrent de la quantité déclarée",
+    "lotQuantityNotComparable": "La quantité déclarée ne peut pas être comparée",
+    "lotQualificationScope": "Toutes les transactions enregistrées sont comparées à la dernière quantité collectée. La date du lot détermine l'ancienneté de la position, pas l'inventaire passé. Une concordance ne prouve ni la détention actuelle, ni un historique complet, ni le coût d'acquisition, ni que les données sont prêtes pour l'impôt.",
+    "lotRecordedQuantity": "Quantité enregistrée",
+    "lotReportedQuantity": "Quantité déclarée",
+    "lotStoredQuantity": "Quantité stockée de la position",
+    "lotQuantityDifference": "Enregistrée moins déclarée",
+    "lotQuantityAllowedDifference": "Tolérance de comparaison",
+    "lotQuantityCollectedAt": "Collectée le (pas la date de la source)",
+    "lotQuantityUnverified": "Ces lots enregistrés ne sont pas vérifiés par rapport à l'inventaire déclaré. Les acquisitions passées sont conservées.",
+    "lotQualificationReasons": {
+      "quantity_observation_missing": "Aucune quantité n'a été collectée auprès du fournisseur",
+      "reported_quantity_unavailable": "Le fournisseur n'a déclaré aucune quantité",
+      "independent_quantity_unavailable": "Cette position n'a pas de quantité indépendante à laquelle la comparer",
+      "connection_unavailable": "La connexion est indisponible",
+      "refresh_failed": "La dernière actualisation a échoué",
+      "quantity_observation_stale": "La quantité collectée est périmée",
+      "holding_archived": "La position est archivée",
+      "holding_closed": "La position est clôturée",
+      "recorded_transactions_missing": "Aucune transaction n'est enregistrée",
+      "oversell": "Les écritures cèdent plus d'unités qu'elles n'en acquièrent",
+      "movement_settlement_unqualified": "Un mouvement n'est pas encore réglé",
+      "source_activity_unqualified": "Une partie de l'activité source n'est pas à jour ou réglée",
+      "acquisition_basis_incomplete": "Le coût d'acquisition est incomplet",
+      "source_coverage_incomplete": "La source ne couvre pas tout l'historique",
+      "partial_refresh": "La dernière actualisation était incomplète"
+    }
   },
   "reports": {
     "section": "Analyses",
@@ -6131,5 +6161,13 @@
   },
   "evidence": {
     "standaloneWarning": "Les imports autonomes appliquent les ordres directement. Avant d’utiliser ce mode, vérifiez dans la revue des sources les preuves d’API, de CSV et de lots qui se recoupent."
+  },
+  "recovery": {
+    "title": "Récupération"
+  },
+  "timeline": {
+    "openHolding": "Ouvrir la position",
+    "openWallet": "Ouvrir la chronologie des justificatifs",
+    "title": "Chronologie des justificatifs"
   }
 }
