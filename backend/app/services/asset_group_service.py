@@ -12,7 +12,7 @@ from app.core.config import get_settings
 from app.models.account import Account
 from app.models.asset import ASSET_PRICE_DECIMALS, Asset
 from app.models.asset_group import AssetGroup
-from app.models.asset_value import AssetValue, reported_values
+from app.models.asset_value import AssetValue, latest_value_first, reported_values
 from app.models.bank_connection import BankConnection
 from app.models.investment_evidence import InvestmentHistoryCollection
 from app.models.user import User
@@ -23,6 +23,8 @@ from app.schemas.asset_group import (
     TaxTreatment,
 )
 from app.services.fx_rate_service import convert_or_none
+from app.services.asset_valuation import current_value_amount
+from app.schemas.balance_explanation import BalanceExplanation
 from app.services.ordering import place_in_order
 
 
@@ -46,7 +48,7 @@ async def _latest_value_amount(session: AsyncSession, asset_id: uuid.UUID) -> Op
     row = await session.execute(
         select(AssetValue.amount)
         .where(AssetValue.asset_id == asset_id, AssetValue.date <= app_today(), reported_values())
-        .order_by(AssetValue.date.desc(), AssetValue.id.desc())
+        .order_by(*latest_value_first())
         .limit(1)
     )
     return row.scalar_one_or_none()
@@ -128,9 +130,10 @@ async def _rollup(
     Mirrors the filters used by dashboard net worth so wallet headers
     agree with the top-level total: excludes archived assets AND sold
     assets (sale date today or earlier; a sale dated later still counts,
-    as on the dashboard). Primary-currency totals use the
-    same `fx_rate_service.convert` the dashboard does — no crude
-    ratio tricks — so BRL/USD/EUR wallets all sum consistently.
+    as on the dashboard). Primary-currency totals convert through
+    `fx_rate_service` — no crude ratio tricks — so BRL/USD/EUR wallets all
+    sum consistently, and a holding no rate converts is left out of the
+    primary total and counted as unconverted rather than taken at 1:1.
 
     Aggregates in Decimal end-to-end to avoid float drift on portfolios
     with many small-value holdings (e.g. crypto) or when Pluggy
@@ -203,13 +206,16 @@ async def ungrouped_value(
     it cannot be bucketed, and any total built from tax character has to say
     how much it left behind rather than quietly shrink.
     """
+    # Local import: asset_service imports this module.
+    from app.services.asset_service import held_on
+
     primary = await _primary_currency_for(session, user_id)
     result = await session.execute(
         select(Asset).where(
             Asset.workspace_id == workspace_id,
             Asset.group_id.is_(None),
             Asset.is_archived == False,
-            Asset.sell_date.is_(None),
+            held_on(),
         )
     )
     _, primary_total, _, _ = await _sum_asset_values(session, list(result.scalars().all()), primary)
@@ -252,6 +258,9 @@ async def _account_for_group(session: AsyncSession, group: AssetGroup) -> Option
             Account.id == group.account_id,
             Account.workspace_id == group.workspace_id,
         ))).scalar_one_or_none()
+    # Local import: asset_service imports this module.
+    from app.services.asset_service import held_on
+
     query = (
         select(Account)
         .join(Asset, Asset.account_external_id == Account.external_id)
@@ -259,7 +268,7 @@ async def _account_for_group(session: AsyncSession, group: AssetGroup) -> Option
             Asset.group_id == group.id,
             Asset.workspace_id == group.workspace_id,
             Asset.is_archived == False,  # noqa: E712 — SQL, not Python truthiness
-            Asset.sell_date.is_(None),
+            held_on(),
             Account.workspace_id == group.workspace_id,
         )
     )
