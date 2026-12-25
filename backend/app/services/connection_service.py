@@ -9,7 +9,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from itertools import combinations
-from typing import Any, Literal, Optional
+from typing import Any, Literal, Optional, cast
 
 from sqlalchemy import case, delete, exists, func, or_, select, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
@@ -618,9 +618,10 @@ def _record_balance_observation(
         if paired or recovered_validity or (not previous and metadata):
             # Even the first account-only read carries validity facts. Bind
             # them to the stored sign convention, including user card overrides.
+            stored_type = (account_types or {}).get(account.external_id, account.type)
             amount = _provider_to_internal_balance(
-                connection.provider, (account_types or {}).get(account.external_id, account.type),
-                _account_balance(account, account.balance, auto_invested_deducted or {}),
+                connection.provider, stored_type,
+                _account_balance(account, stored_type, auto_invested_deducted or {}),
             ) if account.balance is not None else None
             snapshots[account.external_id] = {
                 **metadata, "amount": str(amount.quantize(Decimal("0.01"))) if amount is not None else None,
@@ -827,7 +828,7 @@ def _account_balance(
     worth. ``balance`` is ``acc_data.balance`` once the caller has ruled out
     an unknown total.
     """
-    balance = acc_data.balance
+    balance = cast("Decimal", acc_data.balance)
     if account_type != "credit_card" and acc_data.non_card_balance is not None:
         balance = acc_data.non_card_balance
     amount = deducted.get(acc_data.external_id)
@@ -5550,6 +5551,7 @@ async def _run_first_import(
                 if _sync_row_is_frozen(synced_dup, connection.provider):
                     continue
                 settles = synced_dup.status == "pending" and txn_data.status == "posted"
+                manual_description = False
                 if settles:
                     manual_description = await read_description_is_manual(
                         session, synced_dup
@@ -7398,7 +7400,7 @@ def _eb_exact_twin_in_batch(
     held_text = held.original_description or held.description
     # A row stored before the provider's date order changed keeps the date it
     # was given then; its payload names the date its entry carries now.
-    held_dates = {held.date}
+    held_dates: set[date | None] = {held.date}
     if isinstance(held.raw_data, dict):
         held_dates.add(entry_date(held.raw_data))
     return any(
@@ -12134,6 +12136,7 @@ async def _sync_connection(
                     if _sync_row_is_frozen(synced_dup, connection.provider):
                         continue
                     settles = synced_dup.status == "pending" and txn_data.status == "posted"
+                    manual_description = False
                     if settles:
                         manual_description = await read_description_is_manual(
                             session, synced_dup
