@@ -133,6 +133,7 @@ from app.services import category_line_service, notification_service, reconcilia
 from app.services import reimbursement_service
 from app.services import recurring_detection_service
 from app.services.owned_transfer_service import InvestmentBusyError
+from app.services._query_filters import has_valid_transfer_pair
 from app.services.card_credits import (
     bill_closing_date,
     compute_bill_close_date,
@@ -10649,7 +10650,7 @@ async def _derive_unpublished_credit_card_balance(
         )
         rows = (
             await session.execute(
-                select(Transaction, Category)
+                select(Transaction, Category, has_valid_transfer_pair())
                 .outerjoin(Category, Transaction.category_id == Category.id)
                 .where(*base_tx_filters, window_clause)
                 .order_by(Transaction.date.asc(), Transaction.id.asc())
@@ -10670,7 +10671,7 @@ async def _derive_unpublished_credit_card_balance(
         other_credits: list[tuple[Transaction, Decimal]] = []
         foreign_bill_credits: list[tuple[Decimal, bool]] = []
 
-        for tx, cat in rows:
+        for tx, cat, paired in rows:
             amt = tx_amount_in_account_currency(tx, account.currency)
             if amt <= 0:
                 continue
@@ -10684,7 +10685,7 @@ async def _derive_unpublished_credit_card_balance(
                     and tx.type == "credit"
                     and (tx.currency or "").upper() == account.currency.upper()
                 ):
-                    is_payment = is_card_payment_credit(tx, cat)
+                    is_payment = is_card_payment_credit(tx, cat, paired=paired)
                     if is_payment or (tx.status == "posted" and not is_card_refund(tx)):
                         foreign_bill_credits.append((amt, is_payment))
                     continue
@@ -10695,7 +10696,7 @@ async def _derive_unpublished_credit_card_balance(
                     and (latest_closed_bill.currency or account.currency).upper()
                     == account.currency.upper()
                 ):
-                    is_payment = is_card_payment_credit(tx, cat) or (
+                    is_payment = is_card_payment_credit(tx, cat, paired=paired) or (
                         tx.date > latest_close_date
                         and tx.status == "posted"
                         and prior_bill_owed > 0
@@ -10713,7 +10714,7 @@ async def _derive_unpublished_credit_card_balance(
                 debits += amt
                 debit_amounts.add(amt)
             elif tx.type == "credit":
-                if is_card_payment_credit(tx, cat):
+                if is_card_payment_credit(tx, cat, paired=paired):
                     payment_credits += amt
                 else:
                     other_credits.append((tx, amt))
@@ -10743,7 +10744,7 @@ async def _derive_unpublished_credit_card_balance(
         include_unpaid_prior_bill = False
         if latest_closed_bill is not None and prior_bill_owed > 0:
             if latest_closed_bill.due_date >= today or any(
-                tx.date <= latest_closed_bill.due_date for tx, _cat in rows
+                tx.date <= latest_closed_bill.due_date for tx, _cat, _paired in rows
             ):
                 include_unpaid_prior_bill = True
             else:
@@ -10804,7 +10805,7 @@ async def _derive_unpublished_credit_card_balance(
 
     credit_rows = (
         await session.execute(
-            select(Transaction, Category)
+            select(Transaction, Category, has_valid_transfer_pair())
             .outerjoin(Category, Transaction.category_id == Category.id)
             .where(
                 *base_tx_filters,
@@ -10817,11 +10818,11 @@ async def _derive_unpublished_credit_card_balance(
 
     payment_credits = Decimal("0")
     other_credits = []
-    for tx, cat in credit_rows:
+    for tx, cat, paired in credit_rows:
         amt = tx_amount_in_account_currency(tx, account.currency)
         if amt <= 0:
             continue
-        if is_card_payment_credit(tx, cat):
+        if is_card_payment_credit(tx, cat, paired=paired):
             payment_credits += amt
         else:
             other_credits.append((tx, amt))
@@ -10835,7 +10836,7 @@ async def _derive_unpublished_credit_card_balance(
         prior_bill_owed = Decimal(str(latest_closed_bill.total_amount))
         linked_credit_rows = (
             await session.execute(
-                select(Transaction, Category)
+                select(Transaction, Category, has_valid_transfer_pair())
                 .outerjoin(Category, Transaction.category_id == Category.id)
                 .where(
                     *base_tx_filters,
@@ -10845,15 +10846,15 @@ async def _derive_unpublished_credit_card_balance(
                 )
             )
         ).all()
-        for tx, cat in linked_credit_rows:
-            if is_card_payment_credit(tx, cat) and prior_bill_owed > 0:
+        for tx, cat, paired in linked_credit_rows:
+            if is_card_payment_credit(tx, cat, paired=paired) and prior_bill_owed > 0:
                 amt = tx_amount_in_account_currency(tx, account.currency)
                 prior_bill_owed = max(Decimal("0"), prior_bill_owed - amt)
     else:
         prior_window_start = earliest_pending - timedelta(days=_PRIOR_CYCLE_FALLBACK_DAYS)
         prior_rows = (
             await session.execute(
-                select(Transaction, Category)
+                select(Transaction, Category, has_valid_transfer_pair())
                 .outerjoin(Category, Transaction.category_id == Category.id)
                 .where(
                     *base_tx_filters,
@@ -10866,14 +10867,14 @@ async def _derive_unpublished_credit_card_balance(
         prior_debits = Decimal("0")
         prior_refunds = Decimal("0")
         prior_payments = Decimal("0")
-        for tx, cat in prior_rows:
+        for tx, cat, paired in prior_rows:
             amt = tx_amount_in_account_currency(tx, account.currency)
             if amt <= 0:
                 continue
             if tx.type == "debit":
                 prior_debits += amt
             elif tx.type == "credit":
-                if is_card_payment_credit(tx, cat):
+                if is_card_payment_credit(tx, cat, paired=paired):
                     prior_payments += amt
                 else:
                     prior_refunds += amt
