@@ -13539,6 +13539,9 @@ async def unlink_connection(
     connection = await _get_connection_for_mutation(session, connection_id, workspace_id)
     if not connection:
         return False
+    from app.services.owned_transfer_service import guard_scope_mutation
+
+    await guard_scope_mutation(session, workspace_id, connection_ids={connection_id})
     await _detach_or_promote_joint_accounts(session, connection)
     await _mark_reserve_assets_archived(session, connection_id)
     await session.execute(
@@ -13608,6 +13611,11 @@ async def delete_connection(
             await session.flush()
         return True
 
+    # Only a deletion takes away the wallets retained ownership evidence points
+    # at; an archived connection keeps them.
+    from app.services.owned_transfer_service import guard_scope_mutation
+
+    await guard_scope_mutation(session, workspace_id, connection_ids={connection_id})
     await _detach_or_promote_joint_accounts(session, connection)
 
     # Archive synced investment assets rather than deleting them: the user
