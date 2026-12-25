@@ -50,7 +50,7 @@ vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({ user: { preferences: { currency_display: 'BRL' } } }),
 }))
 vi.mock('@/contexts/workspace-context', () => ({
-  useWorkspace: () => ({ canWrite: true }),
+  useWorkspace: () => ({ canWrite: true, hasModule: () => false, current: null }),
 }))
 
 const card = {
@@ -66,13 +66,13 @@ function tx(
   return {
     id: `tx-${index}`, user_id: 'user-1', account_id: 'acc-1', category_id: null,
     category: null, external_id: null, description: `Payment ${index}`,
-    original_description: null, amount, currency: 'BRL', date, type,
+    original_description: null, amount, currency: 'BRL', date, effective_date: date, type,
     source: 'manual', status: 'posted', payee: null, payee_id: null,
     payee_name: null, notes: null, transfer_pair_id: null, amount_primary: null,
     fx_rate_used: null, fx_fallback: false, installment_number: null,
     total_installments: null, installment_total_amount: null,
     installment_purchase_date: null, installment_series_id: null, bill_id: null,
-    effective_bill_date: null, reporting_date_override: null, splits: [], is_ignored: false,
+    effective_bill_date: null, reporting_date_override: null, splits: [], reimbursement_links: [], is_ignored: false,
     running_balance: runningBalance, running_balance_primary: null,
   }
 }

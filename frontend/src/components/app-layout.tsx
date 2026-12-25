@@ -1,14 +1,7 @@
 import { AccountBalanceAmount, AccountBalanceBasis } from '@/components/balance-details'
 import { accountAggregate, accountBalance, sharedCardOpenBill } from '@/lib/balance-explanation'
 import { useState, useCallback, useEffect, useMemo, lazy, Suspense } from 'react'
-import {
-  getAccountName,
-  sidebarAccountBalance,
-  sidebarAccounts,
-  sortAccountsByAbsoluteBalance,
-  hasFxEstimate,
-  sumAccountsTotal,
-} from '@/lib/account-utils'
+import { getAccountName, sidebarAccounts, sortAccountsByAbsoluteBalance } from '@/lib/account-utils'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useDisplayLocale } from '@/hooks/use-display-locale'
@@ -63,7 +56,6 @@ import {
   Shield,
   Gauge,
   Palette,
-  AlertCircle,
 } from 'lucide-react'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { usePrivacyMode } from '@/hooks/use-privacy-mode'
@@ -161,6 +153,7 @@ export function AppLayout() {
   const isDesktop = useMediaQuery('(min-width: 64rem)')
   const { agentsEnabled } = useFeatureFlags()
   const {
+    current,
     hasModule,
     isLoading: workspaceLoading,
     loadFailed: workspaceLoadFailed,
@@ -353,10 +346,8 @@ export function AppLayout() {
   const visibleAccounts = activeAccountIds
     ? allAccounts.filter((a) => activeAccountIds.includes(a.id))
     : allAccounts
-  const totalBalance = sumAccountsTotal(visibleAccounts)
-  // A foreign account without a real rate adds its native amount, so the
-  // total is an estimate; flag it like the dashboard does (#1165, #1474).
-  const totalHasFxFallback = hasFxEstimate(visibleAccounts)
+  const aggregate = accountAggregate(visibleAccounts, userCurrency, current?.id)
+  const totalBalance = aggregate.amount
   const versionA11yLabel = t('app.versionAriaLabel', { version: APP_VERSION })
 
   // The workspace list could not be fetched: nothing here is "off", the data
@@ -710,9 +701,6 @@ export function AppLayout() {
                   {t('balanceExplanation.accountAggregate')}
                 </span>
                 <div className="flex items-center gap-2">
-                  {totalHasFxFallback && (
-                    <AlertCircle size={12} aria-hidden="true" className="shrink-0 text-amber-500" />
-                  )}
                   <span
                     className={`tabular-nums font-medium text-xs ${(totalBalance ?? 0) < 0 ? 'text-rose-400' : 'text-sidebar-muted'}`}
                   >
@@ -727,12 +715,10 @@ export function AppLayout() {
                   />
                 </div>
               </button>
-              {/* Visible text, not a hover title, so keyboard and touch users can read it. */}
-              {totalHasFxFallback && (
-                <p className="px-3 pb-1 text-[11px] text-amber-700 dark:text-amber-400">
-                  {t('transactions.fxFallbackBanner')}
-                </p>
-              )}
+              <p className="px-3 pb-1 text-[10px] text-sidebar-muted">
+                {aggregate.incomplete && <span className="block font-medium">{t('balanceExplanation.aggregatePartial')}</span>}
+                {t('balanceExplanation.aggregateHint')}
+              </p>
               {accountsExpanded && (
                 <div className="mt-1 space-y-0.5">
                   {sortAccountsByAbsoluteBalance(visibleAccounts, (a) => sharedCardOpenBill(a) ?? accountBalance(a, current?.id)).slice(0, accountsShowAll ? visibleAccounts.length : 3).map((acc) => {
@@ -831,7 +817,7 @@ export function AppLayout() {
               from any page. Phones have the buttons in their own header, which
               is the one that sticks there. */}
           <div className="z-30 border-b border-border/60 bg-background/80 backdrop-blur supports-[backdrop-filter]:bg-background/65 lg:sticky lg:top-0">
-            <div className="mx-auto flex h-12 max-w-7xl items-center justify-between gap-3 px-4 lg:h-16 lg:px-6">
+            <div className="flex h-12 items-center justify-between gap-3 px-3 sm:px-6 lg:h-16">
               <CollectionSelector />
               <div className="flex shrink-0 items-center gap-2 max-lg:hidden">
                 {chatAvailable && (
@@ -857,7 +843,7 @@ export function AppLayout() {
               </div>
             </div>
           </div>
-          <div className="p-6 max-w-7xl mx-auto">
+          <div className="p-3 sm:p-6">
             <AccountClosingNotice />
             <WorkspaceSuspendedNotice />
             {/* A page whose code is still loading waits here, so the shell

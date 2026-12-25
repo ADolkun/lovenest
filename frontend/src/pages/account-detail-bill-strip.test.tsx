@@ -45,7 +45,7 @@ vi.mock('@/contexts/auth-context', () => ({
 }))
 
 vi.mock('@/contexts/workspace-context', () => ({
-  useWorkspace: () => ({ canWrite: true }),
+  useWorkspace: () => ({ canWrite: true, hasModule: () => false, current: null }),
 }))
 
 // Closes on the 30th, bills due on the 10th.
@@ -112,7 +112,7 @@ describe('credit card bill strip', () => {
     ])
     await renderPage()
 
-    await screen.findAllByText(/Jul 2026/)
+    await screen.findAllByText(/Jul 10/)
     expect(screen.queryByTestId('bill-strip-missing-month')).not.toBeInTheDocument()
   })
 
@@ -128,7 +128,7 @@ describe('credit card bill strip', () => {
     ])
     await renderPage()
 
-    await screen.findAllByText(/Nov 2026/)
+    await screen.findAllByText(/Nov 30/)
     expect(screen.queryByTestId('bill-strip-missing-month')).not.toBeInTheDocument()
   })
 })

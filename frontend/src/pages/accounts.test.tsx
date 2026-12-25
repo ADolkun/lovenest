@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { AxiosError, AxiosHeaders } from 'axios'
 import { Navigate, Route, Routes } from 'react-router-dom'
 
 import AccountsPage, { AccountDialog } from '@/pages/accounts'
@@ -37,6 +38,7 @@ const quota = vi.hoisted(() => ({
 vi.mock('@/lib/api', () => ({
   accounts: { list: api.accountsList },
   assets: { list: vi.fn().mockResolvedValue([]) },
+  assetGroups: { list: vi.fn().mockResolvedValue([]) },
   connections: {
     list: api.connectionsList,
     getProviders: vi.fn().mockResolvedValue([]),
@@ -61,7 +63,11 @@ vi.mock('@/contexts/auth-context', () => ({
 }))
 
 vi.mock('@/contexts/workspace-context', () => ({
-  useWorkspace: () => ({ canWrite: true, current: { id: 'ws-1', created_by_user_id: quota.creator } }),
+  useWorkspace: () => ({
+    canWrite: true,
+    hasModule: () => false,
+    current: { id: 'ws-1', created_by_user_id: quota.creator },
+  }),
   useHasModule: () => () => true,
 }))
 
@@ -346,6 +352,36 @@ describe('AccountsPage last sync failure', () => {
     await user.click(within(line).getByRole('button', { name: t('accounts.syncFailure.syncNow') }))
 
     expect(api.sync).toHaveBeenCalledWith('conn-psu')
+  })
+
+  it('leaves an error to the failure line instead of repeating it in a note', async () => {
+    api.connectionsList.mockResolvedValue([
+      makeConnection({
+        status: 'error',
+        last_sync_failure: { code: 'provider_error', at: '2026-11-18T09:30:00Z', detail: null },
+      }),
+    ])
+    renderWithProviders(<AccountsPage />, { route: '/accounts' })
+
+    await screen.findByTestId('sync-failure')
+    expect(screen.queryByText(t('accounts.connectionError'))).not.toBeInTheDocument()
+  })
+
+  it('names the account a partial sync failed on, without calling the connection expired', async () => {
+    api.connectionsList.mockResolvedValue([
+      makeConnection({
+        status: 'sync_error',
+        last_sync_error_account_id: 'acc-1',
+        last_sync_failure: { code: 'provider_error', at: '2026-11-18T09:30:00Z', detail: null },
+      }),
+    ])
+    renderWithProviders(<AccountsPage />, { route: '/accounts' })
+
+    expect(
+      await screen.findByText(t('accounts.connectionAccountError', { account: 'Healthy Checking' })),
+    ).toBeInTheDocument()
+    expect(screen.getByText(t('accounts.connectionStatus.sync_error'))).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: t('accounts.reconnect') })).not.toBeInTheDocument()
   })
 
   it('reconnects that connection when the consent expired', async () => {
