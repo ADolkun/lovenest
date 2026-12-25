@@ -31,6 +31,8 @@ from app.services._query_filters import (
     money_back_amount,
     is_money_back,
     load_pnl_facts,
+    moves_between_own_accounts,
+    part_is_transfer,
     pnl_direction,
     split_by_direction,
     user_pnl_directions,
@@ -2353,8 +2355,9 @@ def _balance_history_date_expr(accounting_mode: str):
     """Date column used by Balance Evolution.
 
     In ``accrual`` mode, credit-card spending moves to the bill due date
-    (``reporting_date_col('accrual')``), while paired transfers and
-    ``treat_as_transfer`` CC repayments stay on ``Transaction.date`` so a
+    (``reporting_date_col('accrual')``), while a move between own accounts
+    (a transfer pair or a card payment) and a card credit under a
+    ``treat_as_transfer`` category stay on ``Transaction.date`` so a
     checking-to-card payment never splits across two months (ADR 0018).
     """
     if accounting_mode != "accrual":
@@ -2362,7 +2365,7 @@ def _balance_history_date_expr(accounting_mode: str):
     return case(
         (
             or_(
-                Transaction.transfer_pair_id.is_not(None),
+                moves_between_own_accounts(),
                 and_(
                     Account.type == "credit_card",
                     Category.treat_as_transfer.is_(True),
@@ -2376,10 +2379,12 @@ def _balance_history_date_expr(accounting_mode: str):
 
 
 def _balance_history_tx_date(tx: Transaction, accounting_mode: str) -> date:
-    """Python counterpart to ``_balance_history_date_expr`` for loaded rows."""
+    """Python counterpart to ``_balance_history_date_expr`` for loaded rows,
+    which need their facts (``load_pnl_facts``).
+    """
     if accounting_mode != "accrual":
         return tx.date
-    if tx.transfer_pair_id is not None:
+    if part_is_transfer(tx, None):
         return tx.date
     if (
         tx.account
