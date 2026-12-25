@@ -6,7 +6,7 @@ import uuid
 from urllib.parse import quote, unquote
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from itertools import combinations
 from typing import Any, Literal, Optional, cast
@@ -2832,7 +2832,11 @@ async def _ledger_reconciles(session: AsyncSession, asset: Asset) -> bool:
     return False
 
 
-def _holding_snapshot_metadata(asset, holding, snapshot, connection_id, source, workspace_id, collected_at, *, identity_verified=False):
+def _holding_snapshot_metadata(
+    asset: Asset | None, holding: HoldingData, snapshot: dict[str, Any] | None,
+    connection_id: uuid.UUID, source: str, workspace_id: uuid.UUID, collected_at: str,
+    *, identity_verified: bool = False,
+) -> dict[str, Any]:
     """Replace provider facts with `snapshot`; retain only compatible, explicitly reviewed identity."""
     metadata = dict(snapshot or {})
     # Providers cannot confer review. This namespace is written by evidence review.
@@ -5156,7 +5160,7 @@ async def handle_oauth_callback(
     # cannot do implicitly.
     connection_id = connection.id
 
-    starting_version: Optional[int] = None
+    starting_version: int | None = None
     try:
         with rates_in_callers_transaction():
             # Once committed the connection is visible, so a sync can start on it
@@ -5321,8 +5325,8 @@ async def _run_first_import(
     workspace_id: uuid.UUID,
     user_currency: str,
     use_provider_cats: bool,
-    holdings_fetch: Optional[_HoldingsFetch],
-    synced_account_ids: Optional[set[str]],
+    holdings_fetch: _HoldingsFetch | None,
+    synced_account_ids: set[str] | None,
     provider_accounts: list[AccountData],
     auto_invested_deducted: dict[str, Decimal],
     failover_account_ids: Optional[set[uuid.UUID]] = None,
@@ -7091,7 +7095,7 @@ def _sync_row_is_frozen(transaction: Transaction, provider_name: str) -> bool:
 
 
 def _holds_authorization(
-    transaction: Transaction, txn_data, provider_name: str
+    transaction: Transaction, txn_data: TransactionData, provider_name: str
 ) -> bool:
     """Whether a pending row keeps its first snapshot until it posts.
 
@@ -7105,7 +7109,7 @@ def _holds_authorization(
     )
 
 
-def _keeps_stored_row(transaction: Transaction, txn_data, provider_name: str) -> bool:
+def _keeps_stored_row(transaction: Transaction, txn_data: TransactionData, provider_name: str) -> bool:
     """Whether a listed entry must leave the row holding its id as it is."""
     if transaction.status == "posted" and txn_data.status == "pending":
         return True
@@ -7119,11 +7123,12 @@ def _keeps_stored_row(transaction: Transaction, txn_data, provider_name: str) ->
 
 
 def _settle_hidden_hold(
-    transaction: Transaction, txn_data, *, connection_id: uuid.UUID
+    transaction: Transaction, txn_data: TransactionData, *, connection_id: uuid.UUID
 ) -> bool:
     """Post a hold the user hid onto its booked entry, leaving its figures alone.
 
-    It stays hidden under the new id, and no second entry can match it."""
+    It stays hidden under the new id, and no second entry can match it.
+    """
     if not (
         transaction.is_ignored
         and transaction.status == "pending"
@@ -7137,14 +7142,14 @@ def _settle_hidden_hold(
     return True
 
 
-def _move_external_id(transaction: Transaction, txn_data) -> None:
+def _move_external_id(transaction: Transaction, txn_data: TransactionData) -> None:
     """Follow a held authorization to the id the bank now lists it under."""
     if transaction.source == "sync":
         _remember_previous_version(transaction, txn_data.external_id)
         transaction.external_id = txn_data.external_id
 
 
-def _take_bank_payload(transaction: Transaction, payload: dict) -> None:
+def _take_bank_payload(transaction: Transaction, payload: dict[str, Any]) -> None:
     """Replace the stored bank payload, keeping what Securo recorded on it.
 
     A merge would keep keys only the earlier, pending form of the entry had.
@@ -7155,10 +7160,11 @@ def _take_bank_payload(transaction: Transaction, payload: dict) -> None:
 
 
 def _refresh_bank_payload(
-    transaction: Transaction, txn_data, provider_name: str
+    transaction: Transaction, txn_data: TransactionData, provider_name: str
 ) -> None:
     """Keep a posted SimpleFIN row's bank evidence current; its accounting
-    fields are the user's to edit and stay."""
+    fields are the user's to edit and stay.
+    """
     if (
         provider_name == "simplefin"
         and transaction.status == "posted"
@@ -8714,7 +8720,7 @@ async def _find_synced_duplicate(
     source_connection_id: Optional[uuid.UUID] = None,
     allow_untagged: bool = True,
     booked_rekey_cache: Optional[_BookedRekeyCache] = None,
-    claimed_holds: Optional[set[uuid.UUID]] = None,
+    claimed_holds: set[uuid.UUID] | None = None,
 ) -> Optional[Transaction]:
     """Find an existing row that the incoming `txn_data` is a twin of.
 
@@ -8775,7 +8781,7 @@ async def _find_synced_duplicate(
     # Enable Banking v0.16.3 refined its fallback id. An old key is found only
     # when the stored bank payload independently produces the new identity;
     # same-date rows with different counterparties stay separate.
-    legacy_account_uid: Optional[str] = None
+    legacy_account_uid: str | None = None
     raw = txn_data.raw_data
     if provider == "enable_banking" and isinstance(raw, dict) and "transaction_amount" in raw:
         account = await session.get(Account, account_id)
@@ -10865,7 +10871,7 @@ RETRY_AFTER_MAX = timedelta(hours=24)
 RATE_LIMITED_RETRY_DEFAULT = timedelta(hours=6)
 
 
-def _with_incomplete_attempt(settings: Optional[dict]) -> dict:
+def _with_incomplete_attempt(settings: dict[str, Any] | None) -> dict[str, Any]:
     """Settings noting a run that could not move the sync checkpoint.
 
     Such a connection stays stale, so the scheduler would fetch it again every
@@ -10875,7 +10881,7 @@ def _with_incomplete_attempt(settings: Optional[dict]) -> dict:
         **(settings or {}),
         SYNC_BACKOFF_KEY: {
             "failures": 1,
-            "last_attempt_at": datetime.now(timezone.utc).isoformat(),
+            "last_attempt_at": datetime.now(UTC).isoformat(),
             "rate_limited": False,
         },
     }
@@ -13009,9 +13015,9 @@ DISCONNECTED_STATUS = "disconnected"
 async def _set_sync_status_if_current(
     session: AsyncSession,
     connection_id: uuid.UUID,
-    starting_version: Optional[int],
+    starting_version: int | None,
     status: str,
-    error_account_id: Optional[uuid.UUID] = None,
+    error_account_id: uuid.UUID | None = None,
     *,
     keep: tuple[str, ...] = (),
     retry_after: Optional[float] = None,
@@ -13050,7 +13056,7 @@ async def _mark_failed_sync(
     connection_id: uuid.UUID,
     status: str,
     *,
-    starting_version: Optional[int] = None,
+    starting_version: int | None = None,
     keep: tuple[str, ...] = (),
     retry_after: Optional[float] = None,
     failure: Optional[dict] = None,
@@ -13079,7 +13085,7 @@ async def _mark_initial_import_failed(
     session: AsyncSession,
     connection_id: uuid.UUID,
     error: Exception,
-    starting_version: Optional[int] = None,
+    starting_version: int | None = None,
 ) -> None:
     """Leave a new connection usable after its first import was refused.
 

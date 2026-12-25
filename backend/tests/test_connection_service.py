@@ -21,6 +21,8 @@ from app.models.category import Category
 from app.models.import_log import ImportLog
 from app.models.institution import Institution
 from app.models.transaction import USER_EDITED_KEY, Transaction
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.schemas.rule import RuleAction, RuleCondition, RuleCreate
 from app.providers.base import (
     AccountData,
@@ -10236,7 +10238,7 @@ async def test_sync_upgrades_pending_to_posted_when_twin_arrives(
 @pytest.mark.asyncio
 async def test_sync_pending_twin_takes_the_posted_bank_values(
     session: AsyncSession, test_user, test_workspace,
-):
+) -> None:
     """When the pending row was synced first and the posted twin arrives on
     the next sync with a different external_id, the existing row must be
     upgraded in place — not duplicated."""
@@ -10303,6 +10305,7 @@ async def test_sync_pending_twin_takes_the_posted_bank_values(
     assert rows[0].reporting_date_override == date(2026, 3, 31)
     assert rows[0].date == date(2026, 9, 2)
     assert rows[0].effective_date == date(2026, 9, 2)
+    assert rows[0].raw_data is not None
     assert {k: v for k, v in rows[0].raw_data.items() if not k.startswith("securo_")} == posted.raw_data
     assert rows[0].raw_data["securo_previous_versions"] == [{"external_id": "provider-pending", "remittance": None}]
 
@@ -13393,6 +13396,7 @@ async def test_enable_banking_legacy_rekey_preserves_frozen_pending_row(
     assert rows == [row]
     if user_edit == "ignored":
         # A hold the user hid settles: the new id, its figures untouched.
+        assert row.raw_data is not None
         assert row.raw_data["booking_date"] == "2026-08-23"
         before |= {"external_id": incoming.external_id, "status": "posted", "raw_data": row.raw_data}
     assert {field: getattr(row, field) for field in fields} == before
@@ -13452,6 +13456,7 @@ async def test_enable_banking_pending_with_moved_date_posts_onto_the_held_row(
     assert row.status == "posted"
     assert row.amount == posted.amount
     assert row.date == posted.date
+    assert row.raw_data is not None
     assert {k: v for k, v in row.raw_data.items() if k != "securo_previous_versions"} == posted.raw_data
     assert row.notes == "Keep my note"
 
@@ -14824,8 +14829,8 @@ async def test_reserved_balances_follow_an_account_into_the_connection_workspace
     ids=["entry-date", "booking-date-of-older-rows", "earlier-value-date", "other-date", "moved-by-hand"],
 )
 def test_a_pending_row_is_frozen_only_by_a_date_its_payload_does_not_give(
-    transaction_date, stored_on, frozen,
-):
+    transaction_date: str, stored_on: int, frozen: bool,
+) -> None:
     row = Transaction(
         source="sync", status="pending", amount=Decimal("5"), currency="EUR", type="debit",
         date=date(2026, 11, stored_on), is_ignored=False, transfer_amount_explicit=False,
@@ -14852,8 +14857,9 @@ def test_a_pending_row_is_frozen_only_by_a_date_its_payload_does_not_give(
     ids=["hidden-by-user", "hidden-absorbs-one", "retired-by-lifecycle", "visible-hold-first"],
 )
 async def test_sync_settles_onto_a_hidden_hold_only_when_the_user_hid_it(
-    session: AsyncSession, test_user, test_workspace, holds, posted_ids, expected,
-):
+    session: AsyncSession, test_user: User, test_workspace: Workspace,
+    holds: list[str], posted_ids: list[str], expected: list[tuple[str, str, bool]],
+) -> None:
     """A hold the user hid stays hidden when it posts under a new id. One the
     pending lifecycle retired never swallows the entry that settles it."""
     conn = await _make_connection(session, test_user.id, "Hidden Hold Bank")
@@ -14897,7 +14903,7 @@ async def test_sync_settles_onto_a_hidden_hold_only_when_the_user_hid_it(
 @pytest.mark.parametrize(
     ("account_type", "stored"), [("credit_card", "40.00"), ("checking", "25.00")],
 )
-def test_a_balance_observation_reads_the_balance_the_stored_type_takes(account_type, stored):
+def test_a_balance_observation_reads_the_balance_the_stored_type_takes(account_type: str, stored: str) -> None:
     connection = BankConnection(provider="pluggy", settings={})
     account = AccountData(
         external_id="obs-acc", name="Card", type="credit_card", balance=Decimal("40.00"),
@@ -14908,6 +14914,7 @@ def test_a_balance_observation_reads_the_balance_the_stored_type_takes(account_t
         connection, [account], MagicMock(), account_types={"obs-acc": account_type},
     )
 
+    assert connection.settings is not None
     assert connection.settings["account_balance_observations"]["obs-acc"]["amount"] == stored
 
 
@@ -14917,8 +14924,9 @@ def test_a_balance_observation_reads_the_balance_the_stored_type_takes(account_t
 )
 @pytest.mark.asyncio
 async def test_a_holding_stays_counted_until_its_sale_date(
-    session: AsyncSession, test_user, test_workspace, sells_in_days, counted, fetched
-):
+    session: AsyncSession, test_user: User, test_workspace: Workspace,
+    sells_in_days: int | None, counted: bool, fetched: bool,
+) -> None:
     from app.core.app_clock import app_today
     from app.services.connection_service import _counted_holdings
 
@@ -14944,8 +14952,9 @@ async def test_a_holding_stays_counted_until_its_sale_date(
 )
 @pytest.mark.asyncio
 async def test_removing_a_connection_keeps_what_retained_ownership_points_at(
-    session: AsyncSession, test_user, test_workspace, operation, options, refused
-):
+    session: AsyncSession, test_user: User, test_workspace: Workspace,
+    operation: str, options: dict[str, bool], refused: bool,
+) -> None:
     from app.services import connection_service
 
     conn = await _make_connection(session, test_user.id, "Retained Wallet")
@@ -14966,8 +14975,8 @@ async def test_removing_a_connection_keeps_what_retained_ownership_points_at(
 )
 @pytest.mark.asyncio
 async def test_a_changed_synced_amount_is_not_left_with_the_old_conversion(
-    session: AsyncSession, test_user, rate, typed, primary
-):
+    session: AsyncSession, test_user: User, rate: str | None, typed: str | None, primary: str | None,
+) -> None:
     """With no rate at hand, the row's earlier rate converts its new amount."""
     from app.services.connection_service import _stamp_synced_primary_amount
 
