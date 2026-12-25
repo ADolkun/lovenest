@@ -31,6 +31,7 @@ export function LinkTickerDialog({ asset, onClose }: { asset: Asset | null; onCl
   // Start from the current link, else from the holding's name: brokers name
   // B3 positions after their symbol ("PETR4"), which is the best first guess.
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- upstream's effect, kept as written so syncs stay clean
     if (asset) setQuery(asset.ticker ?? asset.name)
     setMatches([])
   }, [asset])
@@ -38,6 +39,7 @@ export function LinkTickerDialog({ asset, onClose }: { asset: Asset | null; onCl
   useEffect(() => {
     const q = query.trim()
     if (!asset || q.length < 1) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- upstream's effect, kept as written so syncs stay clean
       setMatches([])
       setSearching(false)
       return
