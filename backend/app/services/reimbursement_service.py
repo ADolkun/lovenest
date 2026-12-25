@@ -14,15 +14,16 @@ these invariants:
 - the allocations out of a counterpart add up to at most its amount (an
   anchor has no cap: being paid back more than in full is allowed),
 - neither side is a row P&L already leaves out or nets another way
-  (transfers, ignored rows, settlements, group splits, ...).
+  (transfers, card payments, ignored rows, settlements, group splits, ...).
 """
 
 import uuid
+from collections.abc import Collection
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Iterable, Literal, Optional
 
-from sqlalchemy import delete, exists, func, or_, select
+from sqlalchemy import delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -37,6 +38,7 @@ from app.schemas.reimbursement import (
     ReimbursementLinkedTransaction,
     TransactionReimbursementsRead,
 )
+from app.services._query_filters import moves_between_own_accounts
 
 _CENT = Decimal("0.01")
 _ZERO = Decimal("0")
@@ -57,7 +59,8 @@ def _magnitude(tx: Transaction) -> Decimal:
 
 async def link_block_reason(session: AsyncSession, tx: Transaction) -> Optional[str]:
     """Why `tx` cannot take part in a reimbursement link, or None when it can."""
-    if tx.transfer_pair_id is not None:
+    moves = select(Transaction.id).where(Transaction.id == tx.id, moves_between_own_accounts())
+    if await session.scalar(moves) is not None:
         return "A transfer cannot be linked as a reimbursement"
     if tx.is_ignored or tx.exclude_from_pnl:
         return "A transaction left out of reports cannot be linked as a reimbursement"
@@ -107,6 +110,43 @@ async def is_linked(session: AsyncSession, transaction_id: uuid.UUID) -> bool:
         .limit(1)
     )
     return found is not None
+
+
+async def rehome_links_for_accounts(session: AsyncSession, account_ids: Collection[uuid.UUID]) -> None:
+    """Bring the links on these accounts' rows along after rows moved workspace.
+
+    A link is read, edited and deleted from its rows' workspace, so one left
+    behind would keep shaping reports while nobody can see it. A link whose
+    rows now sit in two workspaces is dropped: neither can see both sides.
+
+    Call it once, after every account moving together has moved. Called per
+    account, a link between two of them would look split while the second
+    account's rows were still in the old workspace, and be dropped.
+    """
+    if not account_ids:
+        return
+    link = aliased(ReimbursementAllocation)
+    anchor = aliased(Transaction)
+    counterpart = aliased(Transaction)
+    touched = (
+        select(link.id)
+        .join(anchor, anchor.id == link.anchor_id)
+        .join(counterpart, counterpart.id == link.counterpart_id)
+        .where(or_(anchor.account_id.in_(account_ids), counterpart.account_id.in_(account_ids)))
+    )
+    split_apart = touched.where(anchor.workspace_id != counterpart.workspace_id)
+    await session.execute(
+        delete(ReimbursementAllocation)
+        .where(ReimbursementAllocation.id.in_(split_apart))
+        .execution_options(synchronize_session="fetch")
+    )
+    anchors_workspace = select(Transaction.workspace_id).where(Transaction.id == ReimbursementAllocation.anchor_id)
+    await session.execute(
+        update(ReimbursementAllocation)
+        .where(ReimbursementAllocation.id.in_(touched.where(link.workspace_id != anchor.workspace_id)))
+        .values(workspace_id=anchors_workspace.scalar_subquery())
+        .execution_options(synchronize_session="fetch")
+    )
 
 
 async def allocated_from(
@@ -410,7 +450,7 @@ async def find_candidates(
             Transaction.type != tx.type,
             # An old row stored with another type would be refused on save.
             Transaction.type.in_(_DIRECTIONS),
-            Transaction.transfer_pair_id.is_(None),
+            ~moves_between_own_accounts(),
             Transaction.is_ignored.is_(False),
             Transaction.exclude_from_pnl.is_(False),
             Transaction.source.not_in(_UNLINKABLE_SOURCES),

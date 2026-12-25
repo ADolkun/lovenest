@@ -4,18 +4,22 @@ Centralizes the "what counts as real income/expense" definition so every
 aggregation site agrees. Changes to the rule (e.g. adding a new exclusion
 signal) only need to be made here.
 """
+import functools  # noqa: I001 - the imports below keep upstream's order and wrapping
 import uuid
 from datetime import date
 from decimal import Decimal
 from itertools import accumulate
-from typing import TYPE_CHECKING, Iterable, Optional
+from types import SimpleNamespace
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, NamedTuple, Optional, cast
 
 from sqlalchemy import (
-    ARRAY, Numeric, Uuid, and_, any_, case, exists, func, literal_column, not_, or_, select,
+    ARRAY, Numeric, SQLColumnExpression, Uuid, and_, any_, case, exists, func, literal_column, not_, or_, select,
     true, type_coerce,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
+from sqlalchemy.sql.elements import ColumnElement
 
 from app.core.app_clock import app_today
 from app.core import row_security
@@ -29,7 +33,7 @@ from app.models.account import Account
 from app.models.asset import Asset
 from app.models.category import Category
 from app.models.credit_card_bill import CreditCardBill
-from app.models.transaction import CARD_PAYMENT, CARD_REFUND, Transaction
+from app.models.transaction import CARD_REFUND, Transaction
 from app.models.transaction_category_line import TransactionCategoryLine
 from app.services.category_defaults import (
     DEFAULT_CATEGORIES,
@@ -38,8 +42,6 @@ from app.services.category_defaults import (
     normalize_category_name,
 )
 from app.services.transaction_semantics import (
-    TransactionEntity,
-    cached_expression,
     credit_card_payment_filter,
     credit_card_refund_filter,
 )
@@ -198,6 +200,30 @@ def account_totals_aggregate_first(
     return query
 
 
+@functools.cache
+def has_valid_transfer_pair() -> ColumnElement[bool]:
+    """SQL filter: the row has a pair id and a second row shares it. A leg
+    whose other side is gone is not a transfer.
+    """
+    other_leg = aliased(Transaction)
+    return and_(
+        Transaction.transfer_pair_id.is_not(None),
+        exists(
+            select(1).where(
+                other_leg.transfer_pair_id == Transaction.transfer_pair_id,
+                other_leg.id != Transaction.id,
+            )
+        ),
+    )
+
+
+def moves_between_own_accounts() -> ColumnElement[bool]:
+    """SQL filter: the row is a transfer whatever its category: a leg of a
+    valid pair, or a side of a card payment.
+    """
+    return or_(has_valid_transfer_pair(), credit_card_payment_filter())
+
+
 def is_card_refund():
     """A credit the bank calls a refund (ADR 0083). Never NULL, so it can be
     negated."""
@@ -212,7 +238,7 @@ def is_paired_card_payment():
     between the user's own accounts, unless the bank calls it a refund."""
     return and_(
         Transaction.type == "credit",
-        Transaction.transfer_pair_id.is_not(None),
+        has_valid_transfer_pair(),
         not_(is_card_refund()),
     )
 
@@ -220,22 +246,15 @@ def is_paired_card_payment():
 def is_card_repayment():
     """A payment into a card: the credit leg of a transfer, which the bill
     totals net against older debt first (issue #668), or an unpaired credit
-    the bank calls a payment or that is filed in a transfer-like category,
-    which `counts_on_bill` keeps off the bill and leaves to the older debt.
-    A credit the bank calls a refund is neither."""
-    transfer_category = and_(
-        Transaction.category_id.is_not(None),
-        Transaction.category_id.in_(_transfer_category_ids()),
-    )
+    that is a card payment (`credit_card_payment_filter`), which
+    `counts_on_bill` keeps off the bill and leaves to the older debt. A
+    credit the bank calls a refund is neither, and nor is one the user filed
+    in a transfer-like category without it being a payment."""
     return and_(
         Transaction.type == "credit",
         Transaction.source != "opening_balance",
         not_(is_card_refund()),
-        or_(
-            Transaction.transfer_pair_id.is_not(None),
-            Transaction.card_credit_kind.is_not_distinct_from(CARD_PAYMENT),
-            transfer_category,
-        ),
+        moves_between_own_accounts(),
     )
 
 
@@ -400,10 +419,8 @@ def is_not_ignored(category_id=None):
 #
 # Aggregations do that with one LEFT JOIN: a plain row stays one row, a split
 # row becomes one row per line. Every amount summed after the join must then
-# be the line's share (`line_amount`, `line_amount_primary`), every count
-# must be `count(DISTINCT Transaction.id)`, and every category judgment
-# (`counts_as_pnl`, `is_transfer`, `spending_offset_filter` and the
-# `user_pnl_*` amounts) must be handed `line_category_id()`.
+# be the line's share (`line_amount`, `line_amount_primary`), and every count
+# must be `count(DISTINCT Transaction.id)`.
 #
 # Balances, bills, net worth and payee totals read the whole row and must
 # never join the lines.
@@ -417,12 +434,8 @@ def with_category_lines(stmt):
     return stmt.outerjoin(CATEGORY_LINE, CATEGORY_LINE.transaction_id == Transaction.id)
 
 
-@cached_expression
 def line_category_id():
-    """The category of a joined part: the line's, or the row's own.
-
-    Cached so the filters cached on their `category_id` argument see the
-    same expression on every call."""
+    """The category of a joined part: the line's, or the row's own."""
     return func.coalesce(CATEGORY_LINE.category_id, Transaction.category_id)
 
 
@@ -517,6 +530,27 @@ def _ignored_category_ids():
     return select(Category.id).where(Category.is_ignored.is_(True))
 
 
+def _in_transfer_category(category_id: SQLColumnExpression[uuid.UUID | None]) -> ColumnElement[bool]:
+    """SQL filter: the part is a transfer by its category. A card refund is
+    one under no category: it lowers spending wherever it is filed.
+    """
+    return and_(
+        category_id.is_not(None),
+        category_id.in_(_transfer_category_ids()),
+        not_(credit_card_refund_filter()),
+    )
+
+
+def _line_counts() -> ColumnElement[bool]:
+    """SQL filter: a category line is neither ignored nor a transfer. Only
+    inside a query that reads its `Transaction`.
+    """
+    return and_(
+        TransactionCategoryLine.category_id.not_in(_ignored_category_ids()),
+        not_(_in_transfer_category(TransactionCategoryLine.category_id)),
+    )
+
+
 def _money_back_category_ids():
     return select(Category.id).where(Category.is_income.is_(False))
 
@@ -527,7 +561,8 @@ def is_money_back(category_id):
 
     The category decides: a credit filed in a category without `is_income`
     gives money back to that category's spending and nets against it. A
-    credit in an income category, or with no category, is income. Pass
+    credit in an income category is income. With no category it is income,
+    except on a card, where one that is no payment is a refund. Pass
     `line_category_id()` after `with_category_lines`, as for
     `counts_as_pnl`.
 
@@ -536,8 +571,10 @@ def is_money_back(category_id):
     """
     own = and_(
         Transaction.type == "credit",
-        category_id.is_not(None),
-        category_id.in_(_money_back_category_ids()),
+        or_(
+            and_(category_id.is_not(None), category_id.in_(_money_back_category_ids())),
+            and_(category_id.is_(None), credit_card_refund_filter()),
+        ),
     )
     if not row_security.enabled():
         return own
@@ -583,6 +620,26 @@ def pnl_direction(tx_type: str, category: Optional[Category]) -> Optional[str]:
     return None
 
 
+async def card_refund_ids(
+    session: AsyncSession, transaction_ids: Iterable[uuid.UUID]
+) -> set[uuid.UUID]:
+    """The rows among `transaction_ids` that are money back with no category:
+    uncategorised card refunds. `money_back_ids` answers for categories.
+    """
+    ids = set(transaction_ids)
+    if not ids:
+        return set()
+    rows = await session.scalars(
+        select(Transaction.id).where(
+            Transaction.id.in_(ids),
+            Transaction.category_id.is_(None),
+            Transaction.has_category_lines.is_(False),
+            credit_card_refund_filter(),
+        )
+    )
+    return set(rows.all())
+
+
 async def money_back_ids(
     session: AsyncSession, category_ids: Iterable[Optional[uuid.UUID]]
 ) -> set[uuid.UUID]:
@@ -599,83 +656,60 @@ async def money_back_ids(
 def is_transfer(category_id):
     """SQL filter: the row (or part) is a transfer rather than income or expense.
 
-    Either both legs were matched (`transfer_pair_id` set), or the category
-    is flagged `treat_as_transfer` (one-sided movements such as an
-    investment application). `category_id` is `line_category_id()` after
-    `with_category_lines`, so a split row is judged part by part.
+    A leg of a valid pair and a side of a card payment are
+    (`moves_between_own_accounts`), and so is a part in a category flagged
+    `treat_as_transfer` (one-sided movements such as an investment
+    application), unless it is a card refund. `category_id` is
+    `line_category_id()` after `with_category_lines`, so a split row is
+    judged part by part. Never NULL.
     """
-    return or_(
-        Transaction.transfer_pair_id.is_not(None),
-        category_id.in_(_transfer_category_ids()),
-    )
+    return or_(moves_between_own_accounts(), _in_transfer_category(category_id))
 
 
 def is_not_transfer(category_id):
-    """SQL filter: the negation of `is_transfer`, safe for uncategorized rows.
-
-    `~is_transfer()` would also drop rows with no category: their
-    `category_id IN (...)` is NULL, so the whole negation is NULL.
-    """
-    return and_(
-        category_id.is_not(None),
-        category_id.in_(_transfer_category_ids()),
-        not_(credit_card_refund_filter(entity)),
-    )
-
-
-@cached_expression
-def is_transfer(category_id=None, entity: TransactionEntity = Transaction):
-    """SQL predicate: the row (or one part of a split row) moves money
-    between the user's own places, so P&L leaves it out of income and expense.
-
-    The transfer clauses of `counts_as_pnl`, kept apart so the Transfer
-    badge, the Type=Transfer filter and the calendar read the rule the
-    totals apply. A row is a transfer when it is:
-      - one leg of a valid pair. A `transfer_pair_id` whose second leg is
-        gone is not a transfer,
-      - either side of a credit-card repayment the payment classifier
-        recognises, even unpaired,
-      - in a `treat_as_transfer` category (a one-sided movement such as an
-        investment application), unless it is a card credit that is not a
-        repayment: that is a refund, and it offsets spending under any
-        category.
-
-    `category_id` is `line_category_id()` after `with_category_lines`, so a
-    split row is judged part by part; `None` means `entity.category_id`.
-    `entity` is an alias of `Transaction` when a query asks about a second
-    row it joined in.
-
-    Two-valued on every row. Without the IS NOT NULL guard an uncategorized
-    row would read NULL in the category clause, `NOT` keeps NULL, and
-    `counts_as_pnl` would drop the row from every total.
-    """
-    if category_id is None:
-        category_id = entity.category_id
-    return or_(
-        has_valid_transfer_pair(entity),
-        credit_card_payment_filter(entity),
-        _in_transfer_category(category_id, entity),
-    )
-
-
-def is_not_transfer(category_id=None, entity: TransactionEntity = Transaction):
-    """SQL filter: the negation of `is_transfer`, which is two-valued, so
-    uncategorized rows survive it."""
-    return not_(is_transfer(category_id, entity))
+    """SQL filter: the negation of `is_transfer`, safe for uncategorized rows."""
+    return not_(is_transfer(category_id))
 
 
 def is_transfer_row():
-    """SQL filter for a transaction *list*: the row is a paired transfer, or
-    its category or any of its category lines is transfer-like. A list shows
-    whole rows, so it cannot join the lines."""
+    """SQL filter for a transaction *list*: the row is a transfer, or any of
+    its category lines is transfer-like. A list shows whole rows, so it
+    cannot join the lines.
+    """
     shared = []
     if row_security.enabled():
         shared.append(shared_row_where(lambda c: or_(c.transfer, c.transfer_amount.is_not(None))))
     return or_(
         is_transfer(Transaction.category_id),
-        any_line_in(_transfer_category_ids()),
+        and_(any_line_in(_transfer_category_ids()), not_(credit_card_refund_filter())),
         *shared,
     )
+
+
+async def transfer_ids(
+    session: AsyncSession, transaction_ids: list[uuid.UUID]
+) -> set[uuid.UUID]:
+    """The rows among ``transaction_ids`` that leave the totals as a transfer:
+    `is_transfer` for the row or, for a split row, for every one of its lines.
+    A list badges these; `is_transfer_row` also finds a row with only some
+    transfer lines.
+    """
+    if not transaction_ids:
+        return set()
+    other_line = exists().where(
+        TransactionCategoryLine.transaction_id == Transaction.id,
+        not_(_in_transfer_category(TransactionCategoryLine.category_id)),
+    )
+    result = await session.execute(
+        select(Transaction.id).where(
+            Transaction.id.in_(transaction_ids),
+            or_(
+                is_transfer(Transaction.category_id),
+                and_(Transaction.has_category_lines.is_(True), not_(other_line)),
+            ),
+        )
+    )
+    return set(result.scalars())
 
 
 def shared_classification():
@@ -708,19 +742,16 @@ def counts_as_pnl(category_id):
     """SQL filter: True when a transaction (or one part of a split
     transaction) should contribute to income/expense totals.
 
-    Pass `line_category_id()` after `with_category_lines`, so a split row's
-    transfer-like or ignored parts drop out alone. The row's own category
-    (`Transaction.category_id`, or `None` for `entity.category_id`) is only
-    right where the rows cannot be split (group-split shares, for instance);
-    the pair, card, ignored, `exclude_from_pnl` and settlement clauses always
-    read the whole row.
+    `category_id` is required on purpose: pass `line_category_id()` after
+    `with_category_lines`, so a split row's transfer-like or ignored parts
+    drop out alone. Passing `Transaction.category_id` is only right where
+    the rows cannot be split (group-split shares, for instance).
 
     Excludes:
       - transfers, as `is_transfer` defines them,
       - transactions flagged `is_ignored=True` (user-marked as not to be reported),
       - transactions flagged `exclude_from_pnl=True` (kept in balance,
         omitted from income and expense calculations),
-      - settlement debits,
       - parts in categories flagged `is_ignored=True` (user-marked as not to be reported).
 
     Does NOT exclude `source='opening_balance'` — callers that already
@@ -746,9 +777,9 @@ def counts_as_pnl(category_id):
 
         shared_outside.append(~shared_row_where(out))
     return and_(
-        not_(is_transfer(category_id, entity)),
-        entity.is_ignored.is_(False),
-        entity.exclude_from_pnl.is_(False),
+        not_(is_transfer(category_id)),
+        Transaction.is_ignored.is_(False),
+        Transaction.exclude_from_pnl.is_(False),
         # Settlement *debits* are repayments of debts that were already
         # booked as an expense via the share. Counting them would
         # double-count. Settlement *credits*, however, represent the
@@ -756,9 +787,84 @@ def counts_as_pnl(category_id):
         # over-recorded expense from when the receiver paid the full
         # parent transaction. So we keep credits, drop debits.
         ~and_(Transaction.source == "settlement", Transaction.type == "debit"),
-        or_(category_id.is_(None), category_id.not_in(_non_pnl_category_ids())),
+        or_(category_id.is_(None), category_id.not_in(_ignored_category_ids())),
         *shared_outside,
     )
+
+
+class _PnlFacts(NamedTuple):
+    moves_between_own_accounts: bool
+    card_refund: bool
+
+
+_FACTS = "pnl_facts"
+
+
+async def load_pnl_facts(session: AsyncSession, rows: Iterable[Transaction]) -> None:
+    """Mark loaded rows with what only SQL knows of them, in one query: the
+    other leg of a pair, and the account type behind the card rules.
+
+    `user_pnl_parts` and everything built on it, `part_is_transfer` and
+    `part_pnl_direction` read it and raise without it. It is as old as the
+    call: load again after an edit.
+    """
+    by_id = {row.id: row for row in rows}
+    if not by_id:
+        return
+    result = await session.execute(
+        select(Transaction.id, moves_between_own_accounts(), credit_card_refund_filter())
+        .where(Transaction.id.in_(list(by_id)))
+    )
+    for row_id, moves, refund in result.all():
+        by_id[row_id].__dict__[_FACTS] = _PnlFacts(bool(moves), bool(refund))
+
+
+def _facts(tx: Transaction) -> _PnlFacts:
+    facts: _PnlFacts | None = tx.__dict__.get(_FACTS)
+    if facts is None:
+        msg = "call load_pnl_facts on the row before asking how it counts"
+        raise LookupError(msg)
+    return facts
+
+
+def part_is_transfer(tx: Transaction, category: Category | None) -> bool:
+    """Python twin of `is_transfer` for one part of a loaded row."""
+    facts = _facts(tx)
+    return facts.moves_between_own_accounts or bool(
+        category and category.treat_as_transfer and not facts.card_refund
+    )
+
+
+def _part_counts(tx: Transaction, category: Category | None) -> bool:
+    return not part_is_transfer(tx, category) and not (category and category.is_ignored)
+
+
+@functools.cache
+def _uncategorised_refund() -> Category:
+    """What an uncategorised card refund has for a category in
+    `user_pnl_parts`: money back, so `pnl_direction` needs no row.
+    """
+    stand_in = SimpleNamespace(
+        name="Uncategorized", icon="circle-help", color="#6B7280",
+        is_income=False, treat_as_transfer=False, is_ignored=False,
+    )
+    return cast("Category", stand_in)
+
+
+def _category_as_read(tx: Transaction, category: Category | None) -> Category | None:
+    if category is None and _facts(tx).card_refund:
+        return _uncategorised_refund()
+    return category
+
+
+def part_pnl_direction(tx: Transaction, category: Category | None) -> str | None:
+    """`counts_as_pnl` and `is_money_back` for one part of a loaded row: the
+    total the part counts in, "income" or "expense", or None for a transfer
+    or ignored part. What leaves a whole row out is `user_pnl_parts`'s.
+    """
+    if not _part_counts(tx, category):
+        return None
+    return pnl_direction(tx.type, _category_as_read(tx, category))
 
 
 def user_pnl_parts(tx: Transaction) -> list[tuple[Optional[uuid.UUID], Optional[Category], Decimal]]:
@@ -767,26 +873,24 @@ def user_pnl_parts(tx: Transaction) -> list[tuple[Optional[uuid.UUID], Optional[
     Returns the parts of `tx` that count toward the user's P/L as
     `(category_id, category, ratio)`, where `ratio` is the part's share of
     the transaction: one entry with ratio 1 for a plain row, one per counted
-    line for a split row, nothing when the row does not count. The row must
-    have `category` loaded (lines load their category themselves).
+    line for a split row, nothing when the row does not count. The category
+    is the one to hand `pnl_direction`. The row must have `category` loaded
+    (lines load their category themselves) and its facts (`load_pnl_facts`).
     """
-    if (
-        tx.transfer_pair_id
-        or tx.is_ignored
-        or tx.exclude_from_pnl
-        or tx.source == "settlement"
-    ):
+    if tx.is_ignored or tx.exclude_from_pnl or tx.source == "settlement":
         return []
 
     if not tx.has_category_lines or not tx.category_lines:
-        return [(tx.category_id, tx.category, Decimal("1"))] if category_counts_as_pnl(tx.category) else []
+        if not _part_counts(tx, tx.category):
+            return []
+        return [(tx.category_id, _category_as_read(tx, tx.category), Decimal("1"))]
     total = abs(Decimal(str(tx.amount)))
     if not total:
         return []
     return [
         (line.category_id, line.category, Decimal(str(line.amount)) / total)
         for line in tx.category_lines
-        if category_counts_as_pnl(line.category)
+        if _part_counts(tx, line.category)
     ]
 
 
@@ -851,7 +955,7 @@ def line_cents_after_share(
     other members' part of a group split does (`share_by_line`)."""
     lines = tx.category_lines
     amounts = [Decimal(str(line.amount)) for line in lines]
-    counts = [category_counts_as_pnl(line.category) for line in lines]
+    counts = [_part_counts(tx, line.category) for line in lines]
     cents = line_cents(amount, amounts)
     if share == 1:
         return cents
@@ -887,7 +991,7 @@ def split_by_direction(
         income_share, expense_share = user_pnl_directions(tx)
         return amount * share * income_share, amount * share * expense_share
     lines = tx.category_lines
-    counts = [category_counts_as_pnl(line.category) for line in lines]
+    counts = [_part_counts(tx, line.category) for line in lines]
     cents = line_cents_after_share(tx, amount, share, whole_row=bool(share != 1 and tx.splits))
     income = expense = Decimal("0")
     for line, part, counted in zip(lines, cents, counts):
@@ -924,28 +1028,21 @@ def counts_on_bill(net_payments: bool = False):
         left after the payment settles any debt that was already
         outstanding (banks apply repayments oldest first), see
         `get_account_summary`.
+      - credits that are a card payment (`credit_card_payment_filter`),
+        even unpaired (the payer's account isn't connected, the amount
+        doesn't match exactly, or it was a partial payment): letting one
+        through would net a repayment against new debt,
       - settlement debits (a repayment of a share already booked),
       - rows the user flagged `is_ignored`, on the transaction or its
         category. Those leave the account balance too, so dropping them
         from the bill keeps the card's two numbers telling one story.
 
-    Kept in, and this is the whole point of the helper:
-      - `treat_as_transfer` categories. Buying an investment or paying a
-        consortium installment with the card still lands on the statement,
-        so a charge doesn't stop being owed to the bank because of how it
-        was tagged afterwards (issue #647).
-      - rows flagged `exclude_from_pnl`. Its canonical use is a work
-        expense paid on a personal card and reimbursed later — and the
-        bank bills the whole card either way.
-
-    What the bank says a credit is comes before both the pair and the
-    category (`card_credit_kind`, ADR 0083): a refund counts here however
-    it was filed or paired, and an unpaired payment stays off the bill even
-    with no category. When the bank doesn't say, the category rule is a
-    judgment call: dropping transfer-tagged credits errs toward the more
-    common case (an unmatched payment silently shrinking the bill every
-    cycle) over the rarer one (a refund of a transfer-tagged purchase
-    failing to shrink it back).
+    `treat_as_transfer` categories stay in. Buying an investment or paying a
+    consortium installment with the card still lands on the statement
+    (issue #647), and upstream's reading of a credit filed that way as a
+    payment (#649) is not needed where the payment classifier tells one
+    apart: a refund filed under a transfer-like category shrinks the bill,
+    as it does in P&L.
 
     Deliberately spelled out rather than defined as "`counts_as_pnl`
     minus a clause": a filter for what a *report* excludes will keep
@@ -956,23 +1053,13 @@ def counts_on_bill(net_payments: bool = False):
     ignored_category = Transaction.category_id.in_(
         select(Category.id).where(Category.is_ignored.is_(True))
     )
-    transfer_category = Transaction.category_id.in_(
-        select(Category.id).where(Category.treat_as_transfer.is_(True))
-    )
-    transfer_clause = or_(Transaction.transfer_pair_id.is_(None), is_card_refund())
-    category_clause = or_(
-        Transaction.type == "debit",
-        is_card_refund(),
-        and_(
-            Transaction.card_credit_kind.is_distinct_from(CARD_PAYMENT),
-            or_(Transaction.category_id.is_(None), ~transfer_category),
-        ),
-    )
+    transfer_clause = or_(not_(has_valid_transfer_pair()), is_card_refund())
+    payment_clause = or_(Transaction.type == "debit", not_(credit_card_payment_filter()))
     if net_payments:
-        # Neither the pair itself nor a transfer-like category on it can
-        # keep a paired payment off the bill.
+        # The pair proves the money moved between the user's own accounts, so
+        # neither it nor the payment classifier keeps that payment off.
         transfer_clause = or_(transfer_clause, is_paired_card_payment())
-        category_clause = or_(category_clause, is_paired_card_payment())
+        payment_clause = or_(payment_clause, is_paired_card_payment())
     return and_(
         transfer_clause,
         Transaction.is_ignored.is_(False),
@@ -982,8 +1069,7 @@ def counts_on_bill(net_payments: bool = False):
     )
 
 
-@cached_expression
-def counts_as_user_pnl(category_id=None, entity: TransactionEntity = Transaction):
+def counts_as_user_pnl(category_id):
     """SQL filter for *user-level* P/L (dashboard, reports, budgets).
 
     Stricter than `counts_as_pnl`: also drops settlement *credits*. Under
@@ -993,13 +1079,12 @@ def counts_as_user_pnl(category_id=None, entity: TransactionEntity = Transaction
     track real cash through the account, not user P/L.
     """
     return and_(
-        counts_as_pnl(category_id, entity),
-        entity.source != "settlement",
+        counts_as_pnl(category_id),
+        Transaction.source != "settlement",
     )
 
 
-@cached_expression
-def counts_as_user_pnl_row(entity: TransactionEntity = Transaction):
+def counts_as_user_pnl_row():
     """SQL filter for a transaction *list*: the row counts toward the user's
     P/L, judging a split row by its parts (it counts when any part does).
     A list shows whole rows, so it cannot join the lines."""
@@ -1008,41 +1093,37 @@ def counts_as_user_pnl_row(entity: TransactionEntity = Transaction):
         # The lines of a row shared from another workspace are hidden.
         shared.append(shared_row_where(lambda c: c.lines_counting.is_(True)))
     return and_(
-        counts_as_user_pnl(entity.category_id, entity),
-        or_(entity.has_category_lines.is_(False), _any_counted_line(entity)),
-    )
-
-
-def _any_counted_line(entity: TransactionEntity, *conditions):
-    """Some category line of the row passes the category clauses of
-    `counts_as_pnl` (and `conditions`); the row-level clauses are the
-    caller's."""
-    line_category = TransactionCategoryLine.category_id
-    return exists().where(
-        TransactionCategoryLine.transaction_id == entity.id,
-        not_(_in_transfer_category(line_category, entity)),
-        line_category.not_in(_ignored_category_ids()),
-        *conditions,
-    )
-
-
-def in_user_pnl_group_row(pnl_group: str):
-    """SQL filter for a transaction *list*: the row, or for a split row any
-    of its counted parts, falls in the `user_pnl_group` `pnl_group`. A split
-    credit can hold an income part and a spending-offset part, so it is
-    listed under both. Pair with `counts_as_user_pnl_row`."""
-    return or_(
-        and_(
+        counts_as_user_pnl(Transaction.category_id),
+        or_(
             Transaction.has_category_lines.is_(False),
-            user_pnl_group(Transaction.category_id) == pnl_group,
-        ),
-        and_(
-            Transaction.has_category_lines.is_(True),
-            _any_counted_line(
-                Transaction,
-                user_pnl_group(TransactionCategoryLine.category_id) == pnl_group,
+            exists().where(
+                TransactionCategoryLine.transaction_id == Transaction.id,
+                _line_counts(),
             ),
             *shared,
+        ),
+    )
+
+
+def in_user_pnl_group_row(pnl_group: str) -> ColumnElement[bool]:
+    """SQL filter for a transaction *list*: the row, or for a split row any
+    of its counted parts, falls in `pnl_group`: "income", or "expenses" for
+    debits and money back. A split credit can hold both, so it is listed
+    under each. Pair with `counts_as_user_pnl_row`.
+    """
+
+    def in_group(category_id: SQLColumnExpression[uuid.UUID | None]) -> ColumnElement[bool]:
+        return is_income(category_id) if pnl_group == "income" else not_(is_income(category_id))
+
+    return or_(
+        and_(Transaction.has_category_lines.is_(False), in_group(Transaction.category_id)),
+        and_(
+            Transaction.has_category_lines.is_(True),
+            exists().where(
+                TransactionCategoryLine.transaction_id == Transaction.id,
+                _line_counts(),
+                in_group(TransactionCategoryLine.category_id),
+            ),
         ),
     )
 
@@ -1258,8 +1339,9 @@ async def credit_lines(
             TransactionCategoryLine.transaction_id,
             TransactionCategoryLine.category_id,
             TransactionCategoryLine.amount,
-            TransactionCategoryLine.category_id.not_in(_non_pnl_category_ids()),
+            _line_counts(),
         )
+        .join(Transaction, Transaction.id == TransactionCategoryLine.transaction_id)
         .where(TransactionCategoryLine.transaction_id.in_(ids))
         .order_by(TransactionCategoryLine.transaction_id, TransactionCategoryLine.position)
     )
@@ -1356,9 +1438,9 @@ async def owner_split_offset_pnl_parts(
     money_back = await money_back_ids(
         session,
         [row.category_id for row in rows if row.type == "credit"]
-        + [cat for parts_ in lines.values() for cat, _amount, _counts in parts_]
-        + [part.category_id for part in parts if part.type == part.row_type == "credit"],
+        + [cat for parts_ in lines.values() for cat, _amount, _counts in parts_],
     )
+    refunds = await card_refund_ids(session, [row.id for row in rows if row.type == "credit"])
     rates: dict[tuple[str, date], Optional[Decimal]] = {}
     income_total = Decimal("0")
     expense_total = Decimal("0")
@@ -1369,7 +1451,7 @@ async def owner_split_offset_pnl_parts(
             continue
         if row.type == "credit":
             for cat_id, part_share in share_by_line(row.category_id, share, lines.get(row.id)):
-                if cat_id in money_back:
+                if cat_id in money_back or row.id in refunds:
                     expense_total -= part_share
                     money_back_total += part_share
                 else:
@@ -1379,7 +1461,7 @@ async def owner_split_offset_pnl_parts(
     for part in parts:
         if part.type != "credit":
             expense_total += part.amount
-        elif part.row_type == "credit" and part.category_id in money_back:
+        elif part.row_type == "credit" and part.money_back:
             expense_total -= part.amount
             money_back_total += part.amount
         else:
@@ -1425,9 +1507,9 @@ async def owner_split_offset_by_category(
     money_back = await money_back_ids(
         session,
         [row.category_id for row in rows if row.type == "credit"]
-        + [cat for parts_ in lines.values() for cat, _amount, _counts in parts_]
-        + [part.category_id for part in parts if part.type == part.row_type == "credit"],
+        + [cat for parts_ in lines.values() for cat, _amount, _counts in parts_],
     )
+    refunds = await card_refund_ids(session, [row.id for row in rows if row.type == "credit"])
     rates: dict[tuple[str, date], Optional[Decimal]] = {}
     totals: dict = {}
     for row in rows:
@@ -1440,12 +1522,12 @@ async def owner_split_offset_by_category(
         # A money-back credit nets the category (#1177): its others' share
         # comes off by adding back.
         for cat_id, part_share in share_by_line(row.category_id, share, lines.get(row.id)):
-            if cat_id in money_back:
+            if cat_id in money_back or row.id in refunds:
                 totals[cat_id] = totals.get(cat_id, Decimal("0")) - part_share
     for part in parts:
         if part.type == "debit":
             amount = part.amount
-        elif part.row_type == "credit" and part.category_id in money_back:
+        elif part.row_type == "credit" and part.money_back:
             amount = -part.amount
         else:
             continue
@@ -1518,40 +1600,18 @@ async def forecast_owner_share_fractions(
         .outerjoin(Group, Group.id == GroupMember.group_id)
         .where(
             or_(
-                GroupMember.linked_user_id == viewer,
-                and_(GroupMember.is_self.is_(True), Group.user_id == viewer),
+                GroupMember.linked_user_id == user_id,
+                and_(GroupMember.is_self == True, Group.user_id == user_id),
             )
         )
-        .correlate(Transaction)
     )
-    magnitude = func.nullif(func.abs(Transaction.amount), 0)
-    others = (
-        select(func.sum(TransactionSplit.share_amount))
+    result = await session.execute(
+        select(TransactionSplit.transaction_id, func.sum(TransactionSplit.share_amount))
         .where(
-            TransactionSplit.transaction_id == Transaction.id,
-            TransactionSplit.group_member_id.not_in(viewer_member_ids),
+            TransactionSplit.transaction_id.in_(list(own_rows)),
+            TransactionSplit.group_member_id.notin_(viewer_member_ids),
         )
-        .correlate(Transaction)
-        .scalar_subquery()
-    )
-    owned = 1 - func.coalesce(others / magnitude, 0)
-    if viewer_id is None:
-        return type_coerce(owned, Numeric())
-    viewer_share = (
-        select(func.sum(TransactionSplit.share_amount))
-        .where(
-            TransactionSplit.transaction_id == Transaction.id,
-            TransactionSplit.group_member_id.in_(viewer_member_ids),
-        )
-        .correlate(Transaction)
-        .scalar_subquery()
-    )
-    return type_coerce(
-        case(
-            (Transaction.user_id == viewer_id, owned),
-            else_=func.coalesce(viewer_share / magnitude, 1),
-        ),
-        Numeric(),
+        .group_by(TransactionSplit.transaction_id)
     )
 
     for tx_id, others in result.all():
@@ -1724,16 +1784,11 @@ async def viewer_shared_pnl(
     primary_currency: Optional[str] = None,
     exclude_workspace_id: Optional[uuid.UUID] = None,
 ) -> tuple[float, float]:
-    """Return (income, expense) totals contributed by transactions of other
-    workspaces that the viewer doesn't own but participates in via a group
-    split: the Split Projection. Rows of `workspace_id`, the workspace being
-    viewed, are left out; its readers count them through
-    `viewer_share_of_row`.
+    """Return (income, expense) totals contributed by transactions the
+    viewer doesn't own but participates in via a group split.
 
     Concert tickets paid by a friend show up as the viewer's share in
     their own spending picture — without inflating account balances.
-    Shares follow the parent's classification, so the viewer's part of a
-    refund on that expense comes back as negative expense, not income.
 
     `exclude_workspace_id` leaves out transactions of that workspace, for
     callers whose base total already counts them there.
@@ -1776,14 +1831,13 @@ async def viewer_shared_spending_by_category(
     month_end: date,
     use_effective_date: bool = False,
     primary_currency: Optional[str] = None,
-    posted_only: bool = True,
-    *,
-    workspace_id: uuid.UUID,
+    exclude_workspace_id: Optional[uuid.UUID] = None,
 ) -> dict:
     """Return {category_id (uuid|None): total_share_expense_float} for
-    transactions of other workspaces where the viewer participates via a
-    group split, leaving out `workspace_id` as `viewer_shared_pnl` does. A
-    share of a spending-offset credit counts negative, as there.
+    transactions where the viewer participates via a group split.
+
+    `exclude_workspace_id` leaves out transactions of that workspace, for
+    callers that already count them there.
 
     With `primary_currency`, totals are in that currency as in
     :func:`viewer_shared_pnl`; otherwise raw nominal sums (single-currency
@@ -1825,7 +1879,7 @@ def any_unmapped_pnl_line(mapped_category_ids: Iterable[uuid.UUID]):
     mapped = list(mapped_category_ids)
     clauses = [
         TransactionCategoryLine.transaction_id == Transaction.id,
-        TransactionCategoryLine.category_id.not_in(_non_pnl_category_ids()),
+        _line_counts(),
     ]
     if mapped:
         clauses.append(TransactionCategoryLine.category_id.notin_(mapped))
@@ -1989,130 +2043,37 @@ async def matching_foreign_category_ids(
     }
 
 
-@cached_expression
-def has_valid_transfer_pair(entity: TransactionEntity = Transaction):
-    """SQL predicate requiring a second transaction with the same pair id."""
-    counterpart = aliased(Transaction)
-    return and_(
-        entity.transfer_pair_id.is_not(None),
-        exists(
-            select(1).where(
-                counterpart.transfer_pair_id == entity.transfer_pair_id,
-                counterpart.id != entity.id,
-            )
-        ),
-    )
+def has_transfer_part_row() -> ColumnElement[bool]:
+    return is_transfer_row()
 
 
-@cached_expression
-def spending_offset_filter(category_id=None):
-    """SQL predicate for a credit (or one part of it) that gives money back
-    on spending.
-
-    The category the user chose decides: a credit filed under any category
-    not flagged `is_income` (a refund, an employer reimbursement, a friend
-    paying back their half) nets against that category. Uncategorized credits
-    have no such signal, so only card refunds offset; the rest stay income.
-
-    `category_id` is the one `counts_as_pnl` judges: `line_category_id()`
-    after `with_category_lines`, so each part of a split credit is income or
-    an offset by its own category, or `Transaction.category_id` where rows
-    cannot be split. `None` means the row's own category.
-    """
+def user_pnl_income_amount(
+    amount_expr: SQLColumnExpression[Decimal], category_id: SQLColumnExpression[uuid.UUID | None] | None = None
+) -> ColumnElement[Decimal]:
     if category_id is None:
         category_id = Transaction.category_id
-    return and_(
-        Transaction.type == "credit",
-        ~credit_card_payment_filter(),
-        or_(
-            # The IS NOT NULL guard keeps this two-valued: a bare NULL IN (...)
-            # is NULL, and negating it would drop the credit from income too.
-            and_(
-                category_id.is_not(None),
-                category_id.in_(
-                    select(Category.id).where(Category.is_income.is_(False))
-                ),
-            ),
-            and_(category_id.is_(None), credit_card_refund_filter()),
-        ),
+    return income_amount(category_id, func.abs(amount_expr))
+
+
+def user_pnl_expense_amount(
+    amount_expr: SQLColumnExpression[Decimal], category_id: SQLColumnExpression[uuid.UUID | None] | None = None
+) -> ColumnElement[Decimal]:
+    if category_id is None:
+        category_id = Transaction.category_id
+    return case(
+        (Transaction.type == "debit", func.abs(amount_expr)),
+        else_=-money_back_amount(category_id, func.abs(amount_expr)),
     )
 
 
-def user_pnl_income_amount(amount_expr, category_id=None):
-    """Income amount, leaving out credits that offset spending. `category_id`
-    as in `spending_offset_filter`."""
+def user_pnl_group(category_id: SQLColumnExpression[uuid.UUID | None] | None = None) -> ColumnElement[str]:
+    if category_id is None:
+        category_id = Transaction.category_id
     return case(
-        (
-            and_(Transaction.type == "credit", ~spending_offset_filter(category_id)),
-            func.abs(amount_expr),
-        ),
-        else_=0,
-    )
-
-
-def user_pnl_expense_amount(amount_expr, category_id=None):
-    """Expense amount, with spending offsets reducing rather than inflating it.
-    `category_id` as in `spending_offset_filter`."""
-    return case(
-        (
-            Transaction.type == "debit",
-            func.abs(amount_expr),
-        ),
-        (
-            spending_offset_filter(category_id),
-            -func.abs(amount_expr),
-        ),
-        else_=0,
-    )
-
-
-def user_pnl_group(category_id=None):
-    """Map spending-offset credits into the expense group for category reporting.
-    `category_id` as in `spending_offset_filter`."""
-    return case(
-        (spending_offset_filter(category_id), "expenses"),
+        (is_money_back(category_id), "expenses"),
         (Transaction.type == "credit", "income"),
         else_="expenses",
     )
-
-
-def _in_transfer_category(category_id, entity: TransactionEntity):
-    """The category clause of `is_transfer`: a `treat_as_transfer` category,
-    unless the row is a card credit that is not a repayment (a refund, which
-    offsets spending under any category)."""
-    return and_(
-        category_id.is_not(None),
-        category_id.in_(_transfer_category_ids()),
-        not_(credit_card_refund_filter(entity)),
-    )
-
-
-def has_transfer_part_row():
-    """SQL filter for the Type=Transfer *list*: `is_transfer` for the whole
-    row, or for any of its category lines. Wider than `is_transfer_row`, so a
-    split row's transfer part can be found; the list's footer then sums only
-    the parts that are transfers."""
-    return or_(
-        is_transfer(Transaction.category_id),
-        and_(
-            any_line_in(_transfer_category_ids()),
-            not_(credit_card_refund_filter()),
-        ),
-    )
-
-
-async def transfer_ids(
-    session: AsyncSession, transaction_ids: list[uuid.UUID]
-) -> set[uuid.UUID]:
-    """The rows among ``transaction_ids`` that `is_transfer_row` holds for."""
-    if not transaction_ids:
-        return set()
-    result = await session.execute(
-        select(Transaction.id).where(
-            Transaction.id.in_(transaction_ids), is_transfer_row()
-        )
-    )
-    return set(result.scalars())
 
 
 def viewer_share_of_row(viewer_id: Optional[uuid.UUID] = None):

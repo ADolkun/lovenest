@@ -243,7 +243,6 @@ async def test_a_counterpart_a_sync_shrank_is_scaled_down(session, test_user, ma
     [
         {"is_ignored": True},
         {"exclude_from_pnl": True},
-        {"transfer_pair_id": uuid.uuid4()},
     ],
 )
 async def test_an_allocation_counts_only_while_both_rows_do(

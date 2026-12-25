@@ -4,22 +4,10 @@ import functools
 import re
 
 from sqlalchemy import and_, func, or_, select
-from sqlalchemy.orm.util import AliasedClass
 from sqlalchemy.sql.elements import ColumnElement
 
 from app.models.account import Account
-from app.models.transaction import Transaction
-
-# The SQL predicates below read `Transaction` unless handed an alias, which is
-# how a query asks the same question about a second row it has joined in.
-TransactionEntity = type[Transaction] | AliasedClass[Transaction]
-
-# P&L queries nest these builders dozens of times; rebuilding the trees per
-# call dominated report time. SQL expressions are immutable, so sharing one is
-# safe as long as the builder reads nothing but its arguments. Bounded because
-# a query may pass its own aliased(Transaction), which never recurs.
-cached_expression = functools.lru_cache(maxsize=8)
-
+from app.models.transaction import CARD_PAYMENT, CARD_REFUND, Transaction
 
 _BANK_DEBIT_CARD_PAYMENT_MARKERS = (
     ("CHASE CREDIT CRD", "AUTOPAY"),
@@ -112,48 +100,59 @@ def credit_card_issuer(description: str, account_name: str = "") -> str | None:
     )
 
 
-@cached_expression
-def credit_card_payment_filter(entity: TransactionEntity = Transaction) -> ColumnElement[bool]:
-    """SQL predicate equivalent of :func:`is_credit_card_payment`."""
-    account_is_card = entity.account_id.in_(select(Account.id).where(Account.type == "credit_card"))
+# P&L queries nest these two dozens of times; rebuilding the trees per call
+# dominated report time. SQL expressions are immutable, so one is shared.
+@functools.cache
+def credit_card_payment_filter() -> ColumnElement[bool]:
+    """SQL predicate: the row is a side of a credit-card payment. Never NULL.
+
+    What the bank calls a card credit comes first (`card_credit_kind`, ADR
+    0083); without its word, the description decides, as in
+    :func:`is_credit_card_payment`.
+    """
+    account_is_card = Transaction.account_id.in_(select(Account.id).where(Account.type == "credit_card"))
 
     def marker_filter(groups: tuple[tuple[str, ...], ...]) -> ColumnElement[bool]:
-        return or_(*(and_(*(entity.description.ilike(f"%{marker}%") for marker in group)) for group in groups))
+        return or_(*(and_(*(Transaction.description.ilike(f"%{marker}%") for marker in group)) for group in groups))
 
-    return or_(
+    by_description = or_(
         and_(
             account_is_card,
-            entity.type == "credit",
+            Transaction.type == "credit",
             or_(
                 marker_filter(_CARD_CREDIT_PAYMENT_MARKERS),
-                func.upper(func.trim(entity.description)) == "BILL PAYMENT",
+                func.upper(func.trim(Transaction.description)) == "BILL PAYMENT",
             ),
         ),
         and_(
             ~account_is_card,
-            entity.type == "debit",
+            Transaction.type == "debit",
             or_(
                 marker_filter(_BANK_DEBIT_CARD_PAYMENT_MARKERS),
-                func.upper(func.trim(entity.description)) == "CAPITAL ONE",
+                func.upper(func.trim(Transaction.description)) == "CAPITAL ONE",
                 and_(
-                    entity.description.ilike("%BILT CARD%"),
-                    entity.description.ilike("%PMT%"),
-                    ~entity.description.ilike("%HOUSING%"),
-                    ~entity.description.ilike("%RENT%"),
+                    Transaction.description.ilike("%BILT CARD%"),
+                    Transaction.description.ilike("%PMT%"),
+                    ~Transaction.description.ilike("%HOUSING%"),
+                    ~Transaction.description.ilike("%RENT%"),
                 ),
             ),
         ),
     )
+    return or_(
+        and_(Transaction.type == "credit", Transaction.card_credit_kind.is_not_distinct_from(CARD_PAYMENT)),
+        and_(by_description, Transaction.card_credit_kind.is_distinct_from(CARD_REFUND)),
+    )
 
 
-@cached_expression
-def credit_card_refund_filter(entity: TransactionEntity = Transaction) -> ColumnElement[bool]:
+@functools.cache
+def credit_card_refund_filter() -> ColumnElement[bool]:
     """SQL predicate for card credits that are refunds, not repayments."""
-    account_is_card = entity.account_id.in_(select(Account.id).where(Account.type == "credit_card"))
+    account_is_card = Transaction.account_id.in_(select(Account.id).where(Account.type == "credit_card"))
     return and_(
         account_is_card,
-        entity.type == "credit",
-        ~credit_card_payment_filter(entity),
+        Transaction.type == "credit",
+        ~credit_card_payment_filter(),
     )
 
 
