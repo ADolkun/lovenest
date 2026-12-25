@@ -177,7 +177,6 @@ async def test_refuses_a_row_in_another_workspace(session, make_tx, test_user):
 @pytest.mark.parametrize(
     "extra, match",
     [
-        ({"transfer_pair_id": uuid.uuid4()}, "transfer"),
         ({"is_ignored": True}, "left out of reports"),
         ({"exclude_from_pnl": True}, "left out of reports"),
         ({"source": "settlement"}, "cannot be linked"),

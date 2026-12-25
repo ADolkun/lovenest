@@ -8,7 +8,7 @@ still give the same income and the same expenses:
 - a credit in an income category is income (Lovenest ADR 0011),
 - a credit in a spending category, and an uncategorized card refund, lower
   spending instead (Lovenest ADR 0011),
-- a reimbursement linked to the expense it repays leaves both (Lovenest ADR 0012),
+- a reimbursement linked to the expense it repays leaves both (ADR 0033),
 - a row split across categories counts part by part,
 - a valid transfer pair counts for nothing,
 - a group-split expense counts only its owner's share.
@@ -31,9 +31,9 @@ from app.models.account import Account
 from app.models.budget import Budget
 from app.models.category import Category
 from app.models.group import Group, GroupMember
+from app.models.reimbursement_allocation import ReimbursementAllocation
 from app.models.transaction import Transaction
 from app.models.transaction_category_line import TransactionCategoryLine
-from app.models.transaction_reimbursement import TransactionReimbursement
 from app.models.transaction_split import TransactionSplit
 from app.models.user import User
 from app.models.workspace import Workspace, WorkspaceMember
@@ -122,12 +122,7 @@ async def month_of_cases(
     )
     await session.flush()
     session.add(
-        TransactionReimbursement(
-            workspace_id=ws,
-            reimbursement_id=repayment.id,
-            expense_id=flight.id,
-            amount=Decimal("300"),
-        )
+        ReimbursementAllocation(workspace_id=ws, anchor_id=flight.id, counterpart_id=repayment.id, amount=Decimal(300))
     )
     session.add_all(
         [
