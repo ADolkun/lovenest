@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.app_clock import app_today
 from app.models.account import Account
 from app.models.asset import Asset
 from app.models.asset_value import AssetValue
@@ -999,6 +1000,21 @@ async def test_get_account_summary_keeps_pending_for_credit_card(session: AsyncS
     # P&L still waits for the charge to settle.
     assert summary["monthly_expenses"] == pytest.approx(0.0)
     assert summary["projected_expenses"] == pytest.approx(20.0)
+
+
+async def test_get_account_summary_pending_card_refund_is_no_projected_income(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+) -> None:
+    """A refund lowers the bill, so it is not income as well, pending or posted."""
+    account = await _make_account(session, test_user.id, "Refund CC", acc_type="credit_card")
+    today = app_today()
+    await _add_txn(session, test_user.id, account.id, 100, "debit", today)
+    await _add_txn(session, test_user.id, account.id, 30, "credit", today, status="pending")
+
+    summary = await get_account_summary(session, account.id, test_workspace.id)
+
+    assert summary is not None
+    assert (summary["projected_income"], summary["projected_expenses"]) == (0.0, pytest.approx(70.0))
 
 
 @pytest.mark.asyncio
