@@ -206,7 +206,7 @@ async def test_deleting_a_schedule_author_preserves_and_continues_billing(
         author_id = author.id
         await session.commit()
 
-        assert await admin_service.delete_user(session, author_id, admin.id)
+        assert await admin_service.delete_user(session, author_id, admin.id, reason="Support ticket 12")
         await session.refresh(schedule)
         assert await session.get(User, author_id) is None
         assert schedule.user_id is None
