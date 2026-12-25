@@ -61,7 +61,6 @@ from app.schemas.reconciliation import (
 from app.services import (
     invoice_service,
     mortgage_service,
-    reimbursement_service,
     reconciliation_history_service as history,
     reconciliation_portability as portability,
     reconciliation_rule_service as rules,
@@ -550,12 +549,13 @@ async def _settle(
             raise invoice_service.InvoiceError(
                 "already_paired", "One of these is already part of a transfer"
             )
-        if await reimbursement_service.linked_totals(session, [leg.id for leg in legs]):
-            raise invoice_service.InvoiceError(
-                "reimbursement_linked",
-                "One of these is linked as a reimbursement. Remove its reimbursement "
-                "links before marking it as a transfer.",
-            )
+        for leg in legs:
+            if await reimbursement_service.is_linked(session, leg.id):
+                raise invoice_service.InvoiceError(
+                    "reimbursement_linked",
+                    "One of these is linked as a reimbursement. Remove its reimbursement "
+                    "links before marking it as a transfer.",
+                )
         for leg in legs:
             if await mortgage_service.is_mortgage_linked(session, ctx.workspace.id, leg):
                 raise invoice_service.InvoiceError(
@@ -574,13 +574,6 @@ async def _settle(
                 "suggestion_stale",
                 "These transactions changed since we asked. Check them again.",
             )
-        for leg in legs:
-            if await reimbursement_service.is_linked(session, leg.id):
-                # Linked as a reimbursement since we asked.
-                raise invoice_service.InvoiceError(
-                    "suggestion_stale",
-                    "These transactions changed since we asked. Check them again.",
-                )
         pair_id = uuid.uuid4()
         for leg in legs:
             leg.transfer_pair_id = pair_id

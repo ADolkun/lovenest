@@ -793,9 +793,8 @@ async def import_rules(
         if missing_required_reference:
             skipped += 1
             continue
-        conditions = [condition.model_dump() for condition in incoming.conditions]
         if payload.version < SIGNED_AMOUNT_EXPORT_VERSION:
-            conditions = to_signed_amounts(incoming.conditions_op, conditions).conditions
+            resolved_conditions = to_signed_amounts(incoming.conditions_op, resolved_conditions).conditions
         try:
             await validate_rule_definition(
                 session,

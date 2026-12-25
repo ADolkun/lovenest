@@ -9,6 +9,7 @@ from app.models.category import Category
 from app.models.credit_card_bill import CreditCardBill
 from app.models.transaction import CARD_PAYMENT, CARD_REFUND, Transaction
 from app.services.text_similarity import normalize_words
+from app.services.transaction_semantics import is_credit_card_payment
 
 #: Pluggy raw categories that identify a credit-card bill payment (debt
 #: repayment) rather than a merchant refund.
@@ -130,13 +131,14 @@ def is_card_payment_credit(tx: Transaction, category: Optional[Category]) -> boo
     then the current open cycle). Refunds reduce the current open cycle
     directly so a refund within the cycle cancels its charges even before the
     previous bill is paid. What the bank says the credit is comes before the
-    pair, the category and the wording.
+    pair and the wording. A transfer category doesn't make a payment: the bill
+    and the totals read such a credit as a refund.
     """
     if tx.card_credit_kind is not None:
         return tx.card_credit_kind == CARD_PAYMENT
     if tx.transfer_pair_id is not None:
         return True
-    if category is not None and category.treat_as_transfer:
+    if is_credit_card_payment(tx.description, "credit", "credit_card"):
         return True
     words = _tx_words(tx)
     if any(word.startswith(_CARD_REFUND_PREFIXES) for word in words):
