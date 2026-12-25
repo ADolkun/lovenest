@@ -2040,39 +2040,6 @@ async def matching_foreign_category_ids(
     }
 
 
-def has_transfer_part_row() -> ColumnElement[bool]:
-    return is_transfer_row()
-
-
-def user_pnl_income_amount(
-    amount_expr: SQLColumnExpression[Decimal], category_id: SQLColumnExpression[uuid.UUID | None] | None = None
-) -> ColumnElement[Decimal]:
-    if category_id is None:
-        category_id = Transaction.category_id
-    return income_amount(category_id, func.abs(amount_expr))
-
-
-def user_pnl_expense_amount(
-    amount_expr: SQLColumnExpression[Decimal], category_id: SQLColumnExpression[uuid.UUID | None] | None = None
-) -> ColumnElement[Decimal]:
-    if category_id is None:
-        category_id = Transaction.category_id
-    return case(
-        (Transaction.type == "debit", func.abs(amount_expr)),
-        else_=-money_back_amount(category_id, func.abs(amount_expr)),
-    )
-
-
-def user_pnl_group(category_id: SQLColumnExpression[uuid.UUID | None] | None = None) -> ColumnElement[str]:
-    if category_id is None:
-        category_id = Transaction.category_id
-    return case(
-        (is_money_back(category_id), "expenses"),
-        (Transaction.type == "credit", "income"),
-        else_="expenses",
-    )
-
-
 def viewer_share_of_row(viewer_id: Optional[uuid.UUID] = None):
     """SQL expression: the fraction of a row that is the viewer's own cost.
 
