@@ -163,7 +163,7 @@ jobs:
         run: uv run --no-sync pytest -n auto --dist worksteal --durations=25 -ra -W error
 
   # The app runs on PostgreSQL and the suite on SQLite: the contract sweep and the
-  # test files this fork added or changed run again where their queries really run.
+  # tests this fork wrote or changed run again where their queries really run.
   backend-postgres:
     name: Backend tests on PostgreSQL (${{ matrix.shard }})
     needs: changes
@@ -200,7 +200,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # origin/main tells which test files this fork added or changed.
+          # origin/main tells which tests this fork wrote or changed.
           fetch-depth: 0
           persist-credentials: false
 
@@ -223,19 +223,17 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked --group dev
 
-      # Every file we added a test to, upstream's too. `*_postgres.py` files already
-      # run on PostgreSQL in the backend-tests job.
+      # `tests/own_tests.py` keeps the run to our tests and the contract sweep, and
+      # fails under SUITE_ONLY_OURS of them. `*_postgres.py` files already run on
+      # PostgreSQL in the backend-tests job.
       - name: Run the sweep and the tests we wrote or changed on PostgreSQL
         env:
           SUITE_DATABASE: postgres
+          SUITE_ONLY_OURS: "1500"
           POSTGRES_TEST_URL: postgresql+asyncpg://securo_test:securo_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/securo_test
           REDIS_TEST_URL: redis://127.0.0.1:${{ job.services.redis.ports['6379'] }}/0
           PYTEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
-        run: |
-          ours=$(git diff --no-renames --name-only --diff-filter=AM --relative "$(git merge-base origin/main HEAD)" -- 'tests/test_*.py' ':!*_postgres.py')
-          [ -n "$ours" ] || { echo "Found no test file of ours." >&2; exit 1; }
-          mapfile -t files <<<"$ours"
-          uv run --no-sync pytest tests/api_contract "${files[@]}" -n auto --dist worksteal -ra -W error
+        run: uv run --no-sync pytest tests --ignore-glob='*_postgres.py' -n auto --dist worksteal -ra -W error
 
   frontend-static:
     name: Frontend static checks

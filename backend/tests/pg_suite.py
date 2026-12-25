@@ -20,34 +20,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async
 from sqlalchemy.pool import NullPool
 
 from app.core.database import Base
+from tests import own_tests
 
 SWITCH = "SUITE_DATABASE"
-
-_CASCADE = "reads a cascade: foreign keys are off here, and SQLite's create_all installs triggers in their place"
-_ONE_CONNECTION = "opens a second session over its own open transaction, and SQLite shares one connection"
-_TEXT_IN_INTEGER = "writes text into an integer column, which only SQLite takes"
-# Not strict: either order is a pass.
-_TIE = "reads two rows of one date ordered by date alone"
-_OVERFLOW = "upstream's bug: the row is flushed before its size check, so PostgreSQL answers numeric field overflow"
-
-# Upstream's tests that cannot pass here. Strict, so one that starts passing fails the run and leaves the list.
-_IMPORT = "tests/test_asset_import_service.py::"
-_TRADE = "tests/test_asset_transaction_service.py::"
-_CONNECTIONS = "tests/test_connections_api.py::"
-FAILS_ON_POSTGRES = {
-    f"{_IMPORT}test_a_row_that_would_overflow_the_holding_is_refused[rows0]": _OVERFLOW,
-    f"{_IMPORT}test_a_row_that_would_overflow_the_holding_is_refused[rows1]": _OVERFLOW,
-    f"{_IMPORT}test_undo_is_refused_when_the_position_left_would_be_too_large": _OVERFLOW,
-    f"{_IMPORT}test_a_distinct_order_at_a_converted_rows_price_is_imported": _TIE,
-    f"{_IMPORT}test_legacy_converted_duplicates_match_the_source_price": _TIE,
-    f"{_TRADE}test_a_reverse_split_that_lifts_the_average_past_its_column_is_refused": _OVERFLOW,
-    f"{_CONNECTIONS}test_sync_connection_rate_limited_after_mid_sync_delete_returns_404": _ONE_CONNECTION,
-    f"{_CONNECTIONS}test_oauth_callback_suspended_workspace_returns_403": _ONE_CONNECTION,
-    "tests/test_connection_service.py::test_sync_connection_enable_banking_keeps_hold_without_evidence"
-    "[invoice-allocated]": _TEXT_IN_INTEGER,
-    "tests/test_mortgage_payments_api.py::test_deleting_payment_removes_its_principal_entry": _CASCADE,
-    "tests/test_reimbursement_service.py::test_deleting_a_row_removes_its_allocations": _CASCADE,
-}
 
 
 def server_url() -> URL | None:
@@ -94,6 +69,7 @@ _EMPTY = _each_filled("public", "DELETE FROM public.%I")
 
 def use(conftest: dict[str, object]) -> None:
     """Point `tests/conftest.py` at PostgreSQL; call at its end, so these names win."""
+    conftest["pytest_collection_modifyitems"] = own_tests.pytest_collection_modifyitems
     server = server_url()
     if server is None:
         return
@@ -118,11 +94,6 @@ def use(conftest: dict[str, object]) -> None:
     async def clean_db() -> None:
         await _script(engine, _EMPTY)
 
-    @pytest.fixture(autouse=True)
-    def known_failure_on_postgres(request: pytest.FixtureRequest) -> None:
-        if reason := FAILS_ON_POSTGRES.get(request.node.nodeid):
-            request.applymarker(pytest.mark.xfail(reason=reason, strict=reason != _TIE))
-
     sessions = conftest["TestSessionLocal"]
     assert isinstance(sessions, async_sessionmaker)
     sessions.configure(bind=engine)
@@ -130,7 +101,6 @@ def use(conftest: dict[str, object]) -> None:
         engine=engine,
         setup_database=setup_database,
         clean_db=clean_db,
-        _known_failure_on_postgres=known_failure_on_postgres,
     )
 
 

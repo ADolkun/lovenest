@@ -125,7 +125,7 @@ docker run -d --rm --name lovenest-test-pg -e POSTGRES_USER=securo_test -e POSTG
 export POSTGRES_TEST_URL=postgresql+asyncpg://securo_test:securo_test@127.0.0.1:55433/securo_test
 ```
 
-`SUITE_DATABASE=postgres` also runs the SQLite tests on that server, in a database per pytest process (`backend/tests/pg_suite.py`). CI's `backend-postgres` job runs the contract sweep and every test file this fork added or changed that way; `FAILS_ON_POSTGRES` there lists upstream's tests that only SQLite can pass.
+`SUITE_DATABASE=postgres` also runs the SQLite tests on that server, in a database per pytest process (`backend/tests/pg_suite.py`). CI's `backend-postgres` job runs the contract sweep and the tests this fork wrote or changed that way; `backend/tests/own_tests.py` says which those are, and `SUITE_ONLY_OURS=1` selects them locally.
 
 A line you add must also pass ruff's `ALL`, pyrefly's `strict` preset and the rules in `.standards/`, less what `.standards/rules.toml` and `.standards.toml` leave off; `uv run --locked --project tools python .standards/new_lines.py` checks that alone.
 
