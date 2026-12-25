@@ -10624,7 +10624,7 @@ async def _derive_unpublished_credit_card_balance(
                     and tx.type == "credit"
                     and (tx.currency or "").upper() == account.currency.upper()
                 ):
-                    is_payment = is_card_payment_credit(tx, cat)
+                    is_payment = is_card_payment_credit(tx)
                     if is_payment or (tx.status == "posted" and not is_card_refund(tx)):
                         foreign_bill_credits.append((amt, is_payment))
                     continue
@@ -10635,7 +10635,7 @@ async def _derive_unpublished_credit_card_balance(
                     and (latest_closed_bill.currency or account.currency).upper()
                     == account.currency.upper()
                 ):
-                    is_payment = is_card_payment_credit(tx, cat) or (
+                    is_payment = is_card_payment_credit(tx) or (
                         tx.date > latest_close_date
                         and tx.status == "posted"
                         and prior_bill_owed > 0
@@ -10653,7 +10653,7 @@ async def _derive_unpublished_credit_card_balance(
                 debits += amt
                 debit_amounts.add(amt)
             elif tx.type == "credit":
-                if is_card_payment_credit(tx, cat):
+                if is_card_payment_credit(tx):
                     payment_credits += amt
                 else:
                     other_credits.append((tx, amt))
@@ -10761,7 +10761,7 @@ async def _derive_unpublished_credit_card_balance(
         amt = tx_amount_in_account_currency(tx, account.currency)
         if amt <= 0:
             continue
-        if is_card_payment_credit(tx, cat):
+        if is_card_payment_credit(tx):
             payment_credits += amt
         else:
             other_credits.append((tx, amt))
@@ -10786,7 +10786,7 @@ async def _derive_unpublished_credit_card_balance(
             )
         ).all()
         for tx, cat in linked_credit_rows:
-            if is_card_payment_credit(tx, cat) and prior_bill_owed > 0:
+            if is_card_payment_credit(tx) and prior_bill_owed > 0:
                 amt = tx_amount_in_account_currency(tx, account.currency)
                 prior_bill_owed = max(Decimal("0"), prior_bill_owed - amt)
     else:
@@ -10813,7 +10813,7 @@ async def _derive_unpublished_credit_card_balance(
             if tx.type == "debit":
                 prior_debits += amt
             elif tx.type == "credit":
-                if is_card_payment_credit(tx, cat):
+                if is_card_payment_credit(tx):
                     prior_payments += amt
                 else:
                     prior_refunds += amt
