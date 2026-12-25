@@ -420,7 +420,8 @@ class TransactionRead(TransactionBase):
     # total adds up to the report it came from. Null on plain rows.
     matched_amount: Optional[Decimal] = None
     matched_amount_primary: Optional[Decimal] = None
-    # Set by the list when it is filtered by `income` or `expense`: what
+    # Set by the list when it is filtered by `income` or `expense`, or, for
+    # the user's own P&L without picked accounts, by category: what
     # reimbursements (ADR 0033) take off the row, or off its matched part, in
     # that total, and what settlements take off a split credit's matched part.
     # Null when they take nothing.
