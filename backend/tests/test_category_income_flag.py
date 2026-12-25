@@ -257,8 +257,9 @@ async def test_percentages_leave_out_a_category_with_more_back_than_spent(
         session, test_workspace.id, test_user.id
     )
 
-    assert [(row.category_id, row.percentage) for row in spending] == [
-        (str(month["groceries"].id), pytest.approx(100.0))
+    assert [(row.category_id, row.total, row.percentage) for row in spending] == [
+        (str(month["groceries"].id), 70.0, pytest.approx(100.0)),
+        (str(travel.id), -50.0, 0.0),
     ]
 
 

@@ -38,6 +38,9 @@ from tests.conftest import sqlite_to_char
 pytestmark = pytest.mark.asyncio
 
 CURRENCY = "BRL"  # the test user's primary currency
+# A card credit is a bill payment only when the bank's text says so; any other
+# is a refund (the fork's rule).
+CARD_PAYMENT_TEXT = "AUTOMATIC PAYMENT - THANK YOU"
 
 
 async def _install_sqlite_to_char(session) -> None:
@@ -609,7 +612,7 @@ async def test_an_unpaired_card_bill_payment_is_neither_a_withdrawal_nor_a_contr
     await scene["create"](300, "credit", scene["invest"])
     await scene["create"](2500, "debit", bill, description="PAGTO FATURA ITAU AZUL")
     await scene["create"](
-        2500, "credit", bill, account_id=card["id"], description="PAGAMENTO RECEBIDO",
+        2500, "credit", bill, account_id=card["id"], description=CARD_PAYMENT_TEXT,
     )
     after = await _snapshot(scene)
 
@@ -828,13 +831,13 @@ async def test_an_unpaired_bill_or_transfer_credit_is_not_a_withdrawal(scene):
 
     await scene["create"](3000, "credit", scene["invest"])
     await scene["create"](1000, "credit", scene["invest"])
-    await scene["create"](1234.56, "credit", bill, account_id=card["id"])
+    await scene["create"](1234.56, "credit", bill, account_id=card["id"], description=CARD_PAYMENT_TEXT)
     await scene["create"](
         1234.56, "credit", transfers, date=(day + timedelta(days=1)).isoformat(),
     )
     await scene["create"](
         1234.56, "credit", transfers, account_id=card["id"],
-        date=(day + timedelta(days=1)).isoformat(),
+        date=(day + timedelta(days=1)).isoformat(), description=CARD_PAYMENT_TEXT,
     )
     after = await _snapshot(scene)
 
