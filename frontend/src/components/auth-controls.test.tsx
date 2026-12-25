@@ -75,7 +75,7 @@ vi.mock('@/lib/webauthn', () => ({
   passkeyFailure: () => 'unknown',
   startPasskeyRegistration: vi.fn(),
 }))
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: state.toastError } }))
 vi.mock('@/components/collection-selector', () => ({ CollectionSelector: () => null }))
 vi.mock('@/components/command-palette', () => ({ CommandPalette: () => null }))
 vi.mock('@/components/notification-bell', () => ({ NotificationBell: () => <span data-testid="bell" /> }))
