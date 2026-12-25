@@ -138,6 +138,7 @@ function AccessTokensSession({ open, onClose }: AccessTokensDialogProps) {
   }, [workspaceId, userId])
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- upstream's effect, kept as written so syncs stay clean
     if (open) void load()
   }, [open, load])
 

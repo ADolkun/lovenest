@@ -158,6 +158,7 @@ export function OnboardingConversation({ onLeaving, onDone }: Props) {
     if (intro || shown >= lines.length) return
     const next = lines[shown]
     if (next.from === 'me' || prefersReducedMotion()) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- upstream's effect, kept as written so syncs stay clean
       setShown((n) => n + 1)
       return
     }
