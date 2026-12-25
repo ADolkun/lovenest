@@ -187,6 +187,25 @@ async def test_a_transfer_with_one_end_left_out_needs_a_close_at_the_other(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("kind", "units_after"), [("move_in", "15"), ("move_out", "5")])
+async def test_a_synced_holding_counts_unrecorded_units_the_same_way(
+    session: AsyncSession, test_user: User, test_workspace: Workspace, kind: str, units_after: str
+) -> None:
+    holding = await stock(session, test_user, test_workspace, "SYN")
+    holding.valuation_method, holding.source = "manual", "pluggy"
+    snapshots = [close(holding, day(0), "10"), close(holding, day(5), "10", units_after)]
+    snapshots.append(close(holding, day(10), "11", units_after))
+    for snapshot in snapshots:
+        snapshot.source = "sync"
+    session.add_all([trade(holding, "buy", day(0), "10", "10"), _unpriced(holding, kind, day(5), "5"), *snapshots])
+
+    result = await _performance(session, test_user, test_workspace)
+
+    assert result.portfolio_return == pytest.approx(10.0, abs=0.01)
+    assert result.left_out == []
+
+
+@pytest.mark.asyncio
 async def test_the_invested_line_counts_the_same_money(
     session: AsyncSession, test_user: User, test_workspace: Workspace
 ) -> None:
