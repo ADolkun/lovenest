@@ -92,7 +92,6 @@ const transaction: Transaction = {
   total_installments: null, installment_total_amount: null, installment_purchase_date: null,
   installment_series_id: null, bill_id: null, effective_bill_date: null,
   reporting_date_override: null, splits: [], is_ignored: false,
-  reimbursement_links: [], effective_date: '2026-10-20',
 }
 const counterpart: Transaction = {
   ...transaction, id: 'transaction-2', account_id: counterpartAccount.id,
