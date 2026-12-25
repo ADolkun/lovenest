@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import userEvent from '@testing-library/user-event'
+import { AxiosError, type AxiosResponse } from 'axios'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 
 import { PortfolioPerformance, type PerformanceInventory } from '@/components/portfolio-performance'
@@ -754,6 +755,33 @@ describe('PortfolioPerformance', () => {
     // The issue list is asked for again, so what still needs attention shows.
     await waitFor(() => expect(assets.tradeImport).toHaveBeenCalledTimes(2))
   })
+
+  it.each(['connection_busy', 'investment_busy'])(
+    'says a sync is running when a trade-import retry meets %s',
+    async (code) => {
+      vi.mocked(assets.tradeImport).mockResolvedValue({
+        available: true,
+        enabled: true,
+        issues: [
+          { connection_id: 'connection-a', asset_id: 'asset-a', name: 'Carbon Fund', ticker: null, status: 'incomplete' },
+        ],
+      })
+      vi.mocked(connections.sync).mockRejectedValue(
+        new AxiosError('busy', undefined, undefined, undefined, {
+          status: 409,
+          data: { detail: { code } },
+        } as AxiosResponse),
+      )
+      const { user } = renderPerformance({ canManage: true })
+
+      await screen.findByText('Carbon Fund')
+      await user.click(screen.getByRole('button', { name: 'Try again' }))
+
+      await waitFor(() => expect(toastMock.warning).toHaveBeenCalledWith(i18n.t('accounts.connectionBusy')))
+      expect(toastMock.error).not.toHaveBeenCalled()
+      expect(toastMock.success).not.toHaveBeenCalled()
+    },
+  )
 
   it('warns of a timeout when a trade-import retry returns 504', async () => {
     vi.mocked(assets.tradeImport).mockResolvedValue({
