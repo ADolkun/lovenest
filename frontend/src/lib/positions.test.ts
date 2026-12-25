@@ -38,6 +38,8 @@ function holding(overrides: {
     purchase_date: null,
     purchase_price: null,
     sell_date: overrides.sellDate ?? null,
+    is_sold: overrides.sellDate != null,
+    provider_value_date: null,
     sell_price: null,
     growth_type: null,
     growth_rate: null,
@@ -122,6 +124,24 @@ describe('consolidation across accounts', () => {
     )
 
     expect(positions[0].quantity).toBe(49436.24)
+  })
+
+  it('keeps quantities far smaller than a millionth', () => {
+    const { positions } = buildPortfolio(
+      [
+        holding({ ticker: 'WEI', units: 0.000000012, value: 2, groupId: 'w1' }),
+        holding({ ticker: 'WEI', units: 0.000000003, value: 1, groupId: 'w2' }),
+      ],
+      [wallet('w1', 'investment'), wallet('w2', 'investment')],
+    )
+
+    expect(positions[0].quantity).toBe(1.5e-8)
+  })
+
+  it('counts a holding whose sale is dated ahead as still held', () => {
+    const ahead = { ...holding({ ticker: 'LATER', value: 10, sellDate: '2999-01-01' }), is_sold: false }
+
+    expect(buildPortfolio([ahead], []).positions.map((p) => p.ticker)).toEqual(['LATER'])
   })
 
   it('breaks a position down per account', () => {

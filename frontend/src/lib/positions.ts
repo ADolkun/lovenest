@@ -123,11 +123,11 @@ function hasValue(asset: Asset, currency: string): boolean {
   return valueInCurrency(asset, currency) !== null
 }
 
-// Quantities are stored at six decimals, so summing legs in binary floating
-// point can surface digits the holding never had (24183.95 + 25252.29 reading
-// as 49436.240000000005). Round back to the precision the column actually has.
+// Summing legs in binary floating point can surface digits no holding had
+// (24183.95 + 25252.29 reading as 49436.240000000005). A double carries 15
+// significant digits, so cut there, not at a number of decimals.
 function roundQuantity(quantity: number): number {
-  return Math.round(quantity * 1e6) / 1e6
+  return Number(quantity.toPrecision(15))
 }
 
 /**
@@ -147,7 +147,7 @@ function liquidCashPerWallet(assets: Asset[], wallets: AssetGroup[], currency: s
   for (const wallet of wallets) {
     const amount = walletCash(wallet, currency)
     if (amount === null) continue
-    const holdings = assets.filter((asset) => asset.group_id === wallet.id && !asset.is_archived && !asset.sell_date)
+    const holdings = assets.filter((asset) => asset.group_id === wallet.id && !asset.is_archived && !asset.is_sold)
     if (holdings.some((asset) => !hasValue(asset, currency))) continue
     if (!holdingsMatchSnapshot(wallet.balance_explanation!.holdings, holdings)) continue
     cash.set(wallet.id, amount)
@@ -246,7 +246,7 @@ export function buildPortfolio(assets: Asset[], wallets: AssetGroup[], currency:
   const occupiedWallets = new Set<string>()
 
   for (const asset of assets) {
-    if (asset.is_archived || asset.sell_date) continue
+    if (asset.is_archived || asset.is_sold) continue
     if (asset.group_id) occupiedWallets.add(asset.group_id)
     const ticker = asset.ticker?.trim().toUpperCase()
     if (!ticker) continue
