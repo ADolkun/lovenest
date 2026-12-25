@@ -1270,14 +1270,13 @@ async def get_transactions(
         # dashboard, which drop the split rules there.
         account_filtered = bool(account_ids) or account_id is not None
         viewer_share_fraction = case(
-            # Another member's expense of this workspace, or money back on
-            # one: the viewer's share when they are in its split.
+            # Another member's row of this workspace: the viewer's share when
+            # they are in its split.
             (
                 and_(
                     literal(not account_filtered),
                     Transaction.workspace_id == workspace_id,
                     Transaction.user_id != user_id,
-                    or_(Transaction.type == "debit", is_money_back(Transaction.category_id)),
                     own_member_share.is_not(None),
                 ),
                 own_member_share / func.nullif(func.abs(Transaction.amount), 0),
