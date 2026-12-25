@@ -31,6 +31,10 @@ Find the owner of a fact here before opening a doc. Code, migrations, schemas an
 - [Fork workflow options](lovenest-branch-workflow.html)
 - [Bank provider plugins](plugins/bank-provider-plugins.md): writing a bank sync provider as a plugin (upstream)
 - [Provider settings](provider-settings.md): per-provider configuration in the UI (upstream)
+- [Interface conventions](DESIGN.md): how screens and controls behave; read before editing frontend UI (upstream)
+- [MCP reporting dates for card planning](mcp-reporting-dates.md): the `aggregate` tool's accounting mode (upstream)
+- [Portfolio performance RFC](rfc-portfolio-performance.md) (upstream)
+- [Deploying on Render](deploy-render.md) (upstream)
 
 ## Agent tooling (`docs/agents/`)
 
