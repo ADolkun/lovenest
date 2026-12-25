@@ -214,7 +214,7 @@ function ConditionRow({
       )}
       <button
         type="button"
-        aria-label={`${t('common.delete')} ${t('rules.conditions')}`}
+        aria-label={t('common.remove')}
         className="absolute end-0 top-1 shrink-0 p-1 text-muted-foreground transition-colors hover:text-rose-500 sm:static"
         onClick={onRemove}
       >
@@ -357,14 +357,14 @@ function RulePreviewPanel({
                   <> · {t('rules.previewSampleNote', { shown: sample.length })}</>
                 )}
               </p>
-              <div className="max-h-56 overflow-y-auto overflow-x-auto overscroll-contain">
-                <table className="w-full table-fixed text-xs">
+              <div className="max-h-56 overflow-y-auto overflow-x-auto">
+                <table className="w-full text-xs">
                   <thead className="sticky top-0 bg-card text-muted-foreground">
                     <tr className="border-b border-border text-start">
-                      <th className="w-24 py-1.5 pe-2 font-medium">{t('transactions.date')}</th>
+                      <th className="py-1.5 pe-2 font-medium">{t('transactions.date')}</th>
                       <th className="py-1.5 pe-2 font-medium">{t('transactions.description')}</th>
-                      <th className="w-24 py-1.5 pe-2 text-end font-medium">{t('transactions.amount')}</th>
-                      <th className="w-[35%] py-1.5 font-medium">{t('transactions.category')}</th>
+                      <th className="py-1.5 pe-2 text-end font-medium">{t('transactions.amount')}</th>
+                      <th className="py-1.5 font-medium">{t('transactions.category')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
@@ -373,7 +373,7 @@ function RulePreviewPanel({
                         <td className="whitespace-nowrap py-1.5 pe-2 tabular-nums">
                           {new Date(item.date + 'T00:00:00').toLocaleDateString(dateLocale)}
                         </td>
-                        <td className="truncate py-1.5 pe-2" title={item.description}>
+                        <td className="max-w-[22rem] truncate py-1.5 pe-2" title={item.description}>
                           {item.description}
                           {item.will_share && (
                             <span className="ms-1.5 rounded-full bg-primary/10 px-1.5 text-[10px] font-semibold text-primary">
@@ -394,17 +394,17 @@ function RulePreviewPanel({
                             <span className="truncate">{t('categoryLines.badgeShort')}</span>
                           ) : item.will_change ? (
                             <span className="flex items-center gap-1">
-                              <span className="min-w-0 truncate">
+                              <span className="truncate">
                                 {item.current_category_name ?? t('transactions.uncategorized')}
                               </span>
                               <ArrowRight size={11} className="shrink-0 text-muted-foreground" />
-                              <span className="min-w-0 truncate font-medium text-emerald-600">
+                              <span className="truncate font-medium text-emerald-600">
                                 {item.new_category_name ?? t('transactions.uncategorized')}
                               </span>
                             </span>
                           ) : (
                             <span className="flex items-center gap-1">
-                              <span className="min-w-0 truncate">
+                              <span className="truncate">
                                 {item.current_has_category_lines
                                   ? t('categoryLines.badgeShort')
                                   : item.current_category_name ?? t('transactions.uncategorized')}
@@ -768,7 +768,8 @@ export function RuleDialog({
           // it is expanded — same idiom as the transaction dialog's preview pane.
           // On a phone the dialog keeps the base width (the screen less 1rem a
           // side); the table scrolls inside its own box instead.
-          'max-h-[90vh] overflow-y-auto overflow-x-hidden transition-[max-width] duration-300',
+          // The body scrolls on its own, so Save and Cancel stay in view.
+          'flex max-h-[90vh] max-w-[calc(100%-2rem)] flex-col overflow-hidden transition-[max-width] duration-300',
           previewOpen ? 'sm:max-w-5xl' : 'sm:max-w-2xl',
         )}
       >
@@ -778,7 +779,8 @@ export function RuleDialog({
         {/* min-w-0: as a grid item the form would otherwise stretch its column
             to the preview table's full width, pushing every field past the
             screen on a phone. */}
-        <form key={rule?.id ?? 'new'} onSubmit={handleSubmit} className="min-w-0 space-y-5">
+        <form key={rule?.id ?? 'new'} onSubmit={handleSubmit} className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto pe-1">
           {/* Name + Priority */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="space-y-1.5 sm:col-span-2">
@@ -994,7 +996,7 @@ export function RuleDialog({
                       )}
                       <button
                         type="button"
-                        aria-label={`${t('common.delete')} ${t('rules.actions')}`}
+                        aria-label={t('common.remove')}
                         className="absolute end-0 top-1 shrink-0 p-1 text-muted-foreground transition-colors hover:text-rose-500 sm:static"
                         onClick={() => removeAction(i)}
                       >

@@ -1,7 +1,7 @@
 type AmountSortableTransaction = {
   amount: number
   amountPrimary: number | null
-  orderDate: string
+  date: string
 }
 
 export function compareTransactionAmountsDesc(
@@ -9,5 +9,5 @@ export function compareTransactionAmountsDesc(
   b: AmountSortableTransaction,
 ) {
   const amountDiff = Math.abs(b.amountPrimary ?? b.amount) - Math.abs(a.amountPrimary ?? a.amount)
-  return amountDiff || b.orderDate.localeCompare(a.orderDate)
+  return amountDiff || b.date.localeCompare(a.date)
 }

@@ -1,5 +1,4 @@
 import { getAccountName } from '@/lib/account-utils'
-import { Badge } from '@/components/ui/badge'
 import { AccountIcon } from '@/components/account-icon'
 import { CategorySplitBadge, TransactionCategoryIcon } from '@/components/category-lines-display'
 import { isSplitByCategory } from '@/lib/category-lines'
@@ -71,8 +70,6 @@ export function MobileTransactionRow({
 }: MobileTransactionRowProps) {
   const { mask } = usePrivacyMode()
   const { t } = useTranslation()
-  const virtual = tx.virtual === true
-  const interactive = !virtual && (canWrite || (tx.is_shared && !!tx.group_id))
   const description = localizeOpeningBalance
     ? transactionDescription(tx.description, tx.source, t)
     : tx.description
@@ -88,6 +85,8 @@ export function MobileTransactionRow({
       : 'text-rose-500'
 
   const virtual = tx.virtual === true
+  // A shared row is read-only but still opens: the list sends it to its group.
+  const interactive = !virtual && (canWrite || (tx.is_shared && !!tx.group_id))
 
   // Badges that ride under the description. They are listed once here so the
   // row only renders the badge line when at least one of them is on.

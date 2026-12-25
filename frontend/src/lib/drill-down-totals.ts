@@ -4,18 +4,16 @@
  * tested without standing up the panel.
  */
 export type DrillDownTotalsItem = {
-  type: 'debit' | 'credit'
   amount: number
-  /** Reimbursement links on the row, in its own currency. */
-  linkedAmount: number
   amountPrimary: number | null
   currency: string
   isPending: boolean
   isProjected: boolean
+  type?: 'debit' | 'credit'
 }
 
 export type DrillDownTotals = {
-  total: number
+  absTotal: number
   /** Credits minus debits, for panels that open a net figure. */
   netTotal: number
   postedTotal: number
@@ -27,7 +25,7 @@ export type DrillDownTotals = {
  * Split the rows the panel is showing into the buckets the footer reports.
  *
  * Every row lands in exactly one of posted, pending or projected, so the
- * three always add back up to `total`. That invariant is the point: the
+ * three always add back up to `absTotal`. That invariant is the point: the
  * footer labels its bottom line "total shown", and a row the user can see in
  * the list has to be inside it. Bucketing on the row's own `isPending` and
  * `isProjected` flags, rather than on a persisted status, is what keeps
@@ -66,11 +64,6 @@ export function sumDrillDownTotals(
       else totals.postedTotal += counted
       return totals
     },
-    { total: 0, netTotal: 0, postedTotal: 0, pendingTotal: 0, projectedTotal: 0 },
+    { absTotal: 0, netTotal: 0, postedTotal: 0, pendingTotal: 0, projectedTotal: 0 },
   )
-}
-
-export function linkedFraction(amount: number, linkedAmount: number): number {
-  const magnitude = Math.abs(amount)
-  return magnitude > 0 ? Math.min(1, linkedAmount / magnitude) : 0
 }

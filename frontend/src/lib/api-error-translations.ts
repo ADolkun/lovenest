@@ -84,6 +84,9 @@ const KNOWN_MESSAGES: Record<string, string> = {
     'groups.inUseByRules',
   'Transactions split across categories cannot move into an ignored or hidden category.':
     'categoryLines.errors.destinationInvalid',
+  'A mortgage payment with a breakdown cannot also be a transfer': 'reconciliation.errors.mortgageLinked',
+  'A budget for this category already exists for this month': 'budgets.errors.categoryHasBudget',
+  'A budget for one of these categories already exists for this month': 'budgets.errors.categoriesHaveBudget',
   'These budgets are in different currencies and there is no exchange rate for their month to combine them.':
     'categoryLines.errors.mergeNeedsRate',
   'This workspace is suspended, so it can be read and exported but not changed': 'workspaceStatus.error',
