@@ -1,4 +1,4 @@
-FROM python:3.14-slim AS builder
+FROM python:3.15-slim AS builder
 
 # uv comes from its official image (https://docs.astral.sh/uv/guides/integration/docker/)
 # and stays in this stage: it is a build tool, not a runtime dependency.
@@ -28,7 +28,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --no-install-project
 
 # The runtime image: the environment and the code, no compiler, no uv.
-FROM python:3.14-slim
+FROM python:3.15-slim
 
 COPY --from=builder /opt/venv /opt/venv
 # The project isn't installed as a package (there is no build backend);
