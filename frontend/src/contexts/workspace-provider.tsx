@@ -125,6 +125,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       // No list asked for before sign-out may land after it.
       appliedGeneration.current = loadGeneration.current
       hasList.current = false
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- sign-out drops the list at once
       setFailedLoads(0)
       setList([])
       setCurrentId(null)
@@ -218,12 +219,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         setCurrentId(id)
         void queryClient.resetQueries()
       } else {
-        void refresh().then(() => queryClient.resetQueries())
+        void loadWorkspaces().then(() => queryClient.resetQueries())
       }
     }
     window.addEventListener('storage', onStorage)
     return () => window.removeEventListener('storage', onStorage)
-  }, [list, queryClient, refresh])
+  }, [list, queryClient, loadWorkspaces])
 
   const current = useMemo(
     () => list.find((w) => w.id === currentId) ?? null,
@@ -256,7 +257,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         isLoading,
         loadFailed,
         switchWorkspace,
-        refresh,
+        refresh: loadWorkspaces,
         role,
         canManage,
         canWrite,

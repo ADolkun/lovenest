@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import { formatCurrency } from '@/lib/format'
 import { useDisplayLocale } from '@/hooks/use-display-locale'
@@ -30,11 +31,12 @@ export function ProviderAccountPicker({
 }: ProviderAccountPickerProps) {
   const { t } = useTranslation()
   const locale = useDisplayLocale()
+  const titleId = useId()
 
   return (
-    <div className="space-y-2 border-t border-border pt-4">
+    <div role="group" aria-labelledby={titleId} className="space-y-2 border-t border-border pt-4">
       <div className="flex items-center justify-between gap-4">
-        <Label>{t('connections.syncedAccounts')}</Label>
+        <Label id={titleId}>{t('connections.syncedAccounts')}</Label>
         {!!accounts?.length && (
           <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onToggleAll}>
             {allSelected ? t('connections.deselectAll') : t('connections.selectAll')}
