@@ -105,14 +105,17 @@ Uploaded attachments are not in these backups.
 
 To restore a dump, which **replaces everything in the current database**, paste
 the whole block. It stops at the first failure, and drops the current database
-only after the dump has loaded beside it. On a new machine, first unpack a
-config archive into the clone with `tar xzf backups/securo-config-….tgz`.
+only after the dump has loaded beside it. If the load fails,
+`tools/deploy/deploy.sh` starts the app again on the unchanged database. On a new
+machine, first unpack the settings into the clone with
+`tar xzf backups/securo-config-….tgz .env secrets`.
 
 ```bash
 (
   set -euo pipefail
   dump=backups/securo-db-YYYYMMDD-HHMMSS.sql.gz
-  gunzip -c "$dump" | tail -n 8 | grep -xF -- '-- PostgreSQL database dump complete' >/dev/null
+  gunzip -c "$dump" | tail -n 8 | grep -xF -- '-- PostgreSQL database dump complete' >/dev/null ||
+    { echo "Not a complete dump: $dump" >&2; exit 1; }
   compose() { docker compose -f docker-compose.prod.yml "$@"; }
   compose --profile '*' stop
   compose up -d --wait db
