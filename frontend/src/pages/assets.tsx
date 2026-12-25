@@ -2059,7 +2059,7 @@ export default function AssetsPage() {
 
     return (
       <>
-        <div {...drag.surface} className="flex items-center gap-3 px-1">
+        <div {...drag.surface} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 sm:flex-nowrap">
           {canWrite && sortedWallets.length > 1 && (
             <button
               {...drag.handle}
@@ -2079,7 +2079,7 @@ export default function AssetsPage() {
               toggleWalletCollapse(wallet.id)
             }}
             aria-expanded={!isCollapsed}
-            className="flex items-center gap-2 flex-1 min-w-0 group"
+            className="flex items-center gap-2 flex-1 min-w-0 group max-sm:basis-[calc(100%-2.5rem)]"
           >
             {isCollapsed ? (
               <ChevronRight size={14} className="text-muted-foreground" />

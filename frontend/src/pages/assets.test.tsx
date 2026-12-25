@@ -325,3 +325,11 @@ it('keeps the wallet header complete for native same-currency values without a c
   expect(section.getByText('Holdings value')).toBeInTheDocument()
   expect(section.queryByText('Known holdings subtotal')).not.toBeInTheDocument()
 })
+
+it('keeps the wallet name on its own line on a phone, with the value and actions under it', async () => {
+  renderWithProviders(<AssetsPage />, { route: '/assets?wallet=wallet-a&view=wallets' })
+  const header = (await screen.findByRole('button', { name: 'Wallet timeline: Wallet A' })).parentElement!
+  // jsdom lays nothing out, so this pins the classes that wrap the header below sm.
+  expect(header).toHaveClass('flex-wrap', 'sm:flex-nowrap')
+  expect(within(header).getByText('Wallet A').closest('button')).toHaveClass('max-sm:basis-[calc(100%-2.5rem)]')
+})
