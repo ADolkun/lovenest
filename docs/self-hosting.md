@@ -90,6 +90,33 @@ to start a new empty PostgreSQL 18 volume over a detected old `pgdata` layout;
 they do not migrate the database automatically. Preserve an existing database's
 password rather than changing `.env` alone to rotate it.
 
+## Nightly backup (macOS)
+
+`tools/backup/backup.sh` writes a database dump, the deployment config (`.env`,
+the Compose file, `secrets/`) and the companion app's files to `backups/`, and
+keeps 14 of each. Schedule it daily with a launchd agent, or run it by hand with
+`/bin/bash tools/backup/backup.sh`. While the database does not answer it keeps
+trying until the next scheduled time (`02:30`); it never starts OrbStack or the
+containers. It shows a notification when the newest good dump is over 36 hours
+old, and `backups/backup.log` says what happened. The `LOVENEST_*` variables at
+the top of the script change the folders and timings. Uploaded attachments are
+not in these backups.
+
+To restore a dump, which **replaces everything in the current database**, check
+the file, stop the app, and load it into an empty database:
+
+```bash
+dump=backups/securo-db-YYYYMMDD-HHMMSS.sql.gz
+gzip -t "$dump"
+docker compose -f docker-compose.prod.yml --profile '*' stop
+docker compose -f docker-compose.prod.yml up -d --wait db
+docker compose -f docker-compose.prod.yml exec -T db dropdb -U postgres --force securo
+docker compose -f docker-compose.prod.yml exec -T db createdb -U postgres securo
+gunzip -c "$dump" | docker compose -f docker-compose.prod.yml exec -T db \
+  psql -U postgres -d securo -q -v ON_ERROR_STOP=1 --single-transaction
+tools/deploy/deploy.sh
+```
+
 ## Optional rebuild after pulls
 
 Automatic deployment is **off by default**. Enable it only on the main checkout
