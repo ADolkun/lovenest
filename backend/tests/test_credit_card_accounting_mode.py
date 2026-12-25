@@ -2243,7 +2243,19 @@ class TestOverrideOnCycleWithoutPublishedBill:
             date(2026, 11, 3), Decimal("55.55"), tx_type="credit",
             source="manual",
         )
-        payment.transfer_pair_id = uuid.uuid4()
+        # A pair id with no second leg is not a transfer (the fork's rule), so
+        # the payment needs its bank side.
+        bank = Account(
+            id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
+            name="Checking", type="checking", balance=Decimal("0"), currency="BRL",
+        )
+        session.add(bank)
+        await session.flush()
+        paid_from_bank = await _make_tx(
+            session, test_user.id, bank.id,
+            date(2026, 11, 3), Decimal("55.55"), source="manual",
+        )
+        payment.transfer_pair_id = paid_from_bank.transfer_pair_id = uuid.uuid4()
         await _make_tx(
             session, test_user.id, account.id,
             date(2026, 11, 10), Decimal("100.00"), source="manual",

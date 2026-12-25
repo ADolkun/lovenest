@@ -817,10 +817,6 @@ async def test_net_worth_report_has_empty_category_trend(session: AsyncSession, 
     assert report.category_trend == []
 
 
-# ---------------------------------------------------------------------------
-# API-level test: income-expenses includes category_trend
-# ---------------------------------------------------------------------------
-
 
 # ---------------------------------------------------------------------------
 # _net_worth_at: assets

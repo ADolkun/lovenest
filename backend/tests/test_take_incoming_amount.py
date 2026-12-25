@@ -105,6 +105,23 @@ def _typed(figure: str) -> dict[str, object]:
             ("20.00", "125.00", None, None, "25.00", None),
             id="account in a third currency",
         ),
+        # No rate to XAU is stored, so the row's earlier one converts.
+        pytest.param(
+            "BRL",
+            "XAU",
+            {"amount_primary": Decimal("50.00"), "fx_rate_used": Decimal("5")},
+            "20.00",
+            ("20.00", "100.00", None, None, "100.00", None),
+            id="no rate at hand",
+        ),
+        pytest.param(
+            "BRL",
+            "XAU",
+            {**_typed("47.00"), "fx_rate_used": Decimal("4.7")},
+            "20.00",
+            ("20.00", "94.00", None, None, "94.00", None),
+            id="no rate at hand, typed figure",
+        ),
         pytest.param(
             "BRL",
             "BRL",

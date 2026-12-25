@@ -26,6 +26,7 @@ from app.core.config import get_settings
 from app.services import account_service, recurring_detector_service
 from app.services._query_filters import line_category_id, with_category_lines
 from app.services.fx_rate_service import convert_or_none
+from app.services.reimbursement_netting import reimbursement_share_fractions
 from app.services.recurring_transaction_service import get_occurrences_in_range, occurrence_rules
 
 
@@ -485,6 +486,8 @@ async def generate_cashflow_forecast(
         )
         hist_result = await session.execute(hist_query)
         hist_txs = hist_result.all()
+        # A linked reimbursement takes its part out of both rows (ADR 0033).
+        unreimbursed = await reimbursement_share_fractions(session, [t for t, _ in hist_txs], clamp=True)
 
         # Filter out recurring items from discretionary calculation
         # merchant_key of the raw name on both sides: a detected merchant's other
@@ -505,7 +508,7 @@ async def generate_cashflow_forecast(
             # Manual rules match on whole words, so keep the spaced form here.
             name_key = recurring_detector_service.normalize_merchant_name(raw_name).lower()
             amount = await recurring_detector_service.amount_in_currency(
-                session, t, base_currency, Decimal(str(expense))
+                session, t, base_currency, Decimal(str(expense)) * unreimbursed.get(t.id, Decimal("1"))
             )
             if amount is None:
                 unconverted_currencies.add(t.currency)
