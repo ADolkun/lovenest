@@ -303,7 +303,6 @@ async def _pool(
     query = select(Transaction).where(
         Transaction.workspace_id == workspace_id,
         Transaction.transfer_pair_id.is_(None),
-        ~has_reimbursement_links(),
         # A mortgage payment with a saved breakdown already moves its
         # principal to the loan, and the principal entry is that movement.
         # Pairing either as a transfer would move the money a second time.
@@ -357,16 +356,28 @@ async def _link_pair(
     One conditional statement makes the link all-or-nothing. A row a
     concurrent writer claimed stops matching `IS NULL`, and the savepoint
     undoes the half that did match, so the caller can fall back to asking.
+    A row linked as a reimbursement since the pool was read stops matching
+    too.
     """
     pair_id = uuid.uuid4()
+    legs = (first.id, second.id)
     try:
         async with session.begin_nested():
+            # A reimbursement link is saved under a lock on its rows. Waiting
+            # for it here lets the write below read what that save committed.
+            await session.execute(
+                select(Transaction.id)
+                .where(Transaction.id.in_(legs))
+                .order_by(Transaction.id)
+                .with_for_update()
+            )
             result = await session.execute(
                 update(Transaction)
                 .where(
                     Transaction.workspace_id == workspace_id,
-                    Transaction.id.in_((first.id, second.id)),
+                    Transaction.id.in_(legs),
                     Transaction.transfer_pair_id.is_(None),
+                    ~reimbursement_service.linked_clause(),
                 )
                 .values(transfer_pair_id=pair_id)
                 # The guard is the database's: whether each row still
@@ -681,7 +692,7 @@ async def detect_transfer_pairs(
 
     # Pass one: the pairs both sides agree on.
     paired: set[uuid.UUID] = set()
-    agreed: list[tuple[Transaction, Transaction]] = []
+    pairs_created = 0
     for tx_id, (decision, _movement, tx) in decisions.items():
         expectation = decision.expectation
         if decision.port != "linked" or tx_id in paired or expectation is None:
@@ -747,13 +758,18 @@ async def detect_transfer_pairs(
     # went to somebody else keeps its question, which is what leaves the
     # losing row visible for review instead of silently pairing or
     # vanishing.
-    links = await _pair_ids(
-        session,
-        workspace_id,
-        {leg for tx_id, other_id, _decision, _movement in questions for leg in (tx_id, other_id)},
+    legs = {leg for tx_id, other_id, _decision, _movement in questions for leg in (tx_id, other_id)}
+    links = await _pair_ids(session, workspace_id, legs)
+    # Nor is a row asked about once a reimbursement has claimed it.
+    reimbursed = set(
+        await session.scalars(
+            select(Transaction.id).where(Transaction.id.in_(legs), reimbursement_service.linked_clause())
+        )
     )
 
     for tx_id, other_id, decision, movement in questions:
+        if tx_id in reimbursed or other_id in reimbursed:
+            continue
         pair = links.get(tx_id)
         if pair is not None and pair == links.get(other_id):
             continue
