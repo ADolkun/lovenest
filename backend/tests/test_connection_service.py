@@ -10239,7 +10239,7 @@ async def test_sync_upgrades_pending_to_posted_when_twin_arrives(
 
 @pytest.mark.asyncio
 async def test_sync_pending_twin_takes_the_posted_bank_values(
-    session: AsyncSession, test_user, test_workspace,
+    session: AsyncSession, test_user: User, test_workspace: Workspace,
 ) -> None:
     """When the pending row was synced first and the posted twin arrives on
     the next sync with a different external_id, the existing row must be
@@ -14783,7 +14783,7 @@ async def test_sync_enable_banking_hold_left_out_of_pnl_survives_the_fold(
     assert (row.external_id, row.exclude_from_pnl) == (booked.external_id, True)
 
 
-def test_sync_duplicate_description_match_accepts_short_posting_suffix():
+def test_sync_duplicate_description_match_accepts_short_posting_suffix() -> None:
     assert _sync_duplicate_description_match("CAFE", "CAFE (CO")
     assert not _sync_duplicate_description_match("CAFE", "CAFE BOOKS")
 

@@ -1644,7 +1644,7 @@ class _HoldingsFetch:
     not answer for (see ``PartialHoldings``).
     """
 
-    holdings: Optional[list[HoldingData]]
+    holdings: list[HoldingData] | None
     unreadable: tuple[str, ...] = ()
 
 
@@ -12798,7 +12798,7 @@ async def _sync_connection(
                 or connection_had_links
                 or connection.last_sync_at is not None
             ):
-                connection.last_sync_at = datetime.now(timezone.utc)
+                connection.last_sync_at = datetime.now(UTC)
             else:
                 connection.settings = _with_incomplete_attempt(connection.settings)
             # A failed re-read leaves the catch-up due, so the next sync retries it.
@@ -13020,8 +13020,8 @@ async def _set_sync_status_if_current(
     error_account_id: uuid.UUID | None = None,
     *,
     keep: tuple[str, ...] = (),
-    retry_after: Optional[float] = None,
-    failure: Optional[dict] = None,
+    retry_after: float | None = None,
+    failure: dict[str, object] | None = None,
 ) -> None:
     """The one write of the status a sync that ended early leaves (not committed).
 

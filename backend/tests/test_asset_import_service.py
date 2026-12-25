@@ -3,6 +3,7 @@ import uuid
 from collections.abc import Iterable
 from datetime import date
 from decimal import Decimal
+from typing import override
 
 import pytest
 from fastapi import HTTPException
@@ -999,6 +1000,7 @@ class ResolvesButCannotQuote(FakeProvider):
     """The batch check finds the ticker; the quote needed to create the
     holding never comes."""
 
+    @override
     async def get_latest_prices(self, symbols: Iterable[str]) -> dict[str, Decimal | None]:
         self.latest_price_calls += 1
         return {s.upper(): Decimal("100") for s in symbols}
