@@ -48,6 +48,9 @@ check:
     - name: pyrefly-baseline
       run: uv run --locked --project tools python tools/checks/pyrefly_baseline.py
       fail_text: "Fix those errors and drop their entries from backend/pyrefly-baseline.json."
+    - name: commit-messages
+      run: uv run --locked --project tools python tools/checks/commit_msg.py
+      fail_text: "Reword each commit named: drop the line."
     - name: alembic-chain
       run: tools/checks/in.sh backend python scripts/check_migration_chain.py
       fail_text: "Give the new migration the next number, with down_revision set to the current head."
@@ -86,6 +89,12 @@ check:
     - name: shell
       run: tools/checks/shell.sh
       fail_text: "Fix what shellcheck names; `uv run --locked --project tools shfmt -w -i 2 -ci <file>` formats."
+
+commit-msg:
+  jobs:
+    - name: commit-message
+      run: uv run --locked --project tools python tools/checks/commit_msg.py {1}
+      fail_text: "Drop the line from the message; this repository takes no attribution or co-author lines."
 
 pre-push:
   # `check` runs doc-check. The generated command repeats it, and lefthook skips it on a branch equal to its upstream.

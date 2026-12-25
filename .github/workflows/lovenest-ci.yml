@@ -298,6 +298,9 @@ jobs:
       - name: Run the shell check self-check
         run: python3 -I tools/checks/test_shell.py
 
+      - name: Run the commit message self-check
+        run: python3 -I tools/checks/test_commit_msg.py
+
       - name: Run the pyrefly baseline check self-check
         run: python3 -I tools/checks/test_pyrefly_baseline.py
 

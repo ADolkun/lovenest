@@ -22,7 +22,7 @@ git push -u origin HEAD
 gh pr create --repo ADolkun/lovenest --base lovenest --head <branch>
 ```
 
-Use Conventional Commit titles, e.g. `docs: update branch workflow`.
+Use Conventional Commit titles, e.g. `docs: update branch workflow`. Commit messages carry no co-author or assistant attribution lines.
 
 ## Upstream sync flow
 
