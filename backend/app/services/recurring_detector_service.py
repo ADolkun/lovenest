@@ -354,7 +354,7 @@ async def detect_recurring_patterns(
                 Transaction.status == "posted",
             )
         )
-        .order_by(Transaction.date.asc())
+        .order_by(Transaction.date.asc(), Transaction.created_at, Transaction.id)
     )
     if account_ids is not None:
         query = query.where(Transaction.account_id.in_(account_ids))

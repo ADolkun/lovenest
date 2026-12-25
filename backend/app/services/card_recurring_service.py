@@ -333,6 +333,8 @@ async def detect_card_recurring(
             Transaction.date >= start,
             Transaction.date <= today,
         )
+        # Two charges on one day: the one stored last is the latest, on every run.
+        .order_by(Transaction.date, Transaction.created_at, Transaction.id)
     )
 
     installments_left_out = 0
