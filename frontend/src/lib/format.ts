@@ -253,14 +253,14 @@ export function formatCurrency(
 }
 
 /**
- * An asset quantity in the account's language, up to the 8 decimals the
+ * An asset quantity in the account's language, up to the 18 decimals the
  * backend keeps: "0,00000001" in pt-BR, "0.00000001" in en. Interpolating the
  * number raw gave "1e-8" below 0.000001 and always used a dot. No thousands
  * grouping, so whole and two-decimal quantities read as they did before.
  */
 export function formatUnits(value: number, locale = 'en-US'): string {
   return ltrAmount(
-    new Intl.NumberFormat(locale, { maximumFractionDigits: 8, useGrouping: false }).format(value),
+    new Intl.NumberFormat(locale, { maximumFractionDigits: 18, useGrouping: false }).format(value),
   )
 }
 
@@ -297,7 +297,7 @@ export function formatPercent(
  */
 export function unitsInputValue(value: number | null | undefined): string {
   if (value == null) return ''
-  return new Intl.NumberFormat('en-US', { maximumFractionDigits: 8, useGrouping: false }).format(value)
+  return new Intl.NumberFormat('en-US', { maximumFractionDigits: 18, useGrouping: false }).format(value)
 }
 
 /**
@@ -586,7 +586,6 @@ export function formatAmountInput(
       useGrouping: false,
       minimumFractionDigits,
       maximumFractionDigits,
-      minimumFractionDigits,
     }).format(value)
   } catch {
     // A malformed locale writes a dot number with the precision asked for, so

@@ -25,6 +25,12 @@ describe('formatUnits', () => {
     expect(formatUnits(1.628024, 'pt-BR')).toBe('1,628024')
   })
 
+  it('keeps the eighteen decimals a holding is stored with', () => {
+    expect(formatUnits(1e-18, 'en-US')).toBe('0.000000000000000001')
+    expect(formatUnits(0.000000000123, 'pt-BR')).toBe('0,000000000123')
+    expect(formatUnits(0.1, 'en-US')).toBe('0.1')
+  })
+
   it('keeps whole and two-decimal quantities as before', () => {
     expect(formatUnits(10, 'pt-BR')).toBe('10')
     expect(formatUnits(12500, 'en-US')).toBe('12500')
@@ -33,6 +39,11 @@ describe('formatUnits', () => {
 })
 
 describe('unitsInputValue', () => {
+  it('does not round a stored holding on the way into a form', () => {
+    expect(unitsInputValue(1e-18)).toBe('0.000000000000000001')
+    expect(unitsInputValue(0.000000000123)).toBe('0.000000000123')
+  })
+
   it('fills a number input without an exponent', () => {
     expect(unitsInputValue(0.00000001)).toBe('0.00000001')
     expect(unitsInputValue(10)).toBe('10')
