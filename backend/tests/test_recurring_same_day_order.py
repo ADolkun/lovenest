@@ -17,7 +17,7 @@ STORED = datetime(2026, 6, 20, 12, tzinfo=UTC)
 
 
 async def _charges(session: AsyncSession, *, per_month: int, later_first: bool) -> tuple[uuid.UUID, uuid.UUID]:
-    """Charges of one size for six months, with a second, smaller one on the last day."""
+    """Charges of one size up to June, with a second, smaller one on the last day."""
     user_id, workspace, card, _ = await _card_workspace(session)
     days = [date(2026, month, day) for month in range(1, 7) for day in range(10, 10 + per_month)]
     charges = [(day, "20.00") for day in days] + [(days[-1], "19.00")]
@@ -61,8 +61,11 @@ async def test_the_recurring_pattern_ends_with_the_charge_stored_last(session: A
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("later_first", [False, True])
-async def test_the_card_row_shows_the_charge_stored_last(session: AsyncSession, later_first: bool) -> None:
-    workspace_id, _ = await _charges(session, per_month=4, later_first=later_first)
+@pytest.mark.parametrize("per_month", [1, 4])  # one a month is read through amount bands, which arrive sorted by amount
+async def test_the_card_row_shows_the_charge_stored_last(
+    session: AsyncSession, per_month: int, later_first: bool
+) -> None:
+    workspace_id, _ = await _charges(session, per_month=per_month, later_first=later_first)
 
     found = await detect_card_recurring(session, workspace_id, reference_date=TODAY)
 
