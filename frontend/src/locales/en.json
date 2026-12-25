@@ -2619,7 +2619,7 @@
     "colBalance": "Total",
     "colRealized": "Realized",
     "colPortfolioPct": "% port.",
-    "colPctInvestedValue": "{{pct}}% invested",
+    "colPctInvestedValue": "{{pct}} invested",
     "colDates": "Period",
     "colAvgBuyPrice": "Avg buy",
     "colAvgSellPrice": "Avg sell",
@@ -6334,8 +6334,8 @@
       "receiver_credit_raw_units": "Recipient credit (atomic units)",
       "withheld_fee_raw_units": "Withheld fee (atomic units)"
     },
-    "openHolding": "Open holding",
-    "openWallet": "Open evidence timeline",
+    "openHolding": "View evidence timeline",
+    "openWallet": "Wallet timeline",
     "title": "Evidence timeline"
   },
   "offline": {
@@ -6788,6 +6788,6 @@
     "onlyActive": "Active only"
   },
   "recovery": {
-    "title": "Recovery"
+    "title": "Recovery evidence"
   }
 }

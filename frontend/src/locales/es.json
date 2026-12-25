@@ -2627,7 +2627,7 @@
     "colBalance": "Saldo",
     "colRealized": "Realizado",
     "colPortfolioPct": "% cartera",
-    "colPctInvestedValue": "{{pct}}% invertido",
+    "colPctInvestedValue": "{{pct}} invertido",
     "colDates": "Periodo",
     "colAvgBuyPrice": "P. medio compra",
     "colAvgSellPrice": "P. medio venta",
@@ -6163,11 +6163,11 @@
     "standaloneWarning": "Las importaciones independientes aplican las órdenes directamente. Antes de usar este modo, revise en Revisión de fuentes las evidencias superpuestas de API, CSV y lotes."
   },
   "recovery": {
-    "title": "Recuperación"
+    "title": "Pruebas de recuperación"
   },
   "timeline": {
-    "openHolding": "Abrir posición",
-    "openWallet": "Abrir cronología de pruebas",
+    "openHolding": "Ver cronología de pruebas",
+    "openWallet": "Cronología de la cartera",
     "title": "Cronología de pruebas"
   }
 }

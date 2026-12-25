@@ -2627,7 +2627,7 @@
     "colBalance": "Saldo",
     "colRealized": "Realizado",
     "colPortfolioPct": "% carteira",
-    "colPctInvestedValue": "{{pct}}% investido",
+    "colPctInvestedValue": "{{pct}} investido",
     "colDates": "Período",
     "colAvgBuyPrice": "Preço méd. compra",
     "colAvgSellPrice": "Preço méd. venda",
@@ -6353,8 +6353,8 @@
       "receiver_credit_raw_units": "Crédito do destinatário (unidades atômicas)",
       "withheld_fee_raw_units": "Taxa retida (unidades atômicas)"
     },
-    "openHolding": "Abrir posição",
-    "openWallet": "Abrir linha do tempo de evidências",
+    "openHolding": "Ver linha do tempo de evidências",
+    "openWallet": "Linha do tempo da carteira",
     "title": "Linha do tempo de evidências"
   },
   "offline": {
@@ -6816,6 +6816,6 @@
     "onlyActive": "Só ativas"
   },
   "recovery": {
-    "title": "Recuperação"
+    "title": "Evidências de recuperação"
   }
 }
