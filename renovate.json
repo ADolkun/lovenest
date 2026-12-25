@@ -26,6 +26,11 @@
       "minimumReleaseAge": "7 days"
     },
     {
+      "description": "Lock file maintenance has no release date for Renovate to check, so with an age set its `renovate/stability-days` status stays pending for good. The package managers keep the wait in the lock files: `min-release-age` in frontend/.npmrc and `exclude-newer` in each uv project.",
+      "matchUpdateTypes": ["lockFileMaintenance"],
+      "minimumReleaseAge": null
+    },
+    {
       "description": "Dependencies are `>=` floors (frontend/.npmrc save-prefix). Raise the floor with each release; package-lock.json pins the installed version.",
       "matchManagers": ["npm"],
       "rangeStrategy": "bump"
