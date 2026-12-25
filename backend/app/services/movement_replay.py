@@ -52,6 +52,8 @@ def replay(transactions: Iterable[AssetTransaction]) -> dict[str, Any]:
 
 def _replay(transactions: Iterable[AssetTransaction]) -> dict[str, Any]:
     quantity = cost = realized = unknown_disposed = ZERO
+    sold_units = gross_sales = sale_proceeds = ZERO
+    sold_cost: Decimal | None = ZERO
     performance_complete = settlement_complete = True
     first_open: date | None = None
     last_close: date | None = None
@@ -162,7 +164,12 @@ def _replay(transactions: Iterable[AssetTransaction]) -> dict[str, Any]:
             raise ValueError(f"Unsupported asset ledger kind: {tx.kind}")
         closed = min(q, quantity)
         basis_unknown = sum((lot["quantity"] for lot in lots if lot["acquisition_cost"] is None), ZERO)
-        gain = (Decimal(str(tx.price)) - cost / quantity) * closed - fee if quantity and performance_complete else None
+        price = Decimal(str(tx.price)) if tx.price is not None else None
+        gain = (
+            (price - cost / quantity) * closed - fee
+            if price is not None and quantity and performance_complete
+            else None
+        )
         remaining = closed
         consumed: list[dict[str, Any]] = []
         for lot in sorted(lots, key=lambda lot: (lot.get("acquired") or "", lot["lot_id"])):
@@ -179,11 +186,17 @@ def _replay(transactions: Iterable[AssetTransaction]) -> dict[str, Any]:
                 lot["acquisition_cost"] -= piece["acquisition_cost"]
             lot["quantity"] -= take
             remaining -= take
+        sold_units += closed
+        gross_sales += (price or ZERO) * closed
+        sale_proceeds += (price or ZERO) * closed - fee
         if gain is None:
             unknown_disposed += q
+            sold_cost = None
             missing.add("disposition_basis_unknown")
         else:
             realized += gain
+            if sold_cost is not None and price is not None:
+                sold_cost += price * closed - fee - gain
         if q > quantity:
             settlement_complete = False
             missing.add("source_quantity_unavailable")
@@ -213,6 +226,10 @@ def _replay(transactions: Iterable[AssetTransaction]) -> dict[str, Any]:
         "known_realized_gain": realized,
         "unknown_disposition_quantity": unknown_disposed,
         "realized_events": events,
+        "sold_units": sold_units,
+        "gross_sales": gross_sales,
+        "sale_proceeds": sale_proceeds,
+        "sold_cost": sold_cost,
         "first_open": first_open,
         "last_close": last_close,
         "lots": lots,

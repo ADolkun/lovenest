@@ -71,7 +71,7 @@ from app.models.transaction_category_line import TransactionCategoryLine
 from app.models.transaction_split import TransactionSplit
 from app.models.workspace import Workspace, WorkspaceMember, WorkspaceTaxId
 from app.providers import get_storage_provider
-from app.services import invoice_logo_service, rule_service, workspace_service
+from app.services import investment_backup, invoice_logo_service, rule_service, workspace_service
 from app.services.attachment_service import sanitize_filename
 from app.services.category_defaults import (
     CATEGORY_TO_GROUP,
@@ -175,6 +175,7 @@ RESTORE_ORDER: list[str] = [
     "invoice_schedule_terms",
     "asset_values",
     "asset_transactions",
+    *investment_backup.MODELS,
     "transactions",
     "transaction_category_lines",
     "mortgage_payment_allocations",
@@ -256,6 +257,7 @@ MODEL_SPECS: dict[str, EntitySpec] = {
         "custom_benchmark_components", CustomBenchmarkComponent
     ),
     "goals": EntitySpec("goals", Goal),
+    **{name: EntitySpec(name, model) for name, model in investment_backup.MODELS.items()},
 }
 
 
@@ -342,6 +344,7 @@ DATA_NAMES = [
     "assets",
     "asset_values",
     "asset_transactions",
+    *investment_backup.MODELS,
     "transactions",
     "transaction_category_lines",
     "mortgage_payment_allocations",
@@ -1527,6 +1530,8 @@ def _prepare_model_data(
                 rewritten = value
             else:
                 rewritten = str(target_user_id)
+        elif investment_backup.holds_references(model, value):
+            rewritten = investment_backup.rewrite_references(value, id_maps.flat_entities)
         elif model is AssetGroup and key == "external_id" and remap:
             # Provider wallet identities are user-scoped. A restored copy has
             # no live provider connection and must not collide with the source.
@@ -1613,8 +1618,9 @@ def _prepare_model_data(
         # The archive decides whether status was already read by then, so take it
         # from the row once more, after every column has been visited.
         data["status"] = _deserialize_column(columns["status"], row["status"])
-    if model is AssetTransaction:
+    if model is AssetTransaction and "movement" not in row:
         # Pre-migration backups contain the same six-decimal ledger as the DB.
+        # A row that carries `movement` was written at eighteen decimals.
         data.setdefault("legacy_quantity_precision", True)
     if model is Transaction and "amount_account" not in row:
         # A backup from before ADR 0027 has no account-currency amount; it is
@@ -1844,6 +1850,7 @@ async def _clear_workspace_entities(
         )
 
     delete_order = [
+        *reversed(investment_backup.MODELS),
         "reconciliation_events",
         "reconciliation_suggestions",
         "invoice_attachments",
@@ -2115,6 +2122,7 @@ async def restore_backup_bytes(
                     target_workspace.id,
                     target_user_id,
                 )
+                await investment_backup.refuse_to_drop(session, target_workspace.id, names)
                 (
                     stale_storage_keys,
                     preserved_references,
@@ -2140,7 +2148,7 @@ async def restore_backup_bytes(
                 # secured asset, for one) have no ORM relationship, so a single flush is
                 # free to insert the referencing rows first and Postgres rejects them.
                 await session.flush()
-                rows = _read_json_file(zf, name)
+                rows = investment_backup.in_insert_order(_read_json_file(zf, name))
                 if not rows:
                     restored_counts[name] = 0
                     continue
@@ -2395,6 +2403,10 @@ async def restore_backup_bytes(
                     count += 1
                 restored_counts[name] = count
 
+            if investment_backup.MODELS.keys() & set(names):
+                await investment_backup.rekey_restored(
+                    session, target_workspace.id, _read_json_file(zf, "asset_transactions"), id_map.flat_entities
+                )
             await _restore_preserved_references(session, preserved_references)
             await _restore_preserved_rows(session, preserved_rows)
             await session.refresh(target_workspace)

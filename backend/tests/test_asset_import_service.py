@@ -5,6 +5,7 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -95,7 +96,7 @@ def test_portuguese_broker_headers_are_recognised():
 
 def test_comma_grouped_quantities_keep_their_thousands():
     """A US export groups thousands with commas: "1,500" shares is 1500, not 1.5."""
-    orders, errors, _ = asset_import_service.parse_orders_csv(_csv(
+    orders, errors, _, _ = asset_import_service.parse_orders_csv(_csv(
         "ticker,date,quantity,price",
         'AAPL,2026-01-15,"1,500","1,234.50"',
         "MSFT,2026-01-16,\"2,000\",410.25",
@@ -108,7 +109,7 @@ def test_comma_grouped_quantities_keep_their_thousands():
 
 def test_comma_decimal_quantities_stay_fractional():
     """In a comma-decimal file, "1,5" is still one and a half units."""
-    orders, errors, _ = asset_import_service.parse_orders_csv(_csv(
+    orders, errors, _, _ = asset_import_service.parse_orders_csv(_csv(
         "Ativo;Data;Quantidade;Preço",
         "BTC;10/02/2026;1,5;38,50",
         "ETH;11/02/2026;2,000;12,00",
@@ -119,7 +120,7 @@ def test_comma_decimal_quantities_stay_fractional():
 
 def test_zero_led_comma_quantities_are_decimals():
     """With "0,125" in the column, "1,125" is one and an eighth, not 1125."""
-    orders, errors, _ = asset_import_service.parse_orders_csv(_csv(
+    orders, errors, _, _ = asset_import_service.parse_orders_csv(_csv(
         "ticker;date;quantity;price",
         "BTC;2026-02-10;0,125;38,50",
         "ETH;2026-02-11;1,125;12,00",
@@ -175,7 +176,7 @@ def test_windows_1252_minus_and_euro_keep_their_meaning():
     imported as a buy, and the ticker's name comes out as garbage.
     """
     content = b"ticker,date,quantity,price,name\nAAPL,2026-01-15,\x9610,150.00,A\x80O\n"
-    orders, errors, _ = asset_import_service.parse_orders_csv(content)
+    orders, errors, _, _ = asset_import_service.parse_orders_csv(content)
     assert errors == []
     assert orders[0].kind == "sell"
     assert orders[0].quantity == Decimal("10")
@@ -234,6 +235,18 @@ async def _default_wallet(session: AsyncSession, workspace: Workspace, user: Use
     return wallet
 
 
+async def _into_wallet(session: AsyncSession, workspace: Workspace, user: User) -> uuid.UUID:
+    """The default wallet, holding whatever the test seeded outside any wallet.
+
+    Upstream's tests seed and import without a wallet, which this fork's import refuses.
+    """
+    wallet = await _default_wallet(session, workspace, user)
+    await session.execute(
+        update(Asset).where(Asset.workspace_id == workspace.id, Asset.group_id.is_(None)).values(group_id=wallet.id)
+    )
+    return wallet.id
+
+
 async def _import(session, workspace, user, csv_bytes, provider, **kwargs):
     """Imports into a Taxable wallet unless the test names its own.
 
@@ -241,8 +254,12 @@ async def _import(session, workspace, user, csv_bytes, provider, **kwargs):
     something else get one without having to say so.
     """
     orders, _, _, _ = asset_import_service.parse_orders_csv(csv_bytes)
-    if "group_id" not in kwargs and not kwargs.get("dry_run"):
-        kwargs["group_id"] = (await _default_wallet(session, workspace, user)).id
+    if "group_id" not in kwargs:
+        seeded = await session.scalar(
+            select(Asset.id).where(Asset.workspace_id == workspace.id, Asset.group_id.is_(None)).limit(1)
+        )
+        if seeded is not None or not kwargs.get("dry_run"):
+            kwargs["group_id"] = await _into_wallet(session, workspace, user)
     return await asset_import_service.import_orders(
         session, workspace.id, user.id, orders, market_provider=provider, **kwargs
     )
@@ -1049,7 +1066,7 @@ async def test_a_price_in_agorot_is_stored_in_shekels(
     ), provider)
 
     assert summary["imported"] == 1
-    assert [(tx.price, tx.fee, tx.source_currency) for tx in await _ledger(session)] == [
+    assert [(round(tx.price or 0, 6), tx.fee, tx.source_currency) for tx in await _ledger(session)] == [
         (Decimal("65.400000"), Decimal("2.00"), "ILA"),
     ]
 
@@ -1106,11 +1123,12 @@ async def test_currency_less_agorot_file_skips_old_trade_and_converts_new_trade(
     )
     result = await asset_import_service.import_orders(
         session, test_workspace.id, test_user.id, preview["orders"], market_provider=provider,
+        group_id=await _into_wallet(session, test_workspace, test_user),
     )
     assert result["imported"] == 1
     old, added = await _ledger(session)
     assert old.price == 60
-    assert (added.price, added.fee, added.source_currency, added.source_price) == (
+    assert (round(added.price or 0, 6), added.fee, added.source_currency, added.source_price) == (
         Decimal("65.40"), 2, "ILA", 6540,
     )
     repeat = await _import(session, test_workspace, test_user, content, provider)
@@ -1138,7 +1156,7 @@ async def test_currency_less_agorot_order_matches_a_rounded_legacy_quantity(
     session, test_workspace, test_user, provider, migrated_agorot_holding, monkeypatch, after_lock,
 ):
     [legacy] = await _ledger(session)
-    legacy.quantity = Decimal("0.244884")
+    legacy.quantity = Decimal("0.25")
     legacy.legacy_quantity_precision = True
     if after_lock:
         # The migrated order's source price is corrected between the two reads.
@@ -1155,7 +1173,7 @@ async def test_currency_less_agorot_order_matches_a_rounded_legacy_quantity(
     await session.commit()
 
     result = await _import(session, test_workspace, test_user, _csv(
-        "ticker,date,quantity,price", "TEVA.TA,2026-01-15,0.24488414,6000",
+        "ticker,date,quantity,price", "TEVA.TA,2026-01-15,0.25000014,6000",
     ), provider)
     assert [(e.row, e.reason) for e in result["errors"]] == [(2, "possible_duplicate")]
     assert result["imported"] == 0
@@ -2088,7 +2106,7 @@ async def test_an_expiry_closes_the_whole_position_it_finds(
     ), provider)
 
     assert summary["errors"] == []
-    assert [(o.kind, o.quantity, o.price) for o in summary["accepted"]] == [
+    assert [(o.kind, o.quantity, o.price) for o in summary["orders"]] == [
         ("buy", Decimal("6"), Decimal("0.15")),
         ("sell", Decimal("6"), Decimal("0")),
     ]
@@ -2189,11 +2207,11 @@ async def _split_holding(session, test_user, test_workspace, provider) -> Asset:
 
 
 @pytest.mark.asyncio
-async def test_a_sale_from_before_a_split_is_checked_in_todays_units(
-    session: AsyncSession, test_user: User, test_workspace: Workspace, provider
-):
-    """15 pre-split units are 30 today, more than the 20 held, though fewer
-    than 20 read as they stand in the file."""
+async def test_a_sale_from_before_a_split_is_checked_against_the_units_held_then(
+    session: AsyncSession, test_user: User, test_workspace: Workspace, provider: FakeProvider
+) -> None:
+    """15 units on a date 10 were held is short, though fewer than the 20 held
+    today."""
     asset = await _split_holding(session, test_user, test_workspace, provider)
     summary = await _import(session, test_workspace, test_user, _csv(
         "ticker,date,quantity,price",
@@ -2201,7 +2219,7 @@ async def test_a_sale_from_before_a_split_is_checked_in_todays_units(
     ), provider, dry_run=True, group_id=asset.group_id)
 
     assert [(e.row, e.reason) for e in summary["errors"]] == [(2, "oversell")]
-    assert "30 after later splits" in (summary["errors"][0].detail or "")
+    assert summary["errors"][0].detail == "selling 15 with 10 held"
 
 
 @pytest.mark.asyncio
@@ -2302,7 +2320,7 @@ async def _holding_with_ledger(session, user, workspace, *entries: tuple) -> Ass
 
 
 def test_a_split_row_is_read_with_its_ratio():
-    orders, errors, _ = asset_import_service.parse_orders_csv(_csv(
+    orders, errors, _, _ = asset_import_service.parse_orders_csv(_csv(
         "ticker,date,quantity,price,kind,old_units,new_units",
         "AAPL,2026-03-01,,,split,1,4",
         "PETR4.SA,2026-03-01,0,0,grupamento,10,1",
@@ -2327,7 +2345,7 @@ def test_a_split_row_is_read_with_its_ratio():
     ],
 )
 def test_a_split_row_is_validated_like_a_manual_split(row):
-    orders, errors, _ = asset_import_service.parse_orders_csv(_csv(
+    orders, errors, _, _ = asset_import_service.parse_orders_csv(_csv(
         "ticker,date,quantity,price,kind,old_units,new_units", row,
     ))
     assert orders == []
@@ -2339,7 +2357,7 @@ def test_a_split_row_with_an_unreadable_money_cell_is_refused(cell):
     """A blank cell and an unreadable one both read as None, and only the
     blank one is allowed: a file that states a fee on a split is wrong even
     when the fee it states cannot be read."""
-    orders, errors, _ = asset_import_service.parse_orders_csv(_csv(
+    orders, errors, _, _ = asset_import_service.parse_orders_csv(_csv(
         "ticker,date,quantity,price,fee,kind,old_units,new_units",
         f"AAPL,2026-03-01,,,{cell},split,1,4",
     ))
@@ -2353,7 +2371,7 @@ def test_a_split_row_with_an_unreadable_money_cell_is_refused(cell):
     "AAPL,2026-03-01,0,0.00,0.00,split,1,4",
 ])
 def test_a_split_row_still_accepts_blank_and_zero_money_cells(row):
-    orders, errors, _ = asset_import_service.parse_orders_csv(_csv(
+    orders, errors, _, _ = asset_import_service.parse_orders_csv(_csv(
         "ticker,date,quantity,price,fee,kind,old_units,new_units", row,
     ))
     assert errors == []
@@ -2541,11 +2559,11 @@ async def test_a_reimported_split_is_skipped(
 
 
 class TinyPriceProvider(FakeProvider):
-    """Quotes a fraction of a unit, so the units are what overflows, not the value."""
+    """Quotes next to nothing, so the units are what overflows, not the value."""
 
     async def get_quote(self, symbol):
         quote = await super().get_quote(symbol)
-        return None if quote is None else quote.model_copy(update={"price": 0.000001})
+        return None if quote is None else quote.model_copy(update={"price": 1e-12})
 
 
 @pytest.mark.asyncio
@@ -2553,9 +2571,9 @@ class TinyPriceProvider(FakeProvider):
     "rows",
     [
         # More units than assets.units holds.
-        ("AAPL,2026-01-15,999999999,1.00,buy,,", "AAPL,2026-01-16,1,1.00,buy,,"),
+        ("AAPL,2026-01-15,99999999999999000000,1.00,buy,,", "AAPL,2026-01-16,1000000,1.00,buy,,"),
         # A split that multiplies the position past it.
-        ("AAPL,2026-01-15,1000,1.00,buy,,", "AAPL,2026-03-01,,,split,1,1000000"),
+        ("AAPL,2026-01-15,100000000000000,1.00,buy,,", "AAPL,2026-03-01,,,split,1,1000000"),
     ],
 )
 async def test_a_row_that_would_overflow_the_holding_is_refused(
@@ -2588,7 +2606,7 @@ def test_an_ignored_column_is_not_mapped_back_by_auto_detection():
     The mapping sends an empty header for Ignore; auto-detection must not
     fill it again, or the same file fails as if it carried a split ratio.
     """
-    orders, errors, _ = asset_import_service.parse_orders_csv(
+    orders, errors, _, _ = asset_import_service.parse_orders_csv(
         _csv(
             "ticker,date,quantity,price,old units,new units",
             "AAPL,2026-01-15,10,100.00,0,10",
@@ -2658,6 +2676,7 @@ async def test_a_split_with_oversized_quantity_on_an_existing_holding_is_reporte
     ]
     summary = await asset_import_service.import_orders(
         session, test_workspace.id, test_user.id, orders, market_provider=provider,
+        group_id=await _into_wallet(session, test_workspace, test_user),
     )
     assert summary["imported"] == 1
     assert [(e.row, e.reason) for e in summary["errors"]] == [(1, "invalid_split")]
@@ -2688,6 +2707,7 @@ async def test_a_ratio_on_a_trade_row_from_the_body_is_reported_not_raised(
 
     summary = await asset_import_service.import_orders(
         session, test_workspace.id, test_user.id, orders, market_provider=provider,
+        group_id=await _into_wallet(session, test_workspace, test_user),
     )
 
     assert summary["imported"] == 1
@@ -3058,19 +3078,19 @@ async def test_the_size_check_reads_the_price_stored_under_the_lock(
 async def test_a_quantity_with_more_decimals_than_the_column_is_stored_rounded(
     session: AsyncSession, test_user: User, test_workspace: Workspace, provider
 ):
-    """`asset_transactions.quantity` keeps eight decimals, so the ledger the
-    import checks is the one the database stores: a ninth is rounded here,
+    """`asset_transactions.quantity` keeps eighteen decimals, so the ledger the
+    import checks is the one the database stores: a nineteenth is rounded here,
     not by whichever database the code happens to run on."""
     summary = await _import(session, test_workspace, test_user, _csv(
         "ticker,date,quantity,price",
-        "AAPL,2026-01-15,0.123456785,100.00",
+        "AAPL,2026-01-15,0.0000012345678901234567,100.00",
     ), provider)
 
     assert summary["imported"] == 1
     stored = await _only_asset(session, test_workspace)
-    assert stored.units == Decimal("0.12345679")
+    assert stored.units == Decimal("0.000001234567890123")
     row = (await session.execute(select(AssetTransaction))).scalar_one()
-    assert row.quantity == Decimal("0.12345679")
+    assert row.quantity == Decimal("0.000001234567890123")
 
 
 @pytest.mark.asyncio
@@ -3079,22 +3099,22 @@ async def test_reuploading_an_order_with_more_decimals_than_the_column_keeps_is_
 ):
     """Duplicate matching reads the quantity the ledger stores, so the same
     order looks the same on the second upload instead of being added twice."""
-    content = _csv("ticker,date,quantity,price", "AAPL,2026-01-15,0.123456785,100.00")
+    content = _csv("ticker,date,quantity,price", "AAPL,2026-01-15,0.0000012345678901234567,100.00")
     await _import(session, test_workspace, test_user, content, provider)
     summary = await _import(session, test_workspace, test_user, content, provider)
 
     assert summary["imported"] == 0
     assert summary["skipped"] == 1
-    assert (await _only_asset(session, test_workspace)).units == Decimal("0.12345679")
+    assert (await _only_asset(session, test_workspace)).units == Decimal("0.000001234567890123")
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("quantity", ["0.24488414", "0.244884495"])
+@pytest.mark.parametrize("quantity", ["0.25000014", "0.250000495"])
 async def test_reupload_reports_a_legacy_rounded_order_as_a_possible_duplicate(
     session: AsyncSession, test_user: User, test_workspace: Workspace, provider, quantity
 ):
     await _import(session, test_workspace, test_user, _csv(
-        "ticker,date,quantity,price", "AAPL,2026-01-15,0.244884,100.00",
+        "ticker,date,quantity,price", "AAPL,2026-01-15,0.25,100.00",
     ), provider)
     [row] = await _ledger(session)
     row.legacy_quantity_precision = True
@@ -3106,7 +3126,7 @@ async def test_reupload_reports_a_legacy_rounded_order_as_a_possible_duplicate(
 
     assert summary["imported"] == 0
     assert [(e.row, e.reason) for e in summary["errors"]] == [(2, "possible_duplicate")]
-    assert (await _only_asset(session, test_workspace)).units == Decimal("0.244884")
+    assert (await _only_asset(session, test_workspace)).units == Decimal("0.25")
 
 
 @pytest.mark.asyncio
@@ -3116,19 +3136,19 @@ async def test_legacy_orders_without_source_metadata_match_currency_uploads(
 ):
     await _eur_rate(session, date(2026, 1, 15), "0.8")
     await _import(session, test_workspace, test_user, _csv(
-        "ticker,date,quantity,price", "AAPL,2026-01-15,0.244884,100",
+        "ticker,date,quantity,price", "AAPL,2026-01-15,0.25,100",
     ), provider)
     [legacy] = await _ledger(session)
     legacy.legacy_quantity_precision = True
     await session.commit()
 
     summary = await _import(session, test_workspace, test_user, _csv(
-        "ticker,date,quantity,price,currency", f"AAPL,2026-01-15,0.24488414,{price},{currency}",
+        "ticker,date,quantity,price,currency", f"AAPL,2026-01-15,0.25000014,{price},{currency}",
     ), provider)
 
     assert summary["imported"] == 0
     assert [(e.row, e.reason) for e in summary["errors"]] == [(2, "possible_duplicate")]
-    assert (await _only_asset(session, test_workspace)).units == Decimal("0.244884")
+    assert (await _only_asset(session, test_workspace)).units == Decimal("0.25")
 
 
 @pytest.mark.asyncio
@@ -3138,7 +3158,7 @@ async def test_legacy_quantity_match_is_rechecked_after_quote_fetch(
 ):
     await _eur_rate(session, date(2026, 1, 15), "0.8")
     await _import(session, test_workspace, test_user, _csv(
-        "ticker,date,quantity,price", "AAPL,2026-01-15,0.244884,120",
+        "ticker,date,quantity,price", "AAPL,2026-01-15,0.25,120",
     ), provider)
     [legacy] = await _ledger(session)
     legacy.legacy_quantity_precision = True
@@ -3152,7 +3172,7 @@ async def test_legacy_quantity_match_is_rechecked_after_quote_fetch(
 
     summary = await _import(session, test_workspace, test_user, _csv(
         "ticker,date,quantity,price,currency",
-        "AAPL,2026-01-15,0.244884495,80,EUR",
+        "AAPL,2026-01-15,0.250000495,80,EUR",
         "MSFT,2026-01-15,1,100,USD",
     ), CorrectingPriceProvider(known=("AAPL", "MSFT")))
 
@@ -3167,7 +3187,7 @@ async def test_legacy_converted_duplicates_match_the_source_price(
     await _eur_rate(session, date(2026, 1, 15), "0.8")
     header = "ticker,date,quantity,price,currency"
     await _import(session, test_workspace, test_user, _csv(
-        header, "AAPL,2026-01-15,0.244884,80,EUR",
+        header, "AAPL,2026-01-15,0.25,80,EUR",
     ), provider)
     [legacy] = await _ledger(session)
     legacy.legacy_quantity_precision = True
@@ -3175,8 +3195,8 @@ async def test_legacy_converted_duplicates_match_the_source_price(
 
     summary = await _import(session, test_workspace, test_user, _csv(
         header,
-        "AAPL,2026-01-15,0.24488414,80,EUR",
-        "AAPL,2026-01-15,0.24488414,100,EUR",
+        "AAPL,2026-01-15,0.25000014,80,EUR",
+        "AAPL,2026-01-15,0.25000014,100,EUR",
     ), provider)
 
     assert summary["imported"] == 1
@@ -3208,13 +3228,23 @@ async def test_a_quantity_too_large_for_the_column_is_reported_against_its_row(
 async def test_a_trade_that_rounds_to_no_units_is_reported_against_its_row(
     session: AsyncSession, test_user: User, test_workspace: Workspace, provider
 ):
-    """0.000000004 units round to none in the column: booking the row would take
-    its fee and no units, so it is named like any other bad quantity."""
-    summary = await _import(session, test_workspace, test_user, _csv(
-        "ticker,date,quantity,price,fee",
-        "AAPL,2026-01-15,0.000000004,100.00,1",
-        "AAPL,2026-02-15,5,100.00,",
-    ), provider)
+    """A file's row this small is refused while reading it; one from the request
+    body rounds to none in the column, and booking it would take its fee and no
+    units."""
+    wallet = await _default_wallet(session, test_workspace, test_user)
+    orders = [
+        AssetOrderImport(
+            row=2, ticker="AAPL", date=date(2026, 1, 15), kind="buy",
+            quantity=Decimal("4e-19"), price=Decimal("100"), fee=Decimal("1"),
+        ),
+        AssetOrderImport(
+            row=3, ticker="AAPL", date=date(2026, 2, 15), kind="buy",
+            quantity=Decimal("5"), price=Decimal("100"),
+        ),
+    ]
+    summary = await asset_import_service.import_orders(
+        session, test_workspace.id, test_user.id, orders, market_provider=provider, group_id=wallet.id,
+    )
 
     assert [(e.row, e.reason) for e in summary["errors"]] == [(2, "invalid_quantity")]
     assert summary["imported"] == 1
@@ -3236,7 +3266,7 @@ async def test_undo_is_refused_when_the_position_left_would_be_too_large(
     asset.last_price = Decimal("0")
     session.add(AssetTransaction(
         asset_id=asset.id, workspace_id=test_workspace.id, kind="buy",
-        quantity=Decimal("100000000"), price=Decimal("1"), fee=Decimal("0"),
+        quantity=Decimal("1e19"), price=Decimal("1"), fee=Decimal("0"),
         date=date(2026, 1, 15), source="manual",
     ))
     await session.commit()
@@ -3249,7 +3279,7 @@ async def test_undo_is_refused_when_the_position_left_would_be_too_large(
 
     session.add(AssetTransaction(
         asset_id=asset.id, workspace_id=test_workspace.id, kind="buy",
-        quantity=Decimal("950000000"), price=Decimal("1"), fee=Decimal("0"),
+        quantity=Decimal("9.5e19"), price=Decimal("1"), fee=Decimal("0"),
         date=date(2026, 3, 1), source="manual",
     ))
     await session.commit()

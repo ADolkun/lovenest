@@ -83,6 +83,12 @@ from app.services import (
     portfolio_invested_service,
     portfolio_performance_service,
 )
+from app.services import (
+    investment_income,
+    projection_feed as projection_feed_service,
+    tax_lots,
+    wash_sale,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +96,10 @@ router = APIRouter(
     prefix="/api/assets", tags=["assets"],
     dependencies=[Depends(require_module(ModuleId.ASSETS))],
 )
+from app.api.owned_transfers import router as owned_transfers_router  # noqa: E402
+from app.api.investment_timeline import router as investment_timeline_router  # noqa: E402
+router.include_router(owned_transfers_router)
+router.include_router(investment_timeline_router)
 
 
 # ----------------------------------------------------------------------------

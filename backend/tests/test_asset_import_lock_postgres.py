@@ -15,9 +15,13 @@ import pytest_asyncio
 from fastapi import HTTPException
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.asset import Asset
+from app.models.asset_group import AssetGroup
 from app.models.asset_transaction import AssetTransaction
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.providers.market_price import MarketPriceProvider
 from app.schemas.asset import MarketSymbolQuote
 from app.services import asset_import_service, asset_transaction_service
@@ -59,6 +63,18 @@ def clean_db(postgres_sessions):
     """Each test starts in a fresh per-test PostgreSQL schema."""
 
 
+@pytest_asyncio.fixture
+async def wallet_id(session: AsyncSession, test_user: User, test_workspace: Workspace) -> uuid.UUID:
+    """A wallet, which this fork's import requires."""
+    wallet = AssetGroup(
+        id=uuid.uuid4(), workspace_id=test_workspace.id, user_id=test_user.id,
+        name="Corretora A", tax_treatment="taxable",
+    )
+    session.add(wallet)
+    await session.commit()
+    return wallet.id
+
+
 def _orders(ticker: str, quantity: str):
     return asset_import_service.parse_orders_csv(
         f"ticker,date,quantity,price\n{ticker},2026-01-15,{quantity},100.00\n".encode()
@@ -89,9 +105,10 @@ def _hold_the_write_open(monkeypatch) -> tuple[asyncio.Event, asyncio.Event]:
 
 @pytest.mark.asyncio
 async def test_a_competing_write_waits_for_the_holding_lock(
-    session, postgres_sessions, test_user, test_workspace, market_asset,  # noqa: F811
-    monkeypatch,
-):
+    session: AsyncSession, postgres_sessions: async_sessionmaker[AsyncSession], test_user: User,
+    test_workspace: Workspace, market_asset: Asset,  # noqa: F811 -- the imported fixture
+    monkeypatch: pytest.MonkeyPatch, wallet_id: uuid.UUID,
+) -> None:
     """The import locks the holding before it re-reads the ledger.
 
     While that transaction is open, a write that takes the same lock has to
@@ -100,12 +117,13 @@ async def test_a_competing_write_waits_for_the_holding_lock(
     the suite.
     """
     market_asset.last_price = Decimal("100")
+    market_asset.group_id = wallet_id
     await session.commit()
     reached, release = _hold_the_write_open(monkeypatch)
 
     task = asyncio.create_task(asset_import_service.import_orders(
         session, test_workspace.id, test_user.id, _orders("PETR4.SA", "1"),
-        market_provider=QuietProvider(),
+        market_provider=QuietProvider(), group_id=wallet_id,
     ))
     await asyncio.wait_for(reached.wait(), timeout=30)
 
@@ -125,8 +143,9 @@ async def test_a_competing_write_waits_for_the_holding_lock(
 
 @pytest.mark.asyncio
 async def test_a_second_import_of_the_same_new_ticker_waits_for_the_first(
-    session, postgres_sessions, test_user, test_workspace, monkeypatch,
-):
+    session: AsyncSession, postgres_sessions: async_sessionmaker[AsyncSession], test_user: User,
+    test_workspace: Workspace, monkeypatch: pytest.MonkeyPatch, wallet_id: uuid.UUID,
+) -> None:
     """A holding the file creates cannot be locked as a row: it does not exist.
 
     Two imports would both find it missing and both create it, leaving two
@@ -139,7 +158,7 @@ async def test_a_second_import_of_the_same_new_ticker_waits_for_the_first(
 
     task = asyncio.create_task(asset_import_service.import_orders(
         session, test_workspace.id, test_user.id, _orders(ticker, "1"),
-        market_provider=QuietProvider(),
+        market_provider=QuietProvider(), group_id=wallet_id,
     ))
     await asyncio.wait_for(reached.wait(), timeout=30)
 
@@ -153,7 +172,7 @@ async def test_a_second_import_of_the_same_new_ticker_waits_for_the_first(
                 await asyncio.wait_for(
                     asset_import_service.import_orders(
                         other, test_workspace.id, test_user.id, _orders(ticker, "2"),
-                        market_provider=QuietProvider(),
+                        market_provider=QuietProvider(), group_id=wallet_id,
                     ),
                     timeout=15,
                 )
@@ -173,8 +192,10 @@ async def test_a_second_import_of_the_same_new_ticker_waits_for_the_first(
 
 @pytest.mark.asyncio
 async def test_undo_waits_for_the_holding_lock(
-    session, postgres_sessions, test_user, test_workspace, market_asset,  # noqa: F811
-):
+    session: AsyncSession, postgres_sessions: async_sessionmaker[AsyncSession], test_user: User,
+    test_workspace: Workspace, market_asset: Asset,  # noqa: F811 -- the imported fixture
+    wallet_id: uuid.UUID,
+) -> None:
     """The undo locks the holdings before it checks what the ledger keeps.
 
     A sale that lands while the undo waits has to be part of the ledger it
@@ -186,10 +207,11 @@ async def test_undo_waits_for_the_holding_lock(
     from app.models.import_log import ImportLog
 
     market_asset.last_price = Decimal("100")
+    market_asset.group_id = wallet_id
     await session.commit()
     summary = await asset_import_service.import_orders(
         session, test_workspace.id, test_user.id, _orders("PETR4.SA", "1"),
-        market_provider=QuietProvider(),
+        market_provider=QuietProvider(), group_id=wallet_id,
     )
     assert summary["imported"] == 1
     log = (await session.execute(select(ImportLog))).scalars().one()
