@@ -54,7 +54,10 @@ from app.services.rule_service import (
 )
 from app.services.fx_rate_service import stamp_account_amount, stamp_primary_amount
 from app.services.payee_service import get_or_create_payee
-from app.services.transaction_match_service import find_unique_transaction_match
+from app.services.transaction_match_service import (
+    find_unique_transaction_match,
+    take_incoming_amount,
+)
 from app.services.transfer_detection_service import detect_transfer_pairs
 
 
@@ -2736,8 +2739,6 @@ async def import_transactions(
                 # Matched under a tolerance, or the file says what the charge
                 # cost in the primary currency: the row now stands for what was
                 # actually charged, not for what the bill expected.
-                expected_amount = placeholder.amount
-                placeholder.amount = txn_data.amount
                 # A conversion typed for the placeholder's expected amount or
                 # currency no longer holds once the imported charge replaces it
                 # (ADR 0031, #1796).
@@ -2753,6 +2754,7 @@ async def import_transactions(
                     placeholder.fx_rate_used = None
                     placeholder.amount_account = None
                     placeholder.amount_account_source = None
+                await take_incoming_amount(session, placeholder, txn_data.amount)
                 # The file's rate is a reporting value: the account amount
                 # moves only with the charge itself.
                 charge_changed = amount_changed or currency_changed
@@ -2768,8 +2770,6 @@ async def import_transactions(
                     await stamp_primary_amount(
                         session, user_id, placeholder, restamp_account=charge_changed
                     )
-                # A split placeholder keeps its split, resized.
-                await category_line_service.rescale_lines(session, placeholder, expected_amount)
             placeholder_split = (
                 _import_split_payload(txn_data, category_map, ambiguous_names)
                 if placeholder.category_id is None and not placeholder.has_category_lines

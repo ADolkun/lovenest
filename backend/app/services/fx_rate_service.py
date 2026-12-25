@@ -202,14 +202,13 @@ def _code(currency: str) -> str:
 
 
 async def sync_rates(
-    session: AsyncSession, target_date: Optional[date] = None,
+    session: AsyncSession, target_date: Optional[date] = None
 ) -> int:
     """Fetch rates from the provider for the given date and upsert into fx_rates.
 
     Only saves rates for currencies in `supported_currencies`.
     Idempotent — existing rates for the same date are updated.
-    Returns the number of rates synced. This standalone cache refresh commits;
-    atomic bank imports use a non-persisting, import-local rate cache instead.
+    Returns the number of rates synced.
     """
     provider = OpenExchangeRatesProvider(await resolve_settings(session))
     requested_target = target_date or app_today()
@@ -337,8 +336,6 @@ async def _resolve_rate(
     target_date: Optional[date] = None,
     *,
     allow_fetch: bool = True,
-    persist_fetched_rates: bool = True,
-    fetched_rates: Optional[FetchedRateCache] = None,
 ) -> Optional[Decimal]:
     """Resolve the true FX rate, or None when no rate can be found.
 
@@ -363,12 +360,9 @@ async def _resolve_rate(
     # lets the closest-rate fallback select the last cached business day.
     target = min(requested_target, app_today())
 
-    if not persist_fetched_rates and fetched_rates is None:
-        fetched_rates = {}
-
-    # Step 1: Try exact date, including this import's earlier fetched snapshot.
-    usd_to_source = await _get_exact_date_rate(session, from_currency, target, fetched_rates)
-    usd_to_target = await _get_exact_date_rate(session, to_currency, target, fetched_rates)
+    # Step 1: Try exact date
+    usd_to_source = await _get_exact_date_rate(session, from_currency, target)
+    usd_to_target = await _get_exact_date_rate(session, to_currency, target)
 
     # Step 2: If missing, fetch from provider for exact date
     if (
@@ -383,9 +377,7 @@ async def _resolve_rate(
             if synced > 0:
                 logger.info("On-demand sync fetched %d rates for %s", synced, target)
                 if usd_to_source is None:
-                    usd_to_source = await _get_exact_date_rate(
-                        session, from_currency, target, fetched_rates,
-                    )
+                    usd_to_source = await _get_exact_date_rate(session, from_currency, target)
                 if usd_to_target is None:
                     usd_to_target = await _get_exact_date_rate(session, to_currency, target)
         except FxProviderNotConfigured:
@@ -405,9 +397,9 @@ async def _resolve_rate(
 
     # Step 3: Fall back to closest available date
     if usd_to_source is None:
-        usd_to_source = await _get_closest_rate(session, from_currency, target, fetched_rates)
+        usd_to_source = await _get_closest_rate(session, from_currency, target)
     if usd_to_target is None:
-        usd_to_target = await _get_closest_rate(session, to_currency, target, fetched_rates)
+        usd_to_target = await _get_closest_rate(session, to_currency, target)
 
     if from_currency == "USD":
         usd_to_source = Decimal("1")
@@ -447,15 +439,10 @@ async def get_rate(
     return rate
 
 
-async def _get_exact_date_rate(
-    session: AsyncSession, currency: str, target: date,
-    fetched_rates: Optional[FetchedRateCache] = None,
-) -> Optional[Decimal]:
+async def _get_exact_date_rate(session: AsyncSession, currency: str, target: date) -> Optional[Decimal]:
     """Get the rate for an exact date."""
     if currency == "USD":
         return Decimal("1")
-    if fetched_rates is not None and currency in fetched_rates.get(target, {}):
-        return fetched_rates[target][currency]
     result = await session.scalar(
         select(FxRate.rate)
         .where(
@@ -467,20 +454,13 @@ async def _get_exact_date_rate(
     return result
 
 
-async def _get_closest_rate(
-    session: AsyncSession, currency: str, target: date,
-    fetched_rates: Optional[FetchedRateCache] = None,
-) -> Optional[Decimal]:
-    """Closest stored/import-local snapshot, preferring before, then after."""
+async def _get_closest_rate(session: AsyncSession, currency: str, target: date) -> Optional[Decimal]:
+    """Get the closest available rate to a target date (preferring before, then after)."""
     if currency == "USD":
         return Decimal("1")
-    local = [
-        (day, rates[currency]) for day, rates in (fetched_rates or {}).items()
-        if currency in rates
-    ]
-    before = [entry for entry in local if entry[0] <= target]
-    stored = (await session.execute(
-        select(FxRate.date, FxRate.rate)
+    # Try closest before or on target date
+    result = await session.scalar(
+        select(FxRate.rate)
         .where(
             FxRate.base_currency == "USD",
             FxRate.quote_currency == currency,
@@ -488,26 +468,22 @@ async def _get_closest_rate(
         )
         .order_by(desc(FxRate.date))
         .limit(1)
-    )).first()
-    if stored is not None:
-        before.append((stored[0], stored[1]))
-    if before:
-        return max(before, key=lambda entry: entry[0])[1]
-
-    after = [entry for entry in local if entry[0] > target]
-    stored = (await session.execute(
-        select(FxRate.date, FxRate.rate)
+    )
+    if result is not None:
+        return result
+    # Try closest after target date
+    from sqlalchemy import asc
+    result = await session.scalar(
+        select(FxRate.rate)
         .where(
             FxRate.base_currency == "USD",
             FxRate.quote_currency == currency,
             FxRate.date > target,
         )
-        .order_by(FxRate.date.asc())
+        .order_by(asc(FxRate.date))
         .limit(1)
-    )).first()
-    if stored is not None:
-        after.append((stored[0], stored[1]))
-    return min(after, key=lambda entry: entry[0])[1] if after else None
+    )
+    return result
 
 
 async def has_rate(
@@ -1052,9 +1028,7 @@ async def _stamp_primary_fields(
     while an already-stamped row keeps its current value — so re-stamping never
     pushes a visible transaction into limbo. The row heals on a later pass once a
     rate for its date lands. Pass ``allow_fetch=False`` to avoid the on-demand
-    provider call (used by the healer to stay frugal). A caller that owns a larger
-    transaction can pass ``persist_fetched_rates=False`` plus an import-local
-    cache so fetching rates neither commits its data nor locks shared FX rows.
+    provider call (used by the healer to stay frugal).
     """
     user = await session.get(User, user_id)
     if not user:
