@@ -8,7 +8,9 @@
 > `_query_filters.py`, and `backend/tests/test_query_filters.py` holds them:
 >
 > - a pair whose other leg is gone is not a transfer;
-> - a card payment known by its text is a transfer, paired or not;
+> - a card payment known by its text is a transfer, paired or not. Under a
+>   transfer category a card credit's own words ("payment", "pagamento") are
+>   enough (`is_filed_card_payment`);
 > - an uncategorized card credit that is no payment is money back;
 > - a card refund filed under a transfer category still lowers spending.
 

@@ -8,7 +8,12 @@ from typing import Optional
 from app.models.credit_card_bill import CreditCardBill
 from app.models.transaction import CARD_PAYMENT, CARD_REFUND, Transaction
 from app.services.text_similarity import normalize_words
-from app.services.transaction_semantics import is_credit_card_payment
+from app.services.transaction_semantics import (
+    CARD_PAYMENT_WORDS,
+    CARD_REFUND_PREFIXES,
+    is_credit_card_payment,
+    is_filed_card_payment,
+)
 
 #: Pluggy raw categories that identify a credit-card bill payment (debt
 #: repayment) rather than a merchant refund.
@@ -19,32 +24,6 @@ _CARD_PAYMENT_RAW_CATEGORIES = frozenset({
     "wire transfers",
     "same person transfer",
 })
-
-#: Normalized token prefixes that mark a credit on a credit card as a
-#: refund/reversal rather than a bill payment. Checked before payment keywords
-#: so wording like "ESTORNO PAGAMENTO" stays a refund.
-_CARD_REFUND_PREFIXES = (
-    "estorn",
-    "refund",
-    "reembols",
-    "devoluc",
-    "devolv",
-    "chargeback",
-    "cashback",
-    "cancel",
-    "revers",
-)
-
-#: Normalized whole tokens that mark a credit on a credit card as a bill
-#: payment (Brazilian and English statement wording).
-_CARD_PAYMENT_WORDS = frozenset({
-    "pagamento",
-    "pagto",
-    "pgto",
-    "payment",
-    "autopay",
-})
-
 
 def compute_bill_close_date(due_date: date, close_day: Optional[int]) -> date:
     """The cycle's close date — when the bank snapshots the bill and applies
@@ -120,7 +99,7 @@ def is_card_refund(tx: Transaction) -> bool:
     """The bank's word when it gave one, the description's otherwise."""
     if tx.card_credit_kind is not None:
         return tx.card_credit_kind == CARD_REFUND
-    return any(word.startswith(_CARD_REFUND_PREFIXES) for word in _tx_words(tx))
+    return any(word.startswith(CARD_REFUND_PREFIXES) for word in _tx_words(tx))
 
 
 def is_card_payment_credit(tx: Transaction) -> bool:
@@ -130,8 +109,8 @@ def is_card_payment_credit(tx: Transaction) -> bool:
     then the current open cycle). Refunds reduce the current open cycle
     directly so a refund within the cycle cancels its charges even before the
     previous bill is paid. What the bank says the credit is comes before the
-    pair and the wording. A transfer category doesn't make a payment: the bill
-    and the totals read such a credit as a refund.
+    pair and the wording. Under a transfer category only the description
+    decides (`is_filed_card_payment`), as the bill and the totals read it.
     """
     if tx.card_credit_kind is not None:
         return tx.card_credit_kind == CARD_PAYMENT
@@ -139,8 +118,10 @@ def is_card_payment_credit(tx: Transaction) -> bool:
         return True
     if is_credit_card_payment(tx.description, "credit", "credit_card"):
         return True
+    if category is not None and category.treat_as_transfer:
+        return is_filed_card_payment(tx.description)
     words = _tx_words(tx)
-    if any(word.startswith(_CARD_REFUND_PREFIXES) for word in words):
+    if any(word.startswith(CARD_REFUND_PREFIXES) for word in words):
         return False
     raw = tx.raw_data if isinstance(tx.raw_data, dict) else None
     if raw is not None:
@@ -152,7 +133,7 @@ def is_card_payment_credit(tx: Transaction) -> bool:
                 or "credit card payment" in raw_cat_lower
             ):
                 return True
-    if _CARD_PAYMENT_WORDS.intersection(words):
+    if CARD_PAYMENT_WORDS.intersection(words):
         return True
     if {"debito", "automatico"} <= words or {"deb", "aut"} <= words:
         return True

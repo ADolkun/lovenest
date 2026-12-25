@@ -45,6 +45,7 @@ from app.schemas.asset import (
     AssetRead,
     AssetValueRead,
     MarketSymbolMatch,
+    MarketSymbolQuote,
 )
 from app.services._query_filters import holding_inside_account_balance
 from app.services.ordering import place_in_order
@@ -2700,6 +2701,7 @@ async def link_market_ticker(
     *,
     keep_existing: bool = False,
     market_provider: Optional[MarketPriceProvider] = None,
+    quote: MarketSymbolQuote | None = None,
 ) -> None:
     """Price a holding from the market under `ticker`.
 
@@ -2710,7 +2712,8 @@ async def link_market_ticker(
     asset untouched.
 
     `keep_existing` is for the sync: a ticker stored while the quote was being
-    looked up is the person's choice, and it stays.
+    looked up is the person's choice, and it stays. The sync also passes the
+    `quote` it asked for before it locked the holding.
 
     Raises TickerLinkError when the symbol has no quote or trades in another
     currency, and lets MarketPriceRateLimitedError through so callers can
@@ -2719,8 +2722,9 @@ async def link_market_ticker(
     symbol = ticker.strip().upper()
     if not symbol:
         raise TickerLinkError("not_found", "Empty ticker")
-    provider = market_provider or get_market_price_provider()
-    quote = await provider.get_quote(symbol)
+    if quote is None:
+        provider = market_provider or get_market_price_provider()
+        quote = await provider.get_quote(symbol)
     if quote is None or quote.price is None:
         raise TickerLinkError("not_found", f"No quote found for {symbol}")
     await _reload_locked(session, asset)

@@ -14,11 +14,14 @@ from decimal import Decimal
 
 import pytest
 import pytest_asyncio
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account
 from app.models.category import Category
 from app.models.credit_card_bill import CreditCardBill
 from app.models.transaction import Transaction
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.services import account_service
 from app.services.account_service import get_account_summary
 from app.services.credit_card_service import (
@@ -78,6 +81,23 @@ async def _purchase(
     session.add(tx)
     await session.flush()
     return tx
+
+
+async def _bank_leg(session: AsyncSession, user: User, workspace: Workspace, payment: Transaction) -> None:
+    """The other side of a paired payment: a pair with one leg is no transfer."""
+    checking = Account(
+        id=uuid.uuid4(), user_id=user.id, workspace_id=workspace.id,
+        name="checking", type="checking", balance=Decimal("0"), currency="BRL",
+    )
+    session.add(checking)
+    await session.flush()
+    session.add(Transaction(
+        id=uuid.uuid4(), user_id=user.id, workspace_id=workspace.id,
+        account_id=checking.id, description="card bill", amount=payment.amount,
+        currency="BRL", amount_primary=payment.amount, date=payment.date,
+        type="debit", source="manual", status="posted",
+        transfer_pair_id=payment.transfer_pair_id, created_at=payment.created_at,
+    ))
 
 
 def _bill_window(bill, prev_bill):
@@ -269,6 +289,7 @@ async def test_payment_after_close_pays_the_closed_bill(session, test_user, test
         transfer_pair_id=uuid.uuid4(), created_at=datetime.now(timezone.utc),
     )
     session.add(payment)
+    await _bank_leg(session, test_user, test_workspace, payment)
     await session.commit()
 
     assert await _bill_total(session, test_workspace, account, dec, nov) == Decimal("60.00")
@@ -307,7 +328,9 @@ async def test_unpaired_payment_after_close_stays_older_debt(session, test_user,
         )
 
     unpaired = credit(date(2026, 11, 28), "100.00", category_id=transfers.id)
-    session.add_all([unpaired, credit(date(2026, 12, 20), "50.00", transfer_pair_id=uuid.uuid4())])
+    paired = credit(date(2026, 12, 20), "50.00", transfer_pair_id=uuid.uuid4())
+    session.add_all([unpaired, paired])
+    await _bank_leg(session, test_user, test_workspace, paired)
     await session.commit()
 
     assert await _bill_total(session, test_workspace, account, dec, nov) == Decimal("100.00")
@@ -381,7 +404,7 @@ async def test_row_filed_on_the_bill_is_not_also_older_debt(session, test_user, 
     await _purchase(session, test_user, test_workspace, account, date(2026, 11, 10), "100.00", bill=dec)
     unlinked = await _purchase(session, test_user, test_workspace, account, date(2026, 10, 20), "60.00")
     unlinked.effective_date = dec.due_date
-    session.add(Transaction(
+    payment = Transaction(
         id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
         account_id=account.id, description="payment 2026-11-28",
         amount=Decimal("160.00"), currency="BRL", amount_primary=Decimal("160.00"),
@@ -389,7 +412,9 @@ async def test_row_filed_on_the_bill_is_not_also_older_debt(session, test_user, 
         effective_date=compute_effective_date(date(2026, 11, 28), 25, 5),
         type="credit", source="manual", status="posted",
         transfer_pair_id=uuid.uuid4(), created_at=datetime.now(timezone.utc),
-    ))
+    )
+    session.add(payment)
+    await _bank_leg(session, test_user, test_workspace, payment)
     await session.commit()
 
     assert unlinked.id in await _bill_rows(session, test_user, test_workspace, account, dec, nov)
@@ -431,14 +456,16 @@ async def test_row_filed_on_an_earlier_bill_is_older_debt(
     filed = await _purchase(session, test_user, test_workspace, account, made_on, "60.00")
     filed.effective_date = dec.due_date
     filed.status = status
-    session.add(Transaction(
+    payment = Transaction(
         id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
         account_id=account.id, description="payment 2026-12-20",
         amount=Decimal("50.00"), currency="BRL", amount_primary=Decimal("50.00"),
         date=date(2026, 12, 20), effective_date=date(2026, 12, 20),
         type="credit", source="manual", status="posted",
         transfer_pair_id=uuid.uuid4(), created_at=datetime.now(timezone.utc),
-    ))
+    )
+    session.add(payment)
+    await _bank_leg(session, test_user, test_workspace, payment)
     await session.commit()
 
     assert filed.id not in await _bill_rows(session, test_user, test_workspace, account, jan, dec)
