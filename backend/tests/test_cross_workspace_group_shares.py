@@ -22,6 +22,7 @@ from app.models.account import Account
 from app.models.category import Category
 from app.models.transaction import Transaction
 from app.models.user import User
+from app.models.workspace import Workspace
 from app.schemas.group import GroupCreate, GroupMemberCreate
 from app.schemas.transaction_split import TransactionSplitInput, TransactionSplitsInput
 from app.services import (
@@ -38,7 +39,7 @@ from app.services.transaction_service import get_transactions
 
 async def _make_user_with_workspace(
     session: AsyncSession, email: str
-) -> tuple[User, "object"]:
+) -> tuple[User, Workspace]:
     hashed = bcrypt.hashpw(b"pw", bcrypt.gensalt()).decode()
     user = User(
         id=uuid.uuid4(),

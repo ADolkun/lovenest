@@ -99,13 +99,6 @@
       "severity": "error"
     },
     {
-      "column": 18,
-      "path": "tests/test_cross_workspace_group_shares.py",
-      "name": "missing-attribute",
-      "concise_description": "Object of class `object` has no attribute `id`",
-      "severity": "error"
-    },
-    {
       "column": 37,
       "path": "tests/test_dated_rate_book.py",
       "name": "bad-argument-count",
