@@ -216,7 +216,7 @@ async def replace_mortgage_payment_allocations(
         session, workspace_id, payment, payment_account, data
     )
 
-    await _delete_allocations(session, payment_id, workspace_id)
+    await mortgage_service.delete_breakdown(session, payment_id, workspace_id)
 
     allocation_rows: list[tuple[MortgagePaymentAllocation, Account]] = []
     for item in data.allocations:
