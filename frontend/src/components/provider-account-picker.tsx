@@ -14,6 +14,7 @@ interface ProviderAccountPickerProps {
   allSelected: boolean
   isLoading: boolean
   isError: boolean
+  needsReconnect: boolean
   onToggle: (externalId: string) => void
   onToggleAll: () => void
   onRetry: () => void
@@ -25,6 +26,7 @@ export function ProviderAccountPicker({
   allSelected,
   isLoading,
   isError,
+  needsReconnect,
   onToggle,
   onToggleAll,
   onRetry,
@@ -46,6 +48,10 @@ export function ProviderAccountPicker({
       <p className="text-[11px] text-muted-foreground">{t('connections.syncedAccountsHint')}</p>
       {isLoading ? (
         <p className="text-xs text-muted-foreground">{t('common.loading')}</p>
+      ) : needsReconnect ? (
+        <Alert variant="warning" className="px-3 py-2 text-xs">
+          <p>{t('accounts.connectionStatus.error')}</p>
+        </Alert>
       ) : isError ? (
         <Alert variant="warning" className="justify-between gap-3 px-3 py-2 text-xs">
           <p>{t('connections.accountsLoadError')}</p>

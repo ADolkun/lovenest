@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { isAxiosError } from 'axios'
 import { useTranslation } from 'react-i18next'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { connections } from '@/lib/api'
@@ -222,6 +223,7 @@ export function ConnectionSettingsDialog({
             allSelected={allSelected}
             isLoading={providerAccounts.isLoading}
             isError={providerAccounts.isError}
+            needsReconnect={isAxiosError(providerAccounts.error) && providerAccounts.error.response?.status === 410}
             onToggle={toggle}
             onToggleAll={() =>
               setSelected(
