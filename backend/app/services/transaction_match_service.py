@@ -10,7 +10,7 @@ from typing import Optional
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.money import MoneyOutOfRange, as_stored_amount
+from app.core.money import MoneyOutOfRange, as_stored_amount, quantize_bounded_conversion
 from app.models.account import Account
 from app.models.transaction import Transaction
 from app.models.transaction_split import TransactionSplit
@@ -222,6 +222,12 @@ async def take_incoming_amount(
     transaction.amount_primary_typed = None
     transaction.amount_primary_typed_currency = None
     try:
+        # Stamping leaves a row alone when it has no rate, which would keep the
+        # old figure's conversion: the row's earlier rate converts until then.
+        if transaction.fx_rate_used is not None:
+            transaction.amount_primary = quantize_bounded_conversion(
+                Decimal(str(amount)) * Decimal(str(transaction.fx_rate_used))
+            )
         with rates_in_callers_transaction():
             await stamp_primary_amount(
                 session, transaction.user_id, transaction, restamp_account=True

@@ -22,13 +22,17 @@ from app.services.viewer_currency import ViewerCurrency, viewer_currency
 from app.services._query_filters import (
     is_card_refund,
     is_money_back,
+    is_transfer,
     money_back_ids,
+    card_refund_ids,
+    has_valid_transfer_pair,
     pnl_direction,
     _others_share_in_primary,
     _viewer_member_ids,
     counts_as_pnl,
     counts_as_user_pnl,
-    holding_inside_account_balance,
+    forecast_owner_share_fractions,
+    holding_account_join,
     line_amount,
     line_amount_primary,
     line_category_id,
@@ -129,18 +133,26 @@ def _report_start_date(
     return start.replace(day=1)
 
 
+class _ReportAssets(NamedTuple):
+    assets: list[Asset]
+    values: dict[str, list[tuple[date, float]]]
+    # The account the provider attributed each Holding to.
+    holders: dict[uuid.UUID, Account]
+
+
 async def _get_report_assets(
     session: AsyncSession, workspace_id: uuid.UUID, since: date,
     account_ids: Optional[list[uuid.UUID]] = None,
     asset_group_ids: Optional[list[uuid.UUID]] = None,
-) -> tuple[list[Asset], dict[str, list[tuple[date, float]]]]:
+) -> _ReportAssets:
     """Assets held on ``since`` or later, with their whole native value series.
 
     The series is whole, not cut at the report's end: a market-priced holding's
     past values come from replaying its whole ledger, so cutting rows at the end
     could change an earlier value. It is the series the Assets page chart loads
     (ledger replay for market-priced holdings, stored amounts otherwise), and one
-    load serves every snapshot of a report.
+    load serves every snapshot of a report. A Holding's Account comes with it,
+    because the snapshots where that account counts carry the Holding already.
     """
     stmt = select(Asset).where(
         Asset.workspace_id == workspace_id,
@@ -150,7 +162,16 @@ async def _get_report_assets(
     if account_ids is not None:
         stmt = stmt.where(Asset.group_id.in_(asset_group_ids or []))
     assets = list((await session.execute(stmt)).scalars().all())
-    return assets, await _load_asset_native_values(session, assets)
+    holders = await session.execute(
+        select(Asset.id, Account).where(
+            *holding_account_join(), Asset.id.in_([asset.id for asset in assets]),
+        )
+    )
+    return _ReportAssets(
+        assets,
+        await _load_asset_native_values(session, assets),
+        dict(holders.tuples().all()),
+    )
 
 
 async def _net_worth_at(
@@ -159,7 +180,7 @@ async def _net_worth_at(
     account_ids: Optional[list[uuid.UUID]] = None,
     asset_group_ids: Optional[list[uuid.UUID]] = None,
     accounts: Optional[list[Account]] = None,
-    assets: Optional[tuple[list[Asset], dict[str, list[tuple[date, float]]]]] = None,
+    assets: _ReportAssets | None = None,
     balances: Optional[dict[tuple[uuid.UUID, date], float]] = None,
     rates: Optional[DatedRateBook] = None,
     last_items: Optional[dict[str, tuple[float, Decimal, ReportCompositionItem]]] = None,
@@ -273,7 +294,7 @@ async def _net_worth_at(
         assets = await _get_report_assets(
             session, workspace_id, cutoff, account_ids, asset_group_ids
         )
-    report_assets, asset_values = assets
+    report_assets, asset_values, holders = assets
     # Decimal until the one final rounding: sub-cent holdings must add up
     # exactly the way the wallet rollup does.
     assets_sum = Decimal("0")
@@ -281,6 +302,11 @@ async def _net_worth_at(
         # The preloaded list was selected with held_on(since): re-apply it for
         # this cutoff.
         if asset.sell_date is not None and asset.sell_date <= cutoff:
+            continue
+        # A collection that leaves the account out still leaves its Holding
+        # out, as the dashboard does (`holding_inside_account_balance`).
+        holder = holders.get(asset.id)
+        if holder is not None and _open_on(holder, cutoff):
             continue
         key = str(asset.id)
         amount = _fill_forward_at(asset, asset_values[key], cutoff) or 0.0
@@ -941,15 +967,12 @@ async def get_income_expenses_report(
     money_back = await money_back_ids(
         session,
         [row[2] for row in owner_offset_rows if row[3] == "credit"]
-        + [cat for lines in settled_lines.values() for cat, _amount, _counts in lines]
-        + [
-            part.category_id for part in reimbursement_offsets
-            if part.type == part.row_type == "credit"
-        ],
+        + [cat for lines in settled_lines.values() for cat, _amount, _counts in lines],
     )
+    card_refunds = await card_refund_ids(session, [row[1] for row in owner_offset_rows if row[3] == "credit"])
     reimbursement_offsets = [
         dataclasses.replace(part, type="debit", amount=-part.amount)
-        if part.type == part.row_type == "credit" and part.category_id in money_back
+        if part.type == part.row_type == "credit" and part.money_back
         else part
         for part in reimbursement_offsets
     ]
@@ -984,7 +1007,7 @@ async def get_income_expenses_report(
         lines = settled_lines.get(row[1]) if tx_type == "credit" else None
         for part_category_id, part_share in share_by_line(category_id, share, lines):
             part_type = tx_type
-            if tx_type == "credit" and part_category_id in money_back:
+            if tx_type == "credit" and (part_category_id in money_back or row[1] in card_refunds):
                 part_type, part_share = "debit", -part_share
                 give_back(period, part_category_id, float(part_share))
             owner_offsets.append((period, part_category_id, part_type, float(part_share)))
@@ -1076,11 +1099,8 @@ async def get_income_expenses_report(
             session, workspace_id, forecast_start, window_end, account_ids,
             accounting_mode=accounting_mode,
         )
-        projected_money_back = await money_back_ids(
-            session, [proj["category_id"] for proj in projections if proj["type"] == "credit"]
-        )
         for proj in projections:
-            refund = proj["type"] == "credit" and proj["category_id"] in projected_money_back
+            refund = proj["money_back"]
             # Convert to primary currency
             converted, _ = await fx_convert(
                 session, Decimal(str(proj["amount"])), proj["currency"], primary_currency,
@@ -1098,7 +1118,6 @@ async def get_income_expenses_report(
         forecast_transactions = await _get_forecast_transactions(
             session, workspace_id, forecast_start, window_end, account_ids,
             range_date_col=report_date,
-            viewer_id=None if filtered else user_id,
         )
         forecast_fractions = (
             {} if filtered
@@ -1316,7 +1335,9 @@ async def get_income_expenses_report(
             report_date <= axis_end,
             Transaction.source != "opening_balance",
             Transaction.status == "posted",
-            Transaction.transfer_pair_id.is_(None),
+            not_(has_valid_transfer_pair()),
+            # A card refund filed here lowers spending, so it is no withdrawal.
+            is_transfer(line_category_id()),
             Transaction.is_ignored.is_(False),
             Transaction.exclude_from_pnl.is_(False),
             Category.treat_as_transfer.is_(True),
@@ -1396,7 +1417,7 @@ async def get_income_expenses_report(
         if txn_type == MONEY_BACK:
             amount = -amount
         cat_key = str(cat_id) if cat_id else "uncategorized"
-        group = txn_type
+        group = "income" if txn_type == "credit" else "expenses"
         map_key = (cat_key, group)
         if map_key not in cat_trend_map:
             cat_trend_map[map_key] = {
@@ -1405,9 +1426,9 @@ async def get_income_expenses_report(
                 "total": 0.0,
                 "periods": {},
             }
+        cat_trend_map[map_key]["total"] += amount
         cat_trend_map[map_key]["periods"][period_label] = (
-            cat_trend_map[map_key]["periods"].get(period_label, 0.0)
-            + float(total_amount or 0)
+            cat_trend_map[map_key]["periods"].get(period_label, 0.0) + amount
         )
 
     # Subtract non-owner shares of own splits per (period, category) — keeps
@@ -1598,20 +1619,7 @@ async def get_income_expenses_report(
             "value": entry["total"],
         }
 
-    # The charts cannot draw a negative slice, so what nets to money back
-    # reads as zero. Clamped only now that the forecast is in: a pending
-    # charge has to net against an earlier refund, not stack on a zero.
-    for key in list(cat_trend_map.keys()):
-        periods = {
-            label: amount
-            for label, amount in cat_trend_map[key]["periods"].items()
-            if amount > 0
-        }
-        cat_trend_map[key]["periods"] = periods
-        cat_trend_map[key]["total"] = sum(periods.values())
-        if cat_trend_map[key]["total"] <= 0:
-            cat_trend_map.pop(key)
-
+    # Build final composition list from map
     composition: list[ReportCompositionItem] = []
     for (cat_key, group), info in comp_map.items():
         if info["value"] <= 0:
@@ -2002,22 +2010,15 @@ async def get_cash_flow_report(
     )
     pending_current_delta = 0.0
     pending_by_id: dict[uuid.UUID, Transaction] = {}
-    # The part of each row that counts in P&L: a split row's transfer-like
-    # or ignored parts move no reported cash.
-    pnl_ratio_by_id: dict[uuid.UUID, Decimal] = {}
     for range_date_col in (forecast_report_date_col, forecast_balance_date_col):
-        pass_ratios: dict[uuid.UUID, Decimal] = {}
-        for forecast_row in await _get_forecast_pnl_rows(
+        rows = await _get_forecast_transactions(
             session, workspace_id, date.min, end + timedelta(days=1), account_ids,
             range_date_col=range_date_col,
-        ):
-            tx = forecast_row.transaction
-            pending_by_id[tx.id] = tx
-            pass_ratios[tx.id] = pass_ratios.get(tx.id, Decimal(0)) + forecast_row.part_ratio
-        pnl_ratio_by_id.update(pass_ratios)
+        )
+        pending_by_id.update((tx.id, tx) for tx in rows)
     pending_forecast = list(pending_by_id.values())
     for tx in pending_forecast:
-        pnl_ratio = pnl_ratio_by_id[tx.id]
+        pnl_ratio = user_pnl_ratio(tx)
         if tx.status != "pending" or not pnl_ratio:
             continue
         balance_date = tx.effective_bill_date or (tx.effective_date if accrual else tx.date)
@@ -2046,7 +2047,7 @@ async def get_cash_flow_report(
     # them and the generic pending handling above is sufficient.
     if accrual:
         for tx in pending_forecast:
-            pnl_ratio = pnl_ratio_by_id[tx.id]
+            pnl_ratio = user_pnl_ratio(tx)
             if tx.status != "posted" or not pnl_ratio:
                 continue
             if not tx.account or tx.account.type != "credit_card" or tx.date > today:
