@@ -394,6 +394,8 @@ describe('TransactionDrillDown', () => {
     vi.mocked(dashboard.projectedTransactions).mockResolvedValue([
       projected('Cashback', 'credit', 'expense'),
       projected('Salary', 'credit', 'income'),
+      // A card payment to come is a transfer and counts in neither total.
+      { ...projected('Card payment', 'debit', 'expense'), category_treat_as_transfer: true },
     ] as never)
 
     renderWithProviders(
@@ -405,6 +407,7 @@ describe('TransactionDrillDown', () => {
 
     expect(await screen.findByText('Cashback')).toBeInTheDocument()
     expect(screen.queryByText('Salary')).not.toBeInTheDocument()
+    expect(screen.queryByText('Card payment')).not.toBeInTheDocument()
     // 100 spent, 30 back and 5 more expected back.
     expect(screen.getAllByText('$65.00').length).toBeGreaterThan(0)
     expect(screen.getAllByText('Projected').at(-1)!.nextElementSibling).toHaveTextContent('-$5.00')

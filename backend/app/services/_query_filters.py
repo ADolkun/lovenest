@@ -33,6 +33,7 @@ from app.models.account import Account
 from app.models.asset import Asset
 from app.models.category import Category
 from app.models.credit_card_bill import CreditCardBill
+from app.models.recurring_transaction import RecurringTransaction
 from app.models.transaction import CARD_REFUND, Transaction
 from app.models.transaction_category_line import TransactionCategoryLine
 from app.services.category_defaults import (
@@ -44,6 +45,8 @@ from app.services.category_defaults import (
 from app.services.transaction_semantics import (
     credit_card_payment_filter,
     credit_card_refund_filter,
+    is_credit_card_payment,
+    is_filed_card_payment,
 )
 
 if TYPE_CHECKING:
@@ -829,7 +832,10 @@ def _facts(tx: Transaction) -> _PnlFacts:
 
 def part_is_transfer(tx: Transaction, category: Category | None) -> bool:
     """Python twin of `is_transfer` for one part of a loaded row."""
-    facts = _facts(tx)
+    return _transfer_by(_facts(tx), category)
+
+
+def _transfer_by(facts: _PnlFacts, category: Category | None) -> bool:
     return facts.moves_between_own_accounts or bool(
         category and category.treat_as_transfer and not facts.card_refund
     )
@@ -865,6 +871,39 @@ def part_pnl_direction(tx: Transaction, category: Category | None) -> str | None
     if not _part_counts(tx, category):
         return None
     return pnl_direction(tx.type, _category_as_read(tx, category))
+
+
+def _rule_facts(rule: RecurringTransaction, account_type: str | None) -> _PnlFacts:
+    """`load_pnl_facts` for a recurring rule, which has no row for SQL to read,
+    nor a pair or the bank's word. `rule.category` must be loaded.
+    """
+    on_card = account_type == "credit_card" and rule.type == "credit"
+    payment = is_credit_card_payment(rule.description, rule.type, account_type or "") or bool(
+        on_card
+        and rule.category
+        and rule.category.treat_as_transfer
+        and is_filed_card_payment(rule.description)
+    )
+    return _PnlFacts(payment, on_card and not payment)
+
+
+def rule_part_is_transfer(rule: RecurringTransaction, category: Category | None, account_type: str | None) -> bool:
+    """`part_is_transfer` for one part of a recurring rule."""
+    return _transfer_by(_rule_facts(rule, account_type), category)
+
+
+def rule_part_pnl_direction(
+    rule: RecurringTransaction, category: Category | None, account_type: str | None
+) -> str | None:
+    """`part_pnl_direction` for one part of a recurring rule: the total its
+    occurrences will count in once posted.
+    """
+    facts = _rule_facts(rule, account_type)
+    if _transfer_by(facts, category) or (category and category.is_ignored):
+        return None
+    if category is None and facts.card_refund:
+        category = _uncategorised_refund()
+    return pnl_direction(rule.type, category)
 
 
 def user_pnl_parts(tx: Transaction) -> list[tuple[Optional[uuid.UUID], Optional[Category], Decimal]]:

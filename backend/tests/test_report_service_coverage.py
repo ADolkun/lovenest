@@ -1437,11 +1437,12 @@ async def test_a_card_refund_lowers_spending_on_every_screen(
 
 
 @pytest.mark.parametrize(
-    ("account_type", "description", "money_back"),
+    ("account_type", "description", "income", "expenses", "listed"),
     [
-        ("credit_card", "Store return", True),
-        ("credit_card", "AUTOPAY PAYMENT", False),
-        ("checking", "Store return", False),
+        ("credit_card", "Store return", 0.0, -30.0, ("expense", False)),
+        # A payment to come is a transfer, as the row it posts is.
+        ("credit_card", "AUTOPAY PAYMENT", 0.0, 0.0, ("income", True)),
+        ("checking", "Store return", 30.0, 0.0, ("income", False)),
     ],
     ids=["card-refund", "card-payment", "bank-credit"],
 )
@@ -1452,7 +1453,9 @@ async def test_a_rule_without_a_category_is_read_like_its_rows(
     *,
     account_type: str,
     description: str,
-    money_back: bool,
+    income: float,
+    expenses: float,
+    listed: tuple[str, bool],
 ) -> None:
     account = await _make_account(session, test_user.id, "Rule account", account_type)
     today = app_today()
@@ -1460,7 +1463,6 @@ async def test_a_rule_without_a_category_is_read_like_its_rows(
     rule.description = description
     rule.start_date = today
     await session.commit()
-    income, expenses = (0.0, -30.0) if money_back else (30.0, 0.0)
 
     summary = await dashboard_service.get_summary(session, test_workspace.id, test_user.id)
     assert (summary.projected_income_primary, summary.projected_expenses_primary) == (income, expenses)
@@ -1471,7 +1473,7 @@ async def test_a_rule_without_a_category_is_read_like_its_rows(
     totals = {b.key: b.value for b in report.summary.breakdowns}
     assert (totals["projectedIncome"], totals["projectedExpenses"]) == (income, expenses)
     projected = await dashboard_service.get_projected_transactions(session, test_workspace.id, test_user.id)
-    assert [row.pnl_direction for row in projected] == ["expense" if money_back else "income"]
+    assert [(row.pnl_direction, row.category_treat_as_transfer) for row in projected] == [listed]
 
 
 @pytest.mark.parametrize("paired", [False, True], ids=["one-sided", "orphan-leg"])
