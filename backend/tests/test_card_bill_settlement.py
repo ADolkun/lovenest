@@ -617,6 +617,14 @@ def test_plugin_bill_payments():
         ("STORE CREDIT", CARD_PAYMENT, True, True),
         ("ACH DEPOSIT INTERNET TRANSFER FROM ACCOUNT 0001", None, False, True),
         ("ONLINE/MOBILE RECURRING", None, True, True),
+        # Filed as a transfer, the text says which it is.
+        ("Payment Thank You-Mobile", None, True, True),
+        ("PAGAMENTO DE FATURA", None, True, True),
+        ("PGTO FATURA", None, True, True),
+        ("DEBITO AUTOMATICO", None, True, True),
+        ("PAYMENT REVERSAL", None, True, False),
+        ("ESTORNO PAGAMENTO LOJA", None, True, False),
+        ("Payment Thank You-Mobile", CARD_REFUND, True, False),
     ],
 )
 async def test_the_bill_its_settlement_and_spending_read_a_card_credit_alike(
