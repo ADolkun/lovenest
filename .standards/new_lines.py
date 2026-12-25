@@ -1,11 +1,13 @@
 """Hold the lines a branch adds, and with `[old_lines]` the old ones too, to the strict rule sets.
 
 New lines are those the working tree adds since the merge base with the default branch, so uncommitted and untracked
-ones count. With an upstream (a fork), lines the upstream already has are left out. On the default branch itself the
-new lines are those origin's copy of it does not have: unpushed commits and uncommitted lines.
+ones count. On the default branch itself they are those origin's copy of it does not have: unpushed commits and
+uncommitted lines. With an upstream (a fork), lines the upstream already has are left out, and without `base` the
+upstream is the base: every line it lacks stays new.
 
 With `[old_lines]` in .standards.toml old lines are judged too, in every file git lists; in a fork only in files the
-upstream does not have. A rule on `may_miss` there, or in rules.toml, still counts on new lines only.
+upstream does not have. A rule on `may_miss` there, or in rules.toml, still counts on new lines only. Without an
+upstream, what the repository's own ruff and pyrefly configuration then switches off is off here too.
 
 Run it with the repository's own Python, which holds ruff, pyrefly and ast-grep-cli:
 
@@ -33,6 +35,7 @@ import tomllib
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
+from functools import cache, partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -139,6 +142,11 @@ class Config:
     # The rules that old lines may miss; None when old lines do not count.
     may_miss: tuple[str, ...] | None
 
+    @property
+    def old_only(self) -> tuple[str, ...] | None:
+        """What the repository's configuration cannot switch off for new lines; None where it switches off nothing."""
+        return None if self.upstream else self.may_miss
+
 
 def load_toml(path: Path) -> dict[str, Any]:
     try:
@@ -176,19 +184,27 @@ def read_may_miss(table: dict[str, object], source: str) -> list[str]:
     return cast("list[str]", rules)
 
 
+def ast_grep_ids() -> set[str]:
+    return {
+        bare_id(found)
+        for file in (HERE / "rules").glob("*.yml")
+        for found in re.findall(r"^id: (\S+)", file.read_text(encoding="utf-8"), re.MULTILINE)
+    }
+
+
+@cache
+def ruff_codes() -> tuple[str, ...]:
+    done = run([tool("ruff", "ruff"), "rule", "--all", "--output-format", "json"], "ruff")
+    rows = cast("list[dict[str, Any]]", read_json(done, "ruff"))
+    return tuple(row["code"] for row in rows if row["code"] and "Removed" not in row["status"])
+
+
 def refuse_unknown(rules: list[str]) -> None:
     """A name that no installed tool can report would stay on `may_miss` for good."""
     problems: list[str] = []
     if repeated := sorted({rule for rule in rules if rules.count(rule) > 1}):
         problems.append(f"`may_miss` names {', '.join(map(repr, repeated))} more than once: name each rule once")
-    done = run([tool("ruff", "ruff"), "rule", "--all", "--output-format", "json"], "ruff")
-    rows = cast("list[dict[str, Any]]", read_json(done, "ruff"))
-    codes = [row["code"] for row in rows if row["code"] and "Removed" not in row["status"]]
-    ids = {
-        bare_id(found)
-        for file in (HERE / "rules").glob("*.yml")
-        for found in re.findall(r"^id: (\S+)", file.read_text(encoding="utf-8"), re.MULTILINE)
-    }
+    codes, ids = ruff_codes(), ast_grep_ids()
     once = dict.fromkeys(rules)
     rest = [rule for rule in once if rule not in ids and not any(names(rule, "ruff", code) for code in codes)]
     if rest:
@@ -338,17 +354,18 @@ def shared_copy() -> set[str]:
     }
 
 
-def new_lines(base: str, upstream: str | None) -> dict[str, set[int]]:
+def new_lines(base: str, upstream: str | None) -> tuple[dict[str, set[int]], dict[str, set[int]] | None]:
+    """The new lines of each changed file, and in a fork also all of its lines that the upstream lacks."""
     copied = shared_copy()
 
     def checked(path: str) -> bool:
         return family(path) is not None and path not in copied
 
     added = added_since(merge_base(base), checked)
-    if upstream and added:
-        ours = added_since(merge_base(upstream), added.__contains__)
-        added = {path: lines & ours.get(path, set()) for path, lines in added.items()}
-    return added
+    if not upstream:
+        return added, None
+    ours = added_since(merge_base(upstream), added.__contains__) if added else {}
+    return {path: lines & ours.get(path, set()) for path, lines in added.items()}, ours
 
 
 def old_files(upstream: str | None) -> set[str]:
@@ -449,7 +466,41 @@ def python_floor(folder: Path) -> str | None:
     return None
 
 
-def ruff(files: list[str]) -> tuple[list[Finding], set[str]]:
+def selects(selector: str, code: str) -> bool:
+    """A selector as ruff's configuration reads it, where "PL" reaches further than a name in [[off]]."""
+    return (selector == "PL" and code.startswith("PL")) or names(selector, "ruff", code)
+
+
+def ruff_opt_outs(config: dict[str, Any], old_only: tuple[str, ...]) -> tuple[list[str], dict[str, list[str]]]:
+    """`lint.ignore` and `lint.per-file-ignores`, spelled out where a selector reaches a rule that stays on."""
+    lint = config | config.get("lint", {})
+    ignore, per_file = lint.get("ignore", []), lint.get("per-file-ignores", {})
+    if any("ALL" in selectors for selectors in (ignore, *per_file.values())):
+        msg = (
+            'ruff\'s configuration switches "ALL" off, which would leave the strict run nothing there: name the codes, '
+            f'or for a folder nobody judges add an [[off]] with ["*"], its paths and a reason to {REPO_CONFIG}'
+        )
+        raise UncheckedError(msg)
+    # ruff still reads some old names ("U" as "UP"), which would reach past a rule that stays on.
+    written = dict.fromkeys(s for selectors in (ignore, *per_file.values()) for s in selectors)
+    if gone := [s for s in written if not any(selects(s, code) for code in ruff_codes())]:
+        msg = f"ruff's configuration switches off {', '.join(gone)}, which matches no current code: name current codes"
+        raise UncheckedError(msg)
+    on = {code for code in ruff_codes() if any(names(rule, "ruff", code) for rule in old_only)}
+
+    def spelled(selectors: list[str]) -> list[str]:
+        found: list[str] = []
+        for selector in selectors:
+            if any(selects(selector, code) for code in on):
+                found += [code for code in ruff_codes() if selects(selector, code) and code not in on]
+            else:
+                found.append(selector)
+        return found
+
+    return spelled(ignore), {path: spelled(selectors) for path, selectors in per_file.items()}
+
+
+def ruff(files: list[str], old_only: tuple[str, ...] | None = None) -> tuple[list[Finding], set[str]]:
     binary = tool("ruff", "ruff")
     found: list[Finding] = []
     seen: set[str] = set()
@@ -457,12 +508,17 @@ def ruff(files: list[str]) -> tuple[list[Finding], set[str]]:
         chosen = taken(config, RUFF_KEYS)
         if "target-version" not in chosen and (floor := python_floor(folder)):
             chosen["target-version"] = floor
+        rules = ["--select", "ALL"]
+        if old_only is not None:
+            ignore, chosen["lint.per-file-ignores"] = ruff_opt_outs(config, old_only)
+            # On the command line, since `--select` there drops an `ignore` given with `--config`.
+            rules += ["--ignore", ",".join(ignore)] if ignore else []
         settings = [*RUFF_SETTINGS, *(f"{key}={toml(value)}" for key, value in chosen.items())]
         options = ["--isolated", *(part for setting in settings for part in ("--config", setting))]
         paths = [os.path.relpath(file, folder) for file in group]
         listed = run([binary, "check", "--show-files", *options, "--", *paths], "ruff", folder)
         seen |= {relative(line, folder) for line in listed.stdout.splitlines()}
-        command = [binary, "check", "--no-cache", "--no-fix", "--select", "ALL", *options, *JSON_FILES, *paths]
+        command = [binary, "check", "--no-cache", "--no-fix", *rules, *options, *JSON_FILES, *paths]
         done = run(command, "ruff", folder)
         for row in cast("list[dict[str, Any]]", read_json(done, "ruff")):
             rule, path = row["code"], relative(row["filename"], folder)
@@ -474,7 +530,7 @@ def ruff(files: list[str]) -> tuple[list[Finding], set[str]]:
     return found, seen
 
 
-def pyrefly_config(folder: Path, config: dict[str, Any]) -> str:
+def pyrefly_config(folder: Path, config: dict[str, Any], old_only: tuple[str, ...] | None = None) -> str:
     """A whole configuration of our own, so that nothing else in the repository's can reach pyrefly."""
     root = folder.resolve()
     chosen = taken(config, PYREFLY_KEYS)
@@ -491,11 +547,28 @@ def pyrefly_config(folder: Path, config: dict[str, Any]) -> str:
     # An empty list is stricter than ours: no suppression is honoured at all.
     nothing: list[str] = []
     chosen["enabled-ignores"] = nothing if config.get("enabled-ignores") == [] else ["pyrefly"]
-    errors = cast("dict[str, object]", config.get("errors", {}))
-    stricter = {name: level for name, level in errors.items() if level is True or level in ("error", "warn")}
-    errors = stricter | dict.fromkeys(PYREFLY_ERRORS, "error")
+
+    def kept(errors: dict[str, object]) -> dict[str, object]:
+        """What is switched on, and with `old_only` also what is switched off."""
+        return {
+            name: level
+            for name, level in errors.items()
+            if old_only is not None or level is True or level in ("error", "warn")
+        }
+
+    # By name, since a kind switched off takes its sub-kinds with it unless they are named.
+    ids = ast_grep_ids()
+    stay_on = dict.fromkeys((rule for rule in old_only or () if rule.islower() and rule not in ids), "error")
+    errors = kept(config.get("errors", {})) | stay_on | dict.fromkeys(PYREFLY_ERRORS, "error")
     lines = ['preset = "strict"', *(f"{key} = {toml(value)}" for key, value in chosen.items()), "[errors]"]
-    return "\n".join([*lines, *(f"{name} = {toml(level)}" for name, level in errors.items()), ""])
+    lines += [f"{name} = {toml(level)}" for name, level in errors.items()]
+    for part in config.get("sub-config", []) if old_only is not None else []:
+        # pyrefly matches a file outside the generated configuration's folder only by its resolved absolute path.
+        lines += ["[[sub-config]]", f"matches = {toml(str(root / part['matches']))}"]
+        if "strict-callable-subtyping" in part:
+            lines.append(f"strict-callable-subtyping = {toml(part['strict-callable-subtyping'])}")
+        lines.append(f"errors = {toml(kept(part.get('errors', {})) | stay_on)}")
+    return "\n".join([*lines, ""])
 
 
 def pyrefly_report(command: list[str], group: list[str]) -> tuple[list[dict[str, Any]], set[str]]:
@@ -522,7 +595,7 @@ def with_linux(host: list[dict[str, Any]], linux: list[dict[str, Any]]) -> list[
     ]
 
 
-def pyrefly(files: list[str]) -> tuple[list[Finding], set[str]]:
+def pyrefly(files: list[str], old_only: tuple[str, ...] | None = None) -> tuple[list[Finding], set[str]]:
     binary = tool("pyrefly", "pyrefly")
     found: list[Finding] = []
     seen: set[str] = set()
@@ -534,7 +607,7 @@ def pyrefly(files: list[str]) -> tuple[list[Finding], set[str]]:
             platforms.append(("--python-platform", "linux"))
         with tempfile.TemporaryDirectory() as temporary, ThreadPoolExecutor() as pool:
             generated = Path(temporary, "pyrefly.toml")
-            generated.write_text(pyrefly_config(folder, config), encoding="utf-8")
+            generated.write_text(pyrefly_config(folder, config, old_only), encoding="utf-8")
             options = ("-c", str(generated), "--min-severity=warn", "--summary=full", *JSON_FILES)
             commands = [[binary, "check", *platform, *options, *group] for platform in platforms]
             reports = list(pool.map(pyrefly_report, commands, [group] * len(commands)))
@@ -616,20 +689,22 @@ def left_out_by(path: str, config: Config) -> str | None:
     return None
 
 
-def is_new(finding: Finding, lines: set[int]) -> bool:
+def is_new(finding: Finding, lines: set[int], ours: set[int] | None) -> bool:
     # From wherever it stands, a file-wide switch hides new lines, and a module pyrefly cannot find makes what comes
     # from it `Any`.
     if finding.rule in ("file-suppression", "missing-import"):
         return bool(lines)
-    # isort reports the first line of the import block, which is often an old one.
+    # isort reports the first line of the import block, which is often an old one. A fork does not sort a block that
+    # its upstream had a hand in.
     if finding.rule == "I001":
-        return any(line in lines for line in range(finding.line, finding.end + 1))
+        block = set(range(finding.line, finding.end + 1))
+        return bool(block & lines) and (ours is None or block <= ours)
     # A finding counts where it starts, so that editing inside an old block does not adopt the block's findings.
     return finding.line in lines
 
 
 def check(
-    added: dict[str, set[int]], config: Config, old: frozenset[str] = frozenset()
+    added: dict[str, set[int]], config: Config, old: frozenset[str], ours: dict[str, set[int]] | None
 ) -> tuple[list[Finding], list[str], str]:
     """Judges the files of `added`: their new lines, and every line of those in `old`."""
     problems: list[str] = []
@@ -652,7 +727,10 @@ def check(
     python = [path for path in judged if family(path) == "python"]
     jobs: dict[str, tuple[list[str], Callable[[list[str]], tuple[list[Finding], set[str]]]]] = {}
     if python:
-        jobs |= {"ruff": (python, ruff), "pyrefly": (python, pyrefly)}
+        jobs |= {
+            "ruff": (python, partial(ruff, old_only=config.old_only)),
+            "pyrefly": (python, partial(pyrefly, old_only=config.old_only)),
+        }
     if judged:
         jobs["ast-grep"] = (judged, ast_grep)
     found: list[Finding] = []
@@ -671,7 +749,8 @@ def check(
     def counts(finding: Finding) -> bool:
         if any(off.silences(finding) for off in config.off):
             return False
-        if is_new(finding, added.get(finding.path, set())):
+        forks_own = None if ours is None else ours.get(finding.path, set())
+        if is_new(finding, added.get(finding.path, set()), forks_own):
             return True
         missable = config.may_miss or ()
         return finding.path in old and not any(names(rule, finding.tool, finding.rule) for rule in missable)
@@ -686,21 +765,26 @@ def check(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--base", help="the default branch's ref; wins over `base` in .standards.toml")
+    parser.add_argument("--base", help="the ref new lines are counted from; wins over .standards.toml")
     parser.add_argument("--json", action="store_true", help="print the findings as JSON")
     args = parser.parse_args(argv)
     for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
         os.environ.pop(name, None)
     found: list[Finding] = []
     summary = "nothing checked"
+    opt_out = f"add an [[off]] with its reason to {REPO_CONFIG}"
     try:
         os.chdir(os.fsdecode(git_bytes("rev-parse", "--show-toplevel").rstrip(b"\r\n")))
         config = load_config(Path.cwd())
-        added = new_lines(base_ref(args.base or config.base), config.upstream)
+        if config.old_only is not None:
+            opt_out = (
+                f"switch it off in the ruff or pyrefly configuration, the reason above it; an ast-grep rule: {opt_out}"
+            )
+        added, ours = new_lines(base_ref(args.base or config.base or config.upstream), config.upstream)
         old = frozenset[str]() if config.may_miss is None else frozenset(old_files(config.upstream))
         for path in old:
             added.setdefault(path, set())
-        found, problems, summary = check(added, config, old)
+        found, problems, summary = check(added, config, old, ours)
     except UncheckedError as error:
         problems = [str(error)]
     if args.json:
@@ -713,7 +797,7 @@ def main(argv: list[str] | None = None) -> int:
         notes.append(
             "Fix each one. To keep one, put its code and the reason on that line (`# noqa: CODE -- why`; "
             "`# pyrefly: ignore[name] -- why`, unless `enabled-ignores` is `[]` here), or, for a whole kind, "
-            f"add an [[off]] with its reason to {REPO_CONFIG}."
+            f"{opt_out}."
         )
     sys.stderr.writelines(f"{note}\n" for note in notes)
     return 2 if problems else 1 if found else 0
