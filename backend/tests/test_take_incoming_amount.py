@@ -131,7 +131,7 @@ def _typed(figure: str) -> dict[str, object]:
         ),
     ],
 )
-async def test_money_figures_follow_the_new_amount(  # noqa: PLR0913, PLR0917 - parametrized cases plus fixtures
+async def test_money_figures_follow_the_new_amount(
     session: AsyncSession,
     test_user: User,
     test_workspace: Workspace,
