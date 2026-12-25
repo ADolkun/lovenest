@@ -191,7 +191,9 @@ component's checks; changes limited to allowlisted root prose or Markdown under
 uncertain change detection runs both or fails the check. Every push to
 `lovenest` runs both full suites. The backend and frontend tests run split
 across parallel jobs (`PYTEST_SHARD=i/n` for pytest, `--shard=i/n` for Vitest);
-locally, run them whole. Reproduce the relevant checks locally before opening a
+locally, run them whole. A `backend-postgres` job runs the contract sweep and the
+tests this fork wrote or changed on PostgreSQL (`SUITE_DATABASE=postgres` with
+`POSTGRES_TEST_URL`, and `SUITE_ONLY_OURS` for the selection). Reproduce the relevant checks locally before opening a
 PR; when changing CI selection, also run `python3 .github/ci/test_changes.py`
 from the repository root.
 

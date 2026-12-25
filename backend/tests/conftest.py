@@ -99,6 +99,7 @@ from app.agents.models import (  # noqa: E402,F401
 # workers. StaticPool shares the connection across fixtures and tests on the
 # session-scoped event loop so they see the same schema state.
 from sqlalchemy.pool import StaticPool  # noqa: E402
+from tests import pg_suite  # noqa: E402 -- after the settings the app reads on import
 from tests.pg_teardown import run_teardown  # noqa: E402
 
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
@@ -920,3 +921,6 @@ def _reset_provider_registry():
     yield
     _PROVIDERS.clear()
     _PROVIDERS.update(original)
+
+
+pg_suite.use(globals())

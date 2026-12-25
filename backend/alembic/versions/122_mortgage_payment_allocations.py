@@ -107,6 +107,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # This migration also upgrades databases from the legacy combined revision.
-    # Do not remove mortgage data when rolling back the version marker.
-    pass
+    # This migration also upgrades databases from the legacy combined revision, so recorded
+    # breakdowns stay. An empty table goes: it would keep 052 from dropping `workspaces`.
+    if not op.get_bind().execute(sa.text("SELECT 1 FROM mortgage_payment_allocations LIMIT 1")).first():
+        op.drop_table("mortgage_payment_allocations")
+        op.execute("DROP FUNCTION delete_mortgage_principal_entry()")

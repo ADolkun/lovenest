@@ -16,7 +16,7 @@ from app.models.asset_value import AssetValue, latest_value_first, reported_valu
 from app.models.bank_connection import BankConnection
 from app.schemas.balance_explanation import BalanceExplanation, BalanceHolding
 from app.services.account_service import LIABILITY_ACCOUNT_TYPES
-from app.services.asset_service import held_on
+from app.services.asset_service import _LIST_ORDER, held_on
 from app.services.asset_valuation import current_value_amount
 
 
@@ -254,12 +254,14 @@ async def explain_balance(
     assets = list(
         (
             await session.execute(
-                select(Asset).where(
+                select(Asset)
+                .where(
                     Asset.workspace_id == workspace_id,
                     Asset.is_archived == False,  # noqa: E712 -- SQLAlchemy builds SQL from ==
                     held_on(),
                     or_(account_filter, Asset.group_id == group.id if group is not None else false()),
                 )
+                .order_by(*_LIST_ORDER)
             )
         )
         .scalars()

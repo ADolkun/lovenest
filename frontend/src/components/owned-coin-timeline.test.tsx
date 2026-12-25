@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { OwnedCoinTimeline } from './owned-coin-timeline'
 import { timeline } from '@/lib/timeline-api'
-import { onchain } from '@/lib/api'
+import { admin, onchain } from '@/lib/api'
 import { renderWithProviders } from '@/test/utils'
 import type { TimelineAsset, TimelineCoverage, TimelineEvent, TimelineLeg, TimelineRead, TimelineSource, TimelineSourceDetail, TimelineTime } from '@/types/timeline'
 
@@ -37,6 +37,7 @@ function View({ workspaceId = 'workspace-a', groupId = 'wallet-a', collectionId 
 beforeEach(() => {
   vi.restoreAllMocks()
   localStorage.removeItem('privacyMode')
+  vi.spyOn(admin, 'numberFormat').mockResolvedValue({ format: 'auto' })
   vi.spyOn(timeline, 'list').mockResolvedValue(list())
   vi.spyOn(timeline, 'event').mockResolvedValue(event())
   vi.spyOn(timeline, 'source').mockResolvedValue(sourceDetail())

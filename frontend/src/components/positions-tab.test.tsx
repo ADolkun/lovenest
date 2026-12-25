@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { act, screen, within } from '@testing-library/react'
 import PositionsTab from './positions-tab'
 import { renderWithProviders } from '@/test/utils'
-import { assets } from '@/lib/api'
+import { admin, assets } from '@/lib/api'
 import type { Asset, AssetGroup, TaxLots, WashSaleExposure } from '@/types'
 
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ user: { preferences: { currency_display: 'USD' } } }) }))
@@ -13,6 +13,7 @@ const unknown = { ...known, id: 'unknown', ticker: 'UNKNOWN', name: 'Unpriced fu
 
 beforeEach(() => {
   vi.restoreAllMocks()
+  vi.spyOn(admin, 'numberFormat').mockResolvedValue({ format: 'auto' })
   vi.spyOn(assets, 'income').mockResolvedValue({ holdings: {}, wallets: {} })
   vi.spyOn(assets, 'washSale').mockResolvedValue({ warning: false } as WashSaleExposure)
   vi.spyOn(assets, 'taxLots').mockResolvedValue({ no_wallet: true } as TaxLots)

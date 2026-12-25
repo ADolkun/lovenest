@@ -516,7 +516,7 @@ async def _eur_rate(session: AsyncSession, on: date, usd_to_eur: str) -> None:
 
 async def _ledger(session: AsyncSession) -> list[AssetTransaction]:
     return list((await session.execute(
-        select(AssetTransaction).order_by(AssetTransaction.date)
+        select(AssetTransaction).order_by(AssetTransaction.date, AssetTransaction.created_at)
     )).scalars())
 
 

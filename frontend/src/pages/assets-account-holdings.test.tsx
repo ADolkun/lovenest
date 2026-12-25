@@ -1,12 +1,12 @@
 import { BalanceDetails } from '@/components/balance-details'
 import { reportedWallet } from '@/test/balance-fixtures'
-import { expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 import { screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, useQuery } from '@tanstack/react-query'
 import AssetsPage from '@/pages/assets'
 import { AccountHoldingsSummary } from '@/components/account-holdings'
 import { renderWithProviders } from '@/test/utils'
-import { accounts, assets, assetGroups, contributions, currencies } from '@/lib/api'
+import { accounts, admin, assets, assetGroups, contributions, currencies, priceHistory } from '@/lib/api'
 import type { Asset, AssetGroup, Account } from '@/types'
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ user: { preferences: { currency_display: 'USD' } } }) }))
 vi.mock('@/hooks/use-timezone', () => ({ useEffectiveTimezone: () => 'UTC' }))
@@ -14,6 +14,15 @@ vi.mock('@/contexts/workspace-context', () => ({ useWorkspace: () => ({ current:
 vi.mock('@/contexts/collection-filter-context', () => ({ useCollectionFilter: () => ({activeWalletIds:null}) }))
 vi.mock('@/hooks/use-feature-flags', () => ({ useFeatureFlags: () => ({ onchainEnabled: false }) }))
 vi.mock('@/lib/page-chat-context', () => ({ useRegisterPageChatContext: () => undefined }))
+beforeEach(() => {
+  vi.spyOn(accounts, 'list').mockResolvedValue([])
+  vi.spyOn(admin, 'numberFormat').mockResolvedValue({ format: 'auto' })
+  vi.spyOn(admin, 'dateFormat').mockResolvedValue({ format: 'auto' })
+  vi.spyOn(assets, 'archivedCount').mockResolvedValue({ count: 0, by_wallet: {}, ungrouped: 0 })
+  vi.spyOn(assets, 'portfolioInvested').mockResolvedValue([])
+  vi.spyOn(priceHistory, 'gaps').mockResolvedValue({ gaps: [], filled_asset_ids: [] })
+})
+
 it('refreshes Accounts holdings after editing a manual asset value', async () => {
   let amount = 125
   const holding = () => ({id:'held', name:'Private fund', type:'other', source:'manual', currency:'USD', group_id:'wallet-a', current_value:amount, current_value_primary:amount, ticker:null, sell_date:null, is_archived:false, valuation_method:'manual'}) as Asset

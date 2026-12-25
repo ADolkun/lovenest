@@ -162,6 +162,79 @@ jobs:
         # a whole heavy file to one worker while the others sit idle.
         run: uv run --no-sync pytest -n auto --dist worksteal --durations=25 -ra -W error
 
+  # The app runs on PostgreSQL and the suite on SQLite: the contract sweep and the
+  # tests this fork wrote or changed run again where their queries really run.
+  backend-postgres:
+    name: Backend tests on PostgreSQL (${{ matrix.shard }})
+    needs: changes
+    if: needs.changes.outputs.backend != 'false'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_USER: securo_test
+          POSTGRES_PASSWORD: securo_test
+          POSTGRES_DB: securo_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U securo_test -d securo_test"
+          --health-interval 5s --health-timeout 3s --health-retries 5
+      redis:
+        image: redis:8-alpine
+        ports:
+          - 6379/tcp
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 5
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # origin/main tells which tests this fork wrote or changed.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: backend/.python-version
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: true
+          save-cache: false
+          cache-dependency-glob: |
+            backend/uv.lock
+            backend/pyproject.toml
+            backend/.python-version
+
+      - name: Install dependencies
+        run: uv sync --locked --group dev
+
+      # `tests/own_tests.py` keeps the run to our tests and the contract sweep, and
+      # fails under SUITE_ONLY_OURS of them. `*_postgres.py` files already run on
+      # PostgreSQL in the backend-tests job.
+      - name: Run the sweep and the tests we wrote or changed on PostgreSQL
+        env:
+          SUITE_DATABASE: postgres
+          SUITE_ONLY_OURS: "3300"
+          POSTGRES_TEST_URL: postgresql+asyncpg://securo_test:securo_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/securo_test
+          REDIS_TEST_URL: redis://127.0.0.1:${{ job.services.redis.ports['6379'] }}/0
+          PYTEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: uv run --no-sync pytest tests --ignore-glob='*_postgres.py' -n auto --dist worksteal -ra -W error
+
   frontend-static:
     name: Frontend static checks
     needs: changes
@@ -302,6 +375,9 @@ jobs:
       - name: Run the commit message self-check
         run: python3 -I tools/checks/test_commit_msg.py
 
+      - name: Run the network allowlist self-check
+        run: python3 -I tools/checks/test_network_allowlist.py
+
       - name: Run the pyrefly baseline check self-check
         run: python3 -I tools/checks/test_pyrefly_baseline.py
 
@@ -315,42 +391,6 @@ jobs:
         env:
           LOVENEST_TEST_LEFTHOOK: ${{ github.workspace }}/tools/.venv/bin/lefthook
         run: python3 -I tools/deploy/test_deploy.py
-
-  stack-intel-verify:
-    name: Stack-intel verify
-    needs: changes
-    if: needs.changes.outputs.backend != 'false' || needs.changes.outputs.frontend != 'false'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 15
-
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.14.0"
-          enable-cache: true
-          save-cache: ${{ github.ref == 'refs/heads/lovenest' }}
-          cache-dependency-glob: |
-            backend/uv.lock
-
-      - name: Install backend dependencies
-        working-directory: backend
-        run: uv sync --locked
-
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "26"
-
-      - name: Set up stack-intel
-        run: uvx -p 3.14 'stack-intel[locked]@latest' setup
-
-      - name: Verify the analyzers
-        run: uvx -p 3.14 'stack-intel[locked]@latest' verify
 
   stack-intel-summary:
     name: Stack-intel summary
@@ -477,6 +517,9 @@ jobs:
           (cd extras/tax && uv sync --locked)
           (cd frontend && npm ci --no-audit --no-fund)
 
+      - name: Set up stack-intel
+        run: uvx -p 3.14 'stack-intel[locked]@latest' setup
+
       # The token enables zizmor's online audits (impostor commits, known-vulnerable actions).
       - name: Check
         env:
@@ -493,10 +536,10 @@ jobs:
       - changes
       - backend-static
       - backend-tests
+      - backend-postgres
       - frontend-static
       - frontend-tests
       - dev-scripts
-      - stack-intel-verify
       - stack-intel-summary
       - helm
       - checks

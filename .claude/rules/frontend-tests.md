@@ -13,4 +13,5 @@ paths:
 - **Assert on what a user sees.** Prefer `getByRole` and label queries; `getByTestId` is a last resort. English strings are real, so a deleted locale key fails the test.
 - **Mock at the API module.** Tests stub `@/lib/api` (`vi.mock('@/lib/api', ...)`) instead of axios or `fetch`.
 - **What `src/test/setup.ts` provides.** It cleans up the DOM and clears `localStorage` and `sessionStorage` after each test, and polyfills `matchMedia`, `ResizeObserver`, pointer capture, `scrollIntoView` and `getAnimations`, which Radix and Recharts need. Add a missing browser API there, not in individual tests.
+- **A request nothing stubs fails the test.** `src/test/network-guard.ts` blocks every request. Upstream's files that still make some are listed in `src/test/network-allowlist.ts`; a test only this fork has is stubbed, never listed.
 - **Run one file** with `npx vitest run src/<path>.test.tsx` from `frontend/`.
