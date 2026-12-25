@@ -106,7 +106,9 @@ async def test_suggest_mode_writes_suggestions_and_never_reads_a_row_twice(
     uber = await _tx(session, test_account, "UBER TRIP")
     mystery = await _tx(session, test_account, "XYZ*7781")
     done = await _tx(session, test_account, "Already set", category_id=cats["Transport"].id)
-    leg = await _tx(session, test_account, "Transfer leg", transfer_pair_id=uuid.uuid4())
+    pair = uuid.uuid4()
+    leg = await _tx(session, test_account, "Transfer leg", transfer_pair_id=pair)
+    await _tx(session, test_account, "Transfer leg", transfer_pair_id=pair, type="credit")
     opening = await _tx(session, test_account, "Opening balance", source="opening_balance", type="credit")
     ignored = await _tx(session, test_account, "Ignored one", is_ignored=True)
     await _settings(session, test_workspace, test_agent)
@@ -523,6 +525,7 @@ async def test_accept_never_replaces_a_category_or_writes_a_transfer_leg(
         await _pending(session, test_workspace, tx, cats["Transport"])
     chosen.category_id = cats["Groceries"].id
     leg.transfer_pair_id = uuid.uuid4()
+    await _tx(session, test_account, "ITS OTHER SIDE", transfer_pair_id=leg.transfer_pair_id, type="credit")
     await session.commit()
 
     waiting = await fallback.pending_suggestions(session, test_workspace.id)

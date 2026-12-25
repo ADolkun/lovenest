@@ -14,7 +14,7 @@ from decimal import Decimal
 from typing import Literal, Unpack
 
 import pytest
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from typing_extensions import TypedDict
 
@@ -24,7 +24,7 @@ from app.models.transaction import Transaction
 from app.models.transaction_split import TransactionSplit
 from app.models.workspace import WorkspaceMember
 from app.schemas.report import CategoryStatementResponse
-from app.services import accountant_export_service, dashboard_service
+from app.services import accountant_export_service, category_fallback_service, dashboard_service
 from app.services._query_filters import line_cents_after_share, part_pnl_direction
 from app.services.category_statement_service import get_category_statement
 from app.services.transaction_service import get_transactions
@@ -267,6 +267,21 @@ async def _check_uncategorized(session: AsyncSession, month: Month) -> None:
     assert set(rows) == waiting, f"counter list: {_differences(waiting, set(rows))}"
     count = await dashboard_service.count_pending_categorization(session, month.book.workspace.id)
     assert count == len(waiting)
+
+    # The agent reads what waits for a category, closed accounts' rows too.
+    never_sent = category_fallback_service._NEVER_SENT_SOURCES  # noqa: SLF001 -- as the service leaves them out
+    sendable = set(
+        await session.scalars(
+            select(Transaction.id).where(
+                Transaction.id.in_(month.plain_uncategorized),
+                Transaction.is_ignored.is_(False),
+                Transaction.source.not_in(never_sent),
+            )
+        )
+    )
+    candidates = category_fallback_service._candidates_query(month.book.workspace.id)  # noqa: SLF001 -- what is sent
+    found = set(await session.scalars(candidates.with_only_columns(Transaction.id))) & month.everything
+    assert found == sendable, f"agent: {_differences(sendable, found)}"
 
     rows, _ = await _list(session, month, uncategorized=True)
     assert set(rows) == month.plain_uncategorized, _differences(month.plain_uncategorized, set(rows))

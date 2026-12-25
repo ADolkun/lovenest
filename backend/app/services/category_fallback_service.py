@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, not_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -35,6 +35,7 @@ from app.models.mortgage_payment_allocation import MORTGAGE_PRINCIPAL_SOURCE
 from app.models.payee import Payee
 from app.models.rule import Rule
 from app.models.transaction import Transaction
+from app.services._query_filters import moves_between_own_accounts
 
 logger = logging.getLogger(__name__)
 
@@ -222,7 +223,7 @@ async def save_settings(
 def _candidates_query(workspace_id: uuid.UUID):
     """Transactions the rules left without a category, not yet read by the agent.
 
-    A split row has a category in each part, a transfer leg is not spending,
+    A split row has a category in each part, a transfer is not spending,
     an opening balance is not a purchase or an income, a mortgage principal
     entry keeps no category, and a row the person ignored is out of their
     numbers: none of them go.
@@ -232,7 +233,7 @@ def _candidates_query(workspace_id: uuid.UUID):
         Transaction.workspace_id == workspace_id,
         Transaction.category_id.is_(None),
         Transaction.has_category_lines.is_(False),
-        Transaction.transfer_pair_id.is_(None),
+        not_(moves_between_own_accounts()),
         Transaction.source.not_in(_NEVER_SENT_SOURCES),
         Transaction.is_ignored.is_(False),
         Transaction.id.not_in(already),
@@ -264,7 +265,7 @@ async def waiting_for_people(session: AsyncSession, workspace_id: uuid.UUID) -> 
                 CategorySuggestion.status == "pending",
                 CategorySuggestion.category_id.is_not(None),
                 Transaction.category_id.is_(None),
-                Transaction.transfer_pair_id.is_(None),
+                not_(moves_between_own_accounts()),
                 Transaction.is_ignored.is_(False),
                 Transaction.has_category_lines.is_(False),
             )
@@ -284,7 +285,7 @@ async def count_pending(session: AsyncSession, workspace_id: uuid.UUID) -> int:
                 CategorySuggestion.status == "pending",
                 CategorySuggestion.category_id.is_not(None),
                 Transaction.category_id.is_(None),
-                Transaction.transfer_pair_id.is_(None),
+                not_(moves_between_own_accounts()),
                 Transaction.is_ignored.is_(False),
                 Transaction.has_category_lines.is_(False),
             )
@@ -984,7 +985,7 @@ async def pending_suggestions(
                 CategorySuggestion.workspace_id == workspace_id,
                 CategorySuggestion.status == "pending",
                 Transaction.category_id.is_(None),
-                Transaction.transfer_pair_id.is_(None),
+                not_(moves_between_own_accounts()),
                 Transaction.is_ignored.is_(False),
                 Transaction.has_category_lines.is_(False),
             )
@@ -1029,7 +1030,7 @@ def _still_open():
     """
     return select(Transaction.id).where(
         Transaction.category_id.is_(None),
-        Transaction.transfer_pair_id.is_(None),
+        not_(moves_between_own_accounts()),
         Transaction.is_ignored.is_(False),
         Transaction.has_category_lines.is_(False),
     )
@@ -1146,7 +1147,7 @@ async def decide(
                             Transaction.id.in_(ids),
                             Transaction.workspace_id == workspace_id,
                             Transaction.category_id.is_(None),
-                            Transaction.transfer_pair_id.is_(None),
+                            not_(moves_between_own_accounts()),
                             Transaction.is_ignored.is_(False),
                             Transaction.has_category_lines.is_(False),
                             Transaction.source != MORTGAGE_PRINCIPAL_SOURCE,
@@ -1294,7 +1295,7 @@ async def similar(
                 Transaction.type == tx.type,
                 Transaction.category_id.is_(None),
                 Transaction.has_category_lines.is_(False),
-                Transaction.transfer_pair_id.is_(None),
+                not_(moves_between_own_accounts()),
                 Transaction.is_ignored.is_(False),
                 Transaction.source.not_in(_NEVER_SENT_SOURCES),
             )
