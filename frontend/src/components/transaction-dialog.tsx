@@ -1464,14 +1464,14 @@ function TransactionForm({
         hasPreview && 'mt-4'
       )}
     >
-      {/* The scroll region reaches into the dialog's 24px end padding and gives
+      {/* The scroll region reaches into the dialog's end padding and gives
           back whatever the scrollbar does not take, so the fields end on the
           footer's line with a classic bar and with an overlay one (0px). */}
       <div
         ref={scrollRef}
         data-testid="transaction-form-scroll"
         style={{ '--scrollbar-w': `${scrollbarWidth}px` } as React.CSSProperties}
-        className="space-y-4 overflow-y-auto flex-1 min-h-0 pb-2 -me-6 pe-[max(0px,calc(1.5rem_-_var(--scrollbar-w)))] [scrollbar-width:thin]"
+        className="space-y-4 overflow-y-auto flex-1 min-h-0 pb-2 -me-4 pe-[max(0px,calc(1rem_-_var(--scrollbar-w)))] sm:-me-6 sm:pe-[max(0px,calc(1.5rem_-_var(--scrollbar-w)))] [scrollbar-width:thin]"
       >
       {error && (
         <div className="p-3 text-sm text-destructive bg-destructive/10 rounded-md">
