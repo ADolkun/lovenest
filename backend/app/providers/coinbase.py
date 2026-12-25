@@ -533,7 +533,12 @@ class CoinbaseProvider(BankProvider):
 
     @staticmethod
     def _portfolio_id(raw_accounts: list[dict[str, Any]]) -> str:
-        for raw in raw_accounts:
+        """The first portfolio's id, which names the account, its wallet and its history.
+
+        A user can add portfolios, and a new one may be listed ahead of the
+        first. The oldest account is in the first.
+        """
+        for raw in sorted(raw_accounts, key=lambda row: str(row.get("created_at") or "9")):
             portfolio = raw.get("portfolio_id")
             if isinstance(portfolio, str) and portfolio:
                 return portfolio
