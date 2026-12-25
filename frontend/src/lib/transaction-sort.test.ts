@@ -3,10 +3,10 @@ import { compareTransactionAmountsDesc } from './transaction-sort'
 
 describe('compareTransactionAmountsDesc', () => {
   it('sorts by primary-currency amount, then newest date', () => {
-    const item = (amount: number, amountPrimary: number | null, orderDate: string) => ({
+    const item = (amount: number, amountPrimary: number | null, date: string) => ({
       amount,
       amountPrimary,
-      orderDate,
+      date,
     })
     const items = [
       item(100, 10, '2026-07-03'),
