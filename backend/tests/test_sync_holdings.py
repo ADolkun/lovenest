@@ -24,6 +24,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.app_clock import app_today
+from app.models.account import Account
 from app.models.asset import PROVIDER_VALUE_DATE_METADATA_KEY, Asset
 from app.models.asset_group import AssetGroup
 from app.models.asset_value import AssetValue
@@ -39,6 +40,8 @@ from app.providers.base import (
     TransactionData,
 )
 from app.schemas.asset import AssetUpdate, AssetValueCreate
+from app.services import asset_service
+from app.services.asset_group_service import get_groups
 from app.services.asset_service import (
     add_asset_value,
     get_asset,
@@ -46,7 +49,7 @@ from app.services.asset_service import (
     update_asset,
     get_asset_values_at,
 )
-from app.services.connection_service import _sync_holdings
+from app.services.connection_service import _sync_holdings, _upsert_asset_value_for_today
 from app.services.report_service import get_net_worth_report
 
 
@@ -142,6 +145,7 @@ def _holding(
     is_withdrawn: bool = False,
     metadata: Optional[dict] = None,
     value_date: Optional[date] = None,
+    account_external_id: Optional[str] = None,
 ) -> HoldingData:
     return HoldingData(
         external_id=external_id,
@@ -1199,3 +1203,525 @@ async def test_market_priced_holding_keeps_the_provider_date_until_it_has_a_quot
     assert read is not None
     assert read.current_value == 1200.0
     assert read.provider_value_date is None
+
+
+@pytest_asyncio.fixture
+async def second_workspace(session: AsyncSession, test_user: User) -> Workspace:
+    ws = Workspace(
+        id=uuid.uuid4(),
+        name="Casa",
+        kind="household",
+        created_by_user_id=test_user.id,
+        default_currency="BRL",
+        locale="pt-BR",
+    )
+    session.add(ws)
+    await session.flush()
+    session.add(
+        WorkspaceMember(id=uuid.uuid4(), workspace_id=ws.id, user_id=test_user.id, role="owner")
+    )
+    await session.commit()
+    return ws
+
+
+@pytest.mark.asyncio
+async def test_sync_never_touches_the_other_workspace_wallet(
+    session: AsyncSession,
+    test_user: User,
+    mock_connection: BankConnection,
+    second_workspace: Workspace,
+):
+    """One user, two workspaces, one provider external_id.
+
+    The real setup: the same SimpleFIN member linked once per workspace, so
+    both connections carry an identical (user_id, source, external_id). Syncing
+    the second workspace must build its own wallet, not adopt the first's.
+    """
+    # A wallet already exists in the first workspace for this external_id.
+    personal_wallet = AssetGroup(
+        id=uuid.uuid4(),
+        user_id=test_user.id,
+        workspace_id=mock_connection.workspace_id,
+        name="Mock Bank",
+        source="mock",
+        connection_id=mock_connection.id,
+        external_id="item-abc",
+    )
+    session.add(personal_wallet)
+
+    # Second connection: same user, same provider item, other workspace.
+    other_conn = _connection(test_user.id, workspace_id=second_workspace.id)
+    session.add(other_conn)
+    await session.commit()
+
+    _MockProvider._holdings = [_holding(external_id="h-1", current_value=Decimal("500"))]
+    assert other_conn.credentials is not None
+    await _sync_holdings(session, test_user.id, other_conn, other_conn.credentials)
+    await session.commit()
+
+    await session.refresh(personal_wallet)
+    assert personal_wallet.connection_id == mock_connection.id
+    assert personal_wallet.workspace_id == mock_connection.workspace_id
+
+    assets = await _assets_for(session, test_user)
+    assert len(assets) == 1
+    asset = assets[0]
+    assert asset.workspace_id == second_workspace.id
+    assert asset.group_id is not None and asset.group_id != personal_wallet.id
+    wallet = await session.get(AssetGroup, asset.group_id)
+    assert wallet is not None and wallet.workspace_id == second_workspace.id
+    # Names and positions are per-workspace: neither the " 2" suffix nor the
+    # position counter may disclose the other workspace's wallet count.
+    assert wallet.name == "Mock Bank"
+    assert wallet.position == 0
+
+
+@pytest.mark.asyncio
+async def test_sync_does_not_adopt_the_other_workspace_orphan_asset(
+    session: AsyncSession,
+    test_user: User,
+    mock_connection: BankConnection,
+    second_workspace: Workspace,
+):
+    """An asset orphaned by a disconnect in one workspace stays there."""
+    orphan = Asset(
+        id=uuid.uuid4(),
+        user_id=test_user.id,
+        workspace_id=mock_connection.workspace_id,
+        connection_id=None,
+        source="mock",
+        external_id="h-1",
+        name="CDB NU",
+        type="investment",
+        currency="BRL",
+        is_archived=True,
+    )
+    session.add(orphan)
+    other_conn = _connection(
+        test_user.id, external_id="item-other", workspace_id=second_workspace.id
+    )
+    session.add(other_conn)
+    await session.commit()
+
+    _MockProvider._holdings = [_holding(external_id="h-1", current_value=Decimal("500"))]
+    assert other_conn.credentials is not None
+    await _sync_holdings(session, test_user.id, other_conn, other_conn.credentials)
+    await session.commit()
+
+    await session.refresh(orphan)
+    assert orphan.connection_id is None
+    assert orphan.is_archived is True
+
+    assets = await _assets_for(session, test_user)
+    assert len(assets) == 2
+    fresh = [a for a in assets if a.id != orphan.id][0]
+    assert fresh.workspace_id == second_workspace.id
+    assert fresh.connection_id == other_conn.id
+
+
+def _account_row(connection: BankConnection, user: User, external_id: str, name: str) -> Account:
+    return Account(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        workspace_id=connection.workspace_id,
+        connection_id=connection.id,
+        external_id=external_id,
+        name=name,
+        type="investment",
+        balance=Decimal("0"),
+        currency="USD",
+    )
+
+
+@pytest_asyncio.fixture
+async def brokerage_connection(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+) -> BankConnection:
+    """A connection whose provider attributes holdings to four accounts."""
+    conn = _connection(test_user.id, workspace_id=test_workspace.id)
+    session.add(conn)
+    session.add_all(
+        [
+            _account_row(conn, test_user, "acc-tod", "Individual - TOD (5044)"),
+            _account_row(conn, test_user, "acc-roth", "ROTH IRA (6548)"),
+        ]
+    )
+    await session.commit()
+    await session.refresh(conn)
+    return conn
+
+
+async def _wallet_of(session: AsyncSession, asset: Asset) -> AssetGroup:
+    assert asset.group_id is not None
+    wallet = await session.get(AssetGroup, asset.group_id)
+    assert wallet is not None
+    return wallet
+
+
+@pytest.mark.asyncio
+async def test_holdings_land_in_a_wallet_per_provider_account(
+    session: AsyncSession, test_user: User, brokerage_connection: BankConnection
+):
+    """Two accounts, three holdings → two wallets named after the accounts.
+
+    Same ticker in two accounts is two Holdings with different basis, so they
+    must not collapse into one wallet.
+    """
+    _MockProvider._holdings = [
+        _holding(external_id="h-1", account_external_id="acc-tod"),
+        _holding(external_id="h-2", account_external_id="acc-roth"),
+        _holding(external_id="h-3", account_external_id="acc-tod"),
+    ]
+
+    assert brokerage_connection.credentials is not None
+    await _sync_holdings(
+        session, test_user.id, brokerage_connection, brokerage_connection.credentials
+    )
+    await session.commit()
+
+    assets = {a.external_id: a for a in await _assets_for(session, test_user)}
+    assert assets["h-1"].group_id == assets["h-3"].group_id
+    assert assets["h-1"].group_id != assets["h-2"].group_id
+
+    tod = await _wallet_of(session, assets["h-1"])
+    roth = await _wallet_of(session, assets["h-2"])
+    assert tod.name == "Individual - TOD (5044)"
+    assert roth.name == "ROTH IRA (6548)"
+    assert tod.external_id == f"{brokerage_connection.external_id}::acc-tod"
+    assert roth.external_id == f"{brokerage_connection.external_id}::acc-roth"
+    # Tax character is user-set: no provider reports it, so a wallet named
+    # "ROTH IRA" is still born taxable.
+    assert roth.tax_treatment == "taxable"
+
+    assert assets["h-1"].account_external_id == "acc-tod"
+    assert assets["h-2"].account_external_id == "acc-roth"
+
+
+@pytest.mark.asyncio
+async def test_unattributed_holdings_keep_a_connection_level_wallet(
+    session: AsyncSession, test_user: User, brokerage_connection: BankConnection
+):
+    """Unset account attribution means *unattributable*, not *none*.
+
+    Pluggy reports investments at item level, so those holdings stay in the
+    connection's own wallet instead of being forced into an account's.
+    """
+    _MockProvider._holdings = [
+        _holding(external_id="h-1", account_external_id=None),
+        _holding(external_id="h-2", account_external_id="acc-tod"),
+    ]
+
+    assert brokerage_connection.credentials is not None
+    await _sync_holdings(
+        session, test_user.id, brokerage_connection, brokerage_connection.credentials
+    )
+    await session.commit()
+
+    assets = {a.external_id: a for a in await _assets_for(session, test_user)}
+    unattributed = await _wallet_of(session, assets["h-1"])
+    assert unattributed.external_id == brokerage_connection.external_id
+    assert unattributed.name == "Mock Bank"
+    assert assets["h-1"].account_external_id is None
+    assert assets["h-2"].group_id != assets["h-1"].group_id
+
+
+@pytest.mark.asyncio
+async def test_existing_connection_wallet_splits_by_account(
+    session: AsyncSession, test_user: User, brokerage_connection: BankConnection
+):
+    """The pre-#76 wallet spanning every account splits on the next sync."""
+    legacy = AssetGroup(
+        id=uuid.uuid4(),
+        user_id=test_user.id,
+        workspace_id=brokerage_connection.workspace_id,
+        name="Mock Bank",
+        source="mock",
+        connection_id=brokerage_connection.id,
+        external_id=brokerage_connection.external_id,
+    )
+    session.add(legacy)
+    await session.flush()
+    session.add_all(
+        [
+            Asset(
+                id=uuid.uuid4(),
+                user_id=test_user.id,
+                workspace_id=brokerage_connection.workspace_id,
+                connection_id=brokerage_connection.id,
+                source="mock",
+                external_id=ext,
+                name=f"Holding {ext}",
+                type="investment",
+                currency="USD",
+                group_id=legacy.id,
+            )
+            for ext in ("h-1", "h-2")
+        ]
+    )
+    await session.commit()
+
+    _MockProvider._holdings = [
+        _holding(external_id="h-1", account_external_id="acc-tod"),
+        _holding(external_id="h-2", account_external_id="acc-roth"),
+    ]
+    assert brokerage_connection.credentials is not None
+    await _sync_holdings(
+        session, test_user.id, brokerage_connection, brokerage_connection.credentials
+    )
+    await session.commit()
+
+    assets = {a.external_id: a for a in await _assets_for(session, test_user)}
+    # The first account adopts the legacy row so its customization survives;
+    # the second gets a new per-account wallet.
+    assert assets["h-1"].group_id == legacy.id
+    assert assets["h-2"].group_id != legacy.id
+    assert (await _wallet_of(session, assets["h-1"])).external_id == (
+        f"{brokerage_connection.external_id}::acc-tod"
+    )
+    assert (await _wallet_of(session, assets["h-2"])).external_id == (
+        f"{brokerage_connection.external_id}::acc-roth"
+    )
+
+
+@pytest.mark.asyncio
+async def test_holding_follows_the_account_the_provider_moves_it_to(
+    session: AsyncSession, test_user: User, brokerage_connection: BankConnection
+):
+    """Attribution is the provider's to state, and to restate.
+
+    A position transferred between two of the same broker's accounts changes
+    tax character, so the wallet has to follow it — the deliberate cost being
+    that a re-file by hand between two synced wallets does not survive a sync.
+    """
+    _MockProvider._holdings = [_holding(external_id="h-1", account_external_id="acc-tod")]
+    assert brokerage_connection.credentials is not None
+    await _sync_holdings(
+        session, test_user.id, brokerage_connection, brokerage_connection.credentials
+    )
+    await session.commit()
+    [asset] = await _assets_for(session, test_user)
+    assert (await _wallet_of(session, asset)).external_id == (
+        f"{brokerage_connection.external_id}::acc-tod"
+    )
+
+    _MockProvider._holdings = [_holding(external_id="h-1", account_external_id="acc-roth")]
+    await _sync_holdings(
+        session, test_user.id, brokerage_connection, brokerage_connection.credentials
+    )
+    await session.commit()
+    await session.refresh(asset)
+
+    assert asset.account_external_id == "acc-roth"
+    assert (await _wallet_of(session, asset)).external_id == (
+        f"{brokerage_connection.external_id}::acc-roth"
+    )
+
+
+@pytest.mark.asyncio
+async def test_allowlist_gates_which_accounts_holdings_sync_from(
+    session: AsyncSession, test_user: User, brokerage_connection: BankConnection
+):
+    """The allowlist reaches holdings, not just accounts.
+
+    `_syncable_accounts` hands down the surviving account ids and holdings
+    filter on them, so excluding an account stops its positions importing too.
+    """
+    _MockProvider._holdings = [
+        _holding(external_id="h-tod", account_external_id="acc-tod"),
+        _holding(external_id="h-roth", account_external_id="acc-roth"),
+    ]
+
+    assert brokerage_connection.credentials is not None
+    await _sync_holdings(
+        session,
+        test_user.id,
+        brokerage_connection,
+        brokerage_connection.credentials,
+        synced_account_ids={"acc-tod"},
+    )
+    await session.commit()
+
+    assets = await _assets_for(session, test_user)
+    assert [a.external_id for a in assets] == ["h-tod"]
+
+
+@pytest.mark.asyncio
+async def test_excluding_an_account_later_does_not_archive_what_it_already_imported(
+    session: AsyncSession, test_user: User, brokerage_connection: BankConnection
+):
+    """Excluding stops future syncs of an account; it never deletes history.
+
+    The archive sweep drops anything the provider stopped reporting, so a
+    holding filtered out by the allowlist has to be held back from it.
+    """
+    _MockProvider._holdings = [
+        _holding(external_id="h-tod", account_external_id="acc-tod"),
+        _holding(external_id="h-roth", account_external_id="acc-roth"),
+    ]
+    assert brokerage_connection.credentials is not None
+    await _sync_holdings(
+        session, test_user.id, brokerage_connection, brokerage_connection.credentials
+    )
+    await session.commit()
+
+    await _sync_holdings(
+        session,
+        test_user.id,
+        brokerage_connection,
+        brokerage_connection.credentials,
+        synced_account_ids={"acc-tod"},
+    )
+    await session.commit()
+
+    assets = {a.external_id: a for a in await _assets_for(session, test_user)}
+    assert assets["h-roth"].is_archived is False
+
+
+@pytest.mark.asyncio
+async def test_unattributable_holdings_do_not_sync_under_an_allowlist(
+    session: AsyncSession, test_user: User, brokerage_connection: BankConnection
+):
+    """Deny by default: a holding the provider cannot place in an account
+    cannot be shown to belong to an allowed one."""
+    _MockProvider._holdings = [_holding(external_id="h-1", account_external_id=None)]
+
+    assert brokerage_connection.credentials is not None
+    await _sync_holdings(
+        session,
+        test_user.id,
+        brokerage_connection,
+        brokerage_connection.credentials,
+        synced_account_ids={"acc-tod"},
+    )
+    await session.commit()
+
+    assert await _assets_for(session, test_user) == []
+
+
+@pytest.mark.asyncio
+async def test_sync_leaves_a_hand_set_value_for_today_untouched(
+    session: AsyncSession, test_user: User, mock_connection: BankConnection
+):
+    """The user corrected today's balance; the provider still reports its own
+    figure. Theirs stands, and stays the value the asset reads at."""
+    today = date.today()
+    _MockProvider._holdings = [_holding(external_id="h-1", current_value=Decimal("500"))]
+    assert mock_connection.credentials is not None
+    await _sync_holdings(session, test_user.id, mock_connection, mock_connection.credentials)
+    await session.commit()
+
+    asset = (await _assets_for(session, test_user))[0]
+    hand_set = await asset_service.add_asset_value(
+        session, asset.id, asset.workspace_id, AssetValueCreate(amount=Decimal("777"), date=today)
+    )
+    assert hand_set is not None
+
+    _MockProvider._holdings = [_holding(external_id="h-1", current_value=Decimal("900"))]
+    await _sync_holdings(session, test_user.id, mock_connection, mock_connection.credentials)
+    await session.commit()
+
+    today_values = {
+        v.source: float(v.amount)
+        for v in await _values_for(session, asset.id)
+        if v.date == today
+    }
+    assert today_values["manual"] == 777.0
+    # The sync row the first pass wrote is left where it was, not advanced to
+    # the provider's new figure: the day belongs to the user now.
+    assert today_values["sync"] == 500.0
+
+    read = await asset_service.get_asset(session, asset.id, asset.workspace_id)
+    assert read is not None
+    assert read.current_value == 777.0
+
+
+@pytest.mark.asyncio
+async def test_sync_resumes_the_day_after_a_hand_set_value(
+    session: AsyncSession, test_user: User, mock_connection: BankConnection
+):
+    """Skipping the day the user valued is not abandoning the asset — the
+    next day's sync writes as usual."""
+    today = date.today()
+    _MockProvider._holdings = [_holding(external_id="h-1", current_value=Decimal("500"))]
+    assert mock_connection.credentials is not None
+    await _sync_holdings(session, test_user.id, mock_connection, mock_connection.credentials)
+    await session.commit()
+
+    asset = (await _assets_for(session, test_user))[0]
+    await asset_service.add_asset_value(
+        session, asset.id, asset.workspace_id, AssetValueCreate(amount=Decimal("777"), date=today)
+    )
+
+    await _upsert_asset_value_for_today(
+        session, asset, Decimal("900"), today + timedelta(days=1)
+    )
+    await session.commit()
+
+    values = {(v.date, v.source): float(v.amount) for v in await _values_for(session, asset.id)}
+    assert values[(today, "manual")] == 777.0
+    assert values[(today + timedelta(days=1), "sync")] == 900.0
+
+
+@pytest.mark.asyncio
+async def test_sync_never_adopts_a_hand_made_holding(
+    session: AsyncSession, test_user: User, mock_connection: BankConnection
+):
+    """A holding at an institution with no API — a bankruptcy claim, an
+    unlisted stake — is matched by nothing the provider reports, so a sync
+    neither revalues it nor archives it when the provider stays silent."""
+    manual = Asset(
+        user_id=test_user.id,
+        workspace_id=mock_connection.workspace_id,
+        name="BlockFi bankruptcy claim",
+        type="other",
+        currency="USD",
+        valuation_method="manual",
+        source="manual",
+        external_id="h-1",  # deliberately collides with the provider's key
+    )
+    session.add(manual)
+    await session.commit()
+
+    _MockProvider._holdings = [_holding(external_id="h-1", current_value=Decimal("500"))]
+    assert mock_connection.credentials is not None
+    await _sync_holdings(session, test_user.id, mock_connection, mock_connection.credentials)
+    await session.commit()
+    await session.refresh(manual)
+
+    assert manual.is_archived is False
+    assert manual.connection_id is None
+    assert await _values_for(session, manual.id) == []
+    # The provider's holding became its own asset rather than overwriting this one.
+    assert {a.source for a in await _assets_for(session, test_user)} == {"manual", "mock"}
+
+
+@pytest.mark.asyncio
+async def test_allocation_resolves_the_account_behind_a_compound_keyed_wallet(
+    session: AsyncSession, test_user: User, brokerage_connection: BankConnection
+):
+    """A synced wallet is keyed "{connection}::{account}", not by account id.
+
+    Allocation by account type and Liquid Cash both hang off the account a
+    wallet mirrors, so they have to reach it through the holdings rather than
+    by reading the wallet key as an account id.
+    """
+    # The account is in USD: with no rate into a BRL primary its balance is unknown.
+    test_user.preferences = {**(test_user.preferences or {}), "currency_display": "USD"}
+    roth = await session.scalar(
+        select(Account).where(Account.external_id == "acc-roth")
+    )
+    assert roth is not None
+    roth.balance = Decimal("535.26")
+
+    _MockProvider._holdings = [_holding(external_id="h-1", account_external_id="acc-roth")]
+    assert brokerage_connection.credentials is not None
+    await _sync_holdings(
+        session, test_user.id, brokerage_connection, brokerage_connection.credentials
+    )
+    await session.commit()
+
+    wallets = await get_groups(session, brokerage_connection.workspace_id, test_user.id)
+    wallet = next(w for w in wallets if w.name == "ROTH IRA (6548)")
+
+    assert wallet.account_type == "investment"
+    assert wallet.account_balance == 535.26

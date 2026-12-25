@@ -213,7 +213,7 @@ async def _sync_stale(session_maker) -> dict:
                 BankConnection.settings,
                 BankConnection.provider,
             ).where(
-                BankConnection.status.in_(["active", "error"]),
+                BankConnection.status.in_(["active", "error", "sync_error"]),
                 # A plugin's connection follows its plugin's schedule.
                 ~BankConnection.provider.startswith(PLUGIN_PROVIDER_PREFIX),
                 in_active_workspace(BankConnection.workspace_id),

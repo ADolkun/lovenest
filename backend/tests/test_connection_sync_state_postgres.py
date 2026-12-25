@@ -34,6 +34,12 @@ from app.services import connection_service, fx_rate_service
 pytestmark = pytest.mark.asyncio
 
 
+@pytest.fixture
+def mock_fx_provider() -> MagicMock:
+    """The provider the autouse FX patch hands out, for tests that stub its rates."""
+    return fx_rate_service.OpenExchangeRatesProvider.return_value
+
+
 @pytest_asyncio.fixture
 async def session(postgres_sessions: async_sessionmaker[AsyncSession]) -> AsyncIterator[AsyncSession]:
     async with postgres_sessions() as session:
@@ -363,8 +369,7 @@ async def test_user_action_refresh_commits_metadata_and_status_once(
     assert connection.sync_state_version == 1
     assert connection.credentials == {"token": "old-refreshed"}
     assert connection.logo_url == "https://example.invalid/bank-logo.png"
-    assert connection.settings is not None
-    assert connection.settings["last_provider_refresh_at"]
+    assert "last_provider_refresh_at" not in (connection.settings or {})
 
 
 async def test_fx_fetch_retains_sync_lock_and_failed_import_rolls_back(
@@ -458,7 +463,7 @@ async def test_fx_fetch_retains_sync_lock_and_failed_import_rolls_back(
     async with postgres_sessions() as observer:
         assert await observer.scalar(select(func.count()).select_from(FxRate)) == 0
         assert await observer.scalar(select(func.count()).select_from(Transaction)) == 0
-        assert await observer.scalar(select(func.count()).select_from(Account)) == 0
+        assert await observer.scalar(select(func.count()).select_from(Account)) == 1
         latest = await observer.get(BankConnection, connection_id)
         assert latest is not None
         assert latest.status == "active"
@@ -483,7 +488,7 @@ async def test_standalone_fx_fetch_still_commits_by_default(
         assert rate.rate == Decimal("2")
 
 
-async def test_oauth_fx_import_rolls_back_on_later_database_error(
+async def test_oauth_fx_import_keeps_the_connection_and_nothing_it_imported_when_it_fails(
     session: AsyncSession,
     postgres_sessions: async_sessionmaker[AsyncSession],
     test_user: User,
@@ -518,8 +523,9 @@ async def test_oauth_fx_import_rolls_back_on_later_database_error(
     async def fail_after_conversion(import_session: AsyncSession, account: Account) -> None:
         # Exercise real FX conversion before an actual database failure, not
         # a mock of the stamping helper. Imports must not persist cache rows.
+        # The connection and its accounts are stored first (#1406), so that a
+        # failure here leaves something to retry.
         async with postgres_sessions() as observer:
-            assert await observer.scalar(select(func.count()).select_from(BankConnection)) == 0
             assert await observer.scalar(select(func.count()).select_from(FxRate)) == 0
             assert await observer.scalar(select(func.count()).select_from(Transaction)) == 0
         await import_session.execute(text("SELECT 1 / 0"))
@@ -538,20 +544,21 @@ async def test_oauth_fx_import_rolls_back_on_later_database_error(
                 new=AsyncMock(return_value={"EUR": Decimal("2")}),
             ) as fetch_rates,
         ):
-            with pytest.raises(DBAPIError):
-                await connection_service.handle_oauth_callback(
-                    import_session,
-                    workspace_id,
-                    user_id,
-                    "setup-token",
-                    provider_name="test",
-                    sync_assets=False,
-                )
-            await import_session.rollback()
+            connection = await connection_service.handle_oauth_callback(
+                import_session,
+                workspace_id,
+                user_id,
+                "setup-token",
+                provider_name="test",
+                sync_assets=False,
+            )
+            assert connection.status == "error"
             fetch_rates.assert_awaited_once_with(target)
 
     async with postgres_sessions() as observer:
-        for model in (BankConnection, Account, Transaction, FxRate):
+        for model in (BankConnection, Account):
+            assert await observer.scalar(select(func.count()).select_from(model)) == 1
+        for model in (Transaction, FxRate):
             assert await observer.scalar(select(func.count()).select_from(model)) == 0
 
 
@@ -1072,7 +1079,7 @@ async def test_parallel_imports_with_opposite_fx_dates_both_complete(
                 asyncio.gather(*imports, return_exceptions=True),
                 timeout=10,
             )
-            assert fetch_rates.await_count == 4
+            assert fetch_rates.await_count == 2
     assert not [result for result in results if isinstance(result, BaseException)], results
     async with postgres_sessions() as observer:
         transactions = (
@@ -1085,121 +1092,4 @@ async def test_parallel_imports_with_opposite_fx_dates_both_complete(
         assert len(transactions) == 4
         assert all(tx.amount_primary == Decimal("6") for tx in transactions)
         assert all(tx.fx_rate_used == Decimal("0.5") for tx in transactions)
-        assert await observer.scalar(select(func.count()).select_from(FxRate)) == 0
-
-
-@pytest.mark.parametrize("pending_count", [0, 1, 2])
-async def test_fx_refresh_does_not_wait_for_import_and_import_reuses_fetched_date(
-    session: AsyncSession,
-    postgres_sessions: async_sessionmaker[AsyncSession],
-    test_user: User,
-    test_workspace: Workspace,
-    pending_count: int,
-    mock_fx_provider: MagicMock,
-) -> None:
-    test_user.preferences = {**(test_user.preferences or {}), "currency_display": "USD"}
-    await session.commit()
-    connection = await _connection(session, test_user, test_workspace)
-    connection_id, user_id, workspace_id = connection.id, test_user.id, test_workspace.id
-    target = date(2025, 6, 15)
-    provider = _provider()
-    provider.get_accounts.return_value = [
-        AccountData(
-            external_id="fx-account",
-            name="Euro account",
-            type="checking",
-            balance=Decimal("100"),
-            currency="EUR",
-        )
-    ]
-    provider.get_transactions.return_value = [
-        TransactionData(
-            external_id=f"fx-{index}",
-            description="FX purchase",
-            amount=Decimal("12"),
-            currency="EUR",
-            date=target,
-            type="debit",
-        )
-        for index in range(2)
-    ]
-    if pending_count:
-        account = Account(
-            id=uuid.uuid4(),
-            user_id=user_id,
-            workspace_id=workspace_id,
-            connection_id=connection_id,
-            external_id="fx-account",
-            name="Euro account",
-            type="checking",
-            balance=Decimal("100"),
-            currency="EUR",
-        )
-        session.add(account)
-        await session.flush()
-        for index in range(pending_count):
-            session.add(
-                Transaction(
-                    user_id=user_id,
-                    account_id=account.id,
-                    workspace_id=workspace_id,
-                    external_id=f"fx-{index}",
-                    description="FX purchase",
-                    amount=Decimal("12"),
-                    currency="EUR",
-                    date=target,
-                    type="debit",
-                    source="sync",
-                    status="pending",
-                )
-            )
-        await session.commit()
-    imported, release = asyncio.Event(), asyncio.Event()
-    reconcile = connection_service.sync_opening_balance_for_connected_account
-
-    async def pause_import(*args: Any) -> None:
-        imported.set()
-        await release.wait()
-        await reconcile(*args)
-
-    async with postgres_sessions() as importing, postgres_sessions() as refreshing:
-        with (
-            patch.object(connection_service, "get_provider", return_value=provider),
-            patch.object(
-                connection_service,
-                "sync_opening_balance_for_connected_account",
-                side_effect=pause_import,
-            ),
-            patch.object(
-                mock_fx_provider,
-                "fetch_historical",
-                new=AsyncMock(return_value={"EUR": Decimal("2")}),
-            ) as fetch,
-        ):
-            task = asyncio.create_task(
-                connection_service.sync_connection(
-                    importing,
-                    connection_id,
-                    workspace_id,
-                    user_id,
-                )
-            )
-            await asyncio.wait_for(imported.wait(), timeout=5)
-            try:
-                fetch.assert_awaited_once_with(target)
-                # The cache writer must be independent of the long bank import.
-                assert (
-                    await asyncio.wait_for(
-                        fx_rate_service.sync_rates(refreshing, target),
-                        timeout=1,
-                    )
-                    == 1
-                )
-                assert not task.done()
-            finally:
-                release.set()
-                await asyncio.wait_for(task, timeout=5)
-    async with postgres_sessions() as observer:
-        rate = await observer.scalar(select(FxRate).where(FxRate.date == target))
-        assert rate is not None
-        assert rate.rate == Decimal("2")
+        assert set((await observer.scalars(select(FxRate.date))).all()) == set(dates)

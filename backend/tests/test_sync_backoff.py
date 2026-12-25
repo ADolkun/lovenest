@@ -1,6 +1,7 @@
 """Scheduled-sync backoff for connections whose scheduled syncs keep failing."""
 import uuid
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
 
@@ -10,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.models.bank_connection import BankConnection
-from app.providers.base import ConnectionData, ProviderNotConfiguredError, ProviderRateLimited
+from app.providers.base import AccountData, ConnectionData, ProviderNotConfiguredError, ProviderRateLimited
 from app.services.connection_service import handle_oauth_callback, sync_connection
 from app.tasks.sync_tasks import (
     SYNC_BACKOFF_KEY,
@@ -369,3 +370,51 @@ async def test_reconnect_ends_a_credential_backoff_only(
     assert (SYNC_BACKOFF_KEY in result.settings) is kept
     retry_at = _sync_backoff_until(result.settings, 4 * H)
     assert (retry_at is not None and retry_at > datetime.now(timezone.utc)) is kept
+
+
+@pytest.mark.parametrize(
+    ("run", "status"),
+    [
+        ("unknown_balance", "sync_error"),
+        ("cut_short_feed", "active"),
+        ("nothing_chosen_yet", "active"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_incomplete_sync_waits_the_interval_before_the_next_scheduled_one(
+    session: AsyncSession, test_user, test_workspace, run, status,
+):
+    """A run that cannot move the checkpoint leaves the connection stale, so
+    without a note of the attempt the hourly beat would fetch it every hour."""
+    conn = _connection(test_user.id, test_workspace.id, status="active")
+    if run == "nothing_chosen_yet":
+        conn.settings = {**conn.settings, "account_allowlist": []}
+        conn.last_sync_at = None
+    session.add(conn)
+    await session.commit()
+    checkpoint = conn.last_sync_at
+    account = AccountData(
+        external_id="incomplete-1", name="Checking", type="checking",
+        balance=None if run == "unknown_balance" else Decimal("10"), currency="BRL",
+    )
+    provider = _provider(
+        get_accounts=AsyncMock(return_value=[account]),
+        get_transactions=AsyncMock(return_value=[]),
+    )
+    provider.incomplete_account_ids = {"incomplete-1"} if run == "cut_short_feed" else set()
+
+    p1, p2, p3, p4 = _service_patches(provider)
+    with p1, p2, p3, p4:
+        result, _, _ = await sync_connection(session, conn.id, test_workspace.id, test_user.id)
+
+    assert result.status == status
+    assert (result.last_sync_at is None) == (checkpoint is None)
+    sync_one = AsyncMock(return_value="refreshed")
+    await _run_sync_all(session, sync_one)
+    sync_one.assert_not_awaited()
+
+    conn = await _reload(session, conn.id)
+    conn.settings = {**conn.settings, SYNC_BACKOFF_KEY: _backoff(1, 5 * H)}
+    await session.commit()
+    await _run_sync_all(session, sync_one)
+    sync_one.assert_awaited_once()

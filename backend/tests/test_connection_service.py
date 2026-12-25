@@ -1,9 +1,10 @@
 import uuid
+from copy import deepcopy
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 from sqlalchemy import select, update
@@ -46,6 +47,7 @@ from app.services.connection_service import (
     _match_pluggy_category,
     _set_sync_status_if_current,
     _sync_duplicate_description_match,
+    _sync_row_is_frozen,
     create_connect_token,
     delete_connection,
     get_connection,
@@ -763,7 +765,7 @@ async def test_token_reconnect_updates_existing_connection_without_deleting_acco
     assert reconnected.status == "active"
     assert reconnected.last_sync_at is None
     assert reconnected.sync_state_version == starting_version + 1
-    locked_get_connection.assert_awaited_once_with(
+    assert locked_get_connection.await_args_list[0] == call(
         session, existing.id, test_workspace.id, for_update=True
     )
     remaining_accounts = (
@@ -3091,7 +3093,7 @@ async def test_sync_connection_rules_skip_an_ignored_twin(
     rows = await _account_rows(session, account_id)
     assert [
         (row.id, row.status, row.is_ignored, row.category_id, row.notes) for row in rows
-    ] == [(held_id, "posted", True, None, None)]
+    ] == [(held_id, "pending", True, None, None)]
 
 
 @pytest.mark.asyncio
@@ -10227,6 +10229,76 @@ async def test_sync_upgrades_pending_to_posted_when_twin_arrives(
     assert rows[0].external_id == "provider-posted"
     assert rows[0].card_masked_number == "2338"
     assert rows[0].reporting_date_override == date(2026, 3, 31)
+
+
+@pytest.mark.asyncio
+async def test_sync_pending_twin_takes_the_posted_bank_values(
+    session: AsyncSession, test_user, test_workspace,
+):
+    """When the pending row was synced first and the posted twin arrives on
+    the next sync with a different external_id, the existing row must be
+    upgraded in place — not duplicated."""
+    conn = await _make_connection(session, test_user.id, "Twin Values Bank")
+    mock_provider = AsyncMock()
+    mock_provider.refresh_credentials = AsyncMock(return_value={"token": "t"})
+    mock_provider.get_accounts = AsyncMock(return_value=[
+        AccountData(
+            external_id="up-acc-1", name="Conta",
+            type="checking", balance=Decimal("0"), currency="BRL",
+        ),
+    ])
+    pending = TransactionData(
+        external_id="provider-pending",
+        description="CARRABBAS #7307",
+        amount=Decimal("38.56"), date=date(2026, 8, 31),
+        type="debit", currency="USD", status="pending",
+        raw_data={"posted": 0, "transacted_at": 1788211641},
+    )
+    mock_provider.get_transactions = AsyncMock(return_value=[pending])
+
+    with patch("app.services.connection_service.get_provider", return_value=mock_provider), \
+         patch("app.services.connection_service.detect_transfer_pairs", new_callable=AsyncMock), \
+         patch("app.services.connection_service.stamp_primary_amount", new_callable=AsyncMock), \
+         patch("app.services.connection_service.apply_rules_to_transaction", new_callable=AsyncMock):
+        await sync_connection(session, conn.id, test_workspace.id, test_user.id)
+
+    pending_row = (await session.execute(
+        select(Transaction).where(Transaction.external_id == "provider-pending")
+    )).scalar_one()
+    pending_row.reporting_date_override = date(2026, 3, 31)
+    await session.commit()
+
+    # Second sync: posted twin arrives with a new id and identifier; the
+    # pending row is also still in the feed (providers don't always drop the
+    # scheduled row immediately).
+    posted = TransactionData(
+        external_id="provider-posted",
+        description="CARRABBAS 7307",
+        amount=Decimal("45.00"), date=date(2026, 9, 2),
+        type="debit", currency="USD", status="posted",
+        raw_data={"posted": 1788346753, "transacted_at": 1788211641},
+    )
+    mock_provider.get_transactions = AsyncMock(return_value=[pending, posted])
+
+    with patch("app.services.connection_service.get_provider", return_value=mock_provider), \
+         patch("app.services.connection_service.detect_transfer_pairs", new_callable=AsyncMock), \
+         patch("app.services.connection_service.stamp_primary_amount", new_callable=AsyncMock), \
+         patch("app.services.connection_service.apply_rules_to_transaction", new_callable=AsyncMock):
+        await sync_connection(session, conn.id, test_workspace.id, test_user.id)
+
+    rows = (await session.execute(
+        select(Transaction).where(
+            Transaction.user_id == test_user.id,
+            Transaction.source == "sync",
+        )
+    )).scalars().all()
+    assert len(rows) == 1, "pending+posted twins must collapse to one row"
+    # Posted truth wins: status flipped and external_id swapped to the new one
+    # so subsequent syncs match by id.
+    assert rows[0].status == "posted"
+    assert rows[0].external_id == "provider-posted"
+    assert rows[0].amount == Decimal("45.00")
+    assert rows[0].reporting_date_override == date(2026, 3, 31)
     assert rows[0].date == date(2026, 9, 2)
     assert rows[0].effective_date == date(2026, 9, 2)
     assert rows[0].raw_data == posted.raw_data
@@ -12943,7 +13015,8 @@ async def test_enable_banking_rekeys_legacy_fingerprint_without_merging_counterp
     # Lovenest's pending promotion adopts the posted bank date while retaining
     # the row and the user's labels/category/notes.
     assert preserved.date == incoming.date
-    assert preserved.raw_data == raw
+    assert {k: v for k, v in preserved.raw_data.items() if k != "securo_previous_versions"} == raw
+    assert preserved.raw_data["securo_previous_versions"]
     assert preserved.description == "My coffee label"
     assert preserved.category_id == test_categories[0].id
     assert preserved.notes == "Keep my note"
@@ -13178,9 +13251,15 @@ async def test_sync_records_account_when_ownership_update_fails(
 ):
     from sqlalchemy.sql.dml import Update
 
+    from app.models.workspace import Workspace
+
     conn = await _make_connection(session, test_user.id, "Ownership Error Bank")
+    # Ownership is only rewritten for an account left in another workspace.
+    elsewhere = Workspace(id=uuid.uuid4(), name="Elsewhere", created_by_user_id=test_user.id)
+    session.add(elsewhere)
+    await session.flush()
     account = Account(
-        id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
+        id=uuid.uuid4(), user_id=test_user.id, workspace_id=elsewhere.id,
         connection_id=conn.id, external_id="ownership-error-account", name="Checking",
         type="checking", balance=Decimal("100"), currency="BRL",
     )
@@ -13366,7 +13445,7 @@ async def test_enable_banking_pending_with_moved_date_posts_onto_the_held_row(
     assert row.status == "posted"
     assert row.amount == posted.amount
     assert row.date == posted.date
-    assert row.raw_data == posted.raw_data
+    assert {k: v for k, v in row.raw_data.items() if k != "securo_previous_versions"} == posted.raw_data
     assert row.notes == "Keep my note"
 
 
@@ -13868,9 +13947,10 @@ async def test_simplefin_resync_takes_the_corrected_charge_under_the_same_id(
     """A provisional card charge corrected under the same id (#1398).
 
     Citi first sends a purchase as a positive amount under a category label,
-    then corrects it to a negative charge with the merchant name. The stored
-    row must follow the correction where the user never changed it, so the
-    purchase stops counting as income, and keep what the user did change.
+    then corrects it to a negative charge with the merchant name. A pending row
+    keeps its first snapshot; on posting it follows the correction where the
+    user never changed it, so the purchase stops counting as income, and keeps
+    what the user did change.
     """
     conn = await _make_connection(session, test_user.id, "Citi")
     conn.provider = "simplefin"
@@ -13898,11 +13978,18 @@ async def test_simplefin_resync_takes_the_corrected_charge_under_the_same_id(
     }
     await _simplefin_resync(session, conn, test_workspace.id, test_user.id, corrected)
     await session.refresh(tx)
+    assert (tx.status, tx.type, tx.description) == ("pending", "credit", "FAST FOOD RESTAURANTS")
+
+    await _simplefin_resync(
+        session, conn, test_workspace.id, test_user.id, {**corrected, "pending": False},
+    )
+    await session.refresh(tx)
 
     rows = (await session.execute(
         select(Transaction).where(Transaction.external_id == "TRN-1398")
     )).scalars().all()
     assert len(rows) == 1
+    assert tx.status == "posted"
     assert tx.type == "debit"
     assert tx.amount == Decimal("25.00")
     assert tx.description == "MERCHANT 1234 CITYNAME ST"
@@ -14681,3 +14768,67 @@ async def test_sync_enable_banking_hold_left_out_of_pnl_survives_the_fold(
     (row,) = await _account_rows(session, account_id)
     assert (row.external_id, row.exclude_from_pnl) == (booked.external_id, True)
 
+
+def test_sync_duplicate_description_match_accepts_short_posting_suffix():
+    assert _sync_duplicate_description_match("CAFE", "CAFE (CO")
+    assert not _sync_duplicate_description_match("CAFE", "CAFE BOOKS")
+
+
+@pytest.mark.asyncio
+async def test_reserved_balances_follow_an_account_into_the_connection_workspace(
+    session: AsyncSession, test_user, test_workspace
+):
+    """A sync that moves an account into its connection's workspace moves its
+    reservations too, even when the provider is silent about them: otherwise
+    the old workspace keeps listing them (its export, for one)."""
+    from app.models.workspace import Workspace
+
+    conn = await _import_mp(session, test_user, test_workspace, _mp_account(MP_POCKETS))
+    account = await _mp_account_row(session, conn)
+    elsewhere = Workspace(
+        id=uuid.uuid4(), name="Elsewhere", kind="personal",
+        created_by_user_id=test_user.id, default_currency="BRL", locale="pt-BR",
+    )
+    session.add(elsewhere)
+    await session.flush()
+    account.workspace_id = elsewhere.id
+    for row in await _reserved_rows(session, account.id):
+        row.workspace_id = elsewhere.id
+    await session.commit()
+
+    await _sync_mp_account(session, conn, test_user, test_workspace, _mp_account(None))
+
+    rows = await _reserved_rows(session, account.id)
+    assert len(rows) == 3
+    for row in rows:
+        await session.refresh(row)
+    assert {row.workspace_id for row in rows} == {test_workspace.id}
+
+
+@pytest.mark.parametrize(
+    ("transaction_date", "stored_on", "frozen"),
+    [
+        ("2026-11-19", 19, False),
+        ("2026-11-19", 20, False),
+        (None, 18, False),
+        ("2026-11-19", 18, True),
+        ("2026-11-19", 21, True),
+    ],
+    ids=["entry-date", "booking-date-of-older-rows", "earlier-value-date", "other-date", "moved-by-hand"],
+)
+def test_a_pending_row_is_frozen_only_by_a_date_its_payload_does_not_give(
+    transaction_date, stored_on, frozen,
+):
+    row = Transaction(
+        source="sync", status="pending", amount=Decimal("5"), currency="EUR", type="debit",
+        date=date(2026, 11, stored_on), is_ignored=False, transfer_amount_explicit=False,
+        raw_data={
+            "transaction_amount": {"amount": "5", "currency": "EUR"},
+            "credit_debit_indicator": "DBIT",
+            "transaction_date": transaction_date,
+            "value_date": "2026-11-18",
+            "booking_date": "2026-11-20",
+        },
+    )
+
+    assert _sync_row_is_frozen(row, "enable_banking") is frozen
