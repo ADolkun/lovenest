@@ -49,7 +49,7 @@ vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({ user: { is_superuser: false, preferences: { currency_display: 'BRL' } } }),
 }))
 vi.mock('@/contexts/workspace-context', () => ({
-  useWorkspace: () => ({ canWrite: true }),
+  useWorkspace: () => ({ canWrite: true, hasModule: () => true }),
 }))
 vi.mock('@/contexts/collection-filter-context', () => ({
   useCollectionFilter: () => ({ activeWalletIds: null }),
@@ -198,8 +198,8 @@ describe('asset form numbers', () => {
 
     await waitFor(() => expect(api.assets.create).toHaveBeenCalled())
     expect(api.assets.create).toHaveBeenCalledWith(expect.objectContaining({
-      units: 1000.12345679,
-      unit_price: 38.123457,
+      units: 1000.123456789,
+      unit_price: 38.1234567,
     }))
   })
 
@@ -222,7 +222,7 @@ describe('asset form numbers', () => {
     await waitFor(() => expect(api.assets.create).toHaveBeenCalled())
     expect(api.assets.create).toHaveBeenCalledWith(expect.objectContaining({
       units: 1e-7,
-      unit_price: 0.000001,
+      unit_price: 9e-7,
     }))
   })
 

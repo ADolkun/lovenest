@@ -41,7 +41,7 @@ vi.mock('@/contexts/auth-context', () => ({
   }),
 }))
 vi.mock('@/contexts/workspace-context', () => ({
-  useWorkspace: () => ({ canWrite: true, canManage: false, current: { id: 'workspace-a' } }),
+  useWorkspace: () => ({ canWrite: true, canManage: false, current: { id: 'workspace-a' }, hasModule: () => true }),
 }))
 vi.mock('@/contexts/collection-filter-context', () => ({
   useCollectionFilter: () => ({ activeWalletIds: null }),

@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
@@ -9,7 +9,7 @@ import { valueInCurrency } from '@/lib/balance-explanation'
 import { Badge } from '@/components/ui/badge'
 import { assets as assetsApi } from '@/lib/api'
 import { assetTypeI18nKey, getTypeConfig } from '@/lib/asset-types'
-import { formatCurrency, formatExactDecimal } from '@/lib/format'
+import { formatCurrency, formatExactDecimal, formatUnits } from '@/lib/format'
 import {
   buildPortfolio,
   filterPortfolio,
@@ -36,8 +36,6 @@ interface PositionsTabProps {
   /** Reclassify one Holding — the user's verdict on what counts as cash. */
   onClassify: (assetId: string, type: string) => void
   onOpenHolding: (assetId: string) => void
-  children?: ReactNode
-  walletContent?: ReactNode
 }
 
 const ACCOUNT_TYPE_KEYS: Record<string, string> = {
@@ -97,7 +95,7 @@ function formatPercent(weight: number): string {
 }
 
 function gainClass(gain: number): string {
-  return gain >= 0 ? 'text-emerald-600' : 'text-rose-500'
+  return gain >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'
 }
 
 function PositionIcon({ logoUrl, type }: { logoUrl: string | null; type: string }) {
@@ -263,7 +261,7 @@ function TaxLotsPanel({
               style={{ gridTemplateColumns: LOTS_GRID }}
             >
               <div className="min-w-0 text-foreground">{lot.acquired == null ? t('ownedTransfers.unknownDate', 'Acquisition date unknown') : day(lot.acquired)}{lot.lineage?.map((id) => <Link key={id} className="mt-1 block break-all py-1 text-xs underline underline-offset-4" to={`/assets?${new URLSearchParams({ tab: 'activity', activity: 'transfers', transfer: id })}`}>{t('ownedTransfers.openHop', 'Open transfer')}</Link>)}{!!lot.missing_links?.length && <span className="mt-1 block text-xs text-warning-foreground">{lot.missing_links.map((reason) => t(`ownedTransfers.reasons.${reason}`, reason.replaceAll('_', ' '))).join(' · ')}</span>}</div>
-              <div className="text-right tabular-nums text-muted-foreground">{mask(`${lot.quantity}`)}</div>
+              <div className="text-right tabular-nums text-muted-foreground">{mask(typeof lot.quantity === 'string' ? formatExactDecimal(lot.quantity) : formatUnits(lot.quantity, locale))}</div>
               <div className="text-right tabular-nums text-muted-foreground">{money(lot.unit_price)}</div>
               <div className="text-right tabular-nums text-muted-foreground">{money(lot.cost)}</div>
               <div className="text-right">
@@ -323,8 +321,6 @@ export default function PositionsTab({
   canWrite,
   onClassify,
   onOpenHolding,
-  children,
-  walletContent,
 }: PositionsTabProps) {
   const { t } = useTranslation()
   const [expandedTicker, setExpandedTicker] = useState<string | null>(null)
@@ -380,19 +376,16 @@ export default function PositionsTab({
   // Rebuilding the figures from the slice rather than hiding rows is what
   // keeps the subtotals under the table adding up to the wedge that was
   // clicked.
-  const view = useMemo(
-    () => (filter && !walletContent ? filterPortfolio(portfolio, filter) : portfolio),
-    [filter, portfolio, walletContent],
-  )
+  const view = useMemo(() => (filter ? filterPortfolio(portfolio, filter) : portfolio), [filter, portfolio])
   const selectedHoldingIds = view.positions.flatMap((position) => position.legs.map((leg) => leg.assetId))
-  const detailHoldings = filter && !walletContent
+  const detailHoldings = filter
     ? holdings.filter((holding) => view.wallets.some((wallet) => wallet.id === holding.group_id) || selectedHoldingIds.includes(holding.id))
     : holdings
   // Match buildPortfolio's scope: a separately listed manual asset cannot
   // make a fully priced ticker allocation incomplete. Its value test too: a
   // holding no rate converts into `currency` is as unknown here as an unpriced one.
   const unpricedIds = new Set(holdings.filter((holding) =>
-    holding.ticker?.trim() && !holding.sell_date && !holding.is_archived &&
+    holding.ticker?.trim() && !holding.is_sold && !holding.is_archived &&
     valueInCurrency(holding, currency) === null,
   ).map((holding) => holding.id))
   const incompletePositions = view.positions.filter((position) => position.legs.some((leg) => unpricedIds.has(leg.assetId)))
@@ -454,11 +447,11 @@ export default function PositionsTab({
     },
   ]
 
-  const activeFilterLabel = filter && !walletContent ? labelFor[filter.dim](filter.key) : null
+  const activeFilterLabel = filter ? labelFor[filter.dim](filter.key) : null
 
   const toggleFilter = (dim: AllocationDim, key: string) => {
     setExpandedTicker(null)
-    setFilter(!walletContent && filter?.dim === dim && filter.key === key ? null : { dim, key })
+    setFilter(filter?.dim === dim && filter.key === key ? null : { dim, key })
   }
 
   // The ranking answers "where is my concentration risk", so what allocation
@@ -470,7 +463,7 @@ export default function PositionsTab({
   const cashEquivalents = view.positions.filter((p) => p.isCashEquivalent && (!p.isDust || incompletePositions.includes(p)))
 
   function renderDonut({ dim, title, data }: Donut) {
-    const selectedKey = !walletContent && filter?.dim === dim ? filter.key : null
+    const selectedKey = filter?.dim === dim ? filter.key : null
     const dimmed = (key: string) => selectedKey !== null && selectedKey !== key
     return (
       <section className="h-full min-w-0 rounded-xl border border-border bg-card p-4 sm:p-5" aria-label={title}>
@@ -606,7 +599,7 @@ export default function PositionsTab({
                   {accountTypeLabel(leg.accountType)}
                 </span>
               </div>
-              <div className="text-right tabular-nums text-muted-foreground">{mask(`${leg.quantity}`)}</div>
+              <div className="text-right tabular-nums text-muted-foreground">{mask(formatUnits(leg.quantity, locale))}</div>
               <div className="text-right text-[10px] text-muted-foreground">
                 {leg.taxTreatment ? t(`assets.taxTreatment.${leg.taxTreatment}`) : DASH}
               </div>
@@ -688,7 +681,7 @@ export default function PositionsTab({
               <span className="text-[11px] text-muted-foreground truncate block">{position.name}</span>
             </div>
           </div>
-          <div className="hidden lg:block text-right tabular-nums text-muted-foreground">{mask(`${position.quantity}`)}</div>
+          <div className="hidden lg:block text-right tabular-nums text-muted-foreground">{mask(formatUnits(position.quantity, locale))}</div>
           <div className="hidden lg:block text-right tabular-nums text-muted-foreground">{money(averageCost)}</div>
           <div className="hidden lg:block text-right tabular-nums text-muted-foreground">{money(costBasis)}</div>
           <div className="text-right tabular-nums font-semibold text-foreground">
@@ -729,7 +722,7 @@ export default function PositionsTab({
         {isExpanded && (
           <>
             <dl className="grid grid-cols-2 gap-x-4 gap-y-3 border-t border-border px-3 py-3 text-xs lg:hidden">
-              <div><dt className="text-muted-foreground">{t('assets.posColQuantity')}</dt><dd className="mt-1 tabular-nums">{mask(`${position.quantity}`)}</dd></div>
+              <div><dt className="text-muted-foreground">{t('assets.posColQuantity')}</dt><dd className="mt-1 tabular-nums">{mask(formatUnits(position.quantity, locale))}</dd></div>
               <div><dt className="text-muted-foreground">{t('assets.posColAvgCost')}</dt><dd className="mt-1 tabular-nums">{money(averageCost)}</dd></div>
               <div><dt className="text-muted-foreground">{t('assets.posColCostBasis')}</dt><dd className="mt-1 tabular-nums">{money(costBasis)}</dd></div>
               <div><dt className="text-muted-foreground">{t('assets.posColWeight')}</dt><dd className="mt-1 tabular-nums">{weight === null ? DASH : formatPercent(weight)}</dd></div>
@@ -788,7 +781,7 @@ export default function PositionsTab({
             {hasIncompleteBalance && <p className="mt-1 text-xs text-muted-foreground">{t('assets.knownSubtotal', 'Known subtotal')}</p>}
           </div>
         </dl>
-        <BalanceDetails canWrite={canWrite} workspaceId={workspaceId} wallets={view.wallets.map((wallet) => walletsById.get(wallet.id) ?? wallet)} holdings={detailHoldings} holdingIds={filter?.dim === 'class' && !walletContent ? selectedHoldingIds : undefined} holdingsError={holdingsError} canOpenAccounts={canOpenAccounts} />
+        <BalanceDetails canWrite={canWrite} workspaceId={workspaceId} wallets={view.wallets.map((wallet) => walletsById.get(wallet.id) ?? wallet)} holdings={detailHoldings} holdingIds={filter?.dim === 'class' ? selectedHoldingIds : undefined} holdingsError={holdingsError} canOpenAccounts={canOpenAccounts} />
         {hasUnknownCash && <p role="status" className="mt-4 text-sm text-muted-foreground">{t('assets.unknownCashHint', 'Some wallet cash balances are unavailable. Balance and cash totals include known values only.')}</p>}
         {walletIncome && <p className="mt-4 text-sm text-muted-foreground">{t('assets.posWalletIncome')} <span className="ml-2 font-medium tabular-nums text-foreground">{money(walletIncome.total)}</span></p>}
         <details className="mt-4 border-t border-border pt-3">
@@ -831,8 +824,7 @@ export default function PositionsTab({
           </div>
         )}
       </section>}
-      {children}
-      {walletContent ?? (portfolio.positions.length > 0 &&
+      {portfolio.positions.length > 0 && (
         <section className="space-y-3" aria-label={t('assets.posRanking')}>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-sm font-semibold">{t('assets.posRanking')}</h2>
@@ -879,8 +871,6 @@ export default function PositionsTab({
               )}
             </div>
           </div>
-
-
         </section>
       )}
     </div>

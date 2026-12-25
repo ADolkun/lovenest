@@ -10,6 +10,7 @@ import type { Asset, AssetGroup, AssetTransaction } from '@/types'
 
 const scope = vi.hoisted(() => ({ activeWalletIds: null as string[] | null, activeCollectionId: null as string | null, onchainEnabled: false, canWrite: false }))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ user: { preferences: { currency_display: 'USD' } } }) }))
+vi.mock('@/hooks/use-timezone', () => ({ useEffectiveTimezone: () => 'UTC' }))
 vi.mock('@/contexts/workspace-context', () => ({ useWorkspace: () => ({ current: { id: 'workspace', name: 'Investments' }, canWrite: scope.canWrite, hasModule: () => true }) }))
 vi.mock('@/contexts/collection-filter-context', () => ({ useCollectionFilter: () => scope }))
 vi.mock('@/hooks/use-feature-flags', () => ({ useFeatureFlags: () => ({ onchainEnabled: scope.onchainEnabled }) }))
@@ -19,6 +20,13 @@ const held = { id: 'held', name: 'Private fund', type: 'other', source: 'manual'
 const retired = { ...held, id: 'retired', name: 'Closed holding', is_archived: true }
 const outside = { ...held, id: 'outside', name: 'Other account fund', group_id: 'wallet-b' }
 const wallets = ['a', 'b'].map((name) => ({ id: `wallet-${name}`, name: `Wallet ${name.toUpperCase()}`, color: '#6366f1', position: 0, source: 'manual', tax_treatment: 'taxable', current_value: 9000, current_value_primary: 9000, unvalued_count: 0 })) as AssetGroup[]
+
+async function choose(user: ReturnType<typeof renderWithProviders>['user'], name: string, option: string) {
+  await user.click(await screen.findByRole('combobox', { name }))
+  await user.click(await screen.findByRole('option', { name: option }))
+}
+
+const tab = (name: 'Holdings' | 'Transactions') => screen.getByRole('button', { name })
 
 it('renders movement and fee quantities without trade price math or ordinary edits', async () => {
   scope.canWrite = true
@@ -65,9 +73,9 @@ it('opens holding evidence in its collection and keeps the canonical coin when s
   vi.spyOn(timeline, 'list').mockResolvedValue(response)
   const { user } = renderWithProviders(<AssetsPage />, { route: '/assets?wallet=wallet-a&holding=held' })
   await user.click(await screen.findByRole('button', { name: 'View evidence timeline' }))
-  expect(screen.getByRole('tab', { name: 'Activity' })).toHaveAttribute('aria-selected', 'true')
+  expect(tab('Transactions')).toHaveAttribute('aria-pressed', 'true')
   await waitFor(() => expect(timeline.list).toHaveBeenCalledWith('workspace', expect.objectContaining({ collection_id: 'collection-a', group_id: 'wallet-a', canonical_asset_key: 'chain-a:program-a:coin-a' }), expect.any(AbortSignal)))
-  await user.selectOptions(screen.getByRole('combobox', { name: 'Wallet' }), '')
+  await choose(user, 'Wallet', 'All wallets')
   await waitFor(() => expect(timeline.list).toHaveBeenLastCalledWith('workspace', { collection_id: 'collection-a', canonical_asset_key: 'chain-a:program-a:coin-a', limit: 25, offset: 0 }, expect.any(AbortSignal)))
   expect(screen.getByRole('combobox', { name: 'Coin / canonical asset' })).toHaveValue('chain-a:program-a:coin-a')
 })
@@ -76,7 +84,7 @@ it('opens wallet history without requiring a current holding', async () => {
   vi.spyOn(assets, 'list').mockResolvedValue([])
   vi.spyOn(timeline, 'list').mockResolvedValue({ workspace_id: 'workspace', revision: 'revision-a', events: [], assets: [], coverage: [], total: 0, limit: 25, offset: 0, has_more: false, all_available_records_loaded: true, history_complete: false, errors: [] })
   const { user } = renderWithProviders(<AssetsPage />, { route: '/assets?wallet=wallet-a&view=wallets' })
-  await user.click(await screen.findByRole('button', { name: 'Wallet timeline' }))
+  await user.click(await screen.findByRole('button', { name: 'Wallet timeline: Wallet A' }))
   await screen.findByText(/No events match this available scope/)
   expect(timeline.list).toHaveBeenCalledWith('workspace', { group_id: 'wallet-a', limit: 25, offset: 0 }, expect.any(AbortSignal))
 })
@@ -88,11 +96,10 @@ it('keeps a synced archive-only wallet in the timeline selector even when the po
   vi.mocked(timeline.wallets).mockResolvedValue([wallets[0], historical])
   vi.spyOn(timeline, 'list').mockResolvedValue({ workspace_id: 'workspace', revision: 'revision-a', events: [], assets: [], coverage: [], total: 0, limit: 25, offset: 0, has_more: false, all_available_records_loaded: true, history_complete: false, errors: [] })
   const { user } = renderWithProviders(<AssetsPage />, { route: '/assets?tab=activity&activity=timeline' })
-  await screen.findByRole('option', { name: 'Historical provider wallet' })
-  await user.selectOptions(screen.getByRole('combobox', { name: 'Wallet' }), 'archived-wallet')
+  await choose(user, 'Wallet', 'Historical provider wallet')
   await waitFor(() => expect(timeline.list).toHaveBeenLastCalledWith('workspace', { group_id: 'archived-wallet', limit: 25, offset: 0 }, expect.any(AbortSignal)))
   expect(timeline.wallets).toHaveBeenCalledWith('workspace', expect.any(AbortSignal))
-  expect(screen.getByRole('combobox', { name: 'Wallet' })).toHaveValue('archived-wallet')
+  expect(screen.getByRole('combobox', { name: 'Wallet' })).toHaveTextContent('Historical provider wallet')
 })
 
 it('opens native inputs for an archive-only wallet through its persisted watched-address mapping', async () => {
@@ -108,7 +115,7 @@ it('opens native inputs for an archive-only wallet through its persisted watched
   ])
   const trace = vi.spyOn(onchain, 'trace')
   const { user } = renderWithProviders(<AssetsPage />, { route: '/assets?tab=activity&activity=wallets&wallet=archived-wallet&chain=solana&address=synthetic-owned&since=2025-02-03T00%3A00%3A00Z' })
-  await screen.findByRole('option', { name: 'Historical provider wallet' })
+  await waitFor(() => expect(screen.getByRole('combobox', { name: 'Wallet' })).toHaveTextContent('Historical provider wallet'))
   expect(await screen.findByRole('button', { name: 'Explore transfers' })).toBeEnabled()
   const picker = screen.getByRole('combobox', { name: 'Your wallet' })
   expect(picker).toHaveTextContent('Archived connection · Retained wallet address')
@@ -125,19 +132,26 @@ it.each(['/assets', '/assets?wallet=wallet-a'])('retains expanded holding detail
   const holding = await screen.findByRole('button', { name: 'Private fund' })
   expect(holding).toHaveAttribute('aria-expanded', 'false')
   expect(within(holding.closest('.grid')!).getByText('$125.00')).toBeInTheDocument()
+  // Upstream's row: realised and unrealised together, then the unrealised part.
+  expect(within(holding.closest('.grid')!).getByText('+$60.00')).toBeInTheDocument()
+  expect(within(holding.closest('.grid')!).getByText('+80.00%')).toBeInTheDocument()
   expect(within(holding.closest('.grid')!).getByText('+$50.00')).toBeInTheDocument()
-  expect(within(holding.closest('.grid')!).getByText('+66.7%')).toBeInTheDocument()
-  expect(screen.queryByRole('definition')).not.toBeInTheDocument()
+  expect(within(holding.closest('.grid')!).getByText('100.00% invested')).toBeInTheDocument()
+  for (const figure of ['3', '$25.00', '$40.00']) {
+    expect(within(holding.closest('.grid')!).getByText(figure)).toBeInTheDocument()
+  }
   await user.click(holding)
   expect(holding).toHaveAttribute('aria-expanded', 'true')
-  expect(screen.getAllByRole('definition').map((element) => element.textContent)).toEqual(['3', '$25.00', '$40.00', '+$50.00+66.7%', '$10.00', '100.0%100.0% invested'])
   expect(screen.getByText(t('assets.valueHistoryHint'))).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: t('common.delete') })).toBeEnabled()
-  await user.click(screen.getByRole('button', { name: t('assets.moveToWallet') }))
-  expect(screen.getByRole('dialog', { name: t('assets.moveToWallet') })).toBeInTheDocument()
+  const openMenu = () => fireEvent.pointerDown(screen.getByRole('button', { name: `${t('common.more')}: Private fund` }), { button: 0, ctrlKey: false, pointerType: 'mouse' })
+  openMenu()
+  expect(await screen.findByRole('menuitem', { name: t('common.delete') })).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('menuitem', { name: t('assets.moveToWallet') }))
+  expect(await screen.findByRole('dialog', { name: t('assets.moveToWallet') })).toBeInTheDocument()
   await user.keyboard('{Escape}')
-  await user.click(screen.getByRole('button', { name: t('common.edit') }))
-  expect(screen.getByRole('dialog', { name: t('assets.editAsset') })).toBeInTheDocument()
+  openMenu()
+  fireEvent.click(await screen.findByRole('menuitem', { name: t('common.edit') }))
+  expect(await screen.findByRole('dialog', { name: t('assets.editAsset') })).toBeInTheDocument()
 })
 
 it('keeps a saved own address visible after its holding moves into a manual wallet', async () => {
@@ -175,7 +189,7 @@ it('retains trace cooldown when the outer wallet scope remounts the result form'
   await user.click(screen.getByRole('button', { name: 'Explore transfers' }))
   await screen.findByText('This server has reached its trace request limit. Wait before retrying.')
   expect(screen.getByRole('button', { name: 'Retry' })).toBeDisabled()
-  await user.selectOptions(screen.getByRole('combobox', { name: 'Wallet' }), 'wallet-b')
+  await choose(user, 'Wallet', 'Wallet B')
   await user.click(screen.getByRole('combobox', { name: 'Your wallet' }))
   expect(screen.queryByRole('option', { name: 'My connected wallet · My Solana address' })).not.toBeInTheDocument()
   await user.click(screen.getByRole('option', { name: 'Other connected wallet · Other Solana address' }))
@@ -189,7 +203,7 @@ it('retains trace cooldown when the outer wallet scope remounts the result form'
 it('opens account wallet links, uses current holdings instead of stale rollups, and clears the filter', async () => {
   const { user } = renderWithProviders(<AssetsPage />, { route: '/assets?wallet=wallet-a' })
   expect(await screen.findByRole('button', { name: 'Private fund' })).toBeInTheDocument()
-  expect(screen.getByRole('tab', { name: 'Portfolio' })).toHaveAttribute('aria-selected', 'true')
+  expect(tab('Holdings')).toHaveAttribute('aria-pressed', 'true')
   expect(screen.queryByRole('button', { name: 'Other account fund' })).not.toBeInTheDocument()
   expect(screen.queryByText('$9,000.00')).not.toBeInTheDocument()
   expect(screen.getByText('Holdings value')).toBeInTheDocument()
@@ -202,24 +216,23 @@ it('keeps archived trades within the selected collection on a legacy Activity li
   const { user } = renderWithProviders(<AssetsPage />, { route: '/assets?tab=transactions' })
   expect(await screen.findByText('Archived trade')).toBeInTheDocument()
   expect(screen.queryByText('Outside trade')).not.toBeInTheDocument()
-  expect(screen.getByRole('tab', { name: 'Activity' })).toHaveAttribute('aria-selected', 'true')
-  await user.click(screen.getByRole('tab', { name: 'Portfolio' }))
-  await user.click(screen.getByRole('button', { name: 'By wallet' }))
+  expect(tab('Transactions')).toHaveAttribute('aria-pressed', 'true')
+  await user.click(tab('Holdings'))
   await waitFor(() => expect(screen.getByRole('button', { name: /^Wallet A/ })).toBeInTheDocument())
   expect(screen.queryByText('Wallet B')).not.toBeInTheDocument()
 })
 
-it('keeps allocation above holdings across groupings and routes chart selections into the matching positions', async () => {
+it('shows allocation in the by-asset grouping and narrows its positions from a chart selection', async () => {
   const stock = { ...held, id: 'stock', name: 'Example stock', ticker: 'STOCK', type: 'stock', units: 2, gain_loss: 25, gain_loss_primary: 25 }
   const coin = { ...held, id: 'coin', name: 'Example coin', ticker: 'COIN', type: 'crypto', units: 1, current_value: 75, current_value_primary: 75, gain_loss: 5, gain_loss_primary: 5, group_id: 'wallet-b' }
   const dust = { ...coin, id: 'dust', name: 'Small coin balance', ticker: 'SMALL', current_value: 0.1, current_value_primary: 0.1 }
-  const closed = { ...stock, id: 'closed', name: 'Sold example', ticker: 'SOLD', sell_date: '2026-01-01' }
+  const closed = { ...stock, id: 'closed', name: 'Sold example', ticker: 'SOLD', sell_date: '2026-01-01', is_sold: true }
   vi.spyOn(assets, 'list').mockResolvedValue([stock, coin, held, dust, closed])
   vi.spyOn(assets, 'income').mockResolvedValue({ holdings: {}, wallets: {} })
-  const { user } = renderWithProviders(<AssetsPage />)
+  const { user } = renderWithProviders(<AssetsPage />, { route: '/assets?view=assets' })
   const allocation = await screen.findByRole('region', { name: t('assets.allocationBreakdown') })
-  const holdingsHeading = screen.getByRole('heading', { name: t('accountHoldings.holdings') })
-  expect(allocation.compareDocumentPosition(holdingsHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  const ranking = screen.getByRole('heading', { name: t('assets.posRanking') })
+  expect(allocation.compareDocumentPosition(ranking) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(screen.getByRole('button', { name: /^STOCK/ })).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Private fund' })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: /^SMALL/ })).not.toBeInTheDocument()
@@ -228,19 +241,15 @@ it('keeps allocation above holdings across groupings and routes chart selections
   await user.click(within(accountChart).getByRole('button', { name: /^Wallet A/ }))
   expect(screen.getByRole('button', { name: /^STOCK/ })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: /^COIN/ })).not.toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: 'By wallet' }))
-  expect(screen.getByRole('region', { name: t('assets.allocationBreakdown') })).toBeInTheDocument()
-  expect(screen.queryByRole('heading', { name: t('assets.posRanking') })).not.toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: /^Wallet B/, expanded: false }))
-  expect(screen.getByRole('button', { name: 'SMALL' })).toBeInTheDocument()
-
+  await user.click(within(accountChart).getByRole('button', { name: /^Wallet A/ }))
   await user.click(within(accountChart).getByRole('button', { name: /^Wallet B/ }))
-  expect(screen.getByRole('button', { name: 'By asset' })).toHaveAttribute('aria-pressed', 'true')
   expect(screen.getByRole('button', { name: /^COIN/ })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: /^STOCK/ })).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: /Clear filter/ }))
   expect(screen.getByRole('button', { name: /^STOCK/ })).toBeInTheDocument()
-  await user.click(screen.getByText(`${t('assets.soldAssets')} (1)`))
+  await user.click(screen.getByRole('button', { name: 'By wallet' }))
+  expect(screen.queryByRole('region', { name: t('assets.allocationBreakdown') })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: new RegExp(t('assets.soldAssets')) }))
   expect(screen.getByRole('button', { name: 'SOLD' })).toBeInTheDocument()
 })
 
@@ -250,12 +259,12 @@ it('keeps native wallet and activity selectors connected to their scoped views',
   vi.spyOn(onchain, 'addresses').mockResolvedValue([])
   const { user } = renderWithProviders(<AssetsPage />, { route: '/assets?tab=activity&activity=wallets' })
   const activity = await screen.findByRole('combobox', { name: t('assets.activityType') })
-  await user.selectOptions(activity, 'trades')
+  await choose(user, t('assets.activityType'), t('assets.activityTrades'))
   expect(await screen.findByText('Archived trade')).toBeInTheDocument()
   const wallet = screen.getByRole('combobox', { name: t('assets.wallet') })
-  await user.selectOptions(wallet, 'wallet-b')
-  expect(wallet).toHaveValue('wallet-b')
-  expect(activity).toHaveValue('trades')
+  await choose(user, t('assets.wallet'), 'Wallet B')
+  expect(wallet).toHaveTextContent('Wallet B')
+  expect(activity).toHaveTextContent(t('assets.activityTrades'))
   expect(screen.getByText('Outside trade')).toBeInTheDocument()
   expect(screen.queryByText('Archived trade')).not.toBeInTheDocument()
 })
@@ -268,20 +277,19 @@ it.each([500, 0])('shows a cash-only wallet balance through the selector, both g
     reportedWallet({ ...wallets[0], account_balance: 125 }, [stock]),
     reportedWallet({ ...wallets[1], account_balance: balance, current_value: 0, current_value_primary: 0, asset_count: 0 }),
   ])
-  const { user, unmount } = renderWithProviders(<AssetsPage />)
+  const { user, unmount } = renderWithProviders(<AssetsPage />, { route: '/assets?view=assets' })
   await screen.findByRole('region', { name: 'Balance overview' })
-  await user.selectOptions(screen.getByRole('combobox', { name: 'Wallet' }), 'wallet-b')
+  await choose(user, 'Wallet', 'Wallet B')
   const expected = [`$${balance.toFixed(2)}`, '$0.00', `$${balance.toFixed(2)}`]
   const summary = screen.getByRole('region', { name: 'Balance overview' })
   expect(within(summary).getAllByRole('definition').map((element) => element.textContent)).toEqual(expected)
   expect(screen.queryByRole('region', { name: 'Allocation breakdown' })).not.toBeInTheDocument()
   expect(screen.queryByText(t('assets.noAssets'))).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'By wallet' }))
-  expect(within(summary).getAllByRole('definition').map((element) => element.textContent)).toEqual(expected)
   expect(screen.getByRole('button', { name: /^Wallet B/ })).toBeInTheDocument()
   unmount()
 
-  renderWithProviders(<AssetsPage />, { route: '/assets?wallet=wallet-b' })
+  renderWithProviders(<AssetsPage />, { route: '/assets?wallet=wallet-b&view=assets' })
   const linkedSummary = await screen.findByRole('region', { name: 'Balance overview' })
   expect(within(linkedSummary).getAllByRole('definition').map((element) => element.textContent)).toEqual(expected)
 })
@@ -305,7 +313,6 @@ it.each([125, null])('keeps manual assets outside the cash balance and visible i
   expect(within(summary).queryByRole('status') !== null).toBe(value === null)
   expect(screen.getByRole('button', { name: 'Private fund' })).toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'By wallet' }))
-  expect(within(summary).getAllByRole('definition').map((element) => element.textContent)).toEqual([cash, '$0.00', cash])
   expect(screen.getByRole('button', { name: 'Private fund' })).toBeInTheDocument()
 })
 

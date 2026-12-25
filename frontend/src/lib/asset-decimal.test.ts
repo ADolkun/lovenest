@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { exactDecimal, roundedDecimal } from '@/lib/asset-decimal'
+import { exactDecimal, roundedDecimal, untouched } from '@/lib/asset-decimal'
 import { parseAmountInput } from '@/lib/format'
 
 const sent = (text: string, locale: string) => exactDecimal(text, locale, parseAmountInput(text, locale))
@@ -33,5 +33,14 @@ describe('roundedDecimal', () => {
     expect(roundedDecimal(0.123456789012, 18)).toBe(0.123456789012)
     expect(roundedDecimal(1.005, 2)).toBe(1.01)
     expect(roundedDecimal(1e21, 2)).toBeNull()
+  })
+})
+
+describe('untouched', () => {
+  it('sends back a number a double holds exactly, and leaves out one it may have rounded', () => {
+    expect(untouched(1000.5)).toBe(1000.5)
+    expect(untouched(0.123456789012)).toBe(0.123456789012)
+    expect(untouched(1000000)).toBe(1000000)
+    expect(untouched(1.1234567890123457)).toBeUndefined()
   })
 })
