@@ -46,6 +46,9 @@ check:
     - name: commit-messages
       run: uv run --locked --project tools python tools/checks/commit_msg.py
       fail_text: "Reword each commit named: drop the line."
+    - name: network-allowlist
+      run: uv run --locked --project tools python tools/checks/network_allowlist.py
+      fail_text: "Stub the requests in the files named and drop their entries from frontend/src/test/network-allowlist.ts."
     - name: alembic-chain
       run: tools/checks/in.sh backend python scripts/check_migration_chain.py
       fail_text: "Give the new migration the next number, with down_revision set to the current head."
