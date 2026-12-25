@@ -298,7 +298,7 @@ async def _payment_credits(
     )
     payments: dict[uuid.UUID, list[PaymentCredit]] = defaultdict(list)
     for tx, category, left_the_payer in rows.all():
-        if not is_card_payment_credit(tx):
+        if not is_card_payment_credit(tx, category):
             continue
         payments[tx.account_id].append(PaymentCredit(
             transaction_id=tx.id,
