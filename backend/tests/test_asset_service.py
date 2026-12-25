@@ -13,6 +13,7 @@ from app.models.asset_transaction import AssetTransaction
 from app.models.asset_value import AssetValue
 from app.models.fx_rate import FxRate
 from app.models.user import User
+from app.models.workspace import Workspace
 from app.schemas.asset import AssetCreate, AssetUpdate, AssetValueCreate
 from app.services import asset_service, owned_transfer_service
 from app.services.asset_service import (
@@ -417,8 +418,8 @@ async def test_delete_asset(session: AsyncSession, test_user: User, test_workspa
 
 @pytest.mark.asyncio
 async def test_delete_asset_guards_the_holding_once(
-    session: AsyncSession, test_user: User, test_workspace, monkeypatch
-):
+    session: AsyncSession, test_user: User, test_workspace: Workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
     asset = Asset(
         id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
         name="Guarded", type="investment", currency="BRL", valuation_method="manual",

@@ -130,7 +130,7 @@ async def _add(session: AsyncSession, name: str, owner: tuple[User, Workspace], 
 
 
 async def _count(session: AsyncSession, name: str) -> int:
-    return await session.scalar(select(func.count()).select_from(Base.metadata.tables[name]))
+    return (await session.execute(select(func.count()).select_from(Base.metadata.tables[name]))).scalar_one()
 
 
 async def _restore(

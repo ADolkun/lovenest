@@ -135,7 +135,7 @@ def _card_payment_sql(t: str, a: str) -> str:
                 AND {t}.description NOT ILIKE '%%HOUSING%%' AND {t}.description NOT ILIKE '%%RENT%%')
         ))
     ))
-)"""
+)"""  # noqa: S608 -- only this file's aliases and parameter names
 
 
 def _counts_as_user_pnl_sql(t: str, a: str, c: str) -> str:

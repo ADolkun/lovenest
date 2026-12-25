@@ -25,7 +25,7 @@ from app.services.portfolio_performance_service import get_portfolio_performance
 from app.tasks import asset_tasks
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncGenerator
 
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,14 +35,6 @@ if TYPE_CHECKING:
 LOW = uuid.UUID(int=1)
 HIGH = uuid.UUID(int=2**128 - 1)
 ID_ORDERS = [pytest.param((LOW, HIGH), id="first-low-id"), pytest.param((HIGH, LOW), id="first-high-id")]
-
-
-class _FlatBenchmark:
-    def __init__(self, start: date, end: date) -> None:
-        self.points = [BenchmarkHistoryPoint(start, 100.0), BenchmarkHistoryPoint(end, 100.0)]
-
-    async def history(self, *_args: object) -> list[BenchmarkHistoryPoint]:
-        return self.points
 
 
 def _asset(user: User, workspace: Workspace, **fields: Any) -> Asset:
@@ -104,6 +96,7 @@ async def test_a_hand_value_beside_a_synced_one_keeps_the_unit_count(
         ]
     )
     await session.commit()
+    flat = [BenchmarkHistoryPoint(start, 100.0), BenchmarkHistoryPoint(end, 100.0)]
 
     result = await get_portfolio_performance(
         session,
@@ -114,7 +107,7 @@ async def test_a_hand_value_beside_a_synced_one_keeps_the_unit_count(
         "^FLAT",
         "3m",
         end_date=end,
-        provider=_FlatBenchmark(start, end),  # type: ignore[arg-type]
+        provider=AsyncMock(history=AsyncMock(return_value=flat)),
     )
 
     assert result.portfolio_return == pytest.approx(5.0, abs=0.01)
@@ -198,7 +191,7 @@ async def test_a_growth_rule_grows_from_the_value_written_last(
     await session.commit()
 
     @asynccontextmanager
-    async def _session() -> AsyncIterator[AsyncSession]:
+    async def _session() -> AsyncGenerator[AsyncSession]:
         yield session
 
     utc = AsyncMock(return_value=ZoneInfo("UTC"))
