@@ -240,7 +240,8 @@ async def _upsert_rates(
     source: str,
 ) -> int:
     count = 0
-    for currency_code, rate in rates.items():
+    # One lock order: two imports storing a day would otherwise deadlock.
+    for currency_code, rate in sorted(rates.items(), key=lambda item: _code(item[0])):
         currency_code = _code(currency_code)
         if currency_code not in supported:
             continue
