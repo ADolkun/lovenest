@@ -2685,6 +2685,7 @@
     "performanceReturnOnCostHelp": "A nyereség a kifizetett árhoz képest az első vétel óta, ahogy a pozíciók listájában. Nem függ a kiválasztott időszaktól, és nem tartalmazza az osztalékot.",
     "performanceReturnOnCostByHolding": "Pozíciónként ({{total}})",
     "performanceValuationCoverage": "Az értékelések {{date}} dátumtól figyelhetők meg. A korábbi portfólióértékek hiányosak lehetnek.",
+    "performanceLeftOut": "Nem szerepel ebben a hozamban: {{names}}. Egységek mozogtak, vagy ár nélkül cseréltek gazdát olyan napon, amelyhez nincs záróár.",
     "benchmarkReturn": "Benchmark hozama",
     "excessReturn": "Többlethozam",
     "performanceNoData": "Ehhez az időszakhoz nincs elég portfólióelőzmény.",

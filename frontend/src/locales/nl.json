@@ -2981,6 +2981,7 @@
     "performanceReturnOnCostHelp": "Winst ten opzichte van wat is betaald, sinds de eerste aankoop, zoals in de lijst met posities. Het hangt niet af van de gekozen periode en bevat geen dividenden.",
     "performanceReturnOnCostByHolding": "Per positie ({{total}})",
     "performanceValuationCoverage": "Waarderingen worden vanaf {{date}} waargenomen. Eerdere portfoliowaarden kunnen onvolledig zijn.",
+    "performanceLeftOut": "Niet in dit rendement: {{names}}. Er zijn eenheden verplaatst, of zonder prijs verhandeld, op een dag zonder slotkoers.",
     "benchmarkReturn": "Indexrendement",
     "excessReturn": "Overrendement",
     "performanceNoData": "Er is onvoldoende portefeuillehistorie voor deze periode.",

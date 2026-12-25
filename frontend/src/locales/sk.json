@@ -2878,6 +2878,7 @@
     "performanceReturnOnCostHelp": "Zisk voči zaplatenej cene od prvého nákupu, rovnako ako v zozname pozícií. Nezávisí od zvoleného obdobia a nezahŕňa dividendy.",
     "performanceReturnOnCostByHolding": "Podľa pozície ({{total}})",
     "performanceValuationCoverage": "Ocenenia sa pozorujú od {{date}}. Skoršie hodnoty portfólia môžu byť neúplné.",
+    "performanceLeftOut": "V tomto výnose chýbajú: {{names}}. Jednotky sa presunuli alebo boli obchodované bez ceny v deň, pre ktorý nie je záverečná cena.",
     "benchmarkReturn": "Výnos referenčného indexu",
     "excessReturn": "Nadvýnos",
     "performanceNoData": "Pre toto obdobie nie je k dispozícii dostatočná história portfólia.",

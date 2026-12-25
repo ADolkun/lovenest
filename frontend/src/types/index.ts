@@ -2387,6 +2387,8 @@ export interface PortfolioPerformance {
   period: PortfolioPerformancePeriod
   start_date: string
   valuation_start_date?: string | null
+  /** Holdings the return does not cover, for want of a close on a day it needs one. */
+  left_out?: string[]
   end_date: string
   portfolio_return: number | null
   benchmark_return: number | null
