@@ -108,12 +108,7 @@ export async function streamChat(opts: SendMessageOptions): Promise<void> {
 async function readEvents(res: Response, onEvent: (ev: AgentStreamEvent, eventId?: string) => void): Promise<void> {
   const opts = { onEvent }
   if (!res.ok || !res.body) {
-    let detail = ''
-    try {
-      detail = await res.text()
-    } catch {
-      detail = ''
-    }
+    const detail = await res.text().catch(() => '')
     const quota = readQuotaRefusalBody(detail)
     opts.onEvent(quota
       ? { kind: 'error', error_code: 'quota_exceeded', error_message: detail, quota }
