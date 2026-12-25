@@ -798,7 +798,7 @@ export default function ImportPage() {
     <div className="space-y-6">
       <PageHeader
         section={t('import.title')}
-        title={tab === 'investments' && investmentMode !== 'orders' ? investmentMode === 'evidence' ? t('evidence.title', 'Review investment sources') : t('evidence.backfillTitle', 'Backfill opening lots') : t(TAB_TITLES[tab])}
+        title={tab === 'investments' && investmentMode !== 'orders' ? investmentMode === 'evidence' ? t('evidence.title', 'Review investment sources') : investmentMode === 'recovery' ? t('recovery.title', 'Recovery evidence') : t('evidence.backfillTitle', 'Backfill opening lots') : t(TAB_TITLES[tab])}
       />
 
       <div className="inline-flex items-center rounded-lg border border-border bg-muted/40 p-0.5">
