@@ -14,7 +14,7 @@ from app.models.asset_value import AssetValue
 from app.models.fx_rate import FxRate
 from app.models.user import User
 from app.schemas.asset import AssetCreate, AssetUpdate, AssetValueCreate
-from app.services import asset_service
+from app.services import asset_service, owned_transfer_service
 from app.services.asset_service import (
     SplitRecord,
     TxRecord,
@@ -413,6 +413,24 @@ async def test_delete_asset(session: AsyncSession, test_user: User, test_workspa
 
     result = await asset_service.get_asset(session, asset.id, test_workspace.id)
     assert result is None
+
+
+@pytest.mark.asyncio
+async def test_delete_asset_guards_the_holding_once(
+    session: AsyncSession, test_user: User, test_workspace, monkeypatch
+):
+    asset = Asset(
+        id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
+        name="Guarded", type="investment", currency="BRL", valuation_method="manual",
+    )
+    session.add(asset)
+    await session.commit()
+    guard = AsyncMock()
+    monkeypatch.setattr(owned_transfer_service, "guard_asset_mutation", guard)
+
+    assert await asset_service.delete_asset(session, asset.id, test_workspace.id)
+
+    guard.assert_awaited_once_with(session, test_workspace.id, {asset.id})
 
 
 @pytest.mark.asyncio
