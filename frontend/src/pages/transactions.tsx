@@ -1134,6 +1134,7 @@ export default function TransactionsPage() {
     }
 
     const isTransferCategoryChange =
+      isTransferTransaction(editingTx) &&
       !!editingTx.transfer_pair_id &&
       Object.prototype.hasOwnProperty.call(data, 'category_id') &&
       data.category_id !== editingTx.category_id
@@ -1394,7 +1395,7 @@ export default function TransactionsPage() {
               the column can be dragged down to 41px, narrower than a single
               badge, and there the badges clip at the cell edge instead. */}
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 overflow-hidden">
-            <p className="max-w-full text-sm font-semibold text-foreground truncate">{tx.description}</p>
+            <p className="max-w-full text-sm font-semibold text-foreground truncate" title={tx.description}>{tx.description}</p>
             {tx.group_id && (
               <span
                 className="inline-flex max-w-full items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-violet-700 bg-violet-50 border border-violet-200 dark:bg-violet-950/40 dark:text-violet-300 dark:border-violet-900 px-1.5 py-0.5 rounded-full"
@@ -1548,7 +1549,7 @@ export default function TransactionsPage() {
               id={tx.id}
               status={tx.status}
               source={tx.source}
-              canWrite={canWrite}
+              canWrite={canWrite && !tx.is_shared}
               onPostToday={(id) => postTodayMutation.mutate(id)}
             />
             {(tx.attachment_count ?? 0) > 0 && (
@@ -1614,7 +1615,7 @@ export default function TransactionsPage() {
             {acc ? (
               <span className="flex items-center gap-2 min-w-0">
                 <AccountIcon account={acc} size="sm" />
-                <span className="truncate">{getAccountName(acc)}</span>
+                <span className="truncate" title={getAccountName(acc)}>{getAccountName(acc)}</span>
               </span>
             ) : (
               <span className="text-muted-foreground">—</span>
@@ -1630,14 +1631,16 @@ export default function TransactionsPage() {
         )
       case 'payee':
         return (
-          <TableCell key={col.id} style={widthStyle} className={`${baseClass} text-sm text-muted-foreground`}>
-            {tx.payee_name ?? tx.payee ?? <span className="text-muted-foreground">—</span>}
+          <TableCell key={col.id} style={widthStyle} className={`${baseClass} max-w-0 text-sm text-muted-foreground`}>
+            {tx.payee_name ?? tx.payee ? (
+              <span className="block truncate" title={tx.payee_name ?? tx.payee ?? undefined}>{tx.payee_name ?? tx.payee}</span>
+            ) : <span className="text-muted-foreground">—</span>}
           </TableCell>
         )
       case 'notes': {
         const text = tx.notes ? stripHashtags(tx.notes) : ''
         return (
-          <TableCell key={col.id} style={widthStyle} className={`${baseClass} text-xs text-muted-foreground italic max-w-0 truncate`}>
+          <TableCell key={col.id} style={widthStyle} className={`${baseClass} text-xs text-muted-foreground italic max-w-0 truncate`} title={text || undefined}>
             {text || <span className="not-italic">—</span>}
           </TableCell>
         )
