@@ -113,6 +113,7 @@ def bare_id(rule_id: str) -> str:
     return re.sub(r"-(py|js)$", "", rule_id)
 
 
+@cache
 def glob_matches(path: str, pattern: str) -> bool:
     """`*` and `?` stay inside a folder, `**` crosses folders. pathlib has this only from Python 3.13."""
     parts = re.split(r"(\*\*/|\*\*|\*|\?)", pattern)
@@ -311,8 +312,10 @@ def renames_since(rev: str) -> dict[str, str | None]:
 
 def hunk_lines(rev: str, path: str, old: str | None) -> set[int]:
     paths = [f":(literal){name}" for name in (old, path) if name]
-    # --text: an attribute or a NUL byte must not turn a source file into one without lines.
-    options = ("-U0", "-M", "--text", "--inter-hunk-context=0", "--no-color", "--no-ext-diff", "--no-textconv")
+    # --text: an attribute or a NUL byte must not turn a source file into one without lines. Histogram: git's default
+    # calls more moved lines new, and `diff.algorithm` in the user's configuration would change the result.
+    options = ("-U0", "-M", "--text", "--diff-algorithm=histogram", "--inter-hunk-context=0")
+    options += ("--no-color", "--no-ext-diff", "--no-textconv")
     lines: set[int] = set()
     for match in HUNK.finditer(git_bytes("diff", *options, rev, "--", *paths)):
         start, count = int(match[1]), int(match[2] or 1)
@@ -414,8 +417,15 @@ def all_or_none(count: int, files: list[str]) -> set[str]:
     return set(files) if count >= len(files) else set()
 
 
+@cache
+def root_folder() -> str:
+    """The repository's root, which `main` makes the working folder before anything asks."""
+    return os.path.realpath(".")
+
+
+@cache
 def relative(path: str, cwd: str | Path = ".") -> str:
-    return Path(os.path.relpath(os.path.realpath(Path(cwd) / path), os.path.realpath("."))).as_posix()
+    return Path(os.path.relpath(os.path.realpath(Path(root_folder(), cwd, path)), root_folder())).as_posix()
 
 
 def toml(value: object) -> str:

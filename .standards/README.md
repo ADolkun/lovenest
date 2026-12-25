@@ -109,7 +109,8 @@ that limit size (`[old_lines]` in `rules.toml`) count on new lines only, in ever
 ## What counts as new
 
 A new line is one the working tree has and the merge base with the default branch does not, so uncommitted and untracked
-lines count. In CI's merge commit that is the pull request's lines. On the default branch itself they are the lines
+lines count. Lines are compared with git's histogram diff, whatever `diff.algorithm` says. In CI's merge commit the new
+lines are the pull request's. On the default branch itself they are the lines
 origin's copy of it does not have: unpushed commits and uncommitted lines. With an `upstream`, a line it already has is
 not new, and without `base` the upstream is what lines are compared with. Code moved into another file counts as new; a
 renamed file does not. A finding on a new line counts unless an `[[off]]` or a suppression covers it; on an old line it
