@@ -2,6 +2,12 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { connections } from '@/lib/api'
+import {
+  allowlistAdmitsMore,
+  buildAllowlist,
+  initialSelection,
+  shouldSaveAllowlist,
+} from '@/lib/account-allowlist'
 import { invalidateSyncedRecords } from '@/lib/invalidate-queries'
 import { toast } from 'sonner'
 import {
@@ -22,7 +28,7 @@ type PayeeSource = NonNullable<ConnectionSettings['payee_source']>
 interface ConnectionSettingsDialogProps {
   open: boolean
   onClose: () => void
-  onReconnect: () => void
+  onReconnect?: () => void
   connection: BankConnection | null
   supportsAssetSync?: boolean
   // Whether any of the connection's accounts reports reserved balances.
@@ -49,6 +55,7 @@ export function ConnectionSettingsDialog({
   // Whether this edit has shown the reserves switch: a sync that drops the
   // last reserve while the dialog is open must not hide a choice made in it.
   const [reservesShown, setReservesShown] = useState(false)
+  const [selected, setSelected] = useState<Set<string>>(new Set())
 
   const [formSource, setFormSource] = useState<{ connection: typeof connection } | null>(null)
   if (!formSource || formSource.connection !== connection) {
@@ -60,6 +67,58 @@ export function ConnectionSettingsDialog({
       setImportPending(connection.settings?.import_pending ?? true)
       setSyncAssets(connection.settings?.sync_assets ?? true)
       setReservesAsAssets(connection.settings?.reserves_as_assets ?? false)
+    }
+  }
+
+  // Only while the dialog is open, and exactly once per opening: this one costs
+  // a provider request against a daily budget, and a refetch behind the user's
+  // back would also reset the ticks they have not saved yet. gcTime 0 is what
+  // makes reopening fetch fresh rather than replay a cached list. 'static', not
+  // Infinity: invalidateQueries() still refetches an Infinity query, and the
+  // cross-tab refresh invalidates everything on any save in another tab.
+  const providerAccounts = useQuery({
+    // Deliberately not under the 'connections' key: invalidating that list
+    // after a save or a sync would spend another provider request.
+    queryKey: ['provider-accounts', connection?.id],
+    queryFn: () => connections.listProviderAccounts(connection!.id),
+    enabled: open && !!connection,
+    staleTime: 'static',
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
+  })
+  const accountList = providerAccounts.data
+
+  const [selectionSource, setSelectionSource] = useState<{ accountList: typeof accountList } | null>(null)
+  if (!selectionSource || selectionSource.accountList !== accountList) {
+    setSelectionSource({ accountList })
+    if (accountList) setSelected(initialSelection(accountList))
+  }
+
+  const allSelected = !!accountList?.length && accountList.every((a) => selected.has(a.external_id))
+
+  const toggle = (externalId: string) =>
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (!next.delete(externalId)) next.add(externalId)
+      return next
+    })
+
+  // Omitted when the listing failed: an allowlist rebuilt from accounts we
+  // could not read would exclude everything the provider didn't return.
+  const allowlistUpdate = () => {
+    const stored = connection?.settings?.account_allowlist
+    if (!accountList || !shouldSaveAllowlist(selected, accountList, stored)) return null
+    const allowlist = buildAllowlist(selected, accountList, stored)
+    return {
+      settings: {
+        account_allowlist: allowlist,
+        // What the user was shown, so an account they unchecked here is not
+        // offered again as pending after the next sync.
+        reviewed_account_ids: accountList.map((a) => a.external_id),
+      },
+      admitsMore: allowlistAdmitsMore(allowlist, stored),
     }
   }
 
@@ -75,13 +134,21 @@ export function ConnectionSettingsDialog({
     id: string
     settings: Parameters<typeof connections.updateSettings>[1]
     savedBefore: boolean
+    allowlist: ReturnType<typeof allowlistUpdate>
   }
   const mutation = useMutation({
-    mutationFn: ({ id, settings }: SaveVariables) => connections.updateSettings(id, settings),
-    onSuccess: (updated, { savedBefore }) => {
+    mutationFn: async ({ id, settings, allowlist }: SaveVariables) => {
+      const updated = await connections.updateSettings(id, { ...settings, ...allowlist?.settings })
+      // Approving an account is asking for its data. Without this the
+      // connection shows "No accounts found" until a scheduled sync happens to
+      // run, which is indistinguishable from a broken connector.
+      const syncOutcome = allowlist?.admitsMore ? (await connections.sync(id)).sync_outcome : null
+      return { updated, syncOutcome }
+    },
+    onSuccess: ({ updated, syncOutcome }, { savedBefore, allowlist }) => {
       // The reserves switch adds or archives assets as it saves. Compared on
       // what the server saved, not the form, which can change mid-request.
-      if ((updated.settings?.reserves_as_assets ?? false) !== savedBefore) {
+      if (allowlist || (updated.settings?.reserves_as_assets ?? false) !== savedBefore) {
         invalidateSyncedRecords(queryClient)
       }
       queryClient.invalidateQueries({ queryKey: ['connections'] })
@@ -149,6 +216,20 @@ export function ConnectionSettingsDialog({
               />
             </div>
           )}
+          <ProviderAccountPicker
+            accounts={accountList}
+            selected={selected}
+            allSelected={allSelected}
+            isLoading={providerAccounts.isLoading}
+            isError={providerAccounts.isError}
+            onToggle={toggle}
+            onToggleAll={() =>
+              setSelected(
+                allSelected ? new Set() : new Set(accountList?.map((a) => a.external_id)),
+              )
+            }
+            onRetry={() => void providerAccounts.refetch()}
+          />
           {showReserves && (
             <div className="flex items-start justify-between gap-4">
               <div className="space-y-1">
@@ -166,9 +247,11 @@ export function ConnectionSettingsDialog({
           )}
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={onReconnect}>
-            {t('accounts.reconnect')}
-          </Button>
+          {onReconnect && (
+            <Button variant="outline" onClick={onReconnect}>
+              {t('accounts.reconnect')}
+            </Button>
+          )}
           <Button variant="outline" onClick={onClose}>
             {t('common.cancel')}
           </Button>
@@ -186,6 +269,7 @@ export function ConnectionSettingsDialog({
                   ...(showReserves ? { reserves_as_assets: reservesAsAssets } : {}),
                 },
                 savedBefore: connection.settings?.reserves_as_assets === true,
+                allowlist: allowlistUpdate(),
               })
             }
             disabled={mutation.isPending}

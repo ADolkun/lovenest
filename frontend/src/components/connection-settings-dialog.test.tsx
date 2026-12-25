@@ -2,24 +2,33 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderWithProviders, t } from '@/test/utils'
-import type { BankConnection } from '@/types'
+import type { BankConnection, ProviderAccount } from '@/types'
 
 const api = vi.hoisted(() => ({
   updateSettings: vi.fn(),
   invalidateSyncedRecords: vi.fn(),
+  listProviderAccounts: vi.fn(),
+  sync: vi.fn(),
 }))
 
 vi.mock('@/lib/api', () => ({
-  connections: { updateSettings: api.updateSettings },
+  connections: {
+    updateSettings: api.updateSettings,
+    listProviderAccounts: api.listProviderAccounts,
+    sync: api.sync,
+  },
+}))
+
+vi.mock('@/contexts/auth-context', () => ({
+  useAuth: () => ({ user: { preferences: { currency_display: 'USD' } } }),
 }))
 
 vi.mock('@/lib/invalidate-queries', () => ({
   invalidateSyncedRecords: api.invalidateSyncedRecords,
 }))
 
-vi.mock('sonner', () => ({
-  toast: { success: vi.fn(), error: vi.fn() },
-}))
+const toast = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn(), error: vi.fn() }))
+vi.mock('sonner', () => ({ toast }))
 
 import { ConnectionSettingsDialog } from './connection-settings-dialog'
 
@@ -155,5 +164,61 @@ describe('ConnectionSettingsDialog reserves switch', () => {
     // The save has finished once the dialog closes itself.
     await waitFor(() => expect(onClose).toHaveBeenCalled())
     expect(api.invalidateSyncedRecords).not.toHaveBeenCalled()
+  })
+})
+
+const providerAccounts: ProviderAccount[] = [
+  { external_id: 'acc-checking', name: 'Checking', balance: '10', currency: 'USD', has_holdings: false, status: 'included' },
+  { external_id: 'acc-savings', name: 'Savings', balance: '20', currency: 'USD', has_holdings: false, status: 'pending' },
+]
+
+describe('ConnectionSettingsDialog account approval', () => {
+  const approving = () => connection({ account_allowlist: ['acc-checking'] })
+
+  function renderDialog() {
+    return renderWithProviders(
+      <ConnectionSettingsDialog open onClose={vi.fn()} onReconnect={vi.fn()} connection={approving()} />,
+    )
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    api.listProviderAccounts.mockResolvedValue(providerAccounts)
+    api.updateSettings.mockResolvedValue(connection())
+  })
+
+  it('keeps the provider listing when every query is invalidated', async () => {
+    // The cross-tab refresh invalidates everything after a save in another
+    // tab. Refetching here would spend a provider request and reset the ticks.
+    const { queryClient } = renderDialog()
+    expect(await screen.findByText('Savings')).toBeInTheDocument()
+
+    await queryClient.invalidateQueries()
+
+    expect(api.listProviderAccounts).toHaveBeenCalledTimes(1)
+  })
+
+  it('warns instead of confirming when the approval sync was rate-limited', async () => {
+    api.sync.mockResolvedValue({ ...approving(), merged_count: 0, sync_outcome: 'rate_limited' })
+    const { user } = renderDialog()
+
+    await user.click(await screen.findByRole('checkbox', { name: /Savings/ }))
+    await user.click(screen.getByRole('button', { name: t('common.save') }))
+
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledWith(t('accounts.syncRateLimited')))
+    expect(api.sync).toHaveBeenCalledWith('conn-1')
+    expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  it('confirms the save when the approval sync refreshed', async () => {
+    api.sync.mockResolvedValue({ ...approving(), merged_count: 0, sync_outcome: 'refreshed' })
+    const { user } = renderDialog()
+
+    await user.click(await screen.findByRole('checkbox', { name: /Savings/ }))
+    await user.click(screen.getByRole('button', { name: t('common.save') }))
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalled())
+    expect(toast.warning).not.toHaveBeenCalled()
+    expect(api.invalidateSyncedRecords).toHaveBeenCalled()
   })
 })

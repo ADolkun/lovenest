@@ -65,7 +65,7 @@ function TokenConnectSession({
   const handleSubmit = async () => {
     if (!token.trim()) return
     setSubmitting(true)
-    const onConnected = () => {
+    const onConnected = (connection: BankConnection) => {
       invalidateSyncedRecords(queryClient)
       toast.success(t(isReconnect ? 'accounts.reconnected' : 'accounts.connected'))
       onClose()

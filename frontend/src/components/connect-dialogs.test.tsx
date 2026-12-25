@@ -1,17 +1,17 @@
 import { act, screen, waitFor } from '@testing-library/react'
 import { useQuery } from '@tanstack/react-query'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { renderWithProviders } from '@/test/utils'
+import { renderWithProviders, t } from '@/test/utils'
 import { ConnectorSelectDialog } from './connector-select-dialog'
 import { OAuthConnectDialog } from './oauth-connect-dialog'
 import { BankConnectDialog } from './bank-connect-dialog'
 import { TokenConnectDialog } from './token-connect-dialog'
 import { PasskeyManagementDialog } from './passkey-management-dialog'
 
-const api = vi.hoisted(() => ({ getProviders: vi.fn(), getProviderCatalog: vi.fn(),listInstitutions: vi.fn(), getReconnectToken: vi.fn(), getConnectToken: vi.fn(), handleCallback: vi.fn(), sync: vi.fn(), toastError: vi.fn(), catalog: vi.fn() }))
+const api = vi.hoisted(() => ({ getProviders: vi.fn(), getProviderCatalog: vi.fn(),listInstitutions: vi.fn(), getReconnectToken: vi.fn(), getConnectToken: vi.fn(), handleCallback: vi.fn(), sync: vi.fn(), toastError: vi.fn(), catalog: vi.fn(), listPasskeys: vi.fn() }))
 const authState = vi.hoisted(() => ({ isAdmin: true }))
 vi.mock('@/lib/api', () => ({ connections: api, auth: api, plugins: { catalog: api.catalog } }))
-vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ user: { is_superuser: authState.isAdmin } }) }))
+vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ user: { id: 'synthetic-user', is_superuser: authState.isAdmin } }) }))
 vi.mock('sonner', () => ({ toast: { error: api.toastError, success: vi.fn(), warning: vi.fn() } }))
 vi.mock('react-pluggy-connect', () => ({
   PluggyConnect: ({ connectToken, onSuccess }: {
@@ -165,6 +165,57 @@ it('does not sync a bank connection the callback just created', async () => {
   await waitFor(() => expect(api.handleCallback).toHaveBeenCalled())
   expect(api.sync).not.toHaveBeenCalled()
   expect(api.toastError).not.toHaveBeenCalled()
+})
+
+it('resets a token and initial sync choices when reopened', async () => {
+  const props = { onClose: vi.fn(), provider: 'simplefin', supportsAssetSync: true }
+  const { user, rerender } = renderWithProviders(<TokenConnectDialog open {...props} />)
+  await user.type(screen.getByRole('textbox'), 'synthetic-token')
+  const syncAssets = document.querySelector<HTMLInputElement>('#token-sync-assets')!
+  await user.click(syncAssets)
+  expect(syncAssets).not.toBeChecked()
+  rerender(<TokenConnectDialog open={false} {...props} />)
+  rerender(<TokenConnectDialog open {...props} />)
+  expect(screen.getByRole('textbox')).toHaveValue('')
+  expect(document.querySelector('#token-sync-assets')).toBeChecked()
+})
+
+it('keeps the current passkey list when a closed session finishes loading', async () => {
+  let finish!: (data: unknown) => void
+  api.listPasskeys.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    .mockResolvedValueOnce([{ id: 'new', name: 'New passkey', created_at: '2026-01-01T00:00:00Z', last_used_at: null }])
+  const onClose = vi.fn()
+  const { rerender } = renderWithProviders(<PasskeyManagementDialog open onClose={onClose} />)
+  rerender(<PasskeyManagementDialog open={false} onClose={onClose} />)
+  rerender(<PasskeyManagementDialog open onClose={onClose} />)
+  await screen.findByText('New passkey')
+  await act(async () => { finish([{ id: 'old', name: 'Old passkey', created_at: '2026-01-01T00:00:00Z', last_used_at: null }]) })
+  expect(screen.queryByText('Old passkey')).not.toBeInTheDocument()
+  expect(screen.getByText('New passkey')).toBeInTheDocument()
+})
+
+it('asks what to import before the connector opens when the caller can show the account review', async () => {
+  api.getConnectToken.mockResolvedValue('synthetic-token')
+  const created = { id: 'created', settings: { account_allowlist: [] } }
+  api.handleCallback.mockResolvedValue(created)
+  const onReviewAccounts = vi.fn()
+  const { user } = renderWithProviders(<BankConnectDialog open provider="pluggy" onClose={vi.fn()} onReviewAccounts={onReviewAccounts} />)
+  expect(api.getConnectToken).not.toHaveBeenCalled()
+
+  await user.click(screen.getByRole('checkbox', { name: t('connections.reviewAccountsFirst') }))
+  await user.click(screen.getByRole('button', { name: t('connections.continueToConnector') }))
+  await user.click(await screen.findByRole('button', { name: 'Finish connect' }))
+
+  await waitFor(() => expect(onReviewAccounts).toHaveBeenCalledWith(created))
+  expect(api.handleCallback).toHaveBeenCalledWith('item-1', 'pluggy', undefined, { account_allowlist: [] })
+})
+
+it('opens the connector straight away for a reconnect', async () => {
+  api.getReconnectToken.mockResolvedValue('synthetic-token')
+  renderWithProviders(<BankConnectDialog open reconnectConnectionId="synthetic" onClose={vi.fn()} onReviewAccounts={vi.fn()} />)
+
+  expect(await screen.findByText('synthetic-token')).toBeInTheDocument()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 })
 
 const ledgerIntegration = {
