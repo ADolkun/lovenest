@@ -21,11 +21,10 @@ and every reader must give each of them the same figure.
 import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any
 
 import pytest
 from sqlalchemy import select
-from sqlalchemy.engine.interfaces import DBAPIConnection
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.account import Account
@@ -172,14 +171,6 @@ async def test_dashboard_card(
 async def test_income_expense_report(
     session: AsyncSession, test_user: User, test_workspace: Workspace, month_of_cases: None
 ) -> None:
-    if session.bind.dialect.name == "sqlite":
-        # The report buckets by `to_char(date, 'YYYY-MM')`; PostgreSQL has it.
-        connection = await session.connection()
-        await connection.run_sync(
-            lambda conn: cast("DBAPIConnection", conn.connection.dbapi_connection).create_function(
-                "to_char", 2, lambda value, _fmt: None if value is None else str(value)[:7]
-            )
-        )
     report = await report_service.get_income_expenses_report(
         session,
         test_workspace.id,
@@ -449,12 +440,6 @@ def _expected(readers: dict[str, Any], expenses: float) -> dict[str, Any]:
 async def test_a_split_reads_the_viewers_part_in_every_reader(
     session: AsyncSession, clean_db: None, seat: str, creator: str
 ) -> None:
-    connection = await session.connection()
-    await connection.run_sync(
-        lambda conn: cast("DBAPIConnection", conn.connection.dbapi_connection).create_function(
-            "to_char", 2, lambda value, _fmt: None if value is None else str(value)[:7]
-        )
-    )
     seats = await _shared_workspace_split(session, creator)
     user_id, workspace_id = seats[seat]
     readers = await _expenses_by_reader(session, user_id, workspace_id, seats["dining"])
@@ -483,12 +468,6 @@ SPLIT_INCOME = {"payer": 60.0, "member": 30.0, "bystander": 100.0, "outsider": 1
 async def test_a_split_income_reads_the_viewers_part_in_every_reader(
     session: AsyncSession, clean_db: None, seat: str
 ) -> None:
-    connection = await session.connection()
-    await connection.run_sync(
-        lambda conn: cast("DBAPIConnection", conn.connection.dbapi_connection).create_function(
-            "to_char", 2, lambda value, _fmt: None if value is None else str(value)[:7]
-        )
-    )
     seats = await _shared_workspace_split(session)
     user_id, workspace_id = seats[seat]
     dinner = (await session.execute(select(Transaction).where(Transaction.type == "debit"))).scalar_one()
