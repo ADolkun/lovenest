@@ -415,19 +415,6 @@ def split_not_allowed(asset: Asset) -> bool:
     return asset.valuation_method != "market_price" or asset.connection_id is not None
 
 
-def _raise_if_synced(asset: Asset) -> None:
-    """A synced holding's position is its provider's: a trade typed here would
-    replace it with whatever this ledger adds up to."""
-    if asset.connection_id is not None:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=(
-                "This holding is synced from a bank connection, "
-                "so its trades can't be added or edited by hand."
-            ),
-        )
-
-
 def too_large_to_store(transactions: list[AssetTransaction], asset: Asset) -> bool:
     """Whether the ledger would leave more units, more value at the current
     price or a higher average price than the asset's columns hold.
@@ -893,8 +880,6 @@ async def add_transaction(
     if is_split:
         _raise_if_split_not_allowed(asset)
         _raise_if_split_in_future(data.date)
-    else:
-        _raise_if_synced(asset)
     new_tx = AssetTransaction(
         asset_id=asset.id,
         workspace_id=workspace_id,
@@ -961,8 +946,6 @@ async def update_transaction(
         return None
     _raise_if_provider_trade(tx, asset)
     fields = data.model_dump(exclude_unset=True)
-    if fields.keys() - {"notes"}:
-        _raise_if_synced(asset)
     kind = fields.get("kind", tx.kind)
     if fields.get("quantity") is not None and kind != "split":
         # The checks below and the row that is written have to hold the same
@@ -1068,10 +1051,10 @@ def _holding_to_buy_into(matches: list[Asset], ticker: str) -> Optional[Asset]:
     """The holding a buy by ticker consolidates onto, or None for a new one.
 
     A wallet can hold the same ticker twice, e.g. one typed by hand next to
-    one a bank connection syncs. The buy goes to the hand-kept one and never
-    to a synced one; with no hand-kept one, a synced match is refused as
-    before. Two hand-kept ones leave no right answer, so the person records
-    the buy on the holding they mean.
+    one a bank connection syncs. The buy goes to the hand-kept one, and to the
+    synced one only when there is no other, where it adds to its history and
+    the units stay the provider's. Two hand-kept ones leave no right answer,
+    so the person records the buy on the holding they mean.
     """
     manual = [asset for asset in matches if asset.connection_id is None]
     if len(manual) > 1:
@@ -1082,11 +1065,7 @@ def _holding_to_buy_into(matches: list[Asset], ticker: str) -> Optional[Asset]:
                 "Record the buy on the holding itself."
             ),
         )
-    if manual:
-        return manual[0]
-    if matches:
-        _raise_if_synced(matches[0])
-    return None
+    return next(iter(manual or matches), None)
 
 
 async def buy_into_holding(
