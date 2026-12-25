@@ -1,12 +1,13 @@
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from fastapi import HTTPException
 from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
 from starlette.requests import Request
 
-from app.core.config import Settings
-from app.core.rate_limit import resolve_client_ip
+from app.core.config import Settings, get_settings
+from app.core.rate_limit import RateLimiter, resolve_client_ip
 from app.main import app
 
 
@@ -227,3 +228,23 @@ async def test_direct_caller_rotating_the_header_stays_in_one_bucket(hops):
     forged = [f"1.2.3.{n}, 10.0.0.{n}" for n in range(6)]
     statuses = await _login_attempts("198.51.100.7", forged, hops)
     assert statuses == [400] * 5 + [429]
+
+
+@pytest.mark.parametrize("per_client", [True, False], ids=["per-client", "server-wide"])
+async def test_a_second_visitor_shares_only_a_server_wide_bucket(
+    monkeypatch: pytest.MonkeyPatch, *, per_client: bool
+) -> None:
+    limiter = RateLimiter(max_requests=1, window_seconds=60, per_client=per_client)
+    first = _request("172.26.0.3", forwarded_for="203.0.113.9")
+    second = _request("172.26.0.3", forwarded_for="203.0.113.10")
+    for request in (first, second):
+        request.scope.update(scheme="http", path="/scope-check", query_string=b"")
+    monkeypatch.setattr(get_settings(), "trusted_proxy_hops", 1)
+
+    await limiter(first)
+    if per_client:
+        await limiter(second)
+    else:
+        with pytest.raises(HTTPException) as refused:
+            await limiter(second)
+        assert refused.value.status_code == 429
