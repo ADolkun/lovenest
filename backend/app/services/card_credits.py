@@ -5,6 +5,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Optional
 
+from app.models.category import Category
 from app.models.credit_card_bill import CreditCardBill
 from app.models.transaction import CARD_PAYMENT, CARD_REFUND, Transaction
 from app.services.text_similarity import normalize_words
@@ -102,7 +103,7 @@ def is_card_refund(tx: Transaction) -> bool:
     return any(word.startswith(CARD_REFUND_PREFIXES) for word in _tx_words(tx))
 
 
-def is_card_payment_credit(tx: Transaction) -> bool:
+def is_card_payment_credit(tx: Transaction, category: Optional[Category]) -> bool:
     """Whether a credit-card ``credit`` row is a bill payment (not a refund).
 
     Bill payments settle debt oldest-first (first any unpaid prior closed bill,
