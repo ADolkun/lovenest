@@ -4,7 +4,7 @@ from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional
 
-from sqlalchemy import select, func, and_
+from sqlalchemy import select, func, and_, case
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -32,18 +32,15 @@ from app.services._query_filters import (
     forecast_owner_share_fractions,
     line_category_id,
     line_primary_or_amount,
-    money_back_ids,
     owner_split_offset_by_category,
     pnl_direction,
     reporting_date_col,
-    user_pnl_expense_amount,
-    viewer_share_of_row,
-    viewer_shared_spending_by_category,
+    user_pnl_parts,
     with_category_lines,
 )
 from app.services.admin_service import get_credit_card_accounting_mode
 from app.services.dashboard_service import (
-    _get_forecast_pnl_rows,
+    _get_forecast_transactions,
     _get_recurring_projections,
 )
 from app.services.fx_rate_service import convert, has_rate
@@ -276,13 +273,17 @@ async def create_budget(
     if known is None:
         raise ValueError("Category not found")
 
+    month = data.month.replace(day=1)
+    if await _categories_with_budget(session, workspace_id, [data.category_id], month, data.is_recurring):
+        raise ValueError("A budget for this category already exists for this month")
+
     budget = Budget(
         user_id=user_id,
         workspace_id=workspace_id,
         category_id=data.category_id,
         amount=data.amount,
         currency=await _primary_currency(session, user_id),
-        month=data.month.replace(day=1),
+        month=month,
         is_recurring=data.is_recurring,
     )
     session.add(budget)
@@ -324,9 +325,7 @@ async def update_budget(
     if budget.is_recurring and data.effective_month:
         effective = data.effective_month.replace(day=1)
         if effective != budget.month:
-            if await _categories_with_budget(
-                session, workspace_id, [budget.category_id], effective, True
-            ):
+            if await _categories_with_budget(session, workspace_id, [budget.category_id], effective, True):
                 raise ValueError("A budget for this category already exists for this month")
             # Create a new recurring record with new effective-from month
             new_budget = Budget(
@@ -363,104 +362,6 @@ async def delete_budget(
     await session.delete(budget)
     await session.commit()
     return True
-
-
-async def _category_spending(
-    session: AsyncSession,
-    workspace_id: uuid.UUID,
-    user_id: uuid.UUID,
-    start: date,
-    end: date,
-    *,
-    accounting_mode: str,
-    primary_currency: str,
-    include_forecast: bool = True,
-) -> tuple[dict[str, Decimal], dict[str, Decimal]]:
-    """Per-category (actual, actual plus forecast) spending for [start, end),
-    in primary currency.
-
-    Both stay signed through every layer and are left for the caller to
-    clamp: a category that nets to zero or less on its own rows can still
-    carry spending once the others' share of a shared refund comes back out,
-    and a negative net has to absorb the viewer's shares and the forecast
-    rather than be reset to zero before them.
-
-    A transaction split across categories counts part by part, in each
-    part's category. Without ``include_forecast`` the second map is the
-    actual one, for windows that are already history.
-    """
-    report_date = reporting_date_col(accounting_mode)
-    use_effective_date = accounting_mode == "accrual"
-
-    # Same spending definition as the dashboard, so a budget bar and the
-    # category's spending figure never disagree about a credit or a split.
-    part_category = line_category_id()
-    result = await session.execute(
-        with_category_lines(
-            select(
-                part_category,
-                func.sum(
-                    user_pnl_expense_amount(line_primary_or_amount(), part_category)
-                    * viewer_share_of_row(user_id)
-                ),
-            ).select_from(Transaction)
-        )
-        .where(
-            Transaction.workspace_id == workspace_id,
-            report_date >= start,
-            report_date < end,
-            part_category.isnot(None),
-            report_date <= app_today(),
-            Transaction.status == "posted",
-            counts_as_user_pnl(part_category),
-        )
-        .group_by(part_category)
-    )
-    actual: dict[str, Decimal] = {
-        str(cat_uuid): net or Decimal("0") for cat_uuid, net in result.all()
-    }
-
-    # Concert tickets a friend paid in their own workspace are still the
-    # user's expense in the matching category.
-    shared_by_cat = await viewer_shared_spending_by_category(
-        session, user_id, start, end,
-        use_effective_date=use_effective_date,
-        primary_currency=primary_currency,
-        workspace_id=workspace_id,
-    )
-    for cat_uuid, total in shared_by_cat.items():
-        if cat_uuid is None:
-            continue
-        cat_id = str(cat_uuid)
-        actual[cat_id] = actual.get(cat_id, Decimal("0")) + Decimal(str(total))
-
-    projected = dict(actual)
-    if not include_forecast:
-        return actual, projected
-    for proj in await _get_recurring_projections(session, workspace_id, start, end):
-        if proj["pnl_group"] != "expenses" or not proj["category_id"]:
-            continue
-        cat_id = str(proj["category_id"])
-        converted, _ = await convert(
-            session, Decimal(str(proj["amount"])), proj["currency"], primary_currency,
-        )
-        projected[cat_id] = (
-            projected.get(cat_id, Decimal("0")) + converted * proj["expense_share"]
-        )
-
-    forecast_rows = await _get_forecast_pnl_rows(
-        session, workspace_id, start, end, range_date_col=report_date, viewer_id=user_id,
-    )
-    for row in forecast_rows:
-        if not row.category_id or not row.expense_share:
-            continue
-        cat_id = str(row.category_id)
-        magnitude = await row.magnitude_primary(session, primary_currency)
-        projected[cat_id] = (
-            projected.get(cat_id, Decimal("0")) + magnitude * row.expense_share
-        )
-
-    return actual, projected
 
 
 async def get_budget_vs_actual(
@@ -503,6 +404,7 @@ async def get_budget_vs_actual(
     primary_currency = await _primary_currency(session, user_id)
     viewer = await viewer_currency(session, primary_currency)
     accounting_mode = await get_credit_card_accounting_mode(session)
+    report_date = reporting_date_col(accounting_mode)
 
     # Get actual spending by category for this month (exclude transfer pairs)
     # Net spending = Debits - money back (#1177): a credit in an income
@@ -586,11 +488,10 @@ async def get_budget_vs_actual(
     projections = await _get_recurring_projections(
         session, workspace_id, month_start, month_end, accounting_mode=accounting_mode,
     )
-    money_back = await money_back_ids(session, [proj["category_id"] for proj in projections])
     for proj in projections:
         if not proj["category_id"]:
             continue
-        if proj["type"] != "debit" and proj["category_id"] not in money_back:
+        if proj["type"] != "debit" and not proj["money_back"]:
             continue
         cat_id = str(proj["category_id"])
         converted, _ = await convert(
@@ -706,11 +607,10 @@ async def get_budget_vs_actual(
     prev_projections = await _get_recurring_projections(
         session, workspace_id, prev_month_start, prev_month_end, accounting_mode=accounting_mode,
     )
-    money_back = await money_back_ids(session, [proj["category_id"] for proj in prev_projections])
     for proj in prev_projections:
         if not proj["category_id"]:
             continue
-        if proj["type"] != "debit" and proj["category_id"] not in money_back:
+        if proj["type"] != "debit" and not proj["money_back"]:
             continue
         cat_id = str(proj["category_id"])
         converted, _ = await convert(
@@ -759,10 +659,10 @@ async def get_budget_vs_actual(
     comparisons = []
     for category, group in all_categories:
         cat_id = str(category.id)
-        actual = _bar(spending_map, cat_id)
-        projected = _bar(projected_spending_map, cat_id)
-        prev_actual = _bar(prev_spending_map, cat_id)
-        projected_prev = _bar(projected_prev_spending_map, cat_id)
+        actual = spending_map.get(cat_id, Decimal("0"))
+        projected = projected_spending_map.get(cat_id, Decimal("0"))
+        prev_actual = prev_spending_map.get(cat_id, Decimal("0"))
+        projected_prev = projected_prev_spending_map.get(cat_id, Decimal("0"))
         budget_entry = budget_map.get(cat_id)
         budget_amount = None
         is_recurring = False
@@ -860,17 +760,14 @@ async def get_budget_suggestions(
         (is_money_back(line_category_id()), -line_primary_or_amount(viewer)),
         else_=0,
     )
-
-    part_category = line_category_id()
-    net_expr = user_pnl_expense_amount(line_primary_or_amount(), part_category)
     window_filters = (
         Transaction.workspace_id == workspace_id,
         report_date >= window_start,
         report_date < window_end,
         report_date <= today,
-        part_category.isnot(None),
+        line_category_id().isnot(None),
         Transaction.status == "posted",
-        counts_as_user_pnl(part_category),
+        counts_as_user_pnl(line_category_id()),
     )
 
     spending_result = await session.execute(
@@ -890,10 +787,10 @@ async def get_budget_suggestions(
     # refund later in the same month leave that month without data.
     daily_result = await session.execute(
         with_category_lines(
-            select(part_category, report_date, func.sum(net_expr)).select_from(Transaction)
+            select(line_category_id(), report_date, func.sum(net_expr)).select_from(Transaction)
         )
         .where(*window_filters)
-        .group_by(part_category, report_date)
+        .group_by(line_category_id(), report_date)
     )
     monthly_net: dict[tuple[str, date], Decimal] = {}
     for cat_uuid, d, net in daily_result.all():
@@ -1007,8 +904,9 @@ async def create_budgets_batch(
 ) -> list[Budget]:
     """Create several budgets in one transaction.
 
-    Fails atomically: if any category already has a budget of this kind
-    for the month, set by anyone in the workspace, nothing is written.
+    Fails atomically: if any item conflicts with the
+    (user, category, month, is_recurring) unique constraint nothing is
+    written.
     """
     month = data.month.replace(day=1)
     currency = await _primary_currency(session, user_id)
@@ -1045,9 +943,7 @@ async def create_budgets_batch(
     if known != seen:
         raise ValueError("Category not found")
     if await _categories_with_budget(session, workspace_id, seen, month, data.is_recurring):
-        raise ValueError(
-            "A budget for one of these categories already exists for this month"
-        )
+        raise ValueError("A budget for one of these categories already exists for this month")
 
     session.add_all(budgets)
     try:

@@ -33,6 +33,8 @@ from app.services.dashboard_service import (
     get_spending_by_category,
     get_summary,
 )
+from app.schemas.goal import GoalCreate
+from app.services import goal_service
 from app.services.report_service import _net_worth_at
 
 from tests.conftest import sqlite_to_char
@@ -794,3 +796,10 @@ async def test_a_past_net_worth_counts_a_synced_holding_once(
     assert report.value == pytest.approx(1000.0)
     today = await get_summary(session, test_workspace.id, test_user.id)
     assert today.total_balance["BRL"] == pytest.approx(600.0 if closed else 1000.0)
+    goal = await goal_service.create_goal(
+        session,
+        test_workspace.id,
+        test_user.id,
+        GoalCreate(name="Net worth", target_amount=Decimal(5000), currency="BRL", tracking_type="net_worth"),
+    )
+    assert float(goal.current_amount) == pytest.approx(today.total_balance["BRL"])
