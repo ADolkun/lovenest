@@ -1,16 +1,34 @@
 #!/bin/sh
-# usage: shell.sh [file ...]; without files, every shell script that is ours.
+# usage: shell.sh [FILE...]
+# Lint and format check of the shell scripts only this fork has: those the upstream it has merged lacks.
 set -eu
-if [ $# -eq 0 ]; then
-  files=$(git ls-files --cached --others --exclude-standard -- 'tools/*.sh' scripts/upgrade-postgres.sh)
-  [ -n "$files" ] || {
-    echo "shell.sh: no shell scripts found" >&2; exit 1
-  }
-  IFS='
-'
-  set -f
-  # shellcheck disable=SC2086
-  set -- $files
+cd "$(git rev-parse --show-toplevel)"
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+if ! git rev-parse -q --verify origin/main >/dev/null; then
+  echo "shell.sh: no origin/main; get it with: git fetch https://github.com/ADolkun/lovenest.git main:refs/remotes/origin/main" >&2
+  exit 2
 fi
-uv run --locked --project tools shellcheck -x -S warning "$@"
-uv run --locked --project tools shfmt -d -i 2 -ci "$@"
+merging=$(git rev-parse -q --verify MERGE_HEAD) || merging=
+base=$(git merge-base origin/main HEAD ${merging:+"$merging"})
+git ls-tree -r -z --name-only "$base" >"$dir/upstream.z"
+tr '\0' '\n' <"$dir/upstream.z" >"$dir/upstream"
+if [ $# -eq 0 ]; then
+  git ls-files -z --cached --others --exclude-standard -- '*.sh' '*.bash' '*.envsh' >"$dir/files.z"
+  tr '\0' '\n' <"$dir/files.z" >"$dir/files"
+else
+  printf '%s\n' "$@" >"$dir/files"
+fi
+grep -vxF -f "$dir/upstream" "$dir/files" >"$dir/new" || [ $? -eq 1 ]
+# .standards/ is a shared copy, checked where it comes from; .lefthook/ links to it.
+grep -E -v -e '^\.standards/' -e '^\.lefthook/' "$dir/new" >"$dir/ours" || [ $? -eq 1 ]
+if [ ! -s "$dir/ours" ]; then
+  [ $# -gt 0 ] && exit 0
+  echo "shell.sh: found no shell scripts of our own to check" >&2
+  exit 2
+fi
+tr '\n' '\0' <"$dir/ours" >"$dir/ours.z"
+status=0
+xargs -0 uv run --locked --project tools shellcheck -x -S warning -- <"$dir/ours.z" || status=1
+xargs -0 uv run --locked --project tools shfmt -d -i 2 -ci -- <"$dir/ours.z" || status=1
+exit $status

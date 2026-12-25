@@ -83,7 +83,7 @@ check:
     - name: actionlint
       run: SHELLCHECK_OPTS=--severity=warning uv run --locked --project tools actionlint -pyflakes= .github/workflows/lovenest-ci.yml .github/workflows/clean-pr-caches.yml .github/workflows/stack-intel.yml
       fail_text: "Fix the workflow error named above."
-    - name: shellcheck
+    - name: shell
       run: tools/checks/shell.sh
       fail_text: "Fix what shellcheck names; `uv run --locked --project tools shfmt -w -i 2 -ci <file>` formats."
 
@@ -140,7 +140,7 @@ pre-commit:
       fail_text: "Run `uv run --locked --project tools ruff format <file>` on each file named."
     - name: shell
       skip: [merge, rebase]
-      glob: ["tools/**/*.sh", "scripts/upgrade-postgres.sh"]
+      glob: "**/*.{sh,bash,envsh}"
       run: tools/checks/shell.sh {staged_files}
       fail_text: "Fix what shellcheck names; `uv run --locked --project tools shfmt -w -i 2 -ci <file>` formats."
     - name: eslint

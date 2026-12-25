@@ -295,6 +295,9 @@ jobs:
       - name: Run the format check self-check
         run: python3 -I tools/checks/test_format.py
 
+      - name: Run the shell check self-check
+        run: python3 -I tools/checks/test_shell.py
+
       - name: Run the pyrefly baseline check self-check
         run: python3 -I tools/checks/test_pyrefly_baseline.py
 

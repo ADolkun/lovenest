@@ -12,7 +12,7 @@ if ! git rev-parse -q --verify origin/main >/dev/null; then
   exit 2
 fi
 # The merge base, not the mirror's tip: a file upstream has since renamed or deleted is still theirs.
-merging=$(git rev-parse -q --verify MERGE_HEAD || :)
+merging=$(git rev-parse -q --verify MERGE_HEAD) || merging=
 base=$(git merge-base origin/main HEAD ${merging:+"$merging"})
 # -z keeps git from quoting a name; no file name here holds a newline.
 git ls-tree -r -z --name-only "$base" >"$dir/upstream.z"
