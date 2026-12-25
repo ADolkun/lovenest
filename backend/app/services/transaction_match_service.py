@@ -10,11 +10,12 @@ from typing import Optional
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.money import as_stored_amount
+from app.core.money import MoneyOutOfRange, as_stored_amount
 from app.models.account import Account
 from app.models.transaction import Transaction
 from app.models.transaction_split import TransactionSplit
-from app.services import category_line_service, mortgage_service, reimbursement_service
+from app.services import category_line_service, mortgage_service
+from app.services.fx_rate_service import rates_in_callers_transaction, stamp_primary_amount
 
 logger = logging.getLogger(__name__)
 
@@ -192,3 +193,71 @@ async def find_unique_transaction_match(
     if len({frozenset(_quoted_merchants(texts_of(c))) for c in pool}) > 1:
         return None
     return min(pool, key=lambda candidate: str(candidate.id))
+
+
+async def take_incoming_amount(
+    session: AsyncSession, transaction: Transaction, amount: Decimal
+) -> None:
+    """Give a matched row the amount its bank or file reported.
+
+    What was sized to the old amount follows it: category lines and group-split
+    shares are rescaled, a conversion typed for it is dropped (ADR 0031), the
+    primary and account amounts are stamped again from our rates, and a transfer
+    pair is unlinked, since its other leg still carries the old amount. A pair
+    whose amounts the user typed on both legs stays linked: neither leg was
+    derived from the other. A caller that holds the bank's own conversion or
+    charge stamps it after this. Reimbursement allocations stay: reports scale
+    them to the new amount (ADR 0033).
+
+    A mortgage breakdown is removed, with the principal it posted to the loan.
+    Its principal and interest are the lender's figures for the old amount and
+    must add up to the payment; scaling them would invent an interest figure,
+    which is why a manual amount edit is refused instead. The user enters the
+    new breakdown from the lender's statement.
+    """
+    previous_amount = Decimal(transaction.amount)
+    if as_stored_amount(previous_amount) == as_stored_amount(amount):
+        return
+    transaction.amount = amount
+    transaction.amount_primary_typed = None
+    transaction.amount_primary_typed_currency = None
+    try:
+        with rates_in_callers_transaction():
+            await stamp_primary_amount(
+                session, transaction.user_id, transaction, restamp_account=True
+            )
+    except MoneyOutOfRange as exc:
+        logger.warning("Not restamping transaction %s: %s", transaction.id, exc)
+    await category_line_service.rescale_lines(session, transaction, previous_amount)
+    if await mortgage_service.delete_breakdown(
+        session, transaction.id, transaction.workspace_id
+    ):
+        logger.warning(
+            "Removed the mortgage breakdown of transaction %s: its amount changed",
+            transaction.id,
+        )
+
+    splits = (await session.execute(
+        select(TransactionSplit)
+        .where(TransactionSplit.transaction_id == transaction.id)
+        .order_by(TransactionSplit.created_at, TransactionSplit.id)
+    )).scalars().all()
+    if splits:
+        new_total = abs(Decimal(amount)).quantize(Decimal("0.01"))
+        old_total = sum((split.share_amount for split in splits), Decimal("0"))
+        allocated = Decimal("0")
+        for split in splits[:-1]:
+            split.share_amount = (
+                split.share_amount * new_total / old_total
+            ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            allocated += split.share_amount
+        splits[-1].share_amount = new_total - allocated
+
+    pair_id = transaction.transfer_pair_id
+    if pair_id is not None and not transaction.transfer_amount_explicit:
+        await session.execute(
+            update(Transaction)
+            .where(Transaction.transfer_pair_id == pair_id)
+            .values(transfer_pair_id=None)
+        )
+        transaction.transfer_pair_id = None
