@@ -27,6 +27,7 @@ from httpx import AsyncClient
 
 from app.core.config import get_settings
 from app.providers.benchmark import YahooBenchmarkProvider
+from tests import pg_suite
 from tests.api_contract.world import build_world
 from tests.conftest import engine
 
@@ -221,3 +222,6 @@ def _no_outbound_network(monkeypatch):
     monkeypatch.setattr(
         YahooBenchmarkProvider, "_lookup_sync", staticmethod(lambda query, limit: [])
     )
+
+
+pg_suite.use_in_sweep(globals())

@@ -162,6 +162,74 @@ jobs:
         # a whole heavy file to one worker while the others sit idle.
         run: uv run --no-sync pytest -n auto --dist worksteal --durations=25 -ra -W error
 
+  # The app runs on PostgreSQL and the suite on SQLite: the contract sweep and the
+  # tests only this fork has run again where their queries really run.
+  backend-postgres:
+    name: Backend tests on PostgreSQL
+    needs: changes
+    if: needs.changes.outputs.backend != 'false'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_USER: securo_test
+          POSTGRES_PASSWORD: securo_test
+          POSTGRES_DB: securo_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U securo_test -d securo_test"
+          --health-interval 5s --health-timeout 3s --health-retries 5
+      redis:
+        image: redis:8-alpine
+        ports:
+          - 6379/tcp
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 5
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # origin/main tells which test files are only this fork's.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: backend/.python-version
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: true
+          save-cache: false
+          cache-dependency-glob: |
+            backend/uv.lock
+            backend/pyproject.toml
+            backend/.python-version
+
+      - name: Install dependencies
+        run: uv sync --locked --group dev
+
+      # `*_postgres.py` files already run on PostgreSQL in the backend-tests job.
+      - name: Run the sweep and the fork's tests on PostgreSQL
+        env:
+          SUITE_DATABASE: postgres
+          POSTGRES_TEST_URL: postgresql+asyncpg://securo_test:securo_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/securo_test
+          REDIS_TEST_URL: redis://127.0.0.1:${{ job.services.redis.ports['6379'] }}/0
+        run: |
+          ours=$(git diff --no-renames --name-only --diff-filter=A --relative origin/main -- 'tests/test_*.py' ':!*_postgres.py')
+          mapfile -t files <<<"$ours"
+          uv run --no-sync pytest tests/api_contract "${files[@]}" -n auto --dist worksteal -ra -W error
+
   frontend-static:
     name: Frontend static checks
     needs: changes
@@ -492,6 +560,7 @@ jobs:
       - changes
       - backend-static
       - backend-tests
+      - backend-postgres
       - frontend-static
       - frontend-tests
       - dev-scripts

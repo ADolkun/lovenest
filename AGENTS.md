@@ -123,6 +123,8 @@ docker run -d --rm --name lovenest-test-pg -e POSTGRES_USER=securo_test -e POSTG
 export POSTGRES_TEST_URL=postgresql+asyncpg://securo_test:securo_test@127.0.0.1:55433/securo_test
 ```
 
+`SUITE_DATABASE=postgres` also runs the SQLite tests on that server, in a database per pytest process (`backend/tests/pg_suite.py`). CI's `backend-postgres` job runs the contract sweep and the test files only this fork has that way, so put the test of a query of ours in one of those files.
+
 A line you add must also pass ruff's `ALL`, pyrefly's `strict` preset and the rules in `.standards/`, less what `.standards/rules.toml` and `.standards.toml` leave off; `uv run --locked --project tools python .standards/new_lines.py` checks that alone.
 
 Python files only this fork has are also formatted at 120 columns (`uv run --locked --project tools ruff format <file>`; `tools/checks/format.sh` checks them). Upstream's files keep their layout, and so do migrations up to 193: those up to 140 have run, and 141 to 193 are upstream's under this repository's numbers. Old lines of files only this fork has, those migrations apart, meet the same rules, except the size rules in `.standards/rules.toml`. An `[[off]]` in `.standards.toml` names each other exception, with its reason.
