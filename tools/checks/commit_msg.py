@@ -12,7 +12,17 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-ATTRIBUTION = re.compile("co-authored-by|assisted-by|ai[- ](generated|assisted)|\N{ROBOT FACE}", re.IGNORECASE)
+ASSISTANT = r"(an? )?\W*(claude|codex|copilot|chatgpt|gpt|gemini|cursor|aider)\b"
+ATTRIBUTION = re.compile(
+    "|".join(
+        (
+            "co-authored-by|assisted-by|claude-session|ai[- ](generated|assisted)|\N{ROBOT FACE}",
+            r"claude\.ai/code|noreply@(anthropic|openai)\.com",
+            rf"\b(generated|written|made|created) (with|by) {ASSISTANT}",
+        )
+    ),
+    re.IGNORECASE,
+)
 # What git writes under this line is not part of the message.
 SCISSORS = "# ------------------------ >8 ------------------------"
 
@@ -22,8 +32,13 @@ def git(*args: str) -> subprocess.CompletedProcess[str]:
 
 
 def refused(message: str) -> list[str]:
-    kept = message.partition(SCISSORS)[0].splitlines()
-    return [line.strip() for line in kept if not line.startswith("#") and ATTRIBUTION.search(line)]
+    return [line.strip() for line in message.splitlines() if ATTRIBUTION.search(line)]
+
+
+def typed(path: str) -> str:
+    """The hook's file without what git adds to it, which in a finished commit is part of the message."""
+    kept = Path(path).read_text(encoding="utf-8").partition(SCISSORS)[0].splitlines()
+    return "\n".join(line for line in kept if not line.startswith("#"))
 
 
 def messages() -> dict[str, str] | None:
@@ -38,7 +53,7 @@ def messages() -> dict[str, str] | None:
 
 
 def main(paths: list[str]) -> int:
-    found = {path: Path(path).read_text(encoding="utf-8") for path in paths} if paths else messages()
+    found = {path: typed(path) for path in paths} if paths else messages()
     if found is None:
         print("commit_msg.py: needs origin/lovenest and origin/main; fetch both", file=sys.stderr)  # noqa: T201 -- the check's answer to the person running it
         return 2
