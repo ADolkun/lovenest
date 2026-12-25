@@ -1,8 +1,7 @@
 /**
  * No test reaches the network: jsdom serves from localhost:3000, where a
  * running app listens. Every request is blocked, and fails the test that made
- * it even when the code under test swallows the error. A setup file of both
- * projects in vitest.config.ts.
+ * it even when the code under test swallows the error.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import net from 'node:net'

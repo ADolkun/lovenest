@@ -28,7 +28,7 @@ paths = [
   "backend/alembic/versions/13?_*.py",
   "backend/alembic/versions/140_*.py",
 ]
-reason = "Migrations up to 140 have run, so they are history and are not edited."
+reason = "Migrations up to 140 have run, so they are history: their old lines are left as they are."
 
 [[off]]
 rules = ["FAST002"]
