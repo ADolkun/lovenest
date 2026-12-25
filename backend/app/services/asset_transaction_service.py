@@ -64,6 +64,9 @@ _MAX_SPLIT_UNITS = 1_000_000
 _MAX_STORED_UNITS = Decimal("99999999999999999999.999999999999999999")
 # The most asset_values.amount can hold: it is Numeric(19, 6).
 _MAX_STORED_VALUE = Decimal("999999999.999999")
+# assets.purchase_price holds the cost basis, assets.realized_gain what sales made.
+_MAX_STORED_COST = Decimal("9999999999999.99")
+_MAX_STORED_GAIN = Decimal("9999999999999999.99")
 _MAX_QUANTITY = _MAX_STORED_UNITS
 
 # The scale of asset_transactions.price and assets.average_price.
@@ -417,7 +420,8 @@ def split_not_allowed(asset: Asset) -> bool:
 
 def too_large_to_store(transactions: list[AssetTransaction], asset: Asset) -> bool:
     """Whether the ledger would leave more units, more value at the current
-    price or a higher average price than the asset's columns hold.
+    price, a higher average price, or more cost or realized gain than the
+    asset's columns hold.
 
     The ledger's own limits don't rule this out, and the database would only
     say so while saving. A quote from before a split is never stored against
@@ -431,10 +435,15 @@ def too_large_to_store(transactions: list[AssetTransaction], asset: Asset) -> bo
         if _quote_predates_a_split(asset, transactions)
         else units * _d(asset.last_price) * multiplier_for(asset.type)
     )
+    # A closed position stores no cost.
+    cost = position["cost_basis"] if units else None
+    gain = position["realized_gain"]
     return (
         units > _MAX_STORED_UNITS
         or value > _MAX_STORED_VALUE
         or abs(_d(position["average_price"])) > _MAX_STORED_UNITS
+        or (cost is not None and abs(cost) > _MAX_STORED_COST)
+        or (gain is not None and abs(gain) > _MAX_STORED_GAIN)
     )
 
 

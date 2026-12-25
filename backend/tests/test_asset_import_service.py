@@ -2573,9 +2573,11 @@ class TinyPriceProvider(FakeProvider):
     "rows",
     [
         # More units than assets.units holds.
-        ("AAPL,2026-01-15,99999999999999000000,1.00,buy,,", "AAPL,2026-01-16,1000000,1.00,buy,,"),
+        ("AAPL,2026-01-15,99999999999999000000,0.00000001,buy,,", "AAPL,2026-01-16,1000000,0.00000001,buy,,"),
         # A split that multiplies the position past it.
-        ("AAPL,2026-01-15,100000000000000,1.00,buy,,", "AAPL,2026-03-01,,,split,1,1000000"),
+        ("AAPL,2026-01-15,100000000000000,0.01,buy,,", "AAPL,2026-03-01,,,split,1,1000000"),
+        # Costs more than assets.purchase_price holds.
+        ("AAPL,2026-01-15,1,1.00,buy,,", "AAPL,2026-01-16,1000,10000000000,buy,,"),
     ],
 )
 async def test_a_row_that_would_overflow_the_holding_is_refused(
@@ -3268,7 +3270,7 @@ async def test_undo_is_refused_when_the_position_left_would_be_too_large(
     asset.last_price = Decimal("0")
     session.add(AssetTransaction(
         asset_id=asset.id, workspace_id=test_workspace.id, kind="buy",
-        quantity=Decimal("1e19"), price=Decimal("1"), fee=Decimal("0"),
+        quantity=Decimal("1e19"), price=Decimal("0.00000001"), fee=Decimal("0"),
         date=date(2026, 1, 15), source="manual",
     ))
     await session.commit()
@@ -3281,7 +3283,7 @@ async def test_undo_is_refused_when_the_position_left_would_be_too_large(
 
     session.add(AssetTransaction(
         asset_id=asset.id, workspace_id=test_workspace.id, kind="buy",
-        quantity=Decimal("9.5e19"), price=Decimal("1"), fee=Decimal("0"),
+        quantity=Decimal("9.5e19"), price=Decimal("0.00000001"), fee=Decimal("0"),
         date=date(2026, 3, 1), source="manual",
     ))
     await session.commit()
