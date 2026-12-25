@@ -79,8 +79,6 @@ import { isFullyAllocatedReimbursement, parseReimbursementFilter } from '@/lib/r
 import { BulkAddToGroupDialog, type BulkAddToGroupSubmission } from '@/components/bulk-add-to-group-dialog'
 import { TransactionsFilterBar } from '@/components/transactions-filter-bar'
 import { TransactionCalendarView } from '@/components/transaction-calendar-view'
-import { Badge } from '@/components/ui/badge'
-import { ReimbursementBadge } from '@/components/reimbursement-badge'
 import { usePrivacyMode } from '@/hooks/use-privacy-mode'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { useCreateTransaction } from '@/hooks/use-create-transaction'
@@ -89,7 +87,6 @@ import { useAuth } from '@/contexts/auth-context'
 import { useWorkspace } from '@/contexts/workspace-context'
 import { useCollectionFilter } from '@/contexts/collection-filter-context'
 import { formatCurrency, ltrAmount } from '@/lib/format'
-import { transactionOrderDate } from '@/lib/transaction-order-date'
 import { shouldShowPendingBadge } from '@/lib/transaction-status'
 import { isTransferTransaction } from '@/lib/transaction-transfer'
 import { readCalendarDateBasis } from '@/lib/transaction-calendar'
@@ -308,15 +305,18 @@ export default function TransactionsPage() {
   // Last URL query we synced from, to tell a genuine navigation apart from the
   // initial mount (and from StrictMode's double-invoke, which repeats the same
   // value). Starts null so the first run is recognized as the initial mount.
-  const [previousSearch, setPreviousSearch] = useState<string | null>(null)
+  const prevSearchRef = useRef<string | null>(null)
 
   // Sync state from URL when navigating (e.g. from the command palette) while
   // the page is already mounted. Typing in the search box does not touch the
-  // URL, so this synchronization only runs on genuine navigation events.
-  const search = searchParams.toString()
-  if (previousSearch !== search) {
-    const isInitial = previousSearch === null
-    setPreviousSearch(search)
+  // URL, so this effect only fires on genuine navigation events.
+  useEffect(() => {
+    const search = searchParams.toString()
+    // Skip re-runs with an unchanged query (e.g. StrictMode's second mount),
+    // so they can't override the initial current-month default.
+    if (prevSearchRef.current === search) return
+    const isInitial = prevSearchRef.current === null
+    prevSearchRef.current = search
 
     const nextQ = searchParams.get('q') ?? ''
     setViewMode(searchParams.get('view') === 'calendar' ? 'calendar' : 'list')
@@ -333,6 +333,7 @@ export default function TransactionsPage() {
     setFilterFlag(parseFlagFilter(searchParams.get('flagged')))
     setFilterReimbursement(parseReimbursementFilter(searchParams.get('reimbursement')))
     const urlHideIgnored = searchParams.get('hide_ignored')
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- upstream's effect, kept as written so syncs stay clean
     if (urlHideIgnored !== null) setHideIgnored(urlHideIgnored === 'true')
     setOnlyUnread(searchParams.get('unread_only') === 'true')
     const categories = searchParams.get('category_id');
@@ -357,7 +358,7 @@ export default function TransactionsPage() {
     setFilterMinAmount(searchParams.get('min_amount') ?? '');
     setFilterMaxAmount(searchParams.get('max_amount') ?? '');
     setPage(1)
-  }
+  }, [searchParams])
 
   // Keep the URL in sync with the current filters, so that the current page can be
   // refreshed, bookmarked or shared.
@@ -426,20 +427,17 @@ export default function TransactionsPage() {
     return () => { if (debounceRef.current) clearTimeout(debounceRef.current) }
   }, [searchInput])
 
-  const selectionFilter = JSON.stringify([page, filterAccountIds, filterCategoryIds, filterUncategorized, filterPayee, filterType, filterStatus, filterFrom, filterTo, filterMinAmount, filterMaxAmount, searchQuery])
-  const [previousSelectionFilter, setPreviousSelectionFilter] = useState(selectionFilter)
-  if (selectionFilter !== previousSelectionFilter) {
-    setPreviousSelectionFilter(selectionFilter)
+  // Clear selection on page/filter change
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- upstream's effect, kept as written so syncs stay clean
     setSelectedIds(new Set())
     setLastSelectedId(null)
     setBulkCategory('')
   }, [page, filterAccountIds, filterLinkedCardIds, filterCategoryIds, filterUncategorized, filterPayee, filterType, filterStatus, filterFlag, filterReimbursement, filterFrom, filterTo, filterMinAmount, filterMaxAmount, searchQuery, onlyUnread])
 
-  const calendarFilter = `${viewMode}:${filterAccountIds.length}`
-  const [previousCalendarFilter, setPreviousCalendarFilter] = useState<string | null>(null)
-  if (calendarFilter !== previousCalendarFilter) {
-    setPreviousCalendarFilter(calendarFilter)
+  useEffect(() => {
     if (viewMode === 'calendar') {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- upstream's effect, kept as written so syncs stay clean
       setFilterAccountIds((prev) => prev.length > 1 ? [] : prev)
       // The calendar ignores the card filter, so a card arriving from a link
       // must not linger here and narrow the export.
@@ -450,12 +448,11 @@ export default function TransactionsPage() {
     }
   }, [viewMode, filterAccountIds.length, filterLinkedCardIds.length])
 
-  // A new selection can reuse the same bulk category.
-  const [categorySelection, setCategorySelection] = useState(selectedIds)
-  if (categorySelection !== selectedIds) {
-    setCategorySelection(selectedIds)
+  // Reset bulk category when selection changes so the same category can be re-applied
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- upstream's effect, kept as written so syncs stay clean
     setBulkCategory('')
-  }
+  }, [selectedIds])
 
   // Scroll to and flash a highlighted row after navigation (e.g. opened via
   // the command palette). Re-runs whenever highlightId or the current data
@@ -547,6 +544,7 @@ export default function TransactionsPage() {
       void refetch()
       return
     }
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- upstream's effect, kept as written so syncs stay clean
     setPage(lastPage)
   }, [data, isSuccess, isFetchedAfterMount, fetchStatus, limit, page, refetch])
 
@@ -558,6 +556,7 @@ export default function TransactionsPage() {
   useEffect(() => {
     if (!data) return
     const visible = new Set(data.items.map((tx) => tx.id))
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- upstream's effect, kept as written so syncs stay clean
     setSelectedIds((prev) => {
       if (prev.size === 0) return prev
       const next = new Set([...prev].filter((id) => visible.has(id)))
@@ -990,8 +989,16 @@ export default function TransactionsPage() {
     setCreateRuleOpen(true)
   }
 
+  const toggleSelect = (id: string, isShiftKey: boolean = false) => {
+    setSelectedIds(prev =>
+      calculateRangeSelection(prev, lastSelectedId, id, filteredItems, isShiftKey, tx => !tx.is_shared)
+    )
+    setLastSelectedId(id)
+  }
+
   // Tag filtering is now applied server-side, so the visible list and the
   // page count both reflect the same filtered total — issue #88.
+  // eslint-disable-next-line react-hooks/preserve-manual-memoization -- upstream's memo, kept as written so syncs stay clean
   const filteredItems = useMemo(() => data?.items ?? [], [data?.items])
   const selectableItems = filteredItems.filter(tx => !tx.is_shared)
 
@@ -1017,7 +1024,8 @@ export default function TransactionsPage() {
       current.items.push(tx)
     }
     return groups
-  }, [filteredItems, dateLocale, isAccrual])
+  // eslint-disable-next-line react-hooks/preserve-manual-memoization -- upstream's memo, kept as written so syncs stay clean
+  }, [filteredItems, dateLocale])
 
   // Pre-resolve accounts into a Map for O(1) lookup in the mobile card view
   const accountById = useMemo(() => {
@@ -1029,13 +1037,6 @@ export default function TransactionsPage() {
   // list filtered to one open account that account is the one meant (#460).
   const filteredAccount = filterAccountIds.length === 1 ? accountById.get(filterAccountIds[0]) : undefined
   const newTransactionAccountId = filteredAccount && !filteredAccount.is_closed ? filteredAccount.id : undefined
-
-  const toggleSelect = (id: string, isShiftKey: boolean = false) => {
-    setSelectedIds(prev =>
-      calculateRangeSelection(prev, lastSelectedId, id, filteredItems, isShiftKey, tx => !tx.is_shared)
-    )
-    setLastSelectedId(id)
-  }
 
   const toggleSelectAll = () => {
     if (!selectableItems.length) return
@@ -1133,7 +1134,6 @@ export default function TransactionsPage() {
     }
 
     const isTransferCategoryChange =
-      isTransferTransaction(editingTx) &&
       !!editingTx.transfer_pair_id &&
       Object.prototype.hasOwnProperty.call(data, 'category_id') &&
       data.category_id !== editingTx.category_id
@@ -1290,16 +1290,11 @@ export default function TransactionsPage() {
     // Match the amount/attachments body cells' pe-5 so right-aligned
     // headers line up with their values (issue #161 polish).
     const padX = col.align === 'right' ? 'pe-5' : ''
-    const mobileClass = col.id === 'description'
-      ? 'max-md:!w-auto max-md:!min-w-0'
-      : col.id === 'amount'
-        ? 'max-md:!w-28 max-md:!min-w-28'
-        : 'max-md:hidden'
     return (
       <TableHead
         key={col.id}
         style={{ width: grid.widthOf(col.id), minWidth: grid.widthOf(col.id) }}
-        className={`relative text-xs font-medium text-muted-foreground py-3 ${alignClass} ${padX} ${mobileClass}`}
+        className={`relative text-xs font-medium text-muted-foreground py-3 ${alignClass} ${padX}`}
         onClick={() => { if (col.sortable) grid.toggleSort(col.id) }}
       >
         <div className={`flex items-center gap-1 ${justify} ${cursorClass}`}>
@@ -1373,8 +1368,6 @@ export default function TransactionsPage() {
     const showInlineTags = !grid.isVisible('tags')
     const noteText = tx.notes ? stripHashtags(tx.notes) : ''
     const noteTags = tx.notes ? parseHashtags(tx.notes) : []
-    const account = accountsList?.find((a) => a.id === tx.account_id)
-    const accountName = account ? getAccountName(account) : null
     // A long group or author name truncates inside its badge, so the label
     // doubles as its own tooltip and stays readable on hover.
     const groupBadgeLabel = tx.group_id
@@ -1388,7 +1381,7 @@ export default function TransactionsPage() {
           })
       : ''
     return (
-      <div className="flex min-w-0 items-center gap-2 md:gap-3">
+      <div className="flex items-center gap-2 md:gap-3">
         <TransactionCategoryIcon tx={tx} size="lg" />
         <div className="min-w-0 flex-1">
           {/* The column has a fixed width, so a row carrying several badges
@@ -1401,7 +1394,7 @@ export default function TransactionsPage() {
               the column can be dragged down to 41px, narrower than a single
               badge, and there the badges clip at the cell edge instead. */}
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 overflow-hidden">
-            <p className="max-w-full text-sm font-semibold text-foreground truncate" title={tx.description}>{tx.description}</p>
+            <p className="max-w-full text-sm font-semibold text-foreground truncate">{tx.description}</p>
             {tx.group_id && (
               <span
                 className="inline-flex max-w-full items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-violet-700 bg-violet-50 border border-violet-200 dark:bg-violet-950/40 dark:text-violet-300 dark:border-violet-900 px-1.5 py-0.5 rounded-full"
@@ -1452,7 +1445,6 @@ export default function TransactionsPage() {
                 </span>
               </Link>
             ))}
-            <ReimbursementBadge transaction={tx} />
             {/* The label and the two icons keep their size, so that a
                 narrow column shortens the counterpart account name and
                 not the word that says what the badge is. Past the point
@@ -1535,15 +1527,14 @@ export default function TransactionsPage() {
               </span>
             )}
             {tx.installment_number != null && tx.total_installments != null && (
-              <Badge
-                variant="warning"
-                className="shrink-0 px-1.5 py-0.5 text-[10px] font-bold tabular-nums"
+              <span
+                className="inline-flex shrink-0 items-center text-[10px] font-bold tabular-nums text-amber-700 dark:text-amber-400 bg-amber-100 dark:bg-amber-500/20 border border-amber-200 dark:border-amber-500/30 px-1.5 py-0.5 rounded-full"
                 title={tx.installment_total_amount != null
                   ? t('transactions.installmentTooltip', { count: tx.total_installments, total: tx.installment_total_amount })
                   : undefined}
               >
                 {tx.installment_number}/{tx.total_installments}
-              </Badge>
+              </span>
             )}
             {shouldShowPendingBadge(tx) && (
               <span
@@ -1557,7 +1548,7 @@ export default function TransactionsPage() {
               id={tx.id}
               status={tx.status}
               source={tx.source}
-              canWrite={canWrite && !tx.is_shared}
+              canWrite={canWrite}
               onPostToday={(id) => postTodayMutation.mutate(id)}
             />
             {(tx.attachment_count ?? 0) > 0 && (
@@ -1565,10 +1556,6 @@ export default function TransactionsPage() {
             )}
           </div>
           <ReportingDateBadge tx={tx} locale={dateLocale} />
-          <p className="mt-0.5 truncate text-xs text-muted-foreground md:hidden" title={accountName ?? undefined}>
-            {new Date((tx.reporting_date_override ?? tx.date) + 'T00:00:00').toLocaleDateString(dateLocale)}
-            {accountName ? ` · ${accountName}` : ''}
-          </p>
           {showInlineDate && (
             <p className="text-xs text-muted-foreground mt-0.5">{new Date(listDate(tx) + 'T00:00:00').toLocaleDateString(dateLocale)}</p>
           )}
@@ -1601,11 +1588,6 @@ export default function TransactionsPage() {
     const widthStyle = { width: grid.widthOf(col.id), minWidth: grid.widthOf(col.id) }
     const alignClass = col.align === 'right' ? 'text-end' : ''
     const baseClass = `py-2.5 ${alignClass}`
-    const mobileClass = col.id === 'description'
-      ? 'max-md:!w-auto max-md:!min-w-0'
-      : col.id === 'amount'
-        ? 'max-md:!w-28 max-md:!min-w-28'
-        : 'max-md:hidden'
     switch (col.id) {
       case 'date':
         return (
@@ -1615,7 +1597,7 @@ export default function TransactionsPage() {
         )
       case 'description':
         return (
-          <TableCell key={col.id} style={widthStyle} className={`${baseClass} ${mobileClass} max-w-0 overflow-hidden ps-2`}>
+          <TableCell key={col.id} style={widthStyle} className={`${baseClass} ps-2 max-w-0`}>
             {renderDescriptionCell(tx)}
           </TableCell>
         )
@@ -1628,11 +1610,11 @@ export default function TransactionsPage() {
       case 'account': {
         const acc = accountsList?.find((a) => a.id === tx.account_id)
         return (
-          <TableCell key={col.id} style={widthStyle} className={`${baseClass} ${mobileClass} max-w-0 overflow-hidden text-sm text-muted-foreground`}>
+          <TableCell key={col.id} style={widthStyle} className={`${baseClass} text-sm text-muted-foreground`}>
             {acc ? (
               <span className="flex items-center gap-2 min-w-0">
                 <AccountIcon account={acc} size="sm" />
-                <span className="truncate" title={getAccountName(acc)}>{getAccountName(acc)}</span>
+                <span className="truncate">{getAccountName(acc)}</span>
               </span>
             ) : (
               <span className="text-muted-foreground">—</span>
@@ -1642,22 +1624,20 @@ export default function TransactionsPage() {
       }
       case 'amount':
         return (
-          <TableCell key={col.id} style={widthStyle} className={`${baseClass} ${mobileClass} pe-5`}>
+          <TableCell key={col.id} style={widthStyle} className={`${baseClass} pe-5`}>
             {renderAmountCell(tx)}
           </TableCell>
         )
       case 'payee':
         return (
-          <TableCell key={col.id} style={widthStyle} className={`${baseClass} ${mobileClass} max-w-0 overflow-hidden text-sm text-muted-foreground`}>
-            {tx.payee_name ?? tx.payee ? (
-              <span className="block truncate" title={tx.payee_name ?? tx.payee ?? undefined}>{tx.payee_name ?? tx.payee}</span>
-            ) : <span className="text-muted-foreground">—</span>}
+          <TableCell key={col.id} style={widthStyle} className={`${baseClass} text-sm text-muted-foreground`}>
+            {tx.payee_name ?? tx.payee ?? <span className="text-muted-foreground">—</span>}
           </TableCell>
         )
       case 'notes': {
         const text = tx.notes ? stripHashtags(tx.notes) : ''
         return (
-          <TableCell key={col.id} style={widthStyle} className={`${baseClass} ${mobileClass} max-w-0 truncate text-xs italic text-muted-foreground`} title={text || undefined}>
+          <TableCell key={col.id} style={widthStyle} className={`${baseClass} text-xs text-muted-foreground italic max-w-0 truncate`}>
             {text || <span className="not-italic">—</span>}
           </TableCell>
         )
@@ -1665,7 +1645,7 @@ export default function TransactionsPage() {
       case 'tags': {
         const tags = tx.notes ? parseHashtags(tx.notes) : []
         return (
-          <TableCell key={col.id} style={widthStyle} className={`${baseClass} ${mobileClass}`}>
+          <TableCell key={col.id} style={widthStyle} className={baseClass}>
             {tags.length === 0 ? (
               <span className="text-muted-foreground">—</span>
             ) : (
@@ -1686,7 +1666,7 @@ export default function TransactionsPage() {
       }
       case 'attachments':
         return (
-          <TableCell key={col.id} style={widthStyle} className={`${baseClass} ${mobileClass} pe-5 text-sm text-muted-foreground tabular-nums`}>
+          <TableCell key={col.id} style={widthStyle} className={`${baseClass} pe-5 text-sm text-muted-foreground tabular-nums`}>
             {(tx.attachment_count ?? 0) > 0 ? (
               <span className="inline-flex items-center gap-1 justify-end w-full">
                 <Paperclip size={12} />{tx.attachment_count}
@@ -1696,7 +1676,7 @@ export default function TransactionsPage() {
         )
       case 'type':
         return (
-          <TableCell key={col.id} style={widthStyle} className={`${baseClass} ${mobileClass} text-sm`}>
+          <TableCell key={col.id} style={widthStyle} className={`${baseClass} text-sm`}>
             <span className={tx.type === 'credit' ? 'text-emerald-600' : 'text-rose-500'}>
               {tx.type === 'credit' ? t('transactions.typeIncome') : t('transactions.typeExpense')}
             </span>
@@ -1704,7 +1684,7 @@ export default function TransactionsPage() {
         )
       case 'status':
         return (
-          <TableCell key={col.id} style={widthStyle} className={`${baseClass} ${mobileClass} text-sm text-muted-foreground capitalize`}>
+          <TableCell key={col.id} style={widthStyle} className={`${baseClass} text-sm text-muted-foreground capitalize`}>
             {tx.status === 'pending'
               ? t('transactions.statusPending')
               : t('transactions.statusPosted')}
