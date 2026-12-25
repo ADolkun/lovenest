@@ -295,13 +295,13 @@ class TestInstallmentSeriesCreate:
     def test_rejects_single_installment(self):
         with pytest.raises(ValidationError):
             InstallmentSeriesCreate.model_validate(
-                {"base": self.BASE, "installments": 1}
+                {"base": self.BASE, "installments": 1}  # pyrefly: ignore[bad-argument-type] -- the refused value is the test
             )
 
     def test_rejects_too_many_installments(self):
         with pytest.raises(ValidationError):
             InstallmentSeriesCreate.model_validate(
-                {"base": self.BASE, "installments": 361}
+                {"base": self.BASE, "installments": 361}  # pyrefly: ignore[bad-argument-type] -- the refused value is the test
             )
 
     def test_rejects_negative_base_amount(self):

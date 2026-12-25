@@ -26,14 +26,13 @@ class User(SQLAlchemyBaseUserTableUUID, Base):
         # `email: str`) under its own TYPE_CHECKING branch, so checkers can't
         # see them as SQLAlchemy `Mapped` attributes (`.ilike()`, `.in_()`, ...).
         # Re-annotate them here so type checkers treat them as real mapped
-        # columns everywhere. pyrefly's bad-override on each line is a false
-        # positive: at runtime the mixin's columns are `Mapped` too.
-        id: Mapped[uuid.UUID]  # pyrefly: ignore[bad-override]
-        email: Mapped[str]  # pyrefly: ignore[bad-override]
-        hashed_password: Mapped[str]  # pyrefly: ignore[bad-override]
-        is_active: Mapped[bool]  # pyrefly: ignore[bad-override]
-        is_superuser: Mapped[bool]  # pyrefly: ignore[bad-override]
-        is_verified: Mapped[bool]  # pyrefly: ignore[bad-override]
+        # columns everywhere.
+        id: Mapped[uuid.UUID]
+        email: Mapped[str]
+        hashed_password: Mapped[str]
+        is_active: Mapped[bool]
+        is_superuser: Mapped[bool]
+        is_verified: Mapped[bool]
 
     # A change of login address an administrator asked for, waiting for the
     # person whose account it is to accept it (ADR 0042, #556). The address is

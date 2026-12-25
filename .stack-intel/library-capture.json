@@ -85,7 +85,7 @@
   }
  ],
  "distributions": {
-  "fastapi": "0.162.0",
+  "fastapi": "0.168.3",
   "fastapi-users": "15.0.5"
  },
  "format": 1,
