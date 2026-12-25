@@ -22,14 +22,15 @@ D8='[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'
 D6='[0-9][0-9][0-9][0-9][0-9][0-9]'
 part=
 sleeper=
+notified_on=
 
 log() {
   printf '[%s] %s\n' "$(date)" "$*" >>"$LOG"
   if [ -t 2 ]; then printf '%s\n' "$*" >&2; fi
 }
 
-# Names of one set, newest first. Only the exact names this script writes, so a
-# file someone saved by hand is never counted or removed.
+# Only the exact names this script writes, so a file someone saved by hand is
+# never counted or removed.
 newest_first() {
   local f
   for f in "$BACKUP_DIR"/$1-$D8-$D6.$2; do
@@ -132,8 +133,10 @@ notify_if_stale() {
     break
   done < <(newest_first securo-db sql.gz)
   today=$(date +%F)
-  [ "$(cat "$stamp" 2>/dev/null)" != "$today" ] || return 0
-  if osascript -e 'display notification "No good database backup for more than 36 hours. Open OrbStack and start Lovenest so one can be taken." with title "Lovenest backup"' 2>>"$LOG"; then
+  # notified_on also holds it when the stamp cannot be written, as on a full disk.
+  [ "$notified_on" != "$today" ] && [ "$(cat "$stamp" 2>/dev/null)" != "$today" ] || return 0
+  if osascript -e 'display notification "No good database backup for more than 36 hours. Open OrbStack and start Lovenest, or see backups/backup.log." with title "Lovenest backup"' 2>>"$LOG"; then
+    notified_on=$today
     printf '%s\n' "$today" >"$stamp"
     log "notified: no good dump for more than 36 hours"
   else
@@ -188,7 +191,9 @@ main() {
   archive extras "$EXTRAS_DIR" .env app.py tax_engine.py index.html Dockerfile docker-compose.extras.yml \
     requirements.txt || status=1
 
-  deadline=$((SECONDS + $(seconds_until_next_run)))
+  # A minute early: stopping a hung dump takes a few seconds, and a run still
+  # going at the next scheduled time would swallow that one.
+  deadline=$((SECONDS + $(seconds_until_next_run) - 60))
   until dump_database; do
     notify_if_stale
     if [ $((SECONDS + RETRY_SECONDS)) -ge "$deadline" ]; then

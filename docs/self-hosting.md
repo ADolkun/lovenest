@@ -93,28 +93,36 @@ password rather than changing `.env` alone to rotate it.
 ## Nightly backup (macOS)
 
 `tools/backup/backup.sh` writes a database dump, the deployment config (`.env`,
-the Compose file, `secrets/`) and the companion app's files to `backups/`, and
-keeps 14 of each. Schedule it daily with a launchd agent, or run it by hand with
+the Compose file, `secrets/`) and the files of a companion app, kept in a folder
+named lovenest-extras beside the clone (a missing one is logged as an error), to
+`backups/`, and keeps 14 of each. Schedule it daily with a launchd agent, or run it by hand with
 `/bin/bash tools/backup/backup.sh`. While the database does not answer it keeps
-trying until the next scheduled time (`02:30`); it never starts OrbStack or the
-containers. It shows a notification when the newest good dump is over 36 hours
-old, and `backups/backup.log` says what happened. The `LOVENEST_*` variables at
-the top of the script change the folders and timings. Uploaded attachments are
-not in these backups.
+trying until the next scheduled time, which it takes to be `02:30`; it never
+starts OrbStack or the containers. It shows a notification when the newest good
+dump is over 36 hours old, and `backups/backup.log` says what happened. The
+`LOVENEST_*` variables at the top of the script change the folders and timings.
+Uploaded attachments are not in these backups.
 
-To restore a dump, which **replaces everything in the current database**, check
-the file, stop the app, and load it into an empty database:
+To restore a dump, which **replaces everything in the current database**, paste
+the whole block. It stops at the first failure, and drops the current database
+only after the dump has loaded beside it. On a new machine, first unpack a
+config archive into the clone with `tar xzf backups/securo-config-….tgz`.
 
 ```bash
-dump=backups/securo-db-YYYYMMDD-HHMMSS.sql.gz
-gzip -t "$dump"
-docker compose -f docker-compose.prod.yml --profile '*' stop
-docker compose -f docker-compose.prod.yml up -d --wait db
-docker compose -f docker-compose.prod.yml exec -T db dropdb -U postgres --force securo
-docker compose -f docker-compose.prod.yml exec -T db createdb -U postgres securo
-gunzip -c "$dump" | docker compose -f docker-compose.prod.yml exec -T db \
-  psql -U postgres -d securo -q -v ON_ERROR_STOP=1 --single-transaction
-tools/deploy/deploy.sh
+(
+  set -euo pipefail
+  dump=backups/securo-db-YYYYMMDD-HHMMSS.sql.gz
+  gunzip -c "$dump" | tail -n 8 | grep -xF -- '-- PostgreSQL database dump complete' >/dev/null
+  compose() { docker compose -f docker-compose.prod.yml "$@"; }
+  compose --profile '*' stop
+  compose up -d --wait db
+  compose exec -T db dropdb -U postgres --if-exists --force securo_restore
+  compose exec -T db createdb -U postgres securo_restore
+  gunzip -c "$dump" | compose exec -T db psql -U postgres -d securo_restore -q -v ON_ERROR_STOP=1 --single-transaction
+  compose exec -T db dropdb -U postgres --if-exists --force securo
+  compose exec -T db psql -U postgres -q -c 'ALTER DATABASE securo_restore RENAME TO securo'
+  tools/deploy/deploy.sh
+)
 ```
 
 ## Optional rebuild after pulls

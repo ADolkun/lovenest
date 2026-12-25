@@ -1,7 +1,7 @@
 """Nightly backup checks on a scratch folder, with a fake `docker` and `osascript`.
 
 Run with `python3 -I tools/backup/test_backup.py`. No Docker daemon, real backup folder or
-notification is reached. LOVENEST_TEST_BASH picks another bash than /bin/bash, which launchd uses.
+notification is reached.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import override
 
 SCRIPT = Path(__file__).resolve().with_name("backup.sh")
-BASH = os.environ.get("LOVENEST_TEST_BASH", "/bin/bash")
+BASH = "/bin/bash"
 FOOTER = "--\n-- PostgreSQL database dump complete\n--\n\n\\unrestrict abc123\n\n"
 DUMP = f"CREATE TABLE t (id int);\n{FOOTER}"
 EXTRAS = (
@@ -44,7 +44,7 @@ case $mode in
   ok) cat >>"$FAKE/docker.stdin"; cat "$FAKE/dump.sql" ;;
   cut) echo 'CREATE TABLE t (id int);' ;;
   broken) echo 'CREATE TABLE t (id int);'; cat "$FAKE/dump.sql"; exit 1 ;;
-  hang) echo 'CREATE TABLE t (id int);'; exec sleep 30 ;;
+  hang) echo 'CREATE TABLE t (id int);'; exec sleep 300 ;;
   *) echo 'service "db" is not running' >&2; exit 1 ;;
 esac
 """
@@ -151,6 +151,10 @@ class BackupTest(unittest.TestCase):
         os.utime(path, (then, then))
         return path
 
+    def run_to_give_up(self) -> subprocess.CompletedProcess[str]:
+        """One attempt: the next one would fall after the scheduled time."""
+        return self.run_backup(LOVENEST_BACKUP_UNTIL=clock(2), LOVENEST_BACKUP_RETRY_SECONDS="600")
+
     def test_waits_for_the_database_then_keeps_one_private_dump(self) -> None:
         self.plan("down", "down", "ok")
         result = self.run_backup()
@@ -178,16 +182,25 @@ class BackupTest(unittest.TestCase):
         self.plan("down", "ok")
         self.assertEqual(self.run_backup(LOVENEST_BACKUP_UNTIL="02:30").returncode, 0, self.log())
 
-    def test_a_hung_last_attempt_does_not_run_into_the_next_night(self) -> None:
-        self.freeze_clock("02 29 59")
+    def test_a_hung_last_attempt_ends_before_the_next_night(self) -> None:
+        # 65 seconds to go, more than run_backup's own limit of 60.
+        self.freeze_clock("02 28 55")
         self.plan("hang")
         result = self.run_backup(LOVENEST_BACKUP_UNTIL="02:30")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("ERROR", self.log()[-1])
 
+    def test_a_stamp_that_cannot_be_written_still_notifies_once(self) -> None:
+        self.freeze_clock("02 28 55")
+        (self.backups / ".notified").mkdir(parents=True)
+        self.plan("down")
+        self.run_backup(LOVENEST_BACKUP_UNTIL="02:30")
+        self.assertGreater(len((self.fake / "docker.calls").read_text().splitlines()), 1)
+        self.assertEqual(len(self.notifications()), 1)
+
     def test_gives_up_before_the_next_night_with_an_error_last(self) -> None:
         self.plan("down")
-        result = self.run_backup(LOVENEST_BACKUP_UNTIL=clock(2), LOVENEST_BACKUP_RETRY_SECONDS="600")
+        result = self.run_to_give_up()
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.dumps(), [])
         self.assertIn("ERROR", self.log()[-1])
@@ -197,7 +210,7 @@ class BackupTest(unittest.TestCase):
         for mode in ("cut", "broken"):
             with self.subTest(mode=mode):
                 self.plan(mode)
-                result = self.run_backup(LOVENEST_BACKUP_UNTIL=clock(2), LOVENEST_BACKUP_RETRY_SECONDS="600")
+                result = self.run_to_give_up()
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(self.dumps(), [])
                 self.assertEqual(list(self.backups.glob(".*.part")), [])
@@ -233,7 +246,7 @@ class BackupTest(unittest.TestCase):
         for day in range(1, 21):
             self.seed(f"securo-db-202602{day:02}-023000.sql.gz", "")
         self.plan("down")
-        self.run_backup(LOVENEST_BACKUP_UNTIL=clock(2), LOVENEST_BACKUP_RETRY_SECONDS="600")
+        self.run_to_give_up()
         self.assertTrue(good.exists())
 
     def test_a_second_copy_ends_at_once(self) -> None:
@@ -265,9 +278,11 @@ class BackupTest(unittest.TestCase):
     def test_old_backups_notify_once_a_day(self) -> None:
         self.seed("securo-db-20260101-023000.sql.gz", age_hours=37)
         self.seed("securo-db-20260102-023000.sql.gz", "", age_hours=1)
+        damaged = self.seed("securo-db-20260103-023000.sql.gz")
+        damaged.write_bytes(damaged.read_bytes()[:-4])
         self.plan("down", "down", "down")
         for _ in range(2):
-            self.run_backup(LOVENEST_BACKUP_UNTIL=clock(2), LOVENEST_BACKUP_RETRY_SECONDS="600")
+            self.run_to_give_up()
         [message] = self.notifications()
         self.assertIn("display notification", message)
         self.assertIn("36 hours", message)
@@ -275,7 +290,7 @@ class BackupTest(unittest.TestCase):
     def test_no_notification_while_a_dump_is_recent_or_succeeds(self) -> None:
         self.seed("securo-db-20260101-023000.sql.gz", age_hours=35)
         self.plan("down")
-        self.run_backup(LOVENEST_BACKUP_UNTIL=clock(2), LOVENEST_BACKUP_RETRY_SECONDS="600")
+        self.run_to_give_up()
         os.utime(self.backups / "securo-db-20260101-023000.sql.gz", (0, 0))
         self.plan("ok")
         self.assertEqual(self.run_backup().returncode, 0)
