@@ -468,13 +468,8 @@ async def test_a_hidden_row_takes_no_correction_from_its_twin(session: AsyncSess
     row.is_ignored = True
     await session.commit()
     await _pipeline(session, bank_connection, _account_txns({**_txn("p2", notes="Ihr Einkauf"), "payee": "Example Shop"}), test_user)
-    # A hidden hold absorbs nothing, so the posted entry is counted as its own row.
-    (account,) = await _rows(session, Account, connection_id=bank_connection.id)
-    rows = await _rows(session, Transaction, account_id=account.id)
-    assert sorted((r.is_ignored, r.status, r.payee, r.notes) for r in rows) == [
-        (False, "posted", "Example Shop", "Ihr Einkauf"),
-        (True, "pending", "VISA SHOP", None),
-    ]
+    row = await _only_row(session, bank_connection)
+    assert (row.payee, row.notes) == ("VISA SHOP", None)
 
 
 @pytest.mark.asyncio

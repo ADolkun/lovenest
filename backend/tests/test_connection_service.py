@@ -3093,7 +3093,7 @@ async def test_sync_connection_rules_skip_an_ignored_twin(
     rows = await _account_rows(session, account_id)
     assert [
         (row.id, row.status, row.is_ignored, row.category_id, row.notes) for row in rows
-    ] == [(held_id, "pending", True, None, None)]
+    ] == [(held_id, "posted", True, None, None)]
 
 
 @pytest.mark.asyncio
@@ -13388,6 +13388,10 @@ async def test_enable_banking_legacy_rekey_preserves_frozen_pending_row(
         Transaction.account_id == account.id, Transaction.source == "sync",
     )))
     assert rows == [row]
+    if user_edit == "ignored":
+        # A hold the user hid settles: the new id, its figures untouched.
+        assert row.raw_data["booking_date"] == "2026-08-23"
+        before |= {"external_id": incoming.external_id, "status": "posted", "raw_data": row.raw_data}
     assert {field: getattr(row, field) for field in fields} == before
 
 
@@ -14832,3 +14836,56 @@ def test_a_pending_row_is_frozen_only_by_a_date_its_payload_does_not_give(
     )
 
     assert _sync_row_is_frozen(row, "enable_banking") is frozen
+
+
+@pytest.mark.parametrize(
+    ("holds", "posted_ids", "expected"),
+    [
+        (["by-user"], ["b1"], [("b1", "posted", True)]),
+        (["by-user"], ["b1", "b2"], [("b1", "posted", True), ("b2", "posted", False)]),
+        (["retired"], ["b1"], [("b1", "posted", False), ("h0", "pending", True)]),
+        (["by-user", "visible"], ["b1"], [("b1", "posted", False), ("h0", "pending", True)]),
+    ],
+    ids=["hidden-by-user", "hidden-absorbs-one", "retired-by-lifecycle", "visible-hold-first"],
+)
+async def test_sync_settles_onto_a_hidden_hold_only_when_the_user_hid_it(
+    session: AsyncSession, test_user, test_workspace, holds, posted_ids, expected,
+):
+    """A hold the user hid stays hidden when it posts under a new id. One the
+    pending lifecycle retired never swallows the entry that settles it."""
+    conn = await _make_connection(session, test_user.id, "Hidden Hold Bank")
+    provider = AsyncMock()
+    provider.refresh_credentials.return_value = {"token": "t"}
+    provider.get_accounts.return_value = [AccountData(
+        external_id="hold-acc", name="Checking", type="checking",
+        balance=Decimal("0"), currency="BRL",
+    )]
+
+    def entry(external_id: str, status: str) -> TransactionData:
+        return TransactionData(
+            external_id=external_id, description="CORNER MARKET 42", amount=Decimal("12.00"),
+            date=date(2026, 4, 20), type="debit", currency="BRL", status=status,
+        )
+
+    pending = [entry(f"h{index}", "pending") for index in range(len(holds))]
+    provider.get_transactions.return_value = pending
+    with patch("app.services.connection_service.get_provider", return_value=provider):
+        await sync_connection(session, conn.id, test_workspace.id, test_user.id)
+        for index, hold in enumerate(holds):
+            row = (await session.scalars(
+                select(Transaction).where(Transaction.external_id == f"h{index}")
+            )).one()
+            if hold == "visible":
+                continue
+            row.is_ignored = True
+            row.sync_metadata = {
+                "by-user": {"pending_manual_override": True, "pending_ignore_owned": False},
+                "retired": {"pending_ignore_owned": True, "pending_retired_at": "2026-04-19T00:00:00+00:00"},
+            }[hold]
+        await session.commit()
+        provider.get_transactions.return_value = [entry(external_id, "posted") for external_id in posted_ids]
+        for _ in range(2):
+            await sync_connection(session, conn.id, test_workspace.id, test_user.id)
+
+    rows = (await session.scalars(select(Transaction).where(Transaction.source == "sync"))).all()
+    assert sorted((row.external_id, row.status, row.is_ignored) for row in rows) == expected

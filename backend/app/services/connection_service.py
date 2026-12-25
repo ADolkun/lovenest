@@ -77,7 +77,10 @@ from app.models.transaction_split import TransactionSplit
 from app.models.transaction_category_line import TransactionCategoryLine
 from app.providers.base import TransactionCoverage
 from app.services.pending_transaction_service import (
-    pending_matches_bank_evidence, pending_recheck_since, reconcile_pending,
+    pending_matches_bank_evidence,
+    pending_recheck_since,
+    reconcile_pending,
+    retired_by_lifecycle,
 )
 from app.models.user import User
 from app.plugins.contract import SYNCED_TEXT, column_amount
@@ -5542,6 +5545,8 @@ async def _run_first_import(
                 matched_incoming_external_ids.add(txn_data.external_id)
                 if not _is_stale_pending_twin(synced_dup, txn_data):
                     claimed_booked_ids.add(synced_dup.id)
+                if _settle_hidden_hold(synced_dup, txn_data, connection_id=connection.id):
+                    continue
                 if _sync_row_is_frozen(synced_dup, connection.provider):
                     continue
                 settles = synced_dup.status == "pending" and txn_data.status == "posted"
@@ -7103,6 +7108,25 @@ def _keeps_stored_row(transaction: Transaction, txn_data, provider_name: str) ->
     ):
         return True  # A financial edit from before ownership markers.
     return _holds_authorization(transaction, txn_data, provider_name)
+
+
+def _settle_hidden_hold(
+    transaction: Transaction, txn_data, *, connection_id: uuid.UUID
+) -> bool:
+    """Post a hold the user hid onto its booked entry, leaving its figures alone.
+
+    It stays hidden under the new id, and no second entry can match it."""
+    if not (
+        transaction.is_ignored
+        and transaction.status == "pending"
+        and txn_data.status == "posted"
+        and not retired_by_lifecycle(transaction)
+    ):
+        return False
+    transaction.status = "posted"
+    transaction.source_connection_id = connection_id
+    _merge_sync_metadata(transaction, txn_data, replace_external_id=transaction.source == "sync")
+    return True
 
 
 def _move_external_id(transaction: Transaction, txn_data) -> None:
@@ -8732,6 +8756,14 @@ async def _find_synced_duplicate(
     if simplefin and txn_data.status == "pending":
         return None
 
+    def swallows(candidate: Transaction) -> bool:
+        # A retired authorization must not swallow the entry that settles it.
+        return (
+            txn_data.status == "posted"
+            and candidate.status == "pending"
+            and retired_by_lifecycle(candidate)
+        )
+
     # Enable Banking v0.16.3 refined its fallback id. An old key is found only
     # when the stored bank payload independently produces the new identity;
     # same-date rows with different counterparties stay separate.
@@ -8759,7 +8791,7 @@ async def _find_synced_duplicate(
                 .order_by(Transaction.created_at, Transaction.id)
             )
             for candidate in legacy_rows:
-                if matches_legacy_fallback(
+                if not swallows(candidate) and matches_legacy_fallback(
                     account_uid, candidate.external_id, candidate.raw_data, txn_data,
                     pending_to_posted=(
                         candidate.status == "pending" and txn_data.status == "posted"
@@ -8767,10 +8799,10 @@ async def _find_synced_duplicate(
                 ):
                     return candidate
 
-    def requires_legacy_match(candidate: Transaction) -> bool:
+    def must_not_claim(candidate: Transaction) -> bool:
         # A row recognised as legacy-keyed is only claimed by the payload check
         # above; no looser match may override its rejection.
-        return (
+        return swallows(candidate) or (
             legacy_account_uid is not None
             and candidate.source == "sync"
             and is_legacy_fallback(
@@ -8886,7 +8918,7 @@ async def _find_synced_duplicate(
                 continue
             if candidate.external_id and candidate.external_id.startswith("bill_charge:"):
                 continue
-            if requires_legacy_match(candidate):
+            if must_not_claim(candidate):
                 continue
             return _non_4b_match(candidate)
 
@@ -8895,7 +8927,7 @@ async def _find_synced_duplicate(
     # 3, which take the first row that fits and would cross equal purchases.
     if provider != "enable_banking" and allow_booked_dedup:
         matched_cand = await _rekey_match()
-        if matched_cand is not None and not requires_legacy_match(matched_cand):
+        if matched_cand is not None and not must_not_claim(matched_cand):
             return matched_cand
 
     # Path 2: pending↔posted twin on the same account/date/amount/type/currency. The
@@ -8926,13 +8958,12 @@ async def _find_synced_duplicate(
         Transaction.amount == txn_data.amount,
         Transaction.type == txn_data.type,
         Transaction.status != txn_data.status,
-        # A retired authorization must not swallow the entry that settles it.
-        Transaction.is_ignored.is_(False),
     )
     if resolved_currency is not None:
         path2_stmt = path2_stmt.where(Transaction.currency == resolved_currency)
     path2_rows = [] if simplefin else (await session.scalars(path2_stmt)).all()
-    for candidate in path2_rows:
+    # A hold the user hid takes the entry only when no visible row does.
+    for candidate in sorted(path2_rows, key=lambda row: row.is_ignored):
         if (
             candidate.external_id == txn_data.external_id
             and _tx_matches_feed(
@@ -8942,7 +8973,7 @@ async def _find_synced_duplicate(
             continue
         if candidate.external_id and candidate.external_id.startswith("bill_charge:"):
             continue
-        if requires_legacy_match(candidate):
+        if must_not_claim(candidate):
             continue
         # A pending row the provider still returns, cancelled ones included,
         # is an entry of its own, so only one that left the feed is matched
@@ -8993,7 +9024,7 @@ async def _find_synced_duplicate(
             )
         )
         for candidate in result.scalars():
-            if requires_legacy_match(candidate):
+            if must_not_claim(candidate):
                 continue
             if candidate.external_id and candidate.external_id.startswith("bill_charge:"):
                 continue
@@ -9032,7 +9063,7 @@ async def _find_synced_duplicate(
             path3_stmt = path3_stmt.where(Transaction.currency == resolved_currency)
         result = await session.execute(path3_stmt)
         for candidate in result.scalars():
-            if requires_legacy_match(candidate):
+            if must_not_claim(candidate):
                 continue
             if candidate.external_id and candidate.external_id.startswith("bill_charge:"):
                 continue
@@ -9133,7 +9164,7 @@ async def _find_synced_duplicate(
         for candidate in result.scalars():
             if candidate.external_id in incoming_external_ids:
                 continue
-            if not isinstance(candidate.raw_data, dict) or requires_legacy_match(candidate):
+            if not isinstance(candidate.raw_data, dict) or must_not_claim(candidate):
                 continue
             stored_date = entry_date(candidate.raw_data)
             if abs((candidate.date - txn_data.date).days) > 3 and (
@@ -9201,7 +9232,7 @@ async def _find_synced_duplicate(
         and live_external_ids is not None
     ):
         matched_cand = await _rekey_match()
-        if matched_cand is not None and not requires_legacy_match(matched_cand):
+        if matched_cand is not None and not must_not_claim(matched_cand):
             return matched_cand
 
     # Path 5: local import history from before the account was connected.
@@ -9227,7 +9258,7 @@ async def _find_synced_duplicate(
         session, account_id, txn_data, live_external_ids, incoming_batch,
     )
     if settled_hold is not None:
-        if requires_legacy_match(settled_hold):
+        if must_not_claim(settled_hold):
             return None
         if claimed_holds is not None:
             claimed_holds.add(settled_hold.id)
@@ -9240,7 +9271,7 @@ async def _find_synced_duplicate(
         session, account_id, txn_data, live_external_ids, claimed_booked_ids,
         incoming_batch,
     )
-    if scored_twin is None or requires_legacy_match(scored_twin):
+    if scored_twin is None or must_not_claim(scored_twin):
         return None
     return _non_4b_match(scored_twin)
 
@@ -12097,6 +12128,9 @@ async def _sync_connection(
                     matched_incoming_external_ids.add(txn_data.external_id)
                     if not _is_stale_pending_twin(synced_dup, txn_data):
                         claimed_booked_ids.add(synced_dup.id)
+                    if _settle_hidden_hold(synced_dup, txn_data, connection_id=connection.id):
+                        settled_pending_ids.add(txn_data.external_id)
+                        continue
                     if _sync_row_is_frozen(synced_dup, connection.provider):
                         continue
                     settles = synced_dup.status == "pending" and txn_data.status == "posted"
