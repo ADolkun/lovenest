@@ -16,7 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.recurring_transaction import RecurringTransaction
 from app.models.recurring_transaction_category_line import RecurringTransactionCategoryLine
-from app.services import dashboard_service
+from app.services import admin_service, dashboard_service
+from app.services.credit_card_service import compute_effective_date
 from app.services.recurring_transaction_service import get_month_summary
 from app.services.transaction_calendar_service import get_transaction_calendar
 from tests.test_query_filters import CATEGORY_KINDS, Book, Kind, seed_book
@@ -153,12 +154,15 @@ async def _calendar(session: AsyncSession, book: Book, day: date) -> tuple[Figur
     )
 
 
+async def _chart_changes(session: AsyncSession, book: Book, month: date) -> dict[int, Decimal]:
+    """The days on which the month's balance chart moves, and by how much."""
+    history = await dashboard_service.get_balance_history(session, book.workspace.id, book.user.id, month=month)
+    levels = [_money(history.opening_balance), *(_money(point.balance) for point in history.current)]
+    return {day: after - before for day, (before, after) in enumerate(itertools.pairwise(levels), 1) if after != before}
+
+
 async def _chart(session: AsyncSession, book: Book, day: date) -> Decimal:
-    history = await dashboard_service.get_balance_history(
-        session, book.workspace.id, book.user.id, month=day.replace(day=1)
-    )
-    before, after = (history.current[index].balance for index in (day.day - 2, day.day - 1))
-    return _money(after) - _money(before)
+    return (await _chart_changes(session, book, day.replace(day=1))).get(day.day, ZERO)
 
 
 async def _upcoming(session: AsyncSession, book: Book, day: date) -> Figures:
@@ -221,3 +225,37 @@ async def test_every_reader_counts_a_rule_as_its_posted_row_on_postgresql(
 ) -> None:
     async with postgres_sessions() as session:
         await _check(session)
+
+
+@pytest.mark.usefixtures("clean_db")
+async def test_the_balance_chart_dates_a_rule_as_its_pending_row_in_accrual_mode(session: AsyncSession) -> None:
+    """A purchase waits for its bill's due date, a payment moves the card on its own day."""
+    await admin_service.set_app_setting(session, "credit_card_accounting_mode", "accrual")
+    rules, rows = await seed_book(session), await seed_book(session)
+    plain = [rule for rule in RULES if len(rule.parts) == 1]
+    for book in (rules, rows):
+        book.accounts["credit_card"].statement_close_day = 5
+        book.accounts["credit_card"].payment_due_day = 25
+    for index, rule in enumerate(plain):
+        day, kind = _day(index), rule.kind
+        _add(session, rules, rule, day)
+        due = compute_effective_date(day, 5, 25) if kind.account == "credit_card" else day
+        session.add(
+            rows.row(
+                kind.account,
+                kind.type,
+                kind.category,
+                description=kind.description,
+                date=day,
+                effective_date=due,
+                status="pending",
+            )
+        )
+    await session.commit()
+
+    months = [_day(index).replace(day=1) for index in range(len(plain) + 2)]
+    wanted = {month: await _chart_changes(session, rows, month) for month in months}
+    found = {month: await _chart_changes(session, rules, month) for month in months}
+
+    assert {day for changes in wanted.values() for day in changes} == {10, 25}
+    assert found == wanted
