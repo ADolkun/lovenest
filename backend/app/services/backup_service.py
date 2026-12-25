@@ -18,7 +18,7 @@ from typing import Any, Optional
 import pyzipper
 from fastapi import HTTPException, status
 from pydantic import ValidationError
-from sqlalchemy import Date, DateTime, Numeric, delete, insert, or_, select, update
+from sqlalchemy import Date, DateTime, Numeric, and_, delete, insert, or_, select, update
 from sqlalchemy.dialects.postgresql import UUID as PgUUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1722,19 +1722,23 @@ async def _clear_workspace_entities(
             if values:
                 preserved_references.append(PreservedReference(Transaction, transaction.id, values))
 
+    # A settlement can sit in the payer's workspace and name a transaction in the
+    # receiver's. Each side's archive holds one end, so the link is kept from here.
+    crossing = []
     if "transactions" in name_set:
-        # A settlement of a group kept in another workspace names the receiver's transaction here.
-        ours = select(Transaction.id).where(Transaction.workspace_id == workspace_id)
+        crossing.append(and_(GroupSettlement.workspace_id != workspace_id, Transaction.workspace_id == workspace_id))
+    if "group_settlements" in name_set:
+        crossing.append(and_(GroupSettlement.workspace_id == workspace_id, Transaction.workspace_id != workspace_id))
+    if crossing:
         result = await session.execute(
-            select(GroupSettlement.id, GroupSettlement.receiver_transaction_id).where(
-                GroupSettlement.workspace_id != workspace_id,
-                GroupSettlement.receiver_transaction_id.in_(ours),
-            )
+            select(GroupSettlement.id, GroupSettlement.workspace_id, Transaction.id)
+            .join(Transaction, GroupSettlement.receiver_transaction_id == Transaction.id)
+            .where(or_(*crossing))
         )
         preserved_references.extend(
             PreservedReference(GroupSettlement, settlement_id, {"receiver_transaction_id": transaction_id})
-            for settlement_id, transaction_id in result.all()
-            if str(transaction_id) in archived_ids
+            for settlement_id, settled_in, transaction_id in result.all()
+            if str(settlement_id if settled_in == workspace_id else transaction_id) in archived_ids
         )
 
     preserve_invoice_payee = "payees" in name_set and "invoices" not in name_set
