@@ -501,7 +501,8 @@ def stamp_of(stamp: Optional[datetime]) -> Optional[int]:
     return (stamp - _EPOCH) // timedelta(microseconds=1)
 
 
-class SessionJWTStrategy(JWTStrategy[User, uuid.UUID]):
+# `Any` here and in `read_token`: the `UserProtocol` bound limitation of `UserDatabase`.
+class SessionJWTStrategy(JWTStrategy[Any, uuid.UUID]):
     """Session tokens that stop working once the password changes (ADR 0063).
 
     A bare JWT is valid until it expires, so a session someone else held went
@@ -524,7 +525,7 @@ class SessionJWTStrategy(JWTStrategy[User, uuid.UUID]):
         return generate_jwt(data, self.encode_key, self.lifetime_seconds, algorithm=self.algorithm)
 
     async def read_token(
-        self, token: Optional[str], user_manager: BaseUserManager[User, uuid.UUID]
+        self, token: str | None, user_manager: BaseUserManager[Any, uuid.UUID]
     ) -> Optional[User]:
         if token is None:
             return None
