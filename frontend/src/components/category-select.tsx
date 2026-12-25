@@ -58,8 +58,6 @@ export function CategorySelect({
   // lands; until then this keeps the trigger showing the new name.
   const [created, setCreated] = useState<Category | null>(null)
   const { t } = useTranslation()
-  const { className: contentClassName, style: contentStyle, ...popoverContentProps } = contentProps ?? {}
-
   // Read the context directly rather than through useWorkspace, so the
   // picker still renders (without creation) outside a workspace provider.
   const canWrite = useContext(WorkspaceContext)?.canWrite ?? false
@@ -121,7 +119,7 @@ export function CategorySelect({
       <PopoverContent
         align="start"
         {...contentProps}
-        className={cn('w-[var(--radix-popover-trigger-width)] p-0 overflow-hidden', contentProps?.className)}
+        className={cn('w-[var(--radix-popover-trigger-width)] max-h-[var(--radix-popover-content-available-height)] p-0 overflow-hidden', contentProps?.className)}
       >
         <CategoryPicker
           value={value}

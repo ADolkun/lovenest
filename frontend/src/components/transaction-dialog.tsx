@@ -855,6 +855,7 @@ function TransactionForm({
   const { enabled: documentAiEnabled, status: documentAiStatus } = useDocumentAiStatus()
   const [readingFile, setReadingFile] = useState(false)
   const formNow = useRef({ description, amount, date, categoryId })
+  // eslint-disable-next-line react-hooks/refs -- upstream's ref write, kept as written so syncs stay clean
   formNow.current = { description, amount, date, categoryId }
   const readCancelled = useRef(false)
   useEffect(() => {
@@ -1285,7 +1286,6 @@ function TransactionForm({
       setFxRate('')
     }
   }
-  const selectedAccountName = selectedAccount ? getAccountName(selectedAccount) : t('accounts.noAccount')
 
   return (
     <form
@@ -1960,7 +1960,7 @@ function TransactionForm({
           hideAmounts={hideAmounts}
         />
       )}
-      <div className={cn("grid gap-4", isSynced || !showPayees ? "grid-cols-1" : "grid-cols-2")}>
+      <div className={cn('grid grid-cols-1 gap-4', !isSynced && showPayees && 'sm:grid-cols-2')}>
         {showPayees && (
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
@@ -2140,11 +2140,6 @@ function TransactionForm({
         </label>
       )}
 
-      {/* A transfer never reaches P&L, and a shared row is the owner's to edit. */}
-      {transaction && !transaction.transfer_pair_id && !transaction.is_shared && (
-        <TransactionReimbursements transaction={transaction} />
-      )}
-
       {/* Manual bill-cycle override (issue #92). CC accounts only. Empty
           input = use auto bucketing (Pluggy bill_id when available, cycle
           math otherwise). Setting the date forces this tx into the bill
@@ -2271,7 +2266,7 @@ function TransactionForm({
             </label>
           </div>
           {isRecurring && recurringOn && (
-            <div className="grid grid-cols-2 gap-4 pt-1">
+            <div className="grid grid-cols-1 gap-4 pt-1 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor={`${id}-frequency`}>{t('recurring.frequency')}</Label>
                 <select
