@@ -135,7 +135,7 @@ requires-dist = [
     { name = "ast-grep-cli", specifier = ">=0.51" },
     { name = "import-linter", specifier = ">=2.18" },
     { name = "lefthook", specifier = ">=2.3.3" },
-    { name = "pyrefly", specifier = ">=1.4.1" },
+    { name = "pyrefly", specifier = ">=1.5.3" },
     { name = "ruff", specifier = ">=0.17.3" },
     { name = "shellcheck-py", specifier = ">=0.12.0.1" },
     { name = "shfmt-py", specifier = ">=4.3.0" },

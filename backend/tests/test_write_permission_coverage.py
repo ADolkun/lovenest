@@ -242,7 +242,7 @@ def _dependency_names(route: APIRoute) -> set[str]:
 
 def _mutating_routes():
     for route in _api_routes(app.routes):
-        for method in sorted(getattr(route, "methods", set()) & MUTATING):
+        for method in sorted((route.methods or set()) & MUTATING):
             yield method, route.path, route
 
 

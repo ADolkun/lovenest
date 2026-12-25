@@ -2049,7 +2049,7 @@ def _deduplicate_collapsed_user_scope(
     else:
         return False
 
-    table_name = model.__table__.name
+    table_name = model.__tablename__
     table_keys = seen.setdefault(table_name, set())
     original_label = str(data[label_field])
 

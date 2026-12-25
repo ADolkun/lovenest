@@ -34,10 +34,7 @@ _NO_SUCH_ACCOUNT = "no-such-account"
 FIRST_ACCESS_AUDIENCE = "securo:first-access"
 
 
-# pyrefly rejects `User` for fastapi-users' `UserProtocol` bound: `User` declares
-# its columns as `Mapped[...]` descriptors, which the checker won't match
-# against the protocol's plain attributes. Instances satisfy it at runtime.
-UserDatabase = SQLAlchemyUserDatabase[User, uuid.UUID]  # pyrefly: ignore[bad-specialization]
+UserDatabase = SQLAlchemyUserDatabase[User, uuid.UUID]
 
 
 async def get_user_db(session: AsyncSession = Depends(get_async_session)):
@@ -125,8 +122,6 @@ def _requested_currency(user_update: schemas.BaseUserUpdate) -> Optional[str]:
     return preferences.get("currency_display", settings.default_currency)
 
 
-# Same `UserProtocol` bound limitation as `UserDatabase` above.
-# pyrefly: ignore[bad-specialization]
 class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
     reset_password_token_secret = settings.secret_key
     verification_token_secret = settings.secret_key
@@ -501,8 +496,7 @@ def stamp_of(stamp: Optional[datetime]) -> Optional[int]:
     return (stamp - _EPOCH) // timedelta(microseconds=1)
 
 
-# `Any` here and in `read_token`: the `UserProtocol` bound limitation of `UserDatabase`.
-class SessionJWTStrategy(JWTStrategy[Any, uuid.UUID]):
+class SessionJWTStrategy(JWTStrategy[User, uuid.UUID]):
     """Session tokens that stop working once the password changes (ADR 0063).
 
     A bare JWT is valid until it expires, so a session someone else held went
@@ -525,7 +519,7 @@ class SessionJWTStrategy(JWTStrategy[Any, uuid.UUID]):
         return generate_jwt(data, self.encode_key, self.lifetime_seconds, algorithm=self.algorithm)
 
     async def read_token(
-        self, token: str | None, user_manager: BaseUserManager[Any, uuid.UUID]
+        self, token: str | None, user_manager: BaseUserManager[User, uuid.UUID]
     ) -> Optional[User]:
         if token is None:
             return None
@@ -560,7 +554,7 @@ auth_backend = AuthenticationBackend(
 
 # pyrefly swaps the type arguments of fastapi-users' `UserManagerDependency`
 # alias (it reports `BaseUserManager[UUID, User]`), even for a plain model.
-# pyrefly: ignore[bad-argument-type, bad-specialization]
+# pyrefly: ignore[bad-argument-type] -- the alias swap described above
 fastapi_users = FastAPIUsers[User, uuid.UUID](get_user_manager, [auth_backend])
 
 _session_user = fastapi_users.current_user(active=True, optional=True)
