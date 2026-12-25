@@ -2892,7 +2892,7 @@ async def _settle_held_pending(
     session.add(held)
     await session.commit()
     held_id = held.id
-    saved_meanwhile = {}
+    saved_meanwhile: dict[str, object] = {}
     if notes_saved_meanwhile is not None:
         saved_meanwhile["notes"] = notes_saved_meanwhile
     if category_saved_meanwhile is not None:
@@ -3459,6 +3459,7 @@ async def test_sync_connection_enable_banking_expires_cancelled_hold(
         [_blank_hold(10, "1.00"), _blank_hold(10, "2.00"), _blank_hold(3, "3.00")],
     )
 
+    assert live[1] is not None
     await _sync_eb(
         session, conn, test_workspace.id, test_user.id,
         await _eb_fetch([], [live[1]]),
@@ -7152,6 +7153,7 @@ async def test_sync_saves_pluggy_category_in_raw_data(
             select(Transaction).where(Transaction.external_id == "raw-cat-tx-1")
         )
     ).scalar_one()
+    assert transaction.raw_data is not None
     assert transaction.raw_data == raw_payload
     assert transaction.raw_data["category"] == "Eating out"
     assert transaction.provider_category == "Eating out"
@@ -14744,7 +14746,7 @@ async def test_sync_enable_banking_folded_hold_still_listed_is_not_inserted_agai
     _, booked_id, booked = await _store_twins(session, test_user.id, test_workspace.id, account)
     hold = _eb_txn(_flytoget("PDNG"), "pending")
 
-    inserted: list[str] = []
+    inserted: list[str | None] = []
     real_add = AsyncSession.add
 
     def spy_add(self, instance, *args, **kwargs):

@@ -997,7 +997,7 @@ async def test_an_excess_lists_only_in_the_category_that_has_it(
     await session.flush()
     await _pay_back(session, trip, payback)
 
-    listed = {}
+    listed: dict[str, float | None] = {}
     for name in ("groceries", "salary"):
         _, rows = await _panel(client, auth_headers, "income", category_id=str(month[name].id))
         listed[name] = float(rows[str(trip.id)]["matched_amount"]) if str(trip.id) in rows else None

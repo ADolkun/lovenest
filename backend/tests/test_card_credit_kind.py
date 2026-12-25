@@ -21,7 +21,7 @@ from app.models.account import Account
 from app.models.bank_connection import BankConnection
 from app.models.category import Category
 from app.models.transaction import Transaction
-from app.providers.base import AccountData
+from app.providers.base import AccountData, HoldingData, HoldingTradeData
 from app.providers.pluggy import PluggyProvider
 from app.services.account_service import get_account_summary
 from app.services.connection_service import sync_connection
@@ -68,8 +68,10 @@ class _Pluggy(PluggyProvider):
     async def get_institution_logo(self, credentials):
         return None
 
-    async def get_holding_trades(self, *args, **kwargs):
-        return []
+    async def get_holding_trades(
+        self, credentials: dict, holdings: list[HoldingData]
+    ) -> dict[str, list[HoldingTradeData]]:
+        return {}
 
     async def get_accounts(self, credentials):
         owed = sum((Decimal(str(raw["amount"])) for raw in self._listed), Decimal("0"))

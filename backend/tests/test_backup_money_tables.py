@@ -263,7 +263,7 @@ async def _money(session: AsyncSession, workspace_id: uuid.UUID) -> dict:
             )
         )
     ).scalars():
-        principal_entry = transactions.get(row.loan_transaction_id)
+        principal_entry = transactions.get(row.loan_transaction_id) if row.loan_transaction_id else None
         allocations.append(
             (
                 transactions[row.payment_transaction_id].description,
