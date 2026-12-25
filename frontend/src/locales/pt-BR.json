@@ -3104,7 +3104,37 @@
     "priceHistorySearchFailed": "A busca falhou.",
     "priceHistoryResultAdjustedUnits": "As negociações estão nas unidades de hoje, ajustadas por um desdobramento posterior, e os preços são guardados como foram cotados em cada dia. Informe as negociações antigas nas unidades da época e registre o desdobramento, depois preencha de novo.",
     "priceHistoryResultTradesDisagree": "Nada antes de {{date}} pode ser preenchido: os preços deste símbolo antes dessa data não batem com as operações do ativo. Se as operações estiverem certas, a fonte provavelmente ajustou os preços antigos por um evento que não informa como desdobramento, como uma subscrição de ações.",
-    "performanceExcludesDividends": "Os retornos não incluem dividendos: só compras, vendas e desdobramentos são registrados."
+    "performanceExcludesDividends": "Os retornos não incluem dividendos: só compras, vendas e desdobramentos são registrados.",
+    "lotQualificationUnavailable": "Comparação de quantidades indisponível",
+    "lotQuantityMatch": "A quantidade registrada e a informada coincidem",
+    "lotQuantityTolerance": "As quantidades coincidem dentro da tolerância",
+    "lotQuantityMismatch": "Os lotes registrados diferem da quantidade informada",
+    "lotQuantityNotComparable": "A quantidade informada não pode ser comparada",
+    "lotQualificationScope": "Todas as transações registradas são comparadas com a última quantidade coletada. A data do lote define a idade da posição, não o estoque histórico. Uma coincidência não comprova a posse atual, o histórico completo, o custo de aquisição nem que os dados estejam prontos para o imposto.",
+    "lotRecordedQuantity": "Quantidade registrada",
+    "lotReportedQuantity": "Quantidade informada",
+    "lotStoredQuantity": "Quantidade armazenada da posição",
+    "lotQuantityDifference": "Registrada menos informada",
+    "lotQuantityAllowedDifference": "Tolerância da comparação",
+    "lotQuantityCollectedAt": "Coletada em (não é a data-base da fonte)",
+    "lotQuantityUnverified": "Estes lotes registrados não foram conferidos com o estoque informado. As aquisições históricas são mantidas.",
+    "lotQualificationReasons": {
+      "quantity_observation_missing": "Nenhuma quantidade foi coletada do provedor",
+      "reported_quantity_unavailable": "O provedor não informou a quantidade",
+      "independent_quantity_unavailable": "Esta posição não tem uma quantidade independente para comparar",
+      "connection_unavailable": "A conexão está indisponível",
+      "refresh_failed": "A última atualização falhou",
+      "quantity_observation_stale": "A quantidade coletada está desatualizada",
+      "holding_archived": "A posição está arquivada",
+      "holding_closed": "A posição está encerrada",
+      "recorded_transactions_missing": "Não há transações registradas",
+      "oversell": "Os registros baixam mais unidades do que adquirem",
+      "movement_settlement_unqualified": "Uma movimentação ainda não foi liquidada",
+      "source_activity_unqualified": "Parte da atividade da fonte não está atual ou liquidada",
+      "acquisition_basis_incomplete": "O custo de aquisição está incompleto",
+      "source_coverage_incomplete": "A fonte não cobre todo o histórico",
+      "partial_refresh": "A última atualização ficou incompleta"
+    }
   },
   "reports": {
     "section": "Análises",
@@ -6322,7 +6352,10 @@
       "sender_debit_raw_units": "Débito do remetente (unidades atômicas)",
       "receiver_credit_raw_units": "Crédito do destinatário (unidades atômicas)",
       "withheld_fee_raw_units": "Taxa retida (unidades atômicas)"
-    }
+    },
+    "openHolding": "Abrir posição",
+    "openWallet": "Abrir linha do tempo de evidências",
+    "title": "Linha do tempo de evidências"
   },
   "offline": {
     "title": "Não foi possível falar com o servidor",
@@ -6781,5 +6814,8 @@
     "lastCharge": "Última cobrança: {{amount}}",
     "habitsHint": "Gastos frequentes no mesmo lugar, com valores variados.",
     "onlyActive": "Só ativas"
+  },
+  "recovery": {
+    "title": "Recuperação"
   }
 }
