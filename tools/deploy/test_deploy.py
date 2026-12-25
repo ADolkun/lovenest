@@ -1055,10 +1055,10 @@ class DeployTests(unittest.TestCase):
     def test_dependency_bytecode_stays_in_the_cached_dependency_layer(self) -> None:
         dockerfile = (ROOT / "backend/Dockerfile").read_text()
         dependencies, project = dockerfile.split("COPY . .", 1)
-        self.assertIn("uv sync --locked --no-dev --no-install-project --compile-bytecode", dependencies)
-        self.assertNotIn("--compile-bytecode", project)
+        self.assertIn("UV_COMPILE_BYTECODE=1", dependencies)
+        self.assertIn("uv sync --locked --no-dev --no-install-project", dependencies)
+        self.assertNotIn("uv sync", project)
         self.assertNotIn("compileall", project)
-        self.assertIn("uv sync --locked --no-dev", project)
 
     def test_startup_polling_does_not_relax_health_guarantees(self) -> None:
         compose = (ROOT / "docker-compose.prod.yml").read_text()

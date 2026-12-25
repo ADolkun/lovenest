@@ -12,6 +12,7 @@ After a deliberate change, regenerate the list and review its diff:
 """
 
 import os
+from collections import Counter
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
@@ -70,6 +71,11 @@ def test_every_route_has_a_reviewed_access_token_scope() -> None:
         "app/core/access_token_scopes.py and regenerate access_token_routes.txt "
         "(see this module's docstring)."
     )
+
+
+def test_no_route_is_mounted_twice() -> None:
+    """FastAPI serves the first of two equal routes and says nothing."""
+    assert [route for route, mounts in Counter(_routes(app.routes)).items() if mounts > 1] == []
 
 
 def test_the_forks_tax_and_evidence_routes_are_closed_to_tokens() -> None:

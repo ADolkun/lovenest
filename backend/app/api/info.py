@@ -26,6 +26,7 @@ async def get_app_info():
         "features": {
             "agents": feature_flag("AGENTS_ENABLED"),
             "tesouro_direto": feature_flag("TESOURO_DIRETO_ENABLED"),
+            "onchain": get_settings().onchain_enabled,
             # Read from settings, like the routes that enforce it, so a value
             # set only in backend/.env reaches the frontend too.
             "performance_benchmarks": get_settings().performance_benchmarks_enabled,
