@@ -2620,7 +2620,7 @@
     "colBalance": "Wert",
     "colRealized": "Realisiert",
     "colPortfolioPct": "% Port.",
-    "colPctInvestedValue": "{{pct}}% investiert",
+    "colPctInvestedValue": "{{pct}} investiert",
     "colDates": "Haltedauer",
     "colAvgBuyPrice": "Ø Kauf",
     "colAvgSellPrice": "Ø Verkauf",
@@ -6136,11 +6136,11 @@
     "standaloneWarning": "Eigenständige Importe wenden Orders direkt an. Prüfen Sie vor der Nutzung dieses Modus in der Quellenprüfung überlappende Nachweise aus API, CSV und Losen."
   },
   "recovery": {
-    "title": "Wiederherstellung"
+    "title": "Wiederherstellungsnachweise"
   },
   "timeline": {
-    "openHolding": "Position öffnen",
-    "openWallet": "Nachweis-Zeitleiste öffnen",
+    "openHolding": "Nachweis-Zeitleiste ansehen",
+    "openWallet": "Portfolio-Zeitleiste",
     "title": "Nachweis-Zeitleiste"
   }
 }

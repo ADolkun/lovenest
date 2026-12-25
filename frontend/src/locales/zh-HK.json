@@ -2619,7 +2619,7 @@
     "colBalance": "總計",
     "colRealized": "已實現",
     "colPortfolioPct": "佔比",
-    "colPctInvestedValue": "已投資 {{pct}}%",
+    "colPctInvestedValue": "已投資 {{pct}}",
     "colDates": "持有期間",
     "colAvgBuyPrice": "買入均價",
     "colAvgSellPrice": "賣出均價",
@@ -6135,11 +6135,11 @@
     "standaloneWarning": "獨立匯入會直接套用訂單。使用此模式前，請在來源審核中檢查 API、CSV 與批次中重疊的憑證。"
   },
   "recovery": {
-    "title": "復原"
+    "title": "復原憑證"
   },
   "timeline": {
-    "openHolding": "打開持倉",
-    "openWallet": "打開憑證時間軸",
+    "openHolding": "查看憑證時間軸",
+    "openWallet": "錢包時間軸",
     "title": "憑證時間軸"
   }
 }

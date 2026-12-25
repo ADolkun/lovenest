@@ -2627,7 +2627,7 @@
     "colBalance": "Total",
     "colRealized": "Réalisé",
     "colPortfolioPct": "% portef.",
-    "colPctInvestedValue": "{{pct}}% investi",
+    "colPctInvestedValue": "{{pct}} investi",
     "colDates": "Période",
     "colAvgBuyPrice": "Prix moy. achat",
     "colAvgSellPrice": "Prix moy. vente",
@@ -6163,11 +6163,11 @@
     "standaloneWarning": "Les imports autonomes appliquent les ordres directement. Avant d’utiliser ce mode, vérifiez dans la revue des sources les preuves d’API, de CSV et de lots qui se recoupent."
   },
   "recovery": {
-    "title": "Récupération"
+    "title": "Justificatifs de récupération"
   },
   "timeline": {
-    "openHolding": "Ouvrir la position",
-    "openWallet": "Ouvrir la chronologie des justificatifs",
+    "openHolding": "Voir la chronologie des justificatifs",
+    "openWallet": "Chronologie du portefeuille",
     "title": "Chronologie des justificatifs"
   }
 }

@@ -2619,7 +2619,7 @@
     "colBalance": "总计",
     "colRealized": "已实现",
     "colPortfolioPct": "占比",
-    "colPctInvestedValue": "已投资 {{pct}}%",
+    "colPctInvestedValue": "已投资 {{pct}}",
     "colDates": "持有期间",
     "colAvgBuyPrice": "买入均价",
     "colAvgSellPrice": "卖出均价",
@@ -6135,11 +6135,11 @@
     "standaloneWarning": "独立导入会直接应用订单。使用此模式前，请在来源审核中检查 API、CSV 与批次中重叠的凭证。"
   },
   "recovery": {
-    "title": "恢复"
+    "title": "恢复凭证"
   },
   "timeline": {
-    "openHolding": "打开持仓",
-    "openWallet": "打开凭证时间线",
+    "openHolding": "查看凭证时间线",
+    "openWallet": "钱包时间线",
     "title": "凭证时间线"
   }
 }

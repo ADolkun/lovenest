@@ -2621,7 +2621,7 @@
     "colBalance": "Totaal",
     "colRealized": "Gerealiseerd",
     "colPortfolioPct": "% poort.",
-    "colPctInvestedValue": "{{pct}}% belegd",
+    "colPctInvestedValue": "{{pct}} belegd",
     "colDates": "Periode",
     "colAvgBuyPrice": "Gem. koop",
     "colAvgSellPrice": "Gem. verkoop",
@@ -6137,11 +6137,11 @@
     "standaloneWarning": "Losse imports voeren orders direct door. Controleer in Bronnencontrole overlappend bewijs uit API, CSV en loten voordat u deze modus gebruikt."
   },
   "recovery": {
-    "title": "Herstel"
+    "title": "Herstelbewijs"
   },
   "timeline": {
-    "openHolding": "Positie openen",
-    "openWallet": "Bewijstijdlijn openen",
+    "openHolding": "Bewijstijdlijn bekijken",
+    "openWallet": "Tijdlijn van portemonnee",
     "title": "Bewijstijdlijn"
   }
 }

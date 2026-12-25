@@ -2738,7 +2738,7 @@
     "colBalance": "Saldo",
     "colRealized": "Zrealizowany",
     "colPortfolioPct": "% portfela",
-    "colPctInvestedValue": "{{pct}}% zainwestowane",
+    "colPctInvestedValue": "{{pct}} zainwestowane",
     "colDates": "Okres",
     "colAvgBuyPrice": "Śr. zakup",
     "colAvgSellPrice": "Śr. sprzedaż",
@@ -6343,11 +6343,11 @@
     "standaloneWarning": "Samodzielne importy stosują zlecenia bezpośrednio. Przed użyciem tego trybu sprawdź w Przeglądzie źródeł nakładające się dowody z API, CSV i partii."
   },
   "recovery": {
-    "title": "Odzyskiwanie"
+    "title": "Dowody odzyskiwania"
   },
   "timeline": {
-    "openHolding": "Otwórz pozycję",
-    "openWallet": "Otwórz oś czasu dowodów",
+    "openHolding": "Zobacz oś czasu dowodów",
+    "openWallet": "Oś czasu portfela",
     "title": "Oś czasu dowodów"
   }
 }
