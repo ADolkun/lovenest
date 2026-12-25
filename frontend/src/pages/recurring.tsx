@@ -16,7 +16,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import {
   Dialog,
   DialogContent,
@@ -426,8 +425,8 @@ function RecurringTab() {
                         </Hint>
                       </div>
                     )}
-                  </TableCell>
-                  <TableCell className="hidden py-3 md:table-cell">
+                  </td>
+                  <td className="py-3 hidden md:table-cell">
                     <span className="text-xs bg-muted text-muted-foreground px-2 py-0.5 rounded-full font-medium">
                       {frequencyLabel(rt.frequency)}
                     </span>
@@ -444,7 +443,7 @@ function RecurringTab() {
                     )}>
                       {rt.is_active ? t('recurring.active') : t('recurring.inactive')}
                     </span>
-                  </TableCell>
+                  </td>
                   {/* Price history is reachable for every row, including
                       read-only workspaces. */}
                   <td className="py-3 pe-2 text-end">
@@ -460,7 +459,7 @@ function RecurringTab() {
                     </Hint>
                   </td>
                   {canWrite && (
-                    <TableCell className="py-3 pe-4 sm:pe-5">
+                    <td className="py-3 pe-4 sm:pe-5">
                       <div className="flex items-center justify-end gap-1">
                         <Hint label={t('common.edit')}>
                           <button
@@ -494,12 +493,12 @@ function RecurringTab() {
                           </button>
                         </Hint>
                       </div>
-                    </TableCell>
+                    </td>
                   )}
-                </TableRow>
+                </tr>
               ))}
-            </TableBody>
-          </Table>
+            </tbody>
+          </table>
         ) : (
           <p className="text-sm text-muted-foreground text-center py-10">
             {onlyDetected && recurringList && recurringList.length > 0 ? t('recurring.detectedEmpty') : t('recurring.empty')}
