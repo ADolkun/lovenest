@@ -1,6 +1,7 @@
 """Connection retry state across real PostgreSQL transactions."""
 
 import asyncio
+import contextlib
 import uuid
 from collections.abc import AsyncIterator
 from datetime import date
@@ -1087,3 +1088,37 @@ async def test_parallel_imports_with_opposite_fx_dates_both_complete(
         assert all(tx.amount_primary == Decimal("6") for tx in transactions)
         assert all(tx.fx_rate_used == Decimal("0.5") for tx in transactions)
         assert set((await observer.scalars(select(FxRate.date))).all()) == set(dates)
+
+
+async def test_two_imports_storing_one_day_lock_its_currencies_in_the_same_order(
+    session: AsyncSession, postgres_sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    target = date(2025, 6, 15)
+    listed = {"BRL": Decimal("5"), "EUR": Decimal("2")}
+    responses = [(listed, "test"), (dict(reversed(listed.items())), "test")]
+    first_stored = [asyncio.Event(), asyncio.Event()]
+
+    async def store(own: int) -> None:
+        async with postgres_sessions() as importing:
+            execute = importing.execute
+
+            async def pause_after_first(*args: Any, **kwargs: Any) -> Any:
+                result = await execute(*args, **kwargs)
+                if not first_stored[own].is_set():
+                    first_stored[own].set()
+                    # A writer held back by the other's row never gets here.
+                    with contextlib.suppress(TimeoutError):
+                        await asyncio.wait_for(first_stored[1 - own].wait(), timeout=0.5)
+                return result
+
+            with (
+                patch.object(importing, "execute", side_effect=pause_after_first),
+                fx_rate_service.rates_in_callers_transaction(),
+            ):
+                assert await fx_rate_service.sync_rates(importing, target) == 2
+            await importing.commit()
+
+    with patch.object(fx_rate_service, "_held_or_fetched", new=AsyncMock(side_effect=responses)):
+        results = await asyncio.wait_for(asyncio.gather(store(0), store(1), return_exceptions=True), timeout=20)
+
+    assert results == [None, None]

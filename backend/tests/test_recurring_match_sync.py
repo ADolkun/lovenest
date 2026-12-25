@@ -1021,9 +1021,11 @@ async def test_sync_drops_a_stamp_made_in_the_bills_currency(
 
     stamp = AsyncMock()
 
-    await _run_sync(
-        session, conn_id, test_workspace, test_user, provider, stamp=stamp
-    )
+    # The changed amount is written, and stamped, by the matching service.
+    with patch("app.services.transaction_match_service.stamp_primary_amount", new=AsyncMock()):
+        await _run_sync(
+            session, conn_id, test_workspace, test_user, provider, stamp=stamp
+        )
 
     txs = await _all_txs(session, account_id)
     assert len(txs) == 1

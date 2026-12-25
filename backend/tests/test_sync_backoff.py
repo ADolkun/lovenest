@@ -11,6 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.models.bank_connection import BankConnection
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.providers.base import AccountData, ConnectionData, ProviderNotConfiguredError, ProviderRateLimited
 from app.services.connection_service import handle_oauth_callback, sync_connection
 from app.tasks.sync_tasks import (
@@ -382,13 +384,13 @@ async def test_reconnect_ends_a_credential_backoff_only(
 )
 @pytest.mark.asyncio
 async def test_incomplete_sync_waits_the_interval_before_the_next_scheduled_one(
-    session: AsyncSession, test_user, test_workspace, run, status,
-):
+    session: AsyncSession, test_user: User, test_workspace: Workspace, run: str, status: str,
+) -> None:
     """A run that cannot move the checkpoint leaves the connection stale, so
     without a note of the attempt the hourly beat would fetch it every hour."""
     conn = _connection(test_user.id, test_workspace.id, status="active")
     if run == "nothing_chosen_yet":
-        conn.settings = {**conn.settings, "account_allowlist": []}
+        conn.settings = {**(conn.settings or {}), "account_allowlist": []}
         conn.last_sync_at = None
     session.add(conn)
     await session.commit()
