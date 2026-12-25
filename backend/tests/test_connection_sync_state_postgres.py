@@ -4,7 +4,7 @@ import asyncio
 import contextlib
 import uuid
 from collections.abc import AsyncIterator
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any, Never
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -30,7 +30,8 @@ from app.providers.base import (
     SessionExpiredError,
     TransactionData,
 )
-from app.services import connection_service, fx_rate_service
+from app.services import connection_service, fx_rate_service, owned_transfer_service
+from app.tasks import sync_tasks
 
 pytestmark = pytest.mark.asyncio
 
@@ -76,6 +77,53 @@ def _provider() -> AsyncMock:
         accounts=[],
     )
     return provider
+
+
+@pytest.mark.parametrize("trigger", ["by_hand", "hourly"])
+async def test_a_sync_that_finds_the_investments_busy_is_no_failure(
+    session: AsyncSession,
+    postgres_sessions: async_sessionmaker[AsyncSession],
+    test_user: User,
+    test_workspace: Workspace,
+    trigger: str,
+) -> None:
+    connection = await _connection(session, test_user, test_workspace)
+    connection.settings = {"sync_assets": True}
+    # Synced just now, so the hourly job leaves it alone.
+    other = BankConnection(
+        id=uuid.uuid4(),
+        user_id=test_user.id,
+        workspace_id=test_workspace.id,
+        provider="test",
+        external_id="other-connection",
+        institution_name="Other Bank",
+        credentials={"token": "other"},
+        status="active",
+        last_sync_at=datetime.now(UTC),
+    )
+    session.add(other)
+    await session.commit()
+    connection_id, other_id = connection.id, other.id
+    provider = _provider()
+    no_holdings: list[HoldingData] = []
+    provider.get_holdings.return_value = no_holdings
+
+    async with postgres_sessions() as blocker:
+        await blocker.scalar(select(BankConnection).where(BankConnection.id == other_id).with_for_update())
+        with patch.object(connection_service, "get_provider", return_value=provider):
+            if trigger == "hourly":
+                totals = await sync_tasks._sync_stale(postgres_sessions)  # noqa: SLF001 -- the job without Celery
+                assert totals == {"synced": 0, "rate_limited": 0, "backing_off": 0}
+            else:
+                with pytest.raises(owned_transfer_service.InvestmentBusyError):
+                    await connection_service.sync_connection(session, connection_id, test_workspace.id, test_user.id)
+        await blocker.rollback()
+
+    await session.rollback()
+    await session.refresh(connection)
+    assert connection.status == "active"
+    assert connection.last_sync_at is None
+    assert connection.settings == {"sync_assets": True}
 
 
 async def test_reconnect_waits_for_sync_and_refreshes_cached_state(

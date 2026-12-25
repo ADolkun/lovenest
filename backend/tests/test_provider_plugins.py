@@ -105,6 +105,7 @@ from app.services import account_service  # noqa: E402
 from app.plugins.provider import PluginPayloadProvider, provider_name  # noqa: E402
 from app.providers.base import ProviderNotConfiguredError  # noqa: E402
 from app.services import connection_service  # noqa: E402
+from app.services import owned_transfer_service  # noqa: E402
 
 ALL_KINDS = ["accounts", "transactions", "holdings", "trades"]
 
@@ -1420,3 +1421,19 @@ async def test_a_wallet_account_is_stored_as_cash(
     await _pipeline(session, bank_connection, data, test_user)
     (account,) = await _rows(session, Account, connection_id=bank_connection.id)
     assert account.type == "cash"
+
+
+@pytest.mark.asyncio
+async def test_a_plugin_sync_that_finds_the_investments_busy_is_no_failure(
+    session: AsyncSession, ids, provider_catalog, plugin_runner
+):
+    connection = await _provider_connection(session, ids)
+    await session.refresh(connection)
+    before = (connection.status, connection.failures, connection.last_error, connection.state)
+
+    busy = owned_transfer_service.InvestmentBusyError()
+    with patch.object(connection_service, "sync_connection", side_effect=busy), pytest.raises(type(busy)):
+        await connections.sync(session, connection)
+
+    await session.refresh(connection)
+    assert (connection.status, connection.failures, connection.last_error, connection.state) == before

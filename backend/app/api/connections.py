@@ -328,6 +328,9 @@ async def sync_connection(
         raise HTTPException(status_code=status.HTTP_410_GONE, detail=str(e))
     except ProviderNotConfiguredError as e:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(e))
+    except HTTPException:
+        # Already shaped for the client, such as another writer holding the investment rows.
+        raise
     except Exception:
         raise _unexpected(status.HTTP_500_INTERNAL_SERVER_ERROR, SYNC_FAILED, "sync")
 
