@@ -4099,10 +4099,26 @@ def test_infer_decimal_separator():
     assert infer_decimal_separator(["25,000", "1,500.50"]) == "."
     assert infer_decimal_separator(["1.234,56", "12,50"]) == ","
     assert infer_decimal_separator(["25,000", "3,000"]) == "."
-    assert infer_decimal_separator(["0,125"]) is None
-    # A "0," cell is not a grouped number, so "1,125" beside it is not one either.
-    assert infer_decimal_separator(["0,125", "1,125"]) is None
     assert infer_decimal_separator(["10", ""]) is None
+
+
+@pytest.mark.parametrize(
+    ("column", "separator"),
+    [
+        (["0,125"], ","),
+        (["0,125", "1,125"], ","),
+        (["$0,125", "(1,125)"], ","),
+        (["0,125", "1,125,000"], None),
+        (["0,125", "1.50"], "."),
+    ],
+    ids=["alone", "beside-one-group", "decorated", "beside-two-groups", "outvoted"],
+)
+def test_a_zero_led_comma_makes_the_comma_the_decimal_separator(column, separator):
+    """ "0,125" is never a grouped number, so its column writes decimals with a
+    comma, unless a cell with two comma groups says otherwise."""
+    from app.services.import_service import infer_decimal_separator
+
+    assert infer_decimal_separator(column) == separator
 
 
 def test_parse_csv_dr_cr_and_unicode_minus_keep_the_sign():
