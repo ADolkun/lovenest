@@ -19,6 +19,8 @@ vi.mock('@/lib/api', () => ({
   },
 }))
 
+const HIDDEN = '•••••'
+
 const accounts = [{ id: 'acc', name: 'Wallet' }]
 
 const dinner = {
@@ -40,7 +42,10 @@ function noLinks(id: string): TransactionReimbursements {
 }
 
 describe('ReimbursementDialog', () => {
-  afterEach(() => vi.resetAllMocks())
+  afterEach(() => {
+    vi.resetAllMocks()
+    localStorage.clear()
+  })
 
   it('links suggested paybacks to an anchor with the amounts left to cover', async () => {
     vi.mocked(transactions.reimbursements).mockResolvedValue(noLinks('dinner'))
@@ -155,5 +160,59 @@ describe('ReimbursementDialog', () => {
       ]),
     )
     expect(transactions.reimbursementCandidates).toHaveBeenCalledWith('payback', { looking_for: 'anchors', q: undefined })
+  })
+
+  it('shows no amount of the counterparts side in privacy mode', async () => {
+    localStorage.setItem('privacyMode', 'true')
+    vi.mocked(transactions.reimbursements).mockResolvedValue({
+      ...noLinks('dinner'),
+      counterparts: [
+        {
+          id: 'a1', anchor_id: 'dinner', counterpart_id: 'alice', amount: 20,
+          created_at: '2026-10-11T00:00:00Z', transaction: linked('alice', 'Alice pays back', 50, 30),
+        },
+      ],
+    })
+    vi.mocked(transactions.reimbursementCandidates).mockResolvedValue([linked('bob', 'Bob pays back', 80, 40)])
+    renderWithProviders(
+      <ReimbursementDialog open onClose={vi.fn()} transaction={dinner} mode="counterparts" accounts={accounts} />,
+    )
+
+    await screen.findByText('Bob pays back')
+    await screen.findByText('Alice pays back')
+
+    expect(screen.getByText(t('reimbursements.netPreview', { amount: HIDDEN }))).toBeInTheDocument()
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('€')
+  })
+
+  it('shows no amount of the anchors side in privacy mode', async () => {
+    localStorage.setItem('privacyMode', 'true')
+    const payback = { ...dinner, id: 'payback', description: 'Refund', amount: 40, type: 'credit' } as Transaction
+    vi.mocked(transactions.reimbursements).mockResolvedValue({
+      ...noLinks('payback'),
+      unallocated: 30,
+      anchors: [
+        {
+          id: 'a1', anchor_id: 'dinner', counterpart_id: 'payback', amount: 10,
+          created_at: '2026-10-11T00:00:00Z', transaction: { ...linked('dinner', 'Dinner', 100), type: 'debit' },
+        },
+      ],
+    })
+    vi.mocked(transactions.reimbursementCandidates).mockResolvedValue([
+      { ...linked('jacket', 'Jacket', 120), type: 'debit' },
+    ])
+    const { user } = renderWithProviders(
+      <ReimbursementDialog open onClose={vi.fn()} transaction={payback} mode="anchors" accounts={accounts} />,
+    )
+
+    await screen.findByText('Dinner')
+    await screen.findByText('Jacket')
+    expect(screen.getByText(t('reimbursements.available', { amount: HIDDEN }))).toBeInTheDocument()
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('€')
+
+    await user.click(screen.getByText('Jacket'))
+
+    expect(screen.getByRole('button', { name: t('reimbursements.link') })).toBeInTheDocument()
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('€')
   })
 })
