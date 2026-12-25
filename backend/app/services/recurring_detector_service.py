@@ -372,11 +372,11 @@ async def detect_recurring_patterns(
         if not raw_name:
             continue
         share = unrepaid.get(tx.id, Decimal("1"))
-        income, expense = Decimal(str(income or 0)) * share, Decimal(str(expense or 0)) * share
-        if income > 0:
-            direction, amount = FlowDirectionEnum.INFLOW, income
-        elif expense > 0:
-            direction, amount = FlowDirectionEnum.OUTFLOW, expense
+        inflow, outflow = Decimal(str(income or 0)) * share, Decimal(str(expense or 0)) * share
+        if inflow > 0:
+            direction, amount = FlowDirectionEnum.INFLOW, inflow
+        elif outflow > 0:
+            direction, amount = FlowDirectionEnum.OUTFLOW, outflow
         else:
             continue
         reportable_amounts[tx.id] = amount

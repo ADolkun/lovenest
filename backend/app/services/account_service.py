@@ -6,6 +6,7 @@ from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import (
+    Subquery,
     and_,
     case,
     delete,
@@ -388,7 +389,7 @@ def _open_bill_subquery(today: _Date, account_ids: list[uuid.UUID]):
     )
 
 
-def _unconverted_subquery(today: _Date, account_ids: list[uuid.UUID]):
+def _unconverted_subquery(today: _Date, account_ids: list[uuid.UUID]) -> Subquery:
     """Foreign rows each current balance took as zero for want of `amount_account`."""
     return (
         select(Transaction.account_id, func.count(Transaction.id).label("unconverted_count"))
@@ -657,9 +658,9 @@ async def _load_active_connection_links(
 async def get_accounts(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    include_closed: bool = False,
+    include_closed: bool = False,  # noqa: FBT001, FBT002 -- upstream's signature, called positionally
     *,
-    account_id: Optional[uuid.UUID] = None,
+    account_id: uuid.UUID | None = None,
 ) -> list[dict]:
     from app.services.balance_explanation_service import explain_balance
 

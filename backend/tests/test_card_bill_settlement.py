@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account
 from app.models.bank_connection import BankConnection
@@ -619,8 +620,8 @@ def test_plugin_bill_payments():
     ],
 )
 async def test_the_bill_its_settlement_and_spending_read_a_card_credit_alike(
-    card, session, description, kind, filed_as_transfer, paid,
-):
+    card: _Card, session: AsyncSession, description: str, kind: str | None, filed_as_transfer: bool, paid: bool,
+) -> None:
     transfers = Category(
         id=uuid.uuid4(), user_id=card.user_id, workspace_id=card.workspace_id,
         name="Transfers", icon="x", color="#000000", treat_as_transfer=True,

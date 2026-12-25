@@ -8,14 +8,14 @@ from httpx import AsyncClient
 from sqlalchemy import Column
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.reimbursement_allocation import ReimbursementAllocation
-from app.models.user import User
-from app.models.workspace import Workspace
 from app.models.reconciliation import (
     ReconciliationEvent,
     ReconciliationRule,
     ReconciliationSuggestion,
 )
+from app.models.reimbursement_allocation import ReimbursementAllocation
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.services import reconciliation_rule_service as rule_service
 from app.services.transfer_detection_service import detect_transfer_pairs
 from tests import test_transfer_matching_rules as matching

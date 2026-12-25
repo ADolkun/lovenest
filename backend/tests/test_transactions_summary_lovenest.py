@@ -11,11 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.app_clock import app_today
 from app.models.account import Account
 from app.models.category import Category
-from app.services.transaction_service import get_transactions
 from app.models.reimbursement_allocation import ReimbursementAllocation
 from app.models.transaction import Transaction
 from app.models.user import User
 from app.models.workspace import Workspace
+from app.services.transaction_service import get_transactions
 from tests import test_pnl_totals_agree as totals
 
 

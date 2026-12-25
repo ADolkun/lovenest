@@ -344,8 +344,7 @@ class TransactionSettledBy(BaseModel):
 
 
 class TransactionRead(TransactionBase):
-    # A row stored before writes were checked keeps loading.
-    # pyrefly: ignore[bad-override-mutable-attribute]
+    # pyrefly: ignore[bad-override] -- a row stored before writes were checked keeps loading
     type: str  # ty: ignore[incompatible-attribute-override]
     id: uuid.UUID
     user_id: uuid.UUID
