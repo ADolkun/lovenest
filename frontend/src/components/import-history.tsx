@@ -79,7 +79,7 @@ export function ImportHistory({ entity, onUndo, disabled = false }: ImportHistor
       </div>
 
       {entity === 'asset_evidence' && <p className="mb-3 text-sm text-muted-foreground">{t('evidence.historyHelp', 'Workspace evidence history. Saving retains observations; only an application run owns financial rows. Undo reverses the selected run’s active applications and links, preserving source evidence and replay protection. Independently supported activity may remain; dependent activity can prevent undo.')}</p>}
-      {isError ? <div role="alert" className="space-y-2 rounded-xl border border-border p-4 text-sm"><p>{assetErrorMessage(error, t('evidence.historyError', 'Import history could not be loaded.'))}</p><button onClick={() => refetch()} className="underline">{t('common.retry', 'Retry')}</button></div> : isPending ? <p role="status">{t('common.loading', 'Loading…')}</p> : rows.length === 0 ? (
+      {isError ? <div role="alert" className="space-y-2 rounded-xl border border-border p-4 text-sm"><p>{extractApiError(error, t('evidence.historyError', 'Import history could not be loaded.'))}</p><button onClick={() => refetch()} className="underline">{t('common.retry', 'Retry')}</button></div> : isPending ? <p role="status">{t('common.loading', 'Loading…')}</p> : rows.length === 0 ? (
         <div className="rounded-xl border border-border bg-card p-8 text-center text-muted-foreground">
           {t('import.noHistory')}
         </div>
@@ -163,7 +163,7 @@ export function ImportHistory({ entity, onUndo, disabled = false }: ImportHistor
               })}
             </DialogDescription>
           </DialogHeader>
-          {deleteMutation.isError && <p role="alert" className="text-sm text-destructive">{assetErrorMessage(deleteMutation.error, t('common.error'))}</p>}
+          {deleteMutation.isError && <p role="alert" className="text-sm text-destructive">{extractApiError(deleteMutation.error, t('common.error'))}</p>}
           <DialogFooter>
             <button
               onClick={() => setDeleteTarget(null)}

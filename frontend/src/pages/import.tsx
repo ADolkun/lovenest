@@ -114,6 +114,7 @@ function TransactionImportPanel() {
 
   useEffect(() => {
     if (!extraction || extraction.status !== 'done' || appliedExtractionId === extraction.id) return
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- upstream's effect, kept as written so syncs stay clean
     setAppliedExtractionId(extraction.id)
     setPreviewData({ transactions: extraction.transactions, detected_format: 'pdf' })
     setReviewTransactions(toReviewTransactions(extraction.transactions))
@@ -532,10 +533,10 @@ function TransactionImportPanel() {
               </div>
 
               {previewData.parse_error && (
-                <div className="flex items-start gap-2 text-xs text-amber-700 bg-amber-50 border border-amber-200 px-3 py-2 rounded-lg mb-3">
-                  <AlertCircle size={14} className="shrink-0 mt-0.5" />
+                <Alert variant="warning" className="gap-2 px-3 py-2 text-xs mb-3">
+                  <AlertCircle size={14} className="mt-0.5" />
                   <span>{t(isXlsxFile ? 'import.mappingNeededXlsx' : 'import.mappingNeeded')}</span>
-                </div>
+                </Alert>
               )}
 
               {previewData.failed_rows && previewData.failed_rows.length > 0 && (
