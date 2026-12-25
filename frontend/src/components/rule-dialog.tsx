@@ -769,7 +769,7 @@ export function RuleDialog({
           // On a phone the dialog keeps the base width (the screen less 1rem a
           // side); the table scrolls inside its own box instead.
           // The body scrolls on its own, so Save and Cancel stay in view.
-          'flex max-h-[90vh] flex-col overflow-hidden transition-[max-width] duration-300',
+          'flex max-h-[90vh] max-w-[calc(100%-2rem)] flex-col overflow-hidden transition-[max-width] duration-300',
           previewOpen ? 'sm:max-w-5xl' : 'sm:max-w-2xl',
         )}
       >
