@@ -14,7 +14,6 @@ function makeCategory(overrides: Partial<Category> = {}): Category {
     is_hidden: false,
     treat_as_transfer: false,
     is_ignored: false,
-    is_income: false,
     ...overrides,
   }
 }
@@ -52,8 +51,6 @@ function makeTx(overrides: Partial<Transaction> = {}): Transaction {
     effective_bill_date: null,
     splits: [],
     is_ignored: false,
-    reimbursement_links: [],
-    effective_date: '2026-10-20',
     ...overrides,
     reporting_date_override: overrides.reporting_date_override ?? null,
   }
@@ -140,5 +137,36 @@ describe('isTransferTransaction', () => {
       ],
     })
     expect(isTransferTransaction(tx)).toBe(false)
+  })
+
+  describe('when the server classified the row', () => {
+    it('does not read a pair whose other leg is gone as a transfer', () => {
+      expect(
+        isTransferTransaction(makeTx({ transfer_pair_id: 'pair-1', is_transfer: false })),
+      ).toBe(false)
+    })
+
+    it('does not read a card refund under a transfer category as a transfer', () => {
+      const category = makeCategory({ treat_as_transfer: true })
+      expect(
+        isTransferTransaction(
+          makeTx({ type: 'credit', category_id: category.id, category, is_transfer: false }),
+        ),
+      ).toBe(false)
+    })
+
+    it('reads an unpaired card payment as a transfer', () => {
+      expect(
+        isTransferTransaction(
+          makeTx({ type: 'credit', description: 'AUTOPAY PAYMENT', is_transfer: true }),
+        ),
+      ).toBe(true)
+    })
+
+    it('falls back to the pair and category when the flag is null', () => {
+      expect(
+        isTransferTransaction(makeTx({ transfer_pair_id: 'pair-1', is_transfer: null })),
+      ).toBe(true)
+    })
   })
 })
