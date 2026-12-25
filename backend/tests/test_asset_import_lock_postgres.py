@@ -9,6 +9,7 @@ import asyncio
 import uuid
 from datetime import date
 from decimal import Decimal
+from typing import override
 
 import pytest
 import pytest_asyncio
@@ -34,12 +35,14 @@ class QuietProvider(MarketPriceProvider):
     async def search(self, query, limit=20):
         return []
 
+    @override
     async def get_latest_prices(self, symbols: list[str]) -> dict[str, Decimal | None]:
         return {s.upper(): Decimal("100") for s in symbols}
 
     async def get_quote(self, symbol):
         return self._quote(symbol)
 
+    @override
     async def get_quotes(self, symbols: list[str]) -> dict[str, MarketSymbolQuote | None]:
         return {s.upper(): self._quote(s) for s in symbols}
 

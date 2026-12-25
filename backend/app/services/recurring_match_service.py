@@ -258,7 +258,7 @@ def _best_movement(
     candidates,
     expectation: Expectation,
     policy: dict,
-    alternative_descriptions: Optional[dict[uuid.UUID, str | None]] = None,
+    alternative_descriptions: dict[uuid.UUID, str | None] | None = None,
     policy_for: Optional[Callable[[Transaction], dict]] = None,
 ) -> tuple[Optional[Transaction], bool]:
     """The charge that best answers one expected occurrence.

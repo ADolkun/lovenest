@@ -10,6 +10,7 @@ one keeps the older reading.
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from typing import Any, override
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -68,8 +69,9 @@ class _Pluggy(PluggyProvider):
     async def get_institution_logo(self, credentials):
         return None
 
+    @override
     async def get_holding_trades(
-        self, credentials: dict, holdings: list[HoldingData]
+        self, credentials: dict[str, Any], holdings: list[HoldingData]
     ) -> dict[str, list[HoldingTradeData]]:
         return {}
 
