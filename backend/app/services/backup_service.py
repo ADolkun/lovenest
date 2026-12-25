@@ -1649,6 +1649,17 @@ def _prepare_model_data(
     return data
 
 
+# The (table, column) links `_clear_workspace_entities` writes back on rows it leaves in place.
+_LINKS_PUT_BACK = frozenset({
+    ("transactions", "bill_id"),
+    ("transactions", "payee_id"),
+    ("transactions", "recurring_transaction_id"),
+    ("invoices", "schedule_id"),
+    ("invoice_lines", "price_id"),
+    ("invoice_lines", "product_id"),
+})
+
+
 async def _clear_workspace_entities(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -1710,6 +1721,21 @@ async def _clear_workspace_entities(
             }
             if values:
                 preserved_references.append(PreservedReference(Transaction, transaction.id, values))
+
+    if "transactions" in name_set:
+        # A settlement of a group kept in another workspace names the receiver's transaction here.
+        ours = select(Transaction.id).where(Transaction.workspace_id == workspace_id)
+        result = await session.execute(
+            select(GroupSettlement.id, GroupSettlement.receiver_transaction_id).where(
+                GroupSettlement.workspace_id != workspace_id,
+                GroupSettlement.receiver_transaction_id.in_(ours),
+            )
+        )
+        preserved_references.extend(
+            PreservedReference(GroupSettlement, settlement_id, {"receiver_transaction_id": transaction_id})
+            for settlement_id, transaction_id in result.all()
+            if str(transaction_id) in archived_ids
+        )
 
     preserve_invoice_payee = "payees" in name_set and "invoices" not in name_set
     preserve_invoice_schedule = "invoice_schedules" in name_set and "invoices" not in name_set
@@ -2134,6 +2160,7 @@ async def restore_backup_bytes(
                     target_workspace.id,
                     cleared={_table_name(name) for name in names},
                     never_backed_up=set(EXCLUDED_WORKSPACE_TABLES),
+                    put_back=_LINKS_PUT_BACK,
                 )
                 (
                     stale_storage_keys,
@@ -2152,6 +2179,7 @@ async def restore_backup_bytes(
             converted_agorot_assets: set[uuid.UUID] = set()
             currency_cache: dict[str, str] = {}
             collapsed_scope_keys: dict[str, set[tuple[Any, ...]]] = {}
+            wallet_accounts: list[tuple[AssetGroup, uuid.UUID]] = []
             renamed_user_scoped_entities: set[str] = set()
             for name in RESTORE_ORDER:
                 if name not in names:
@@ -2411,10 +2439,18 @@ async def restore_backup_bytes(
                                 "workspace has a single owner."
                             )
                             renamed_user_scoped_entities.add(name)
-                    session.add(model(**prepared))
+                    # Set once the accounts are in: an account names its asset, which names its wallet.
+                    account_id = prepared.pop("account_id", None) if model is AssetGroup else None
+                    restored = model(**prepared)
+                    session.add(restored)
+                    if account_id is not None:
+                        wallet_accounts.append((restored, account_id))
                     count += 1
                 restored_counts[name] = count
 
+            await session.flush()
+            for wallet, account_id in wallet_accounts:
+                wallet.account_id = account_id
             if investment_backup.MODELS.keys() & set(names):
                 await investment_backup.rekey_restored(
                     session, target_workspace.id, _read_json_file(zf, "asset_transactions"), id_map.flat_entities
