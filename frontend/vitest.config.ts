@@ -30,6 +30,7 @@ export default defineConfig({
         test: {
           name: 'node',
           environment: 'node',
+          setupFiles: ['./src/test/network-guard.ts'],
           include: nodeTests,
         },
       },
@@ -37,7 +38,7 @@ export default defineConfig({
         test: {
           name: 'dom',
           environment: 'jsdom',
-          setupFiles: ['./src/test/setup.ts'],
+          setupFiles: ['./src/test/network-guard.ts', './src/test/setup.ts'],
           // Every other discovered test keeps the browser environment.
           exclude: [...configDefaults.exclude, ...nodeTests],
         },
