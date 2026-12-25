@@ -260,7 +260,7 @@ async def _account_for_group(session: AsyncSession, group: AssetGroup) -> Option
     from app.services.asset_service import held_on  # noqa: PLC0415 -- asset_service imports this module
 
     query = (
-        select(Account)
+        select(Account.id)
         .join(Asset, Asset.account_external_id == Account.external_id)
         .where(
             Asset.group_id == group.id,
@@ -275,8 +275,9 @@ async def _account_for_group(session: AsyncSession, group: AssetGroup) -> Option
         # two live connections carrying the same provider id would otherwise let
         # a wallet read the sibling's balance.
         query = query.where(Account.connection_id == group.connection_id)
-    rows = (await session.execute(query.distinct().limit(2))).scalars().all()
-    return rows[0] if len(rows) == 1 else None
+    # Only the id: PostgreSQL cannot compare the JSON columns of a whole account.
+    account_ids = (await session.execute(query.distinct().limit(2))).scalars().all()
+    return await session.get(Account, account_ids[0]) if len(account_ids) == 1 else None
 
 
 async def _account_type_and_balance_for(
