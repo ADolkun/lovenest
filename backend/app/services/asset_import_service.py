@@ -23,14 +23,13 @@ import csv
 import io
 import logging
 import uuid
-from collections import Counter
 from datetime import date as date_type
 from datetime import datetime, timedelta, timezone
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
-from typing import Optional
+from decimal import ROUND_HALF_UP, Decimal, DecimalException, InvalidOperation, localcontext
+from typing import NamedTuple, NotRequired, Optional, TypedDict
 
 from fastapi import HTTPException, status
-from sqlalchemy import desc, func, select
+from sqlalchemy import and_, desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.app_clock import app_today
@@ -56,10 +55,11 @@ from app.services.asset_group_service import ensure_group_in_workspace
 from app.services.import_service import (
     DATE_FORMAT_MAP,
     _sniff_csv_dialect,
+    infer_date_order,
     infer_decimal_separator,
     normalize_amount,
 )
-from app.services.option_contract import describe, expiry_of, is_option_symbol
+from app.services.option_contract import describe, expiry_of
 from app.services.rule_engine import _strip_accents
 
 logger = logging.getLogger(__name__)
@@ -92,7 +92,7 @@ EXPIRED_WORTHLESS = 'Expired worthless'
 #: drives both the mapping dropdowns and the downloadable template.
 ASSET_CSV_MAPPABLE_FIELDS = (
     'ticker', 'date', 'quantity', 'price', 'fee', 'kind', 'currency', 'name', 'notes', 'external_id',
-    'old_units', 'new_units',
+    "cost_basis", "date_sold", "proceeds", "old_units", "new_units",
 )
 ASSET_CSV_REQUIRED_FIELDS = ('ticker', 'date', 'quantity')
 #: A row also has to say what the units cost, in one of the two shapes a report
@@ -214,7 +214,23 @@ _COLUMN_CANDIDATES: dict[str, tuple[str, ...]] = {
         'remarques', 'notizen', 'bemerkung', 'notatki', 'uwagi',
         'заметки', 'примечание', 'нотатки', 'примітки',
     ),
-    'external_id': ('external_id', 'id', 'order id', 'trade id', 'reference'),
+    'external_id': (
+        'external_id', 'id', 'order id', 'trade id', 'reference',
+        # Deliberately not the crypto tools' "unique asset identifier": that
+        # names the coin, not the row, so keying on it would collapse every
+        # lot of the same token into one.
+        'internal id', 'transaction id', 'txid', 'transaction hash',
+    ),
+    # The lot shape: a report that gives a whole lot on one line, with totals
+    # rather than unit prices, and the sale on the same row as the purchase.
+    'cost_basis': (
+        'cost basis', 'cost basis remaining', 'total cost', 'basis', 'book cost',
+        # An exchange may state a reported fiat value here. Mapping it does
+        # not establish the source's tax treatment or recovery basis.
+        'usd value', 'fair market value', 'native amount', 'subtotal',
+    ),
+    'date_sold': ('date sold', 'date disposed', 'disposal date', 'date closed', 'sold date'),
+    'proceeds': ('proceeds', 'gross proceeds', 'sale proceeds'),
     # A split row's ratio: `old_units` held before it became `new_units`.
     'old_units': ('old units', 'split from', 'ratio from'),
     'new_units': ('new units', 'split to', 'ratio to'),
@@ -422,7 +438,12 @@ def _decode(content: bytes) -> str:
     characters (euro sign, en dash) there, while Latin-1 maps them to C1
     controls, which read as a sale with no sign. cp1252 leaves 0x81, 0x8D,
     0x8F, 0x90 and 0x9D undefined, so Latin-1 is the last resort.
+
+    Leading blank lines come off with the encoding: a broker that puts its
+    account name, or nothing at all, above the header row would otherwise have
+    that line read as the header and every column go unrecognised.
     """
+    text = None
     for encoding in ('utf-8-sig', 'cp1252', 'latin-1'):
         try:
             text = content.decode(encoding)
@@ -616,13 +637,19 @@ def parse_orders_csv(
             return ''
         return (row.get(header) or '').strip()
 
+    # Materialised because the day/month order is a property of the whole file,
+    # not of a row: it has to be known before the first date is read.
     rows = list(reader)
+    formats = _date_formats(
+        date_format,
+        [cell(r, f) for r in rows for f in ('date', 'date_sold')],
+    )
     # A cell alone cannot tell "1,500" (fifteen hundred) from "1,5" (one and a
     # half), so each money column's separator is inferred from the whole
     # column, as parse_csv does for transaction amounts.
     separators = {
         field: infer_decimal_separator(cell(row, field) for row in rows)
-        for field in ('quantity', 'price', 'fee')
+        for field in ("quantity", "price", "fee", "cost_basis", "proceeds")
     }
 
     def number(row: dict, field: str) -> Optional[Decimal]:
@@ -687,8 +714,22 @@ def parse_orders_csv(
             errors.append(AssetImportRowError(row=index, reason='invalid_split', ticker=ticker))
             continue
 
-        quantity = number(row, 'quantity')
-        if quantity is None or quantity == 0:
+        # Buy or sell comes from an explicit column when the file has one, and
+        # from the sign of the quantity otherwise — the convention brokers use.
+        # Read before the quantity because an expiry row's quantity is not the
+        # file's to state.
+        meaning = _classify_kind(kind_word) if kind_word else 'signed'
+
+        raw_quantity = number(row, "quantity")
+        quantity = _to_ledger_scale(raw_quantity)
+        if meaning == 'expire':
+            # Placeholder. What expires is the whole open position, and the
+            # replay is the only thing that knows how big it is.
+            quantity = Decimal('0')
+        elif raw_quantity is not None and abs(raw_quantity) >= _LEDGER_LIMIT:
+            # More than the column holds: the replay names it `too_large` against its row.
+            quantity = raw_quantity
+        elif quantity is None:
             errors.append(AssetImportRowError(row=index, reason='invalid_quantity', ticker=ticker))
             continue
         elif quantity == 0:
@@ -705,19 +746,43 @@ def parse_orders_csv(
             skips.append(AssetImportSkip(row=index, ticker=ticker, reason='no_units'))
             continue
 
-        price = number(row, 'price')
+        if meaning == 'assignment':
+            errors.append(AssetImportRowError(
+                row=index, reason='option_assignment_unsupported', ticker=ticker,
+                detail=cell(row, 'kind'),
+            ))
+            continue
+        if meaning == 'transfer':
+            skips.append(AssetImportSkip(row=index, ticker=ticker, reason='transfer'))
+            continue
+        if meaning is None:
+            skips.append(AssetImportSkip(
+                row=index, ticker=ticker, reason='unsupported_type', detail=cell(row, 'kind'),
+            ))
+            continue
+
+        sold_date = _parse_date(cell(row, 'date_sold'), formats)
+        # A lot report row is an acquisition whatever its type column called
+        # the disposal on the other half of the line.
+        if sold_date or meaning in ('buy', 'acquire'):
+            kind = 'buy'
+        elif meaning in ('sell', 'expire'):
+            kind = meaning
+        else:
+            kind = 'sell' if quantity < 0 else 'buy'
+
+        if meaning == 'expire':
+            # Not "the file gave no price": expiring worthless *is* the price,
+            # so a figure in the column would be describing something else.
+            price = Decimal('0')
+        else:
+            price = _price_for(number(row, "price"), number(row, "cost_basis"), quantity)
         if price is None or price < 0:
             errors.append(AssetImportRowError(row=index, reason='invalid_price', ticker=ticker))
             continue
 
-        # Buy or sell comes from an explicit column when the file has one, and
-        # from the sign of the quantity otherwise — the convention brokers use.
-        if kind_word in _SELL_WORDS:
-            kind = 'sell'
-        elif kind_word in _BUY_WORDS:
-            kind = 'buy'
-        elif kind_word:
-            errors.append(AssetImportRowError(row=index, reason='invalid_kind', ticker=ticker))
+        if meaning == 'recovery':
+            errors.append(AssetImportRowError(row=index, reason='recovery_evidence_required', ticker=ticker, detail=cell(row, 'kind')))
             continue
 
         external_id = cell(row, 'external_id') or None
@@ -759,7 +824,7 @@ def parse_orders_csv(
 
         if sold_date is None:
             continue
-        proceeds = _to_ledger_scale(_total_over(cell(row, 'proceeds'), quantity))
+        proceeds = _to_ledger_scale(_total_over(number(row, "proceeds"), quantity))
         if proceeds is None:
             errors.append(AssetImportRowError(row=index, reason='invalid_proceeds', ticker=ticker))
             continue
@@ -768,16 +833,16 @@ def parse_orders_csv(
     return orders, errors, skips, headers
 
 
-def _price_for(price_cell: str, basis_cell: str, quantity: Decimal) -> Optional[Decimal]:
+def _price_for(price: Decimal | None, basis: Decimal | None, quantity: Decimal) -> Decimal | None:
     """The per-unit price, from whichever of the two shapes the file uses.
 
     A lot report states the *total* the lot cost rather than a unit price, so
     the divide is not a nicety: mapping that column onto `price` directly would
     multiply the cost basis by the number of units held.
     """
-    for raw, is_total in ((price_cell, False), (basis_cell, True)):
+    for stated, is_total in ((price, False), (basis, True)):
         try:
-            value = _total_over(raw, quantity) if is_total else _parse_decimal(raw)
+            value = _total_over(stated, quantity) if is_total else stated
             if value is None or not value.is_finite() or value < 0:
                 continue
             value = _to_ledger_scale(value)
@@ -789,11 +854,9 @@ def _price_for(price_cell: str, basis_cell: str, quantity: Decimal) -> Optional[
     return None
 
 
-def _total_over(total_cell: str, quantity: Decimal) -> Optional[Decimal]:
+def _total_over(total: Decimal | None, quantity: Decimal) -> Decimal | None:
     """A stated total spread over the units it covers."""
-    total = _parse_decimal(total_cell)
     return None if total is None else abs(total) / abs(quantity)
-
 
 
 async def resolve_tickers(
@@ -976,53 +1039,68 @@ def _row_key(asset_id: uuid.UUID, entry: AssetTransaction | AssetOrderImport) ->
     return ('row', *_order_key(asset_id, entry), entry.price)
 
 
-def _fingerprints(rows: list[AssetTransaction]) -> dict[tuple, set[Optional[str]]]:
-    """Fingerprints of the ledger rows these holdings already carry, each with
-    the broker ids of the rows behind it (None for a row without one).
-
-    Re-uploading the same file is the normal way people fix a mapping mistake,
-    so a repeat run should add nothing rather than double the position.
+def _stored_keys(tx: AssetTransaction) -> list[tuple[object, ...]]:
+    """The fingerprints a stored row is known by.
 
     ``row`` is the stored ledger price, for every row. ``plain`` is the same
     for rows stored at the file's own price (no conversion recorded: same
     currency, or imported before #1358). ``source`` is what a converted row's
     file said.
     """
-    seen: dict[tuple, set[Optional[str]]] = {}
+    base = _order_key(tx.asset_id, tx)
+    keys: list[tuple[object, ...]] = [_row_key(tx.asset_id, tx)]
+    if tx.external_id:
+        keys.append(("external", tx.asset_id, tx.external_id))
+    if tx.source_currency and tx.source_price is not None:
+        source_key = ("source", *base, tx.source_currency, tx.source_price)
+        keys.append(source_key)
+        if tx.legacy_quantity_precision:
+            keys.append(("legacy", *source_key))
+    else:
+        plain_key = ("plain", *base, tx.price)
+        keys.append(plain_key)
+        if tx.legacy_quantity_precision:
+            keys.append(("legacy", *plain_key))
+    return keys
 
-    def add(key: tuple, external_id: Optional[str]) -> None:
-        seen.setdefault(key, set()).add(external_id)
 
+def _fingerprints(rows: list[AssetTransaction]) -> dict[tuple[object, ...], list[AssetTransaction]]:
+    """The ledger rows these holdings already carry, under each fingerprint.
+
+    Re-uploading the same file is the normal way people fix a mapping mistake,
+    so a repeat run should add nothing rather than double the position. Rows
+    rather than mere presence, because two equal buys on one day are two lots
+    (Lovenest ADR 0005).
+    """
+    seen: dict[tuple[object, ...], list[AssetTransaction]] = {}
     for tx in rows:
-        ext = tx.external_id or None
-        base = _order_key(tx.asset_id, tx)
-        if ext:
-            add(('external', tx.asset_id, ext), ext)
-        row_key = _row_key(tx.asset_id, tx)
-        add(row_key, ext)
-        if tx.source_currency and tx.source_price is not None:
-            source_key = ('source', *base, tx.source_currency, tx.source_price)
-            add(source_key, ext)
-            if tx.legacy_quantity_precision:
-                add(('legacy', *source_key), ext)
-        else:
-            plain_key = ('plain', *base, tx.price)
-            add(plain_key, ext)
-            if tx.legacy_quantity_precision:
-                add(('legacy', *plain_key), ext)
+        for key in _stored_keys(tx):
+            seen.setdefault(key, []).append(tx)
     return seen
 
 
-def _same_order(seen: dict[tuple, set[Optional[str]]], key: tuple, external_id: Optional[str]) -> bool:
-    """Whether a stored row with this fingerprint can be this order.
+def _same_order(
+    seen: dict[tuple[object, ...], list[AssetTransaction]], key: tuple[object, ...], external_id: str | None
+) -> AssetTransaction | None:
+    """The stored row with this fingerprint that can be this order, if any.
 
     A row with another broker id is another order that happens to look the
     same, so only a row without an id, or with this one, counts.
     """
-    ids = seen.get(key)
-    if not ids:
-        return False
-    return external_id is None or None in ids or external_id in ids
+    return next(
+        (
+            tx for tx in seen.get(key, ())
+            if external_id is None or not tx.external_id or tx.external_id == external_id
+        ),
+        None,
+    )
+
+
+def _consume(seen: dict[tuple[object, ...], list[AssetTransaction]], row: AssetTransaction) -> None:
+    """A matched row has answered for its order: the file's next equal one is new."""
+    for key in _stored_keys(row):
+        if row in seen.get(key, ()):
+            seen[key].remove(row)
 
 
 def _appearance_keys(
@@ -1053,7 +1131,7 @@ def _appearance_keys(
 
 
 def _matches_legacy_quantity(
-    seen: dict[tuple, set[Optional[str]]],
+    seen: dict[tuple[object, ...], list[AssetTransaction]],
     asset_id: uuid.UUID,
     order: AssetOrderImport,
     source_currency: Optional[str],
@@ -1069,25 +1147,27 @@ def _matches_legacy_quantity(
     legacy = order.model_copy(update={'quantity': rounded})
     ext = order.external_id or None
     base = _order_key(asset_id, legacy)
-    return _same_order(seen, ('legacy', 'plain', *base, legacy.price), ext) or (
+    return _same_order(seen, ("legacy", "plain", *base, legacy.price), ext) is not None or (
         source_currency is not None
-        and _same_order(seen, ('legacy', 'source', *base, source_currency, legacy.price), ext)
+        and _same_order(seen, ("legacy", "source", *base, source_currency, legacy.price), ext) is not None
     )
 
 
 def _stored_order(order: AssetOrderImport) -> AssetOrderImport:
-    """The order with the quantity the ledger will store.
+    """The order with the quantity and price the ledger will store.
 
-    Duplicate matching compares a file row with the stored one by quantity, so
-    both have to hold the same number: a file may state more decimals than
-    the column keeps, and a re-upload would otherwise look like a new order.
+    Duplicate matching compares a file row with the stored one by both, so
+    they have to hold the same numbers: a file may state more decimals than
+    the columns keep, and a re-upload would otherwise look like a new order.
     A split's zero is left alone, as is a quantity too large to round, which
     the replay reports as a row of its own.
     """
     if order.kind == 'split' or asset_transaction_service.quantity_too_large(order.quantity):
         return order
+    price = _to_ledger_scale(order.price)
     return order.model_copy(update={
         'quantity': asset_transaction_service.stored_quantity(order.quantity),
+        "price": order.price if price is None else price,
     })
 
 
@@ -1199,6 +1279,19 @@ class _OrderRates:
         return self.fetched[on]
 
 
+class _Accepted(NamedTuple):
+    """A file row the replay let through."""
+
+    source: AssetOrderImport  # as the file states it, an expiry resolved
+    order: AssetOrderImport  # as the ledger will store it: rounded and converted
+    entry: AssetTransaction
+
+
+def _plain(value: Decimal) -> str:
+    """A quantity without the trailing zeros the ledger's scale pads it with."""
+    return f"{value.normalize():f}"
+
+
 def _ledger_problem(
     ledger: list[AssetTransaction],
     entry: AssetTransaction,
@@ -1215,16 +1308,16 @@ def _ledger_problem(
         return 'nothing_held_before_split', None
     prospective = ledger + [entry]
     if entry.kind in ('sell', 'split'):
-        over = asset_transaction_service._detect_oversell(prospective)
+        over = asset_transaction_service._detect_oversell(prospective, asset_type=asset.type)  # noqa: SLF001 -- upstream's helper, renaming it would edit its file
         if over is not None:
             attempted, available = over
-            return 'oversell', f'selling {attempted} with {available} held'
+            return "oversell", f"selling {_plain(attempted)} with {_plain(available)} held"
     if asset_transaction_service.too_large_to_store(prospective, asset):
         return 'too_large', None
     return None
 
 
-def _created_holding(quote: Optional[MarketSymbolQuote]) -> Asset:
+def _created_holding(ticker: str, quote: MarketSymbolQuote | None = None) -> Asset:
     """The holding the file is about to create, as far as the size check reads
     it: the units and the price they are worth at.
 
@@ -1232,6 +1325,7 @@ def _created_holding(quote: Optional[MarketSymbolQuote]) -> Asset:
     """
     return Asset(
         valuation_method='market_price',
+        type=asset_transaction_service._type_from_quote(quote.quote_type if quote else None, ticker),  # noqa: SLF001 -- upstream's helper, renaming it would edit its file
         last_price=Decimal(str(quote.price)) if quote is not None else None,
         last_price_at=datetime.now(timezone.utc) if quote is not None else None,
         # Only so a message naming the converted price names its currency.
@@ -1240,11 +1334,13 @@ def _created_holding(quote: Optional[MarketSymbolQuote]) -> Asset:
 
 
 def _measure_created_holdings(
-    accepted: list[tuple[AssetOrderImport, AssetTransaction]],
+    accepted: list[_Accepted],
     holdings: dict[str, Asset],
     quotes: dict[str, Optional[MarketSymbolQuote]],
     errors: list[AssetImportRowError],
-) -> list[tuple[AssetOrderImport, AssetTransaction]]:
+    *,
+    allow_unpriced: bool,
+) -> list[_Accepted]:
     """Measure the rows of a holding the file creates against its quote.
 
     The replay checks those rows on units alone, because the quote is not
@@ -1256,19 +1352,23 @@ def _measure_created_holdings(
     it, so the preview does not promise rows the confirmation cannot create.
     """
     ledgers: dict[str, list[AssetTransaction]] = {}
-    kept: list[tuple[AssetOrderImport, AssetTransaction]] = []
-    for order, entry in accepted:
+    kept: list[_Accepted] = []
+    for item in accepted:
+        order, entry = item.order, item.entry
         if order.ticker in holdings:
-            kept.append((order, entry))
+            kept.append(item)
             continue
         quote = quotes.get(order.ticker)
         if quote is None:
+            if allow_unpriced:
+                kept.append(item)
+                continue
             errors.append(AssetImportRowError(
                 row=order.row, reason='unknown_ticker', ticker=order.ticker,
             ))
             continue
         ledger = ledgers.setdefault(order.ticker, [])
-        problem = _ledger_problem(ledger, entry, _created_holding(quote))
+        problem = _ledger_problem(ledger, entry, _created_holding(order.ticker, quote))
         if problem is not None:
             reason, detail = problem
             errors.append(AssetImportRowError(
@@ -1276,22 +1376,20 @@ def _measure_created_holdings(
             ))
             continue
         ledger.append(entry)
-        kept.append((order, entry))
+        kept.append(item)
     return kept
 
 
 async def _recheck_before_write(
     session: AsyncSession,
-    accepted: list[tuple[AssetOrderImport, AssetTransaction]],
+    accepted: list[_Accepted],
     holdings: dict[str, Asset],
     quotes: dict[str, Optional[MarketSymbolQuote]],
     errors: list[AssetImportRowError],
     group_id: Optional[uuid.UUID],
     *,
-    raw_orders: dict[int, AssetOrderImport],
-    seen_before_lock: dict[tuple, set[Optional[str]]],
-    origin: dict[int, tuple[str, Decimal]],
-) -> tuple[list[tuple[AssetOrderImport, AssetTransaction]], list[AssetImportRowError], list[int]]:
+    seen_before_lock: dict[tuple[object, ...], set[uuid.UUID]],
+) -> tuple[list[_Accepted], list[AssetImportRowError], list[_Accepted]]:
     """Measure every accepted row again against the ledger as it is now.
 
     The replay read the stored ledger before the quotes were fetched, and a
@@ -1314,11 +1412,11 @@ async def _recheck_before_write(
     A row that no longer holds is reported against its line and left out,
     rather than aborting an import whose other rows are fine.
     """
-    tickers = {order.ticker for order, _ in accepted}
+    tickers = {item.order.ticker for item in accepted}
     asset_ids = sorted(asset.id for ticker, asset in holdings.items() if ticker in tickers)
     ledgers: dict[str, list[AssetTransaction]] = {ticker: [] for ticker in tickers if ticker in holdings}
-    settled_rows: list[int] = []
-    appeared: dict[tuple, set[Optional[str]]] = {}
+    settled: list[_Accepted] = []
+    appeared: dict[tuple[object, ...], list[AssetTransaction]] = {}
     moved: set[str] = set()
     if asset_ids:
         by_id = {asset.id: ticker for ticker, asset in holdings.items() if ticker in tickers}
@@ -1348,18 +1446,18 @@ async def _recheck_before_write(
         for row in await _ledger_rows(session, asset_ids, refresh=True):
             ledgers[by_id[row.asset_id]].append(row)
             stored.append(row)
-        # What the ledger gained since the replay read it, each key with the
-        # broker ids behind it now: only the ids that were not there before are
-        # new, and an order with another id is another order, not this one.
-        for key, ids in _fingerprints(stored).items():
-            new_ids = ids - seen_before_lock.get(key, set())
-            if new_ids:
-                appeared[key] = new_ids
+        # What the ledger gained since the replay read it, a row edited into
+        # another fingerprint included.
+        for key, rows in _fingerprints(stored).items():
+            new_rows = [row for row in rows if row.id not in seen_before_lock.get(key, set())]
+            if new_rows:
+                appeared[key] = new_rows
 
-    created = {ticker: _created_holding(quotes.get(ticker)) for ticker in tickers - set(holdings)}
+    created = {ticker: _created_holding(ticker, quotes.get(ticker)) for ticker in tickers - set(holdings)}
 
-    kept: list[tuple[AssetOrderImport, AssetTransaction]] = []
-    for order, entry in accepted:
+    kept: list[_Accepted] = []
+    for item in accepted:
+        order, entry = item.order, item.entry
         asset = holdings.get(order.ticker) or created[order.ticker]
         if order.ticker in moved:
             errors.append(AssetImportRowError(
@@ -1368,25 +1466,35 @@ async def _recheck_before_write(
             continue
         if appeared:
             ext = order.external_id or None
-            if any(
-                _same_order(appeared, key, ext)
-                for key in _appearance_keys(asset.id, order, entry, origin.get(order.row))
-            ):
+            stated_price = (
+                (entry.source_currency, entry.source_price)
+                if entry.source_currency and entry.source_price is not None
+                else None
+            )
+            match = next(
+                filter(None, (
+                    _same_order(appeared, key, ext)
+                    for key in _appearance_keys(asset.id, order, entry, stated_price)
+                )),
+                None,
+            )
+            if match is not None:
                 # Somebody wrote this very order between the replay and the lock.
-                settled_rows.append(order.row)
+                _consume(appeared, match)
+                settled.append(item)
                 continue
-            raw = raw_orders[order.row]
+            raw = item.source
             stated = _order_currency(raw.currency, asset)
             if _matches_legacy_quantity(
                 appeared, asset.id, _stored_order(raw), stated[0] if stated else None, raw.quantity,
-            ) or (order.row in origin and _matches_legacy_quantity(
+            ) or (stated_price is not None and _matches_legacy_quantity(
                 appeared, asset.id, order, None, raw.quantity,
             )):
                 errors.append(AssetImportRowError(
                     row=order.row, reason='possible_duplicate', ticker=order.ticker,
                 ))
                 continue
-            if origin.get(order.row) is not None and _same_order(
+            if stated_price is not None and _same_order(
                 appeared, ('plain', *_order_key(asset.id, entry), entry.price), ext,
             ):
                 # The same coincidence the replay names when it meets it before
@@ -1394,7 +1502,7 @@ async def _recheck_before_write(
                 # may be another order. Adding it could count the shares twice.
                 errors.append(AssetImportRowError(
                     row=order.row, reason='possible_duplicate', ticker=order.ticker,
-                    detail=f'{entry.price} {asset.currency}',
+                    detail=f"{_plain(order.price)} {asset.currency}",
                 ))
                 continue
         ledger = ledgers.setdefault(order.ticker, [])
@@ -1406,8 +1514,21 @@ async def _recheck_before_write(
             ))
             continue
         ledger.append(entry)
-        kept.append((order, entry))
-    return kept, errors, settled_rows
+        kept.append(item)
+    return kept, errors, settled
+
+
+class ImportSummary(TypedDict):
+    imported: int
+    orders: list[AssetOrderImport]
+    skipped: int
+    skipped_rows: list[int]
+    skips: list[AssetImportSkip]
+    holdings_created: int
+    holdings_matched: int
+    errors: list[AssetImportRowError]
+    warnings: list[AssetImportWarning]
+    import_log_id: NotRequired[str | None]
 
 
 async def import_orders(
@@ -1437,6 +1558,22 @@ async def import_orders(
     # Before the dry-run branch too: the preview has to refuse a wallet the
     # commit will refuse, not promise an import that then fails.
     await ensure_group_in_workspace(session, group_id, workspace_id)
+
+    # A wallet carries the tax treatment, and `tax_lots.asset_tax_lots` reports
+    # nothing for a holding without one (Lovenest ADR 0002). A wallet-less import would
+    # therefore write a complete ledger and an empty Lots view, with no error to
+    # explain the gap — so it is refused here, at the one function both the
+    # preview and the commit endpoints route through.
+    #
+    # The dry run is exempt: it writes nothing, and it is what renders the
+    # wallet picker the user chooses from, so refusing it would leave no way to
+    # choose. The commit is the fail-closed edge.
+    if group_id is None and not dry_run:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="A wallet is required: orders imported without one have no tax treatment, so they would produce no tax lots.",
+        )
+
     # The order the ledger replays in (`_replay_order`): by date, a split
     # before that day's trades, then the file's own order. Checking the rows in
     # any other order would measure a same-day sell against a split the file
@@ -1451,6 +1588,7 @@ async def import_orders(
     holdings, ambiguous = await _existing_holdings(session, workspace_id, group_id, tickers)
     existing_rows = await _ledger_rows(session, [a.id for a in holdings.values()])
     seen = _fingerprints(existing_rows)
+    seen_before_lock = {key: {row.id for row in rows} for key, rows in seen.items()}
 
     elsewhere = await _holdings_in_other_wallets(session, workspace_id, group_id, tickers)
     warnings: list[AssetImportWarning] = []
@@ -1488,13 +1626,18 @@ async def import_orders(
         usable = {t: q for t, q in fetched.items() if q and q.currency}
         quotes.update(usable)
         priced_in.update({t: q.currency.upper() for t, q in usable.items()})
+    if allow_unpriced:
+        # A holding no feed prices is kept in the currency of the first row
+        # that states one, and the others are converted to it.
+        for o in ordered:
+            unit = _order_currency(o.currency)
+            if unit and o.ticker not in holdings and not resolvable.get(o.ticker):
+                priced_in.setdefault(o.ticker, unit[1])
     rates = _OrderRates(session)
-    # What the file said for each converted row, kept on its ledger entry.
-    origin: dict[int, tuple[str, Decimal]] = {}
 
     errors: list[AssetImportRowError] = []
-    accepted: list[tuple[AssetOrderImport, AssetTransaction]] = []
-    skipped_rows: list[int] = []
+    skips: list[AssetImportSkip] = []
+    accepted: list[_Accepted] = []
 
     # Each holding's ledger as the file is replayed onto it: what it already
     # holds, splits included, plus the rows accepted so far. Every row is
@@ -1506,26 +1649,48 @@ async def import_orders(
     by_id = {asset.id: ticker for ticker, asset in holdings.items()}
     for tx in existing_rows:
         ledgers[by_id[tx.asset_id]].append(tx)
-    # A holding the file creates has no quote yet, so only its units and
-    # average price are measured.
-    unquoted = Asset(valuation_method='market_price')
     # Same-date rows go in the order the ledger replays them (`ordered`): a
     # split first, then the file's own order, after whatever the ledger
     # already held. The entry time keeps that order for the rows written here.
     entered_at = datetime.now(timezone.utc)
     today = app_today()
 
-    for raw_order in ordered:
-        order = _stored_order(raw_order)
+    for incoming in ordered:
+        file_order = incoming
+        order = _stored_order(file_order)
         if order.ticker in ambiguous:
             # Two hand-kept holdings of this ticker in the wallet: the person
             # records the order on the one they mean, as a buy by ticker asks.
             errors.append(AssetImportRowError(row=order.row, reason='ambiguous_holding', ticker=order.ticker))
             continue
-        if order.ticker not in holdings and not resolvable.get(order.ticker, False):
-            if not allow_unpriced:
-                errors.append(AssetImportRowError(row=order.row, reason='unknown_ticker', ticker=order.ticker))
+        if order.ticker not in holdings and not resolvable.get(order.ticker, False) and not allow_unpriced:
+            errors.append(AssetImportRowError(row=order.row, reason='unknown_ticker', ticker=order.ticker))
+            continue
+
+        asset = holdings.get(order.ticker)
+        # A holding the file creates has no quote yet, so only its units and
+        # average price are measured.
+        measured = asset or _created_holding(order.ticker)
+        ledger = ledgers.setdefault(order.ticker, [])
+
+        if order.kind == "expire":
+            held = asset_transaction_service._recompute(  # noqa: SLF001 -- the ledger's own replay
+                [tx for tx in ledger if tx.date <= order.date], asset_type=measured.type,
+            )["units"]
+            if held == 0:
+                errors.append(AssetImportRowError(
+                    row=order.row, reason='expiry_without_position', ticker=order.ticker,
+                ))
                 continue
+            # An expiry closes the whole position, in whichever direction it
+            # runs: a bought contract is sold at nothing, a written one is
+            # bought back at nothing. Resolved here rather than at parse time
+            # because the side is a fact about the replay, not about the row —
+            # and it has to be a real kind before the duplicate fingerprint
+            # below is built out of it.
+            resolved = {"kind": "sell" if held > 0 else "buy", "quantity": abs(held)}
+            order = order.model_copy(update=resolved)
+            file_order = file_order.model_copy(update=resolved)
 
         if (
             order.kind != 'split'
@@ -1544,7 +1709,6 @@ async def import_orders(
             errors.append(AssetImportRowError(row=order.row, reason='invalid_quantity', ticker=order.ticker))
             continue
 
-        asset = holdings.get(order.ticker)
         stated = _order_currency(order.currency, asset)
         # A ledger row is in the holding's currency. An order paid in another
         # one is converted at its own date's rate, and refused when there is
@@ -1559,15 +1723,20 @@ async def import_orders(
             # file again is skipped whatever the rates say by now.
             ext = order.external_id or None
             fingerprint = _order_key(asset.id, order)
-            if (
-                (ext and ('external', asset.id, ext) in seen)
+            match = (
+                (ext and _same_order(seen, ("external", asset.id, ext), ext))
                 or (stated and _same_order(seen, ('source', *fingerprint, stated[0], order.price), ext))
                 or (not converts and _same_order(seen, _row_key(asset.id, order), ext))
-            ):
-                skipped_rows.append(order.row)
+            )
+            if match:
+                _consume(seen, match)
+                skips.append(AssetImportSkip(
+                    row=order.row, ticker=order.ticker, reason='already_imported',
+                    detail=f"{order.kind} {_plain(order.quantity)} on {order.date.isoformat()}",
+                ))
                 continue
             if _matches_legacy_quantity(
-                seen, asset.id, order, stated[0] if stated else None, raw_order.quantity,
+                seen, asset.id, order, stated[0] if stated else None, file_order.quantity,
             ):
                 errors.append(AssetImportRowError(
                     row=order.row, reason='possible_duplicate', ticker=order.ticker,
@@ -1580,13 +1749,14 @@ async def import_orders(
                 # count the shares twice, so it is left out and named.
                 errors.append(AssetImportRowError(
                     row=order.row, reason='possible_duplicate', ticker=order.ticker,
-                    detail=f'{order.price} {target}',
+                    detail=f"{_plain(order.price)} {target}",
                 ))
                 continue
 
         if stated and target is None and asset is None:
             errors.append(AssetImportRowError(row=order.row, reason='unknown_ticker', ticker=order.ticker))
             continue
+        source_currency, source_price = None, None
         if converts and stated is not None and target is not None:
             written, source, unit = stated
             rate = Decimal('1') if source == target else await rates.rate(source, target, order.date)
@@ -1596,10 +1766,14 @@ async def import_orders(
                     detail=f'{source} → {target}',
                 ))
                 continue
-            origin[order.row] = (written, order.price)
+            source_currency, source_price = written, order.price
+            with localcontext(prec=60):
+                price = order.price * rate * unit
+                fee = (order.fee * rate * unit).quantize(Decimal("0.01"))
+            ledger_price = _to_ledger_scale(price)
             order = order.model_copy(update={
-                'price': (order.price * rate * unit).quantize(Decimal('0.000001')),
-                'fee': (order.fee * rate * unit).quantize(Decimal('0.01')),
+                "price": price if ledger_price is None else ledger_price,
+                "fee": fee,
                 'currency': target,
             })
             # A converted row that matches was already found above through
@@ -1609,11 +1783,11 @@ async def import_orders(
             # could be this order, or another one: it is named, not dropped.
             if asset is not None and (
                 _same_order(seen, ('plain', *_order_key(asset.id, order), order.price), order.external_id or None)
-                or _matches_legacy_quantity(seen, asset.id, order, None, raw_order.quantity)
+                or _matches_legacy_quantity(seen, asset.id, order, None, file_order.quantity)
             ):
                 errors.append(AssetImportRowError(
                     row=order.row, reason='possible_duplicate', ticker=order.ticker,
-                    detail=f'{order.price} {target}',
+                    detail=f"{_plain(order.price)} {target}",
                 ))
                 continue
 
@@ -1651,55 +1825,73 @@ async def import_orders(
             date=order.date,
             old_units=order.old_units,
             new_units=order.new_units,
+            source_currency=source_currency,
+            source_price=source_price,
             created_at=entered_at + timedelta(microseconds=len(accepted)),
         )
-        ledger = ledgers.setdefault(order.ticker, [])
-        problem = _ledger_problem(ledger, entry, asset or unquoted)
+        problem = _ledger_problem(ledger, entry, measured)
         if problem is not None:
             reason, detail = problem
             errors.append(AssetImportRowError(row=order.row, reason=reason, ticker=order.ticker, detail=detail))
             continue
 
         ledger.append(entry)
-        accepted.append((order, entry))
+        accepted.append(_Accepted(file_order, order, entry))
 
     # A holding the file creates gets its quote here, before anything is
     # written, so both the preview and the rows checked below are measured
     # against the price the holding will actually carry.
-    to_create = sorted({o.ticker for o, _ in accepted if o.ticker not in holdings})
+    to_create = sorted({a.order.ticker for a in accepted if a.order.ticker not in holdings})
     unquoted = [t for t in to_create if t not in quotes]
     if unquoted:
         provider = market_provider or get_market_price_provider()
         quotes.update(await provider.get_quotes(unquoted))
-    accepted = _measure_created_holdings(accepted, holdings, quotes, errors)
+    accepted = _measure_created_holdings(accepted, holdings, quotes, errors, allow_unpriced=allow_unpriced)
 
-    to_create = sorted({o.ticker for o, _ in accepted if o.ticker not in holdings})
-    summary = {
+    warnings.extend(_reconciliation_warnings(accepted, holdings, {tx.asset_id for tx in existing_rows}, ledgers))
+    warnings.extend(
+        AssetImportWarning(ticker=ticker, reason='unpriced_holding')
+        for ticker in sorted({a.order.ticker for a in accepted})
+        if ticker not in holdings and not resolvable.get(ticker, False)
+    )
+
+    to_create = sorted({a.order.ticker for a in accepted if a.order.ticker not in holdings})
+    summary: ImportSummary = {
         'imported': len(accepted),
-        'skipped': len(skipped_rows),
-        'skipped_rows': skipped_rows,
-        'orders': _preview_rows(orders, accepted, skipped_rows, errors, origin, priced_in, quotes),
+        'skipped': len(skips),
+        "skipped_rows": [skip.row for skip in skips],
+        'skips': skips,
+        "orders": _preview_rows(accepted, priced_in, quotes),
         'holdings_created': len(to_create),
-        'holdings_matched': len({o.ticker for o, _ in accepted if o.ticker in holdings}),
+        "holdings_matched": len({a.order.ticker for a in accepted if a.order.ticker in holdings}),
         'errors': errors,
         'warnings': warnings,
     }
     if dry_run or not accepted:
+        # The preview refuses what the commit would.
+        await _guard_recorded_movements(session, workspace_id, accepted, holdings)
         return summary
 
-    accepted, errors, settled_rows = await _recheck_before_write(
+    accepted, errors, settled = await _recheck_before_write(
         session, accepted, holdings, quotes, errors, group_id,
-        raw_orders={raw.row: raw for raw in orders}, seen_before_lock=seen, origin=origin,
+        seen_before_lock=seen_before_lock,
     )
-    skipped_rows.extend(settled_rows)
-    to_create = sorted({o.ticker for o, _ in accepted if o.ticker not in holdings})
+    await _guard_recorded_movements(session, workspace_id, accepted, holdings)
+    skips.extend(
+        AssetImportSkip(
+            row=a.order.row, ticker=a.order.ticker, reason="already_imported",
+            detail=f"{a.order.kind} {_plain(a.order.quantity)} on {a.order.date.isoformat()}",
+        )
+        for a in settled
+    )
+    to_create = sorted({a.order.ticker for a in accepted if a.order.ticker not in holdings})
     summary.update({
         'imported': len(accepted),
-        'skipped': len(skipped_rows),
-        'skipped_rows': skipped_rows,
-        'orders': _preview_rows(orders, accepted, skipped_rows, errors, origin, priced_in, quotes),
+        'skipped': len(skips),
+        "skipped_rows": [skip.row for skip in skips],
+        "orders": _preview_rows(accepted, priced_in, quotes),
         'holdings_created': len(to_create),
-        'holdings_matched': len({o.ticker for o, _ in accepted if o.ticker in holdings}),
+        "holdings_matched": len({a.order.ticker for a in accepted if a.order.ticker in holdings}),
         'errors': errors,
     })
     if not accepted:
@@ -1721,7 +1913,7 @@ async def import_orders(
 
     touched: dict[str, Asset] = {}
     written = 0
-    for order, entry in accepted:
+    for _, order, entry in accepted:
         asset = holdings.get(order.ticker)
         if asset is None:
             quote = quotes.get(order.ticker)
@@ -1730,7 +1922,11 @@ async def import_orders(
                 # it rather than inventing a holding with no price.
                 errors.append(AssetImportRowError(row=order.row, reason='unknown_ticker', ticker=order.ticker))
                 continue
-            asset = _new_holding(user_id, workspace_id, group_id, order, quote)
+            asset = _new_holding(
+                user_id, workspace_id, group_id,
+                order.model_copy(update={"currency": priced_in.get(order.ticker) or order.currency}),
+                quote,
+            )
             session.add(asset)
             await session.flush()
             holdings[order.ticker] = asset
@@ -1742,8 +1938,6 @@ async def import_orders(
         entry.external_id = order.external_id
         entry.import_id = log.id
         entry.notes = order.notes
-        if order.row in origin:
-            entry.source_currency, entry.source_price = origin[order.row]
         session.add(entry)
         touched[order.ticker] = asset
         written += 1
@@ -1767,25 +1961,118 @@ async def import_orders(
     return summary
 
 
+async def _guard_recorded_movements(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    accepted: list[_Accepted],
+    holdings: dict[str, Asset],
+) -> None:
+    """Refuse a file that would alter recorded movement or lot decisions."""
+    if not accepted:
+        return
+    from app.services.owned_transfer_service import guard_asset_mutation
+
+    await guard_asset_mutation(
+        session,
+        workspace_id,
+        {holdings[a.order.ticker].id for a in accepted if a.order.ticker in holdings},
+        before_date=min(a.order.date for a in accepted),
+    )
+
+
+def _reconciliation_warnings(
+    accepted: list[_Accepted],
+    holdings: dict[str, Asset],
+    with_ledger: set[uuid.UUID],
+    ledgers: dict[str, list[AssetTransaction]],
+) -> list[AssetImportWarning]:
+    """Where a seeded history disagrees with the quantity a provider reported.
+
+    A Snapshot Holding carries a quantity and no Trades behind it (CONTEXT.md),
+    and `recompute_and_cache` rewrites `units` from the ledger — so importing a
+    partial history onto one silently replaces the provider's figure with the
+    file's. The discrepancy is surfaced rather than resolved: which of the two
+    is right is not something this module can know.
+    """
+    warnings = []
+    for ticker in sorted({a.order.ticker for a in accepted if a.order.ticker in holdings}):
+        asset = holdings[ticker]
+        reported = Decimal(str(asset.units or 0))
+        if asset.id in with_ledger or reported <= 0:
+            continue
+        from_file = asset_transaction_service._recompute(  # noqa: SLF001 -- the ledger's own replay
+            ledgers[ticker], asset_type=asset.type,
+        )["units"]
+        if from_file != reported:
+            warnings.append(AssetImportWarning(
+                ticker=ticker, reason='units_differ_from_provider',
+                imported_units=_plain(from_file),
+                reported_units=_plain(reported),
+            ))
+    return warnings
+
+
+def _new_holding(
+    user_id: uuid.UUID,
+    workspace_id: uuid.UUID,
+    group_id: Optional[uuid.UUID],
+    order: AssetOrderImport,
+    quote,
+) -> Asset:
+    """The holding an order opens, priced by the market or not priced at all."""
+    if quote is None:
+        return Asset(
+            user_id=user_id,
+            workspace_id=workspace_id,
+            # An OCC symbol describes itself better than it names itself.
+            name=order.name or describe(order.ticker) or order.ticker,
+            type=asset_transaction_service._type_from_quote(None, order.ticker),
+            maturity_date=expiry_of(order.ticker),
+            currency=(order.currency or 'USD').upper()[:3],
+            # Not `market_price`: nothing will ever answer a quote for it, and
+            # a market-priced holding with no price reads as a broken feed
+            # rather than as an asset that genuinely has no market.
+            valuation_method='manual',
+            group_id=group_id,
+            ticker=order.ticker,
+            source='import',
+        )
+    return Asset(
+        user_id=user_id,
+        workspace_id=workspace_id,
+        name=order.name or describe(order.ticker) or quote.name or order.ticker,
+        type=asset_transaction_service._type_from_quote(quote.quote_type, order.ticker),
+        maturity_date=expiry_of(order.ticker),
+        # The quote's currency wins, exactly as when a holding is created by
+        # hand: a file that reports an American stock in BRL would otherwise
+        # label the holding BRL while its price feed keeps returning USD, and
+        # the portfolio total drifts.
+        currency=quote.currency,
+        valuation_method='market_price',
+        group_id=group_id,
+        ticker=order.ticker,
+        ticker_exchange=quote.exchange,
+        last_price=Decimal(str(quote.price)),
+        last_price_at=datetime.now(timezone.utc),
+        logo_url=quote.logo_url,
+        source='yfinance',
+    )
+
+
 def _preview_rows(
-    orders: list[AssetOrderImport],
-    accepted: list[tuple[AssetOrderImport, AssetTransaction]],
-    skipped_rows: list[int],
-    errors: list[AssetImportRowError],
-    origin: dict[int, tuple[str, Decimal]],
+    accepted: list[_Accepted],
     priced_in: dict[str, str],
     quotes: dict[str, Optional[MarketSymbolQuote]],
 ) -> list[AssetOrderImport]:
     """The table's rows: what this run would import, and in which currency.
 
     A row the dry run already finds in the ledger, or refuses, is left out, so
-    the table, the count and the button describe the same import. A row the
-    file paid in another currency keeps the price and currency it was read
-    with, and carries what it becomes at its own date's rate, so both numbers
-    can be shown before the person confirms.
+    the table, the count and the button describe the same import; the two
+    halves of a lot report line are told apart. A row the file paid in another
+    currency keeps the price and currency it was read with, and carries what it
+    becomes at its own date's rate, so both numbers can be shown before the
+    person confirms.
     """
-    converted = {order.row: order for order, _ in accepted if order.row in origin}
-    left_out = set(skipped_rows) | {error.row for error in errors}
     # A holding the file creates takes the currency of the quote it is
     # created at, fetched after the holdings were read.
     display_currency = dict(priced_in)
@@ -1794,20 +2081,17 @@ def _preview_rows(
             display_currency.setdefault(ticker, quote.currency.upper())
 
     rows: list[AssetOrderImport] = []
-    for order in orders:
-        if order.row in left_out:
-            continue
-        shown = converted.get(order.row)
-        if shown is not None:
-            rows.append(order.model_copy(update={
-                'currency': order.currency or origin[order.row][0],
-                'converted_price': shown.price,
-                'converted_fee': shown.fee,
-                'converted_currency': shown.currency,
+    for source, order, entry in sorted(accepted, key=lambda a: a.source.row):
+        if entry.source_currency:
+            rows.append(source.model_copy(update={
+                "currency": source.currency or entry.source_currency,
+                "converted_price": order.price,
+                "converted_fee": order.fee,
+                "converted_currency": order.currency,
             }))
             continue
-        currency = order.currency or display_currency.get(order.ticker)
-        rows.append(order.model_copy(update={'currency': currency}) if currency else order)
+        currency = source.currency or display_currency.get(source.ticker)
+        rows.append(source.model_copy(update={"currency": currency}) if currency else source)
     return rows
 
 
@@ -1862,6 +2146,10 @@ async def undo_import(
         # before it may have been edited while it waited.
         ledger_rows = await _ledger_rows(session, asset_ids, refresh=True)
         rows = [row for row in ledger_rows if row.import_id == log.id]
+    from app.services.owned_transfer_service import guard_asset_mutation
+
+    # After the holdings' own lock, which waits; the guard's never do.
+    await guard_asset_mutation(session, workspace_id, set(asset_ids), transaction_ids={row.id for row in rows})
 
     # A later entry may sell the units this import supplied, and taking those
     # rows back would leave a position the ledger itself would have refused —
@@ -1872,7 +2160,8 @@ async def undo_import(
         if tx.import_id != log.id:
             remaining[tx.asset_id].append(tx)
     for asset_id, ledger in remaining.items():
-        over = asset_transaction_service._detect_oversell(ledger)
+        asset = holdings.get(asset_id)
+        over = asset_transaction_service._detect_oversell(ledger, asset_type=asset.type if asset else None)  # noqa: SLF001 -- upstream's helper, renaming it would edit its file
         if over is not None:
             attempted, available = over
             raise HTTPException(
@@ -1891,7 +2180,6 @@ async def undo_import(
                     'available': asset_transaction_service.fmt_units(available),
                 },
             )
-        asset = holdings.get(asset_id)
         if asset is not None and asset_transaction_service.too_large_to_store(ledger, asset):
             # No sale in the way, but the units left — or their value at the
             # current quote — would not fit the holding's columns.
