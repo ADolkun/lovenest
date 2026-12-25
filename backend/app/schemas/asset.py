@@ -439,6 +439,9 @@ class PortfolioPerformanceRead(BaseModel):
     # Only for the money-weighted method, so the client can measure a range.
     money_weighted: Optional[MoneyWeightedSeriesRead] = None
     risk: Optional[PortfolioRiskRead] = None
+    #: Holdings the return does not cover: units moved, or were traded without a
+    #: price, on a day with no close to value them at.
+    left_out: list[str] = Field(default_factory=list)
 
 
 class AssetValueCreate(BaseModel):

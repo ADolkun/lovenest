@@ -39,7 +39,7 @@ from app.schemas.asset import (
     PortfolioPerformanceRead,
     PortfolioRiskRead,
 )
-from app.services import asset_service, custom_benchmark_service, movement_replay
+from app.services import asset_service, custom_benchmark_service, movement_replay, unrecorded_units
 from app.services.fx_rate_service import convert
 from app.services.money_weighted_return import Legs, solve_on_points
 from app.services.portfolio_risk import risk_for_cumulative_series
@@ -1264,6 +1264,7 @@ async def _cash_flows(
         return (tx.date, tx.kind != "split", tx.created_at is None, tx.created_at, rank)
 
     tx_rows.sort(key=ledger_order)
+    closes = await unrecorded_units.closes(session, assets, unrecorded_units.unrecorded(tx_rows))
     for tx in tx_rows:
         asset = asset_by_id.get(tx.asset_id)
         if asset is None:
@@ -1277,24 +1278,27 @@ async def _cash_flows(
                 )
             continue
         quantity = Decimal(str(tx.quantity))
-        if tx.kind in movement_replay.KINDS or tx.price is None:
-            # Units only: no price was paid, so no money entered or left.
-            signed = quantity if tx.kind in {"buy", "move_in"} else -quantity
+        incoming = tx.kind in {"buy", "move_in"}
+        recorded = tx.kind not in movement_replay.KINDS and tx.price is not None
+        price = Decimal(str(tx.price)) if recorded else closes.get(tx.id)
+        if price is None:
+            # Units only: a fee, a transfer between these holdings, or no close
+            # to value them at.
+            signed = quantity if incoming else -quantity
             if asset.valuation_method == "market_price":
                 positions[asset.id] = positions.get(asset.id, Decimal("0")) + signed
             else:
                 snapshot_ledger_trades.setdefault(asset.id, []).append((tx.date, signed, Decimal("0")))
             continue
-        gross = quantity * Decimal(str(tx.price))
+        gross = quantity * price
         fee = Decimal(str(tx.fee or 0))
-        native_flow = gross + fee if tx.kind == "buy" else -(gross - fee)
+        native_flow = gross + fee if incoming else -(gross - fee)
         # A sale's fee already comes off its proceeds.
-        buy_fee = fee if tx.kind == "buy" else Decimal("0")
+        buy_fee = fee if incoming else Decimal("0")
         if asset.valuation_method == "market_price":
             held_before = positions.get(asset.id, Decimal("0"))
-            positions[asset.id] = held_before + (quantity if tx.kind == "buy" else -quantity)
+            positions[asset.id] = held_before + (quantity if incoming else -quantity)
             if start_date < tx.date <= end_date:
-                price = Decimal(str(tx.price))
                 written_off = 0.0
                 if price > 0:
                     mark = await in_primary(
@@ -1310,14 +1314,14 @@ async def _cash_flows(
                     MarketTrade(
                         str(asset.id),
                         mark,
-                        amount if tx.kind == "buy" else -amount,
+                        amount if incoming else -amount,
                         converted_fee,
                         written_off,
                     )
                 )
                 flows.dates.add(tx.date)
         else:
-            signed = quantity if tx.kind == "buy" else -quantity
+            signed = quantity if incoming else -quantity
             snapshot_ledger_trades.setdefault(asset.id, []).append((tx.date, signed, native_flow))
             key = (asset.id, tx.date)
             snapshot_ledger_fees[key] = snapshot_ledger_fees.get(key, Decimal("0")) + buy_fee
@@ -1649,7 +1653,8 @@ async def get_portfolio_performance_multi(
     if period == "max" and trend_dates:
         # Too short to measure, but still dated from where the scope starts.
         requested_start = trend_dates[0]
-    if len(raw_trend) < 2:
+
+    def unmeasured(left_out: Sequence[Asset] = ()) -> PortfolioPerformanceRead:
         return PortfolioPerformanceRead(
             benchmark_symbol=first_symbol,
             benchmark_provider=first_provider,
@@ -1665,7 +1670,11 @@ async def get_portfolio_performance_multi(
                 )
                 for provider_name, symbol in benchmarks
             ],
+            left_out=sorted(asset.name for asset in left_out),
         )
+
+    if len(raw_trend) < 2:
+        return unmeasured()
 
     earliest_portfolio = trend_dates[0]
     asset_ids = [uuid.UUID(str(meta["id"])) for meta in trend["assets"]]
@@ -1790,6 +1799,10 @@ async def get_portfolio_performance_multi(
         .scalars()
         .all()
     )
+    left_out = await unrecorded_units.without_close(session, assets, portfolio_start, last_date)
+    assets = [asset for asset in assets if asset not in left_out]
+    if left_out and not assets:
+        return unmeasured(left_out)
     observation_starts = await _asset_observation_starts(
         session, assets, last_date, raw_trend
     )
@@ -2143,6 +2156,7 @@ async def get_portfolio_performance_multi(
         points=points,
         money_weighted=money_weighted,
         risk=portfolio_risk,
+        left_out=sorted(asset.name for asset in left_out),
     )
 
 
