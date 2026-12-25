@@ -181,15 +181,31 @@ def _allocatable_sql(t: str, a: str, c: str) -> str:
 )"""  # noqa: S608 -- this module's SQL only; values are bound
 
 
+def _counted_share_sql(t: str, a: str) -> str:
+    """The share of a row that counts toward user P&L (`user_pnl_parts`): of a split
+    row, its counting lines over its amount; of any other, all of it.
+    """
+    return f"""COALESCE((
+    SELECT COALESCE(SUM({t}_line.amount) FILTER (WHERE {_counts_as_user_pnl_sql(t, a, f"{t}_part")}), 0)
+        / NULLIF(ABS({t}.amount), 0)
+    FROM transaction_category_lines {t}_line
+    JOIN categories {t}_part ON {t}_part.id = {t}_line.category_id
+    WHERE {t}_line.transaction_id = {t}.id
+    HAVING COUNT(*) > 0
+), 1)"""  # noqa: S608 -- this module's SQL only; values are bound
+
+
 # What the allocations take off this row, on either side of them, at the rate of the
 # counterpart (the row that paid back). A counterpart a sync shrank below its
-# allocations has them scaled down to fit.
+# allocations has them scaled down to fit, and a link moves no more than the
+# counted share of either of its rows.
 _ALLOCATED_JOIN = f"""
     LEFT JOIN LATERAL (
         SELECT SUM(
             r.amount
             * LEAST(1, ABS(cp.amount) / NULLIF(out_of_cp.total, 0))
             * ABS(COALESCE(cp.amount_primary, cp.amount) / NULLIF(cp.amount, 0))
+            * LEAST({_counted_share_sql("cp", "cpa")}, {_counted_share_sql("an", "ana")})
         ) AS amount
         FROM reimbursement_allocations r
         JOIN transactions cp ON cp.id = r.counterpart_id
@@ -216,10 +232,17 @@ _PARTS_JOIN = """
 
 # What the part still counts for in the row's own direction; below zero once an
 # expense was paid back more than in full, and then the rest counts the other way.
-_PNL_AMOUNT_SQL = (
-    "((ABS(COALESCE(t.amount_primary, t.amount)) - COALESCE(allocated.amount, 0))"
-    " * COALESCE(l.amount / NULLIF(ABS(t.amount), 0), 1))"
-)
+# The counting parts of a row give up what its links take off, between them.
+_PNL_AMOUNT_SQL = f"""(
+    (ABS(COALESCE(t.amount_primary, t.amount))
+        - CASE
+            WHEN allocated.amount IS NULL THEN 0
+            WHEN {_counts_as_user_pnl_sql("t", "a", "c")}
+                THEN COALESCE(allocated.amount / NULLIF({_counted_share_sql("t", "a")}, 0), 0)
+            ELSE 0
+        END)
+    * COALESCE(l.amount / NULLIF(ABS(t.amount), 0), 1)
+)"""
 
 app = FastAPI(title="Lovenest — Tax & Planning")
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")

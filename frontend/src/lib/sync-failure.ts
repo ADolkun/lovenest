@@ -35,7 +35,14 @@ const RECONNECT_CODES = new Set(['credentials_invalid', 'setup_token_used', 'no_
 
 // Another task holds the connection (a plugin's routine or sync) or the
 // workspace's investments; the same sync succeeds once it is done.
-export const BUSY_CODES = new Set(['connection_busy', 'investment_busy'])
+const BUSY_CODES = new Set(['connection_busy', 'investment_busy'])
+
+/** Whether a manual sync was turned away because one of `BUSY_CODES` holds what it needs. */
+export function isSyncBusy(err: unknown): boolean {
+  if (!axios.isAxiosError(err) || err.response?.status !== 409) return false
+  const code = (err.response.data as { detail?: { code?: unknown } } | undefined)?.detail?.code
+  return typeof code === 'string' && BUSY_CODES.has(code)
+}
 
 /**
  * Whether a manual sync failed with HTTP 504 (gateway timeout). The proxy

@@ -349,6 +349,25 @@ class LedgerQueryTest(unittest.TestCase):
         self.assertEqual([(c["category"], c["total"], c["count"]) for c in result["schedule_c"]], [("Software", 10, 2)])
         self.assertEqual([(t["tag"], t["total"], t["count"]) for t in result["deduction_tags"]], [("#ded-gift", 70, 2)])
 
+    def test_a_link_counts_by_the_smaller_counted_share_of_its_rows(self) -> None:
+        """The backend's rule (reimbursement_netting): half of an expense counting
+        halves what its payback moves, and so does a payback counting in part.
+        What comes off a split row comes off its counting lines only.
+        """
+        moves = self._row("categories", name="Moves", treat_as_transfer=True)
+        part_expense = self._txn("debit", 100)
+        self._split(part_expense, (self.software, 50), (moves, 50))
+        self._link(self._txn("credit", 50, description="ACME PAYROLL EXPENSES"), part_expense, 50)
+        flight = self._txn("debit", 50, self.travel)
+        part_credit = self._txn("credit", 100, description="ACME PAYROLL EXPENSES")
+        self._split(part_credit, (self.salary, 70), (moves, 30))
+        self._link(part_credit, flight, 50)
+
+        writeoffs = self._call(app.writeoffs)
+
+        self.assertEqual(self._call(app.prefill)["total_income"], 25 + 35)
+        self.assertEqual({c["category"]: c["total"] for c in writeoffs["schedule_c"]}, {"Software": 25, "Travel": 15})
+
     def test_interest_is_income_that_says_so(self) -> None:
         moves = self._row("categories", name="Moves", treat_as_transfer=True)
         self._txn("credit", 3, self.salary, description="INTEREST PAID")

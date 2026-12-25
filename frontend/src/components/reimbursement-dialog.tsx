@@ -1,4 +1,4 @@
-import { useDeferredValue, useState } from 'react'
+import { useDeferredValue, useState, type ComponentProps } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -57,6 +57,22 @@ function signed(row: { type: string; amount: number | string; currency: string }
   return ltrAmount(`${sign}${formatCurrency(Math.abs(Number(row.amount)), row.currency, locale)}`)
 }
 
+// As on the budgets screen: in privacy mode an amount shows only while its field has the focus.
+function AmountInput({ value, ...props }: ComponentProps<typeof Input> & { value: string }) {
+  const { privacyMode, mask } = usePrivacyMode()
+  const [focused, setFocused] = useState(false)
+  return (
+    <Input
+      {...props}
+      type="text"
+      inputMode="decimal"
+      value={privacyMode && !focused && value ? mask(value) : value}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+    />
+  )
+}
+
 function RowSummary({
   row,
   accounts,
@@ -86,7 +102,7 @@ export function ReimbursementDialog({ open, onClose, transaction, mode, accounts
   const { t } = useTranslation()
   const locale = useDisplayLocale()
   const dateLocale = useDateLocale()
-  const { mask } = usePrivacyMode()
+  const { mask, privacyMode } = usePrivacyMode()
   const queryClient = useQueryClient()
 
   const [search, setSearch] = useState('')
@@ -209,7 +225,18 @@ export function ReimbursementDialog({ open, onClose, transaction, mode, accounts
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden p-4 sm:max-w-xl sm:p-6">
+      <DialogContent
+        className="max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden p-4 sm:max-w-xl sm:p-6"
+        // With the links already loaded, the first field would take the focus and show its amount.
+        onOpenAutoFocus={
+          privacyMode
+            ? (event) => {
+                event.preventDefault()
+                if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus()
+              }
+            : undefined
+        }
+      >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
@@ -257,9 +284,7 @@ export function ReimbursementDialog({ open, onClose, transaction, mode, accounts
                             amount: mask(ltrAmount(formatCurrency(d.available, d.row.currency, locale))),
                           })}
                         />
-                        <Input
-                          type="text"
-                          inputMode="decimal"
+                        <AmountInput
                           aria-label={t('reimbursements.amountFor', { description: d.row.description })}
                           aria-invalid={tooMuch || undefined}
                           className="w-28 bg-card text-end tabular-nums"
@@ -326,9 +351,7 @@ export function ReimbursementDialog({ open, onClose, transaction, mode, accounts
                 <span className="text-sm tabular-nums shrink-0">{mask(signed(picked.row, locale))}</span>
               </div>
               <div className="flex items-center gap-2">
-                <Input
-                  type="text"
-                  inputMode="decimal"
+                <AmountInput
                   aria-label={t('reimbursements.amountFor', { description: picked.row.description })}
                   aria-invalid={(pickedValue != null && pickedInvalid) || undefined}
                   className="w-32 bg-card text-end tabular-nums"

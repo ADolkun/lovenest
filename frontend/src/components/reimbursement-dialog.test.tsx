@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { screen, waitFor } from '@testing-library/react'
+import { QueryClient } from '@tanstack/react-query'
 
 import { ReimbursementDialog } from '@/components/reimbursement-dialog'
 import { transactions } from '@/lib/api'
@@ -214,5 +215,44 @@ describe('ReimbursementDialog', () => {
 
     expect(screen.getByRole('button', { name: t('reimbursements.link') })).toBeInTheDocument()
     expect(screen.getByRole('dialog')).not.toHaveTextContent('€')
+
+    const amount = screen.getByLabelText(t('reimbursements.amountFor', { description: 'Jacket' }))
+    expect(amount).toHaveValue(HIDDEN)
+    await user.click(amount)
+    expect(amount).toHaveValue('30.00')
+    await user.tab()
+    expect(amount).toHaveValue(HIDDEN)
+  })
+
+  it('hides a linked amount until its field is used, also when the links are already loaded', async () => {
+    localStorage.setItem('privacyMode', 'true')
+    const links: TransactionReimbursements = {
+      ...noLinks('dinner'),
+      counterparts: [
+        {
+          id: 'a1', anchor_id: 'dinner', counterpart_id: 'alice', amount: 20,
+          created_at: '2026-10-11T00:00:00Z', transaction: linked('alice', 'Alice pays back', 50, 30),
+        },
+      ],
+    }
+    vi.mocked(transactions.reimbursements).mockResolvedValue(links)
+    vi.mocked(transactions.reimbursementCandidates).mockResolvedValue([])
+    const queryClient = new QueryClient()
+    queryClient.setQueryData(['reimbursements', 'dinner'], links)
+    const { user } = renderWithProviders(
+      <ReimbursementDialog open onClose={vi.fn()} transaction={dinner} mode="counterparts" accounts={accounts} />,
+      { queryClient },
+    )
+
+    const amount = screen.getByLabelText(t('reimbursements.amountFor', { description: 'Alice pays back' }))
+    expect(amount).toHaveValue(HIDDEN)
+    await user.click(amount)
+    expect(amount).toHaveValue('20.00')
+    await user.clear(amount)
+    await user.type(amount, '25')
+    await user.tab()
+    expect(amount).toHaveValue(HIDDEN)
+    await user.click(amount)
+    expect(amount).toHaveValue('25')
   })
 })
