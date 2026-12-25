@@ -2598,7 +2598,7 @@
     "colBalance": "Total",
     "colRealized": "Realized",
     "colPortfolioPct": "% port.",
-    "colPctInvestedValue": "{{pct}}% invested",
+    "colPctInvestedValue": "{{pct}} invested",
     "colDates": "Period",
     "colAvgBuyPrice": "Avg buy",
     "colAvgSellPrice": "Avg sell",
@@ -3070,7 +3070,37 @@
     "priceHistorySearchFailed": "The search failed.",
     "priceHistoryResultAdjustedUnits": "The trades are in today's units, adjusted for a later split, while prices are kept as they were quoted each day. Enter the earlier trades in the units of their day and record the split, then fill in again.",
     "priceHistoryResultTradesDisagree": "Nothing before {{date}} can be filled in: this symbol's prices before then don't match the holding's trades. If the trades are right, the source has likely adjusted its older prices for an event it doesn't report as a split, such as a rights issue.",
-    "performanceExcludesDividends": "Returns do not include dividends: only buys, sells and splits are recorded."
+    "performanceExcludesDividends": "Returns do not include dividends: only buys, sells and splits are recorded.",
+    "lotQualificationUnavailable": "Quantity comparison unavailable",
+    "lotQuantityMatch": "Recorded and reported quantities match",
+    "lotQuantityTolerance": "Quantities agree within tolerance",
+    "lotQuantityMismatch": "Recorded lots differ from the reported quantity",
+    "lotQuantityNotComparable": "Reported quantity cannot be compared",
+    "lotQualificationScope": "All recorded transactions are compared with the latest collected quantity. The lot date controls holding age, not historical inventory. A match does not establish current ownership, complete history, acquisition basis or tax readiness.",
+    "lotRecordedQuantity": "Recorded quantity",
+    "lotReportedQuantity": "Reported quantity",
+    "lotStoredQuantity": "Stored holding quantity",
+    "lotQuantityDifference": "Recorded minus reported",
+    "lotQuantityAllowedDifference": "Comparison tolerance",
+    "lotQuantityCollectedAt": "Collected at (not source as-of)",
+    "lotQuantityUnverified": "These recorded lots are not verified against reported inventory. Historical acquisitions are retained.",
+    "lotQualificationReasons": {
+      "quantity_observation_missing": "No quantity has been collected from the provider",
+      "reported_quantity_unavailable": "The provider reported no quantity",
+      "independent_quantity_unavailable": "This holding has no independent quantity to compare with",
+      "connection_unavailable": "The connection is unavailable",
+      "refresh_failed": "The last refresh failed",
+      "quantity_observation_stale": "The collected quantity is out of date",
+      "holding_archived": "The holding is archived",
+      "holding_closed": "The holding is closed",
+      "recorded_transactions_missing": "No transactions are recorded",
+      "oversell": "The records dispose of more units than they acquire",
+      "movement_settlement_unqualified": "A movement is not settled yet",
+      "source_activity_unqualified": "Some source activity is not current or settled",
+      "acquisition_basis_incomplete": "Acquisition cost is incomplete",
+      "source_coverage_incomplete": "The source does not cover the full history",
+      "partial_refresh": "The last refresh was incomplete"
+    }
   },
   "reports": {
     "section": "Analytics",
@@ -6134,7 +6164,8 @@
       "quantity_role": "Quantity role",
       "fee_payer": "Fee payer",
       "fee_semantics": "Fee semantics"
-    }
+    },
+    "standaloneWarning": "Standalone imports apply orders directly. Review overlapping API, CSV and lot evidence in Source review before using this mode."
   },
   "balanceExplanation": {
     "title": "Balance details",
@@ -6281,7 +6312,10 @@
       "sender_debit_raw_units": "Sender debit (atomic units)",
       "receiver_credit_raw_units": "Recipient credit (atomic units)",
       "withheld_fee_raw_units": "Withheld fee (atomic units)"
-    }
+    },
+    "openHolding": "View evidence timeline",
+    "openWallet": "Wallet timeline",
+    "title": "Evidence timeline"
   },
   "offline": {
     "title": "Can't reach the server",
@@ -6731,5 +6765,8 @@
     "lastCharge": "Last charge: {{amount}}",
     "habitsHint": "Frequent spending at the same place, amounts vary.",
     "onlyActive": "Active only"
+  },
+  "recovery": {
+    "title": "Recovery evidence"
   }
 }

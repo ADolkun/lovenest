@@ -315,9 +315,10 @@ describe('Transactions tab', () => {
   async function openTransactionsTab(transactions: AssetTransaction[] = []) {
     api.assets.list.mockResolvedValue([apple, microsoft])
     api.assets.allTransactions.mockResolvedValue(transactions)
-    const view = renderWithProviders(<AssetsPage />, { route: '/assets?tab=activity&activity=trades' })
-    // The ledger is in once its rows show; the dialog picks its holding from the holdings.
-    await screen.findAllByText('AAPL')
+    const view = renderWithProviders(<AssetsPage />, { route: '/assets' })
+    // Holdings are in once their rows show; the dialog picks its holding from them.
+    await screen.findByText('Apple Inc.')
+    await view.user.click(screen.getByRole('button', { name: t('assets.tabTransactions') }))
     return view
   }
 
@@ -414,7 +415,7 @@ describe('Expanded holding', () => {
   })
 
   it('fetches its own value chart again once a split is saved from its ledger', async () => {
-    const { user } = renderWithProviders(<AssetsPage />, { route: '/assets?view=wallets' })
+    const { user } = renderWithProviders(<AssetsPage />, { route: '/assets' })
 
     await user.click(await screen.findByText('Apple Inc.'))
     await waitFor(() => expect(api.assets.valueTrend).toHaveBeenCalledTimes(1))

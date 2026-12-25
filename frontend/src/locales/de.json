@@ -2599,7 +2599,7 @@
     "colBalance": "Wert",
     "colRealized": "Realisiert",
     "colPortfolioPct": "% Port.",
-    "colPctInvestedValue": "{{pct}}% investiert",
+    "colPctInvestedValue": "{{pct}} investiert",
     "colDates": "Haltedauer",
     "colAvgBuyPrice": "Ø Kauf",
     "colAvgSellPrice": "Ø Verkauf",
@@ -3071,7 +3071,37 @@
     "priceHistorySearchFailed": "Die Suche ist fehlgeschlagen.",
     "priceHistoryResultAdjustedUnits": "Die Trades sind in heutigen Einheiten erfasst, um einen späteren Split bereinigt, während die Kurse so gespeichert werden, wie sie an jedem Tag notierten. Erfasse die früheren Trades in den Einheiten ihres Tages und den Split, dann ergänze erneut.",
     "priceHistoryResultTradesDisagree": "Vor dem {{date}} kann nichts ergänzt werden: Die Kurse dieses Symbols davor passen nicht zu den Transaktionen der Position. Wenn die Transaktionen stimmen, hat die Quelle ihre älteren Kurse wahrscheinlich für ein Ereignis angepasst, das sie nicht als Split meldet, etwa eine Bezugsrechtsemission.",
-    "performanceExcludesDividends": "Die Renditen enthalten keine Dividenden: Erfasst werden nur Käufe, Verkäufe und Splits."
+    "performanceExcludesDividends": "Die Renditen enthalten keine Dividenden: Erfasst werden nur Käufe, Verkäufe und Splits.",
+    "lotQualificationUnavailable": "Mengenvergleich nicht verfügbar",
+    "lotQuantityMatch": "Erfasste und gemeldete Menge stimmen überein",
+    "lotQuantityTolerance": "Die Mengen stimmen innerhalb der Toleranz überein",
+    "lotQuantityMismatch": "Die erfassten Lose weichen von der gemeldeten Menge ab",
+    "lotQuantityNotComparable": "Die gemeldete Menge lässt sich nicht vergleichen",
+    "lotQualificationScope": "Alle erfassten Transaktionen werden mit der zuletzt abgerufenen Menge verglichen. Das Losdatum bestimmt die Haltedauer, nicht den früheren Bestand. Eine Übereinstimmung belegt weder aktuelles Eigentum noch vollständige Historie, Anschaffungskosten oder Steuerreife.",
+    "lotRecordedQuantity": "Erfasste Menge",
+    "lotReportedQuantity": "Gemeldete Menge",
+    "lotStoredQuantity": "Gespeicherte Positionsmenge",
+    "lotQuantityDifference": "Erfasst minus gemeldet",
+    "lotQuantityAllowedDifference": "Vergleichstoleranz",
+    "lotQuantityCollectedAt": "Abgerufen am (nicht Stichtag der Quelle)",
+    "lotQuantityUnverified": "Diese erfassten Lose sind nicht gegen den gemeldeten Bestand geprüft. Frühere Anschaffungen bleiben erhalten.",
+    "lotQualificationReasons": {
+      "quantity_observation_missing": "Vom Anbieter wurde keine Menge abgerufen",
+      "reported_quantity_unavailable": "Der Anbieter hat keine Menge gemeldet",
+      "independent_quantity_unavailable": "Für diese Position gibt es keine unabhängige Vergleichsmenge",
+      "connection_unavailable": "Die Verbindung ist nicht verfügbar",
+      "refresh_failed": "Die letzte Aktualisierung ist fehlgeschlagen",
+      "quantity_observation_stale": "Die abgerufene Menge ist veraltet",
+      "holding_archived": "Die Position ist archiviert",
+      "holding_closed": "Die Position ist geschlossen",
+      "recorded_transactions_missing": "Es sind keine Transaktionen erfasst",
+      "oversell": "Die Einträge veräußern mehr Einheiten, als sie erwerben",
+      "movement_settlement_unqualified": "Eine Bewegung ist noch nicht abgewickelt",
+      "source_activity_unqualified": "Ein Teil der Quellaktivität ist nicht aktuell oder nicht abgewickelt",
+      "acquisition_basis_incomplete": "Die Anschaffungskosten sind unvollständig",
+      "source_coverage_incomplete": "Die Quelle deckt nicht die gesamte Historie ab",
+      "partial_refresh": "Die letzte Aktualisierung war unvollständig"
+    }
   },
   "reports": {
     "section": "Analysen",
@@ -6080,5 +6110,16 @@
     "lastCharge": "Letzte Abbuchung: {{amount}}",
     "habitsHint": "Häufige Ausgaben am selben Ort, wechselnde Beträge.",
     "onlyActive": "Nur aktive"
+  },
+  "evidence": {
+    "standaloneWarning": "Eigenständige Importe wenden Orders direkt an. Prüfen Sie vor der Nutzung dieses Modus in der Quellenprüfung überlappende Nachweise aus API, CSV und Losen."
+  },
+  "recovery": {
+    "title": "Wiederherstellungsnachweise"
+  },
+  "timeline": {
+    "openHolding": "Nachweis-Zeitleiste ansehen",
+    "openWallet": "Portfolio-Zeitleiste",
+    "title": "Nachweis-Zeitleiste"
   }
 }

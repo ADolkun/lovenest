@@ -2606,7 +2606,7 @@
     "colBalance": "Saldo",
     "colRealized": "Realizado",
     "colPortfolioPct": "% cartera",
-    "colPctInvestedValue": "{{pct}}% invertido",
+    "colPctInvestedValue": "{{pct}} invertido",
     "colDates": "Periodo",
     "colAvgBuyPrice": "P. medio compra",
     "colAvgSellPrice": "P. medio venta",
@@ -3083,7 +3083,37 @@
     "priceHistorySearchFailed": "La búsqueda falló.",
     "priceHistoryResultAdjustedUnits": "Las operaciones están en las unidades de hoy, ajustadas por un split posterior, y los precios se guardan como se cotizaron cada día. Introduce las operaciones antiguas en las unidades de su día y registra el split; después vuelve a completar.",
     "priceHistoryResultTradesDisagree": "No se puede completar nada antes del {{date}}: los precios de este símbolo antes de esa fecha no coinciden con las operaciones de la posición. Si las operaciones son correctas, es probable que la fuente haya ajustado sus precios antiguos por un evento que no informa como split, como una ampliación de capital.",
-    "performanceExcludesDividends": "Los rendimientos no incluyen dividendos: solo se registran compras, ventas y splits."
+    "performanceExcludesDividends": "Los rendimientos no incluyen dividendos: solo se registran compras, ventas y splits.",
+    "lotQualificationUnavailable": "Comparación de cantidades no disponible",
+    "lotQuantityMatch": "La cantidad registrada y la informada coinciden",
+    "lotQuantityTolerance": "Las cantidades coinciden dentro de la tolerancia",
+    "lotQuantityMismatch": "Los lotes registrados difieren de la cantidad informada",
+    "lotQuantityNotComparable": "La cantidad informada no se puede comparar",
+    "lotQualificationScope": "Todas las transacciones registradas se comparan con la última cantidad obtenida. La fecha del lote determina la antigüedad de la posición, no el inventario histórico. Una coincidencia no demuestra la propiedad actual, un historial completo, el coste de adquisición ni que los datos estén listos para impuestos.",
+    "lotRecordedQuantity": "Cantidad registrada",
+    "lotReportedQuantity": "Cantidad informada",
+    "lotStoredQuantity": "Cantidad guardada de la posición",
+    "lotQuantityDifference": "Registrada menos informada",
+    "lotQuantityAllowedDifference": "Tolerancia de comparación",
+    "lotQuantityCollectedAt": "Obtenida el (no es la fecha de la fuente)",
+    "lotQuantityUnverified": "Estos lotes registrados no se han verificado contra el inventario informado. Se conservan las adquisiciones históricas.",
+    "lotQualificationReasons": {
+      "quantity_observation_missing": "No se ha obtenido ninguna cantidad del proveedor",
+      "reported_quantity_unavailable": "El proveedor no informó ninguna cantidad",
+      "independent_quantity_unavailable": "Esta posición no tiene una cantidad independiente con la que compararse",
+      "connection_unavailable": "La conexión no está disponible",
+      "refresh_failed": "La última actualización falló",
+      "quantity_observation_stale": "La cantidad obtenida está desactualizada",
+      "holding_archived": "La posición está archivada",
+      "holding_closed": "La posición está cerrada",
+      "recorded_transactions_missing": "No hay transacciones registradas",
+      "oversell": "Los registros dan salida a más unidades de las que adquieren",
+      "movement_settlement_unqualified": "Un movimiento aún no está liquidado",
+      "source_activity_unqualified": "Parte de la actividad de la fuente no está vigente o liquidada",
+      "acquisition_basis_incomplete": "El coste de adquisición está incompleto",
+      "source_coverage_incomplete": "La fuente no cubre todo el historial",
+      "partial_refresh": "La última actualización quedó incompleta"
+    }
   },
   "reports": {
     "section": "Analítica",
@@ -6107,5 +6137,16 @@
     "lastCharge": "Último cargo: {{amount}}",
     "habitsHint": "Gastos frecuentes en el mismo lugar, con importes variables.",
     "onlyActive": "Solo activas"
+  },
+  "evidence": {
+    "standaloneWarning": "Las importaciones independientes aplican las órdenes directamente. Antes de usar este modo, revise en Revisión de fuentes las evidencias superpuestas de API, CSV y lotes."
+  },
+  "recovery": {
+    "title": "Pruebas de recuperación"
+  },
+  "timeline": {
+    "openHolding": "Ver cronología de pruebas",
+    "openWallet": "Cronología de la cartera",
+    "title": "Cronología de pruebas"
   }
 }

@@ -1,13 +1,14 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { AlertCircle, AlertTriangle, CheckCircle2, ChevronDown, Download, FileText, Info, Settings2, Upload, X } from 'lucide-react'
 
-import { assets as assetsApi, assetGroups as assetGroupsApi } from '@/lib/api'
+import { assets as assetsApi, assetGroups as assetGroupsApi, assetErrorMessage } from '@/lib/api'
 import { formatCurrency, formatUnits, forwardArrow, ltrAmount } from '@/lib/format'
 import type { AssetImportPreview, AssetImportRowError, AssetOrderImport } from '@/types'
+import { PreviewError, SkippedRows, StandaloneImportWarning } from '@/components/asset-import-notices'
 import { ImportHistory } from '@/components/import-history'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
@@ -28,6 +29,11 @@ const MAPPABLE_FIELDS = [
   { key: 'kind', required: false },
   { key: 'currency', required: false },
   { key: 'notes', required: false },
+  // The lot shape: a report that gives a whole lot on one line, with a total
+  // cost rather than a unit price, and the sale on the same row as the buy.
+  { key: 'cost_basis', required: false },
+  { key: 'date_sold', required: false },
+  { key: 'proceeds', required: false },
   { key: 'old_units', required: false },
   { key: 'new_units', required: false },
 ] as const
@@ -117,19 +123,6 @@ export function AssetImportPanel({ mode = 'orders' }: { mode?: 'orders' }) {
     queryFn: () => assetGroupsApi.list(),
   })
 
-  // One wallet in the workspace leaves nothing to choose, so choose it. Goes
-  // through the change handler because the preview's holding counts are
-  // wallet-scoped. The latch is what makes this a default rather than a
-  // correction: clearing the select back to blank is itself a choice, and
-  // without it the effect would immediately undo that and re-preview.
-  const autoSelected = useRef(false)
-  useEffect(() => {
-    if (autoSelected.current || groupId || wallets?.length !== 1) return
-    autoSelected.current = true
-    handleWalletChange(wallets[0].id)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wallets, groupId])
-
   async function runPreview(
     selected: File,
     nextMapping: Record<string, string>,
@@ -208,6 +201,19 @@ export function AssetImportPanel({ mode = 'orders' }: { mode?: 'orders' }) {
     if (file) runPreview(file, mapping, value, { keepOpen: true })
   }
 
+  // One wallet in the workspace leaves nothing to choose, so choose it. Goes
+  // through the change handler because the preview's holding counts are
+  // wallet-scoped. The latch is what makes this a default rather than a
+  // correction: clearing the select back to blank is itself a choice, and
+  // without it the effect would immediately undo that and re-preview.
+  const autoSelected = useRef(false)
+  useEffect(() => {
+    if (autoSelected.current || groupId || wallets?.length !== 1) return
+    autoSelected.current = true
+    handleWalletChange(wallets[0].id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the handler is new every render and the latch runs it once
+  }, [wallets, groupId])
+
   function handleAllowUnpricedChange(value: boolean) {
     setAllowUnpriced(value)
     if (file) runPreview(file, mapping, groupId, { nextAllowUnpriced: value, keepOpen: true })
@@ -269,10 +275,8 @@ export function AssetImportPanel({ mode = 'orders' }: { mode?: 'orders' }) {
 
   return (
     <div className="space-y-6">
-      <div className="space-y-3 rounded-xl border border-border bg-muted/40 p-4 text-sm">
-        <p>{t('evidence.standaloneWarning', 'Standalone imports apply orders directly. Review overlapping API, CSV, and lot evidence in Source review before using this mode.')}</p>
-      </div>
-      {previewError && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning/10 p-4 text-sm text-warning-foreground"><span>{previewError}</span><Button variant="outline" onClick={() => file && runPreview(file, mapping, groupId)}>{t('common.retry', 'Retry')}</Button></div>}
+      <StandaloneImportWarning />
+      {previewError && <PreviewError message={previewError} onRetry={() => file && runPreview(file, mapping, groupId)} />}
       {canWrite && (
         <div
           className={`cursor-pointer rounded-xl border-2 border-dashed bg-card transition-all ${
@@ -428,7 +432,7 @@ export function AssetImportPanel({ mode = 'orders' }: { mode?: 'orders' }) {
                 ))}
               </select>
               {!groupId && (
-                <span className="flex items-center gap-1.5 text-xs text-amber-600">
+                <span className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400">
                   <AlertCircle size={12} />
                   {wallets?.length === 0
                     ? t('assetImport.noWalletsYet')
@@ -498,7 +502,7 @@ export function AssetImportPanel({ mode = 'orders' }: { mode?: 'orders' }) {
             <div className="flex items-center justify-between gap-3 border-b border-border bg-amber-500/10 px-4 py-3 sm:px-5">
               <p className="flex items-center gap-2 text-sm font-medium text-amber-700 dark:text-amber-400">
                 <AlertTriangle size={14} />
-                {t('assetImport.rowsSkipped', { count: rowErrors.length })}
+                {t('assetImport.rowsRefused', { count: rowErrors.length })}
               </p>
               {/* The usual cause of a skipped row is a column picked for the
                   wrong field; send the user straight to the grid. */}
@@ -513,6 +517,8 @@ export function AssetImportPanel({ mode = 'orders' }: { mode?: 'orders' }) {
               )}
             </div>
           )}
+
+          <SkippedRows rows={rowSkips} />
 
           {tableRows.length > 0 && (
             <div className="overflow-x-auto">

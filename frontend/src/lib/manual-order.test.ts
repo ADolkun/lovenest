@@ -16,6 +16,10 @@ function wallet(id: string, position: number): AssetGroup {
     asset_count: 0,
     current_value: 0,
     current_value_primary: 0,
+    tax_treatment: 'taxable',
+    account_type: null,
+    account_balance: null,
+    currency: null,
   }
 }
 

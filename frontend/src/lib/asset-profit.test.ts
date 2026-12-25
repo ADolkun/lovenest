@@ -78,6 +78,10 @@ describe('getAssetProfit', () => {
     })).toEqual({ amount: 50, percentage: 25 })
   })
 
+  it('shows no profit for a holding whose cost is not known and has realized nothing', () => {
+    expect(getAssetProfit({ ...baseAsset, realized_gain: 0, value_count: 1 })).toBeNull()
+  })
+
   it('shows the cumulative realized gain for a sold ledger asset', () => {
     expect(getAssetProfit({
       ...baseAsset,
