@@ -23,6 +23,7 @@ from app.models.transaction import Transaction
 from app.models.user import User
 from app.models.workspace import Workspace
 from app.schemas.budget import BudgetCreate
+from app.schemas.reimbursement import ReimbursementAllocationInput
 from app.services import admin_service, reimbursement_service
 from app.services.budget_service import create_budget, get_budget_vs_actual
 from app.services.dashboard_service import get_spending_by_category, get_summary
@@ -180,12 +181,12 @@ async def test_a_linked_card_charge_not_yet_due_conserves_projected_net(
     before = [await _projected(session, test_workspace, test_user, m) for m in (month, bill_month)]
     assert before == [(60, 0), (0, 100)]
 
-    await reimbursement_service.replace_reimbursements(
+    await reimbursement_service.replace_allocations(
         session,
-        test_workspace.id,
-        repaid.id,
-        [(charge.id, Decimal("60"))],
+        charge,
+        [ReimbursementAllocationInput(counterpart_id=repaid.id, amount=Decimal("60"))],
     )
+    await session.commit()
 
     after = [await _projected(session, test_workspace, test_user, m) for m in (month, bill_month)]
     assert after == [(0, 0), (0, pytest.approx(40))]

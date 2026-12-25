@@ -1,16 +1,13 @@
 """Income & expense statement: net amounts per category, month by month.
 
 Each category group (or ungrouped category) becomes one row holding its net
-amount (income minus expense) for the selected month and the months before
-it. Income and expense are the user-P&L amounts the dashboard and reports
-total (`user_pnl_income_amount` / `user_pnl_expense_amount`), so a refund
-lowers the spending of the category it is filed under, a reimbursement link
-takes its amount out of both rows it joins (Lovenest ADR 0012), and the
-statement adds up to the same income minus expense. A row lands in the
-income or the expense section by the sign of its all-time net, which keeps
-it in the same place as the user steps through months. Uncategorized money
-has no such history to lean on, so it is split into one row per section by
-how P&L classifies it.
+amount (credits minus debits) for the selected month and the months before
+it, so a refund lowers the spending of the category it belongs to instead of
+showing up as income. A row lands in the income or the expense section by the
+sign of its all-time net, which keeps it in the same place as the user steps
+through months. Uncategorized money has no such history to lean on, so it is
+split by transaction type into one row per section, except that an
+uncategorized card refund lowers the expense one (Lovenest ADR 0011).
 """
 
 import uuid
@@ -18,7 +15,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.app_clock import app_today
@@ -34,6 +31,7 @@ from app.schemas.report import (
 )
 from app.services._query_filters import (
     counts_as_user_pnl,
+    is_money_back,
     line_amount,
     line_category_id,
     line_primary_or_amount,
@@ -50,9 +48,20 @@ from app.services.reimbursement_netting import reimbursement_offset_parts
 
 UNCATEGORIZED_KEY = "uncategorized"
 
-# {category_id or None: (income, expense)}; an expense goes negative when
-# spending offsets outweigh the spending.
-_MonthTotals = dict[Optional[uuid.UUID], tuple[float, float]]
+# Uncategorized card refunds, kept apart from the other uncategorized
+# credits: they come off spending.
+_CARD_REFUNDS = "card_refunds"
+_Key = uuid.UUID | str | None
+# {category_id, None or _CARD_REFUNDS: (credits, debits)} as positive magnitudes.
+_MonthTotals = dict[_Key, tuple[float, float]]
+
+
+def _is_uncategorized_refund(category_id):
+    return and_(category_id.is_(None), is_money_back(category_id))
+
+
+def _key(category_id: uuid.UUID | None, card_refund: bool) -> _Key:
+    return _CARD_REFUNDS if card_refund else category_id
 
 
 def _shift_month(month_start: date, delta: int) -> date:
@@ -69,9 +78,9 @@ async def _owner_split_offset_by_category(
     user_id: uuid.UUID,
     stamp_expr,
     filters: list,
-) -> dict[Optional[uuid.UUID], float]:
+) -> _MonthTotals:
     """Per category, the other members' shares of the viewer's own split
-    expenses in this workspace, for the viewer to subtract.
+    rows in this workspace, for the viewer to subtract.
 
     Shares are scaled into the primary amount by the transaction's own
     ratio, so they use the rate stored at import like the totals they come
@@ -91,7 +100,14 @@ async def _owner_split_offset_by_category(
             )
         )
     )
-    columns = (Transaction.id, Transaction.category_id, Transaction.amount, stamp_expr)
+    columns = (
+        Transaction.id,
+        Transaction.category_id,
+        _is_uncategorized_refund(Transaction.category_id),
+        Transaction.type,
+        Transaction.amount,
+        stamp_expr,
+    )
     result = await session.execute(
         select(*columns, func.sum(TransactionSplit.share_amount))
         .select_from(TransactionSplit)
@@ -99,23 +115,33 @@ async def _owner_split_offset_by_category(
         .join(Account, Transaction.account_id == Account.id)
         .where(
             *filters,
-            Transaction.type == "debit",
+            Transaction.type.in_(("credit", "debit")),
             Transaction.user_id == user_id,
             TransactionSplit.group_member_id.notin_(viewer_member_ids),
         )
         .group_by(*columns)
     )
-    return _sum_by_category(
-        (cat_id, others_in_stamp(others, amount, stamp))
-        for _id, cat_id, amount, stamp, others in result.all()
+    return _sum_by_type(
+        (_key(cat_id, card_refund), txn_type, others_in_stamp(others, amount, stamp))
+        for _id, cat_id, card_refund, txn_type, amount, stamp, others in result.all()
     )
 
 
-def _sum_by_category(parts) -> dict[Optional[uuid.UUID], float]:
-    totals: dict[Optional[uuid.UUID], Decimal] = {}
+def _sum_by_category(parts) -> dict[_Key, float]:
+    totals: dict[_Key, Decimal] = {}
     for cat_id, part in parts:
         totals[cat_id] = totals.get(cat_id, Decimal("0")) + part
     return {cat_id: float(total) for cat_id, total in totals.items()}
+
+
+def _sum_by_type(parts) -> _MonthTotals:
+    """`(key, type, amount)` parts as `(credits, debits)` per key."""
+    parts = list(parts)
+    credits, debits = (
+        _sum_by_category((key, part) for key, txn_type, part in parts if txn_type == wanted)
+        for wanted in ("credit", "debit")
+    )
+    return {key: (credits.get(key, 0.0), debits.get(key, 0.0)) for key, _type, _part in parts}
 
 
 async def _settled_credit_offset_by_category(
@@ -123,7 +149,7 @@ async def _settled_credit_offset_by_category(
     user_id: uuid.UUID,
     filters: list,
     viewer: Optional[ViewerCurrency] = None,
-) -> dict[Optional[uuid.UUID], float]:
+) -> dict[_Key, float]:
     """Per category, the part of the viewer's credits that a group payback
     already settled, for the viewer to subtract.
 
@@ -164,6 +190,7 @@ async def _settled_credit_offset_by_category(
                 # the same cents the line reads there.
                 func.abs(line_primary_or_amount(viewer)),
                 settled.c.amount,
+                _is_uncategorized_refund(line_category_id()),
             )
             .select_from(Transaction)
             .join(settled, settled.c.transaction_id == Transaction.id)
@@ -177,8 +204,8 @@ async def _settled_credit_offset_by_category(
         .order_by(Transaction.id, line_category_id())
     )
     credits: dict[uuid.UUID, list] = {}
-    for tx_id, cat_id, amount, stamp, line, reads, part in result.all():
-        credits.setdefault(tx_id, []).append((cat_id, amount, stamp, line, reads, part))
+    for tx_id, cat_id, amount, stamp, line, reads, part, card_refund in result.all():
+        credits.setdefault(tx_id, []).append((_key(cat_id, card_refund), amount, stamp, line, reads, part))
 
     def parts():
         for lines in credits.values():
@@ -228,24 +255,25 @@ async def _reimbursement_offset_by_category(
     *,
     accounting_mode: str,
     primary_currency: str,
-) -> dict[Optional[uuid.UUID], tuple[float, float]]:
+) -> _MonthTotals:
     """Per category, the (credits, debits) reimbursement allocations take
     off, each side in its own row's month (see `reimbursement_netting`). A
     negative figure adds: the excess of an anchor paid back more than in
     full."""
-    totals: dict[Optional[uuid.UUID], tuple[float, float]] = {}
+    totals: _MonthTotals = {}
     for part in await reimbursement_offset_parts(
         session, user_id, start, end,
         use_effective_date=accounting_mode == "accrual",
         primary_currency=primary_currency,
         workspace_id=workspace_id,
     ):
-        credits, debits = totals.get(part.category_id, (0.0, 0.0))
+        key = _key(part.category_id, part.money_back and part.category_id is None)
+        credits, debits = totals.get(key, (0.0, 0.0))
         if part.type == "credit":
             credits += float(part.amount)
         else:
             debits += float(part.amount)
-        totals[part.category_id] = (credits, debits)
+        totals[key] = (credits, debits)
     return totals
 
 
@@ -254,8 +282,8 @@ async def _member_split_offset_by_category(
     user_id: uuid.UUID,
     stamp_expr,
     filters: list,
-) -> dict[Optional[uuid.UUID], float]:
-    """Per category, the part of other members' split expenses in this
+) -> _MonthTotals:
+    """Per category, the part of other members' split rows in this
     workspace that is not the viewer's share, for the viewer to subtract.
 
     The share is in the transaction's own currency, so what is left of the
@@ -267,6 +295,8 @@ async def _member_split_offset_by_category(
     result = await session.execute(
         select(
             Transaction.category_id,
+            _is_uncategorized_refund(Transaction.category_id),
+            Transaction.type,
             Transaction.amount,
             stamp_expr,
             func.abs(Transaction.amount) - shares.c.share,
@@ -275,13 +305,13 @@ async def _member_split_offset_by_category(
         .join(Account, Transaction.account_id == Account.id)
         .where(
             *filters,
-            Transaction.type == "debit",
+            Transaction.type.in_(("credit", "debit")),
             Transaction.user_id != user_id,
         )
     )
-    return _sum_by_category(
-        (cat_id, others_in_stamp(others, amount, stamp))
-        for cat_id, amount, stamp, others in result.all()
+    return _sum_by_type(
+        (_key(cat_id, card_refund), txn_type, others_in_stamp(others, amount, stamp))
+        for cat_id, card_refund, txn_type, amount, stamp, others in result.all()
     )
 
 
@@ -345,15 +375,22 @@ async def get_category_statement(
             per_month.append(totals)
             continue
         m_end = _shift_month(m_start, 1)
+        card_refund = _is_uncategorized_refund(line_category_id())
         result = await session.execute(
             with_category_lines(
-                select(line_category_id(), *line_sums).select_from(Transaction)
+                select(
+                    line_category_id(),
+                    card_refund,
+                    func.sum(case((Transaction.type == "credit", line_amount_expr), else_=0)),
+                    func.sum(case((Transaction.type == "debit", line_amount_expr), else_=0)),
+                ).select_from(Transaction)
             )
             .join(Account, Transaction.account_id == Account.id)
             .where(*line_filters, report_date >= m_start, report_date < m_end)
-            .group_by(line_category_id())
+            .group_by(line_category_id(), card_refund)
         )
-        totals.update(_totals(result.all()))
+        for cat_id, is_refund, credits, debits in result.all():
+            totals[_key(cat_id, is_refund)] = (float(credits or 0), float(debits or 0))
 
         if not filtered:
             use_effective_date = accounting_mode == "accrual"
@@ -361,9 +398,9 @@ async def get_category_statement(
                 session, user_id, stamp_expr,
                 [*row_filters, report_date >= m_start, report_date < m_end],
             )
-            for cat_id, offset in own_offset.items():
+            for cat_id, (off_credits, off_debits) in own_offset.items():
                 credits, debits = totals.get(cat_id, (0.0, 0.0))
-                totals[cat_id] = (credits, max(0.0, debits - offset))
+                totals[cat_id] = (max(0.0, credits - off_credits), max(0.0, debits - off_debits))
             # A credit already paid back is not income: only its remainder stays.
             # The offset follows the same lines as the totals it comes off, so
             # an ignored line cannot drag a group's net into the expenses.
@@ -375,15 +412,15 @@ async def get_category_statement(
             for cat_id, offset in settled.items():
                 credits, debits = totals.get(cat_id, (0.0, 0.0))
                 totals[cat_id] = (max(0.0, credits - offset), debits)
-            # Another member's split expense in this workspace is already in
+            # Another member's split row in this workspace is already in
             # the totals at its full amount; keep only the viewer's share.
             member_offset = await _member_split_offset_by_category(
                 session, user_id, stamp_expr,
                 [*row_filters, report_date >= m_start, report_date < m_end],
             )
-            for cat_id, offset in member_offset.items():
+            for cat_id, (off_credits, off_debits) in member_offset.items():
                 credits, debits = totals.get(cat_id, (0.0, 0.0))
-                totals[cat_id] = (credits, max(0.0, debits - offset))
+                totals[cat_id] = (max(0.0, credits - off_credits), max(0.0, debits - off_debits))
             reimbursed = await _reimbursement_offset_by_category(
                 session, user_id, workspace_id, m_start, m_end,
                 accounting_mode=accounting_mode, primary_currency=primary_currency,
@@ -393,9 +430,9 @@ async def get_category_statement(
                 totals[cat_id] = (max(0.0, credits - off_credits), max(0.0, debits - off_debits))
             shared = await viewer_shared_spending_by_category(
                 session, user_id, m_start, m_end,
-                use_effective_date=accounting_mode == "accrual",
+                use_effective_date=use_effective_date,
                 primary_currency=primary_currency,
-                workspace_id=workspace_id,
+                exclude_workspace_id=workspace_id,
             )
             shared_cat_map = (
                 await resolve_viewer_category_map(session, shared.keys(), workspace_id)
@@ -416,7 +453,12 @@ async def get_category_statement(
     lifetime_end = _shift_month(selected, 1)
     lifetime_result = await session.execute(
         with_category_lines(
-            select(line_category_id(), *line_sums).select_from(Transaction)
+            select(
+                line_category_id(),
+                func.sum(
+                    case((Transaction.type == "credit", line_amount_expr), else_=-line_amount_expr)
+                ),
+            ).select_from(Transaction)
         )
         .join(Account, Transaction.account_id == Account.id)
         .where(
@@ -426,10 +468,7 @@ async def get_category_statement(
         )
         .group_by(line_category_id())
     )
-    lifetime_net = {
-        cat_id: income - expense
-        for cat_id, (income, expense) in _totals(lifetime_result.all()).items()
-    }
+    lifetime_net = {cat_id: float(net or 0) for cat_id, net in lifetime_result.all()}
     if not filtered:
         use_effective_date = accounting_mode == "accrual"
         own_offset = await _owner_split_offset_by_category(
@@ -439,9 +478,9 @@ async def get_category_statement(
             session, user_id, stamp_expr, [*row_filters, report_date < lifetime_end],
         )
         for offsets in (own_offset, member_offset):
-            for cat_id, offset in offsets.items():
+            for cat_id, (off_credits, off_debits) in offsets.items():
                 if cat_id is not None:
-                    lifetime_net[cat_id] = lifetime_net.get(cat_id, 0.0) + float(offset)
+                    lifetime_net[cat_id] = lifetime_net.get(cat_id, 0.0) - off_credits + off_debits
         # The section follows the same settled-credit rule as the monthly values.
         settled = await _settled_credit_offset_by_category(
             session, user_id, [*base_filters, report_date < lifetime_end], viewer,
@@ -458,9 +497,9 @@ async def get_category_statement(
                 lifetime_net[cat_id] = lifetime_net.get(cat_id, 0.0) - off_credits + off_debits
         shared = await viewer_shared_spending_by_category(
             session, user_id, date.min, lifetime_end,
-            use_effective_date=accounting_mode == "accrual",
+            use_effective_date=use_effective_date,
             primary_currency=primary_currency,
-            workspace_id=workspace_id,
+            exclude_workspace_id=workspace_id,
         )
         lifetime_shared_cat_map = (
             await resolve_viewer_category_map(session, shared.keys(), workspace_id)
@@ -476,8 +515,8 @@ async def get_category_statement(
     def category_values(cat_id: uuid.UUID) -> list[float]:
         values = []
         for totals in per_month:
-            income, expense = totals.get(cat_id, (0.0, 0.0))
-            values.append(round(income - expense, 2))
+            credits, debits = totals.get(cat_id, (0.0, 0.0))
+            values.append(round(credits - debits, 2))
         return values
 
     # Group categories into rows: one per group, one per ungrouped category.
@@ -535,21 +574,27 @@ async def get_category_statement(
                 [cat.id],
             )
 
-    uncategorized_income = [round(t.get(None, (0.0, 0.0))[0], 2) for t in per_month]
+    uncategorized_credits = [round(t.get(None, (0.0, 0.0))[0], 2) for t in per_month]
     # `or 0.0` turns the -0.0 of an empty month back into a plain zero.
-    uncategorized_expense = [-round(t.get(None, (0.0, 0.0))[1], 2) or 0.0 for t in per_month]
-    if any(uncategorized_income):
+    uncategorized_debits = [
+        -round(
+            t.get(None, (0.0, 0.0))[1] + t.get(_CARD_REFUNDS, (0.0, 0.0))[1] - t.get(_CARD_REFUNDS, (0.0, 0.0))[0], 2
+        )
+        or 0.0
+        for t in per_month
+    ]
+    if any(uncategorized_credits):
         income_rows.append(
             CategoryStatementRow(
                 key=UNCATEGORIZED_KEY, kind="uncategorized", label=None,
-                txn_type="credit", values=uncategorized_income,
+                txn_type="credit", values=uncategorized_credits,
             )
         )
-    if any(uncategorized_expense):
+    if any(uncategorized_debits):
         expense_rows.append(
             CategoryStatementRow(
                 key=UNCATEGORIZED_KEY, kind="uncategorized", label=None,
-                txn_type="debit", values=uncategorized_expense,
+                txn_type="debit", values=uncategorized_debits,
             )
         )
 
