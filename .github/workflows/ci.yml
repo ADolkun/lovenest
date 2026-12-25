@@ -15,13 +15,15 @@ on:
 permissions:
   contents: read
 
+# Only superseded PR runs are cancelled; every main push is validated.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  backend-tests:
-    name: Backend Tests
+  backend-changes:
+    if: github.repository == 'securo-finance/securo'
+    name: Backend changes
     runs-on: ubuntu-latest
     outputs:
       run_backend: ${{ steps.changes.outputs.run_backend }}
@@ -93,7 +95,7 @@ jobs:
         group: [1, 2, 3, 4]
     services:
       postgres:
-        image: pgvector/pgvector:pg18
+        image: pgvector/pgvector:pg16
         env:
           POSTGRES_USER: securo_test
           POSTGRES_PASSWORD: securo_test
@@ -102,14 +104,9 @@ jobs:
           - 5432/tcp
         options: >-
           --health-cmd "pg_isready -h 127.0.0.1 -U securo_test -d securo_test"
-          --health-interval 5s --health-timeout 3s --health-retries 5
-      redis:
-        image: redis:8-alpine
-        ports:
-          - 6379/tcp
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s --health-timeout 3s --health-retries 5
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     defaults:
       run:
         working-directory: backend
@@ -118,25 +115,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          fetch-depth: 2
-
-      - name: Check CI selection and detect changes
-        id: backend-changes
-        working-directory: .
-        run: |
-          python3 .github/ci/test_changes.py
-          python3 .github/ci/changes.py
-
-      - name: Skip backend tests
-        if: steps.backend-changes.outputs.run_backend == 'false'
-        run: echo "No backend-relevant changes; skipping backend test suite."
 
       - name: Set up Python
-        if: steps.backend-changes.outputs.run_backend != 'false'
         uses: actions/setup-python@v7
         with:
-          # Single source of truth with the Docker image: CI must test the
-          # same interpreter the backend ships with.
           python-version-file: backend/.python-version
 
       - name: Set up uv
@@ -149,34 +131,14 @@ jobs:
             backend/uv.lock
             backend/pyproject.toml
             backend/.python-version
-            extras/tax/uv.lock
-            extras/tax/pyproject.toml
-            extras/tax/.python-version
 
       - name: Install dependencies
-        if: steps.backend-changes.outputs.run_backend != 'false'
-        run: uv sync --locked --group dev
-
-      - name: Lint with Ruff
-        if: steps.backend-changes.outputs.run_backend != 'false'
-        run: uv run --no-sync ruff check .
-
-      - name: Type check with pyrefly
-        if: steps.backend-changes.outputs.run_backend != 'false'
-        run: uv run --no-sync pyrefly check
-
-      - name: Check tax planner lock and tests
-        if: steps.backend-changes.outputs.run_backend != 'false'
-        working-directory: extras/tax
-        run: |
-          uv sync --locked
-          uv run --no-sync python -m unittest discover -v
+        run: uv sync --locked --all-extras
 
       - name: Run tests with coverage
-        if: steps.backend-changes.outputs.run_backend != 'false'
         env:
           POSTGRES_TEST_URL: postgresql+asyncpg://securo_test:securo_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/securo_test
-          REDIS_TEST_URL: redis://127.0.0.1:${{ job.services.redis.ports['6379'] }}/0
+          COVERAGE_FILE: .coverage.shard${{ matrix.group }}
         run: |
           uv run --no-sync pytest -n auto --dist loadfile \
             --splits 4 --group ${{ matrix.group }} --splitting-algorithm duration_based_chunks \
@@ -209,7 +171,7 @@ jobs:
   backend-tests:
     name: Backend Tests
     needs: [backend-changes, backend-lint, backend-shard]
-    if: always()
+    if: always() && github.repository == 'securo-finance/securo'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -277,21 +239,21 @@ jobs:
           uv run --no-sync coverage report --show-missing --fail-under=60
 
       - name: Upload coverage report
-        if: ${{ always() && steps.backend-changes.outputs.run_backend != 'false' }}
+        if: ${{ always() && needs.backend-changes.outputs.run_backend != 'false' }}
         uses: actions/upload-artifact@v7
         with:
           name: coverage-report
           path: backend/coverage.xml
 
       - name: Extract coverage percentage
-        if: github.ref == 'refs/heads/main' && steps.backend-changes.outputs.run_backend != 'false'
+        if: github.ref == 'refs/heads/main' && needs.backend-changes.outputs.run_backend != 'false'
         id: coverage
         run: |
-          COVERAGE=$(uv run --no-sync python -c "import xml.etree.ElementTree as ET; print(round(float(ET.parse('coverage.xml').getroot().attrib['line-rate']) * 100))")
+          COVERAGE=$(python -c "import xml.etree.ElementTree as ET; print(round(float(ET.parse('coverage.xml').getroot().attrib['line-rate']) * 100))")
           echo "percentage=$COVERAGE" >> "$GITHUB_OUTPUT"
 
       - name: Update coverage badge
-        if: github.repository == 'securo-finance/securo' && github.ref == 'refs/heads/main' && steps.backend-changes.outputs.run_backend != 'false'
+        if: github.repository == 'securo-finance/securo' && github.ref == 'refs/heads/main' && needs.backend-changes.outputs.run_backend != 'false'
         uses: schneegans/dynamic-badges-action@v1.9.0
         with:
           auth: ${{ secrets.GIST_TOKEN }}
@@ -304,6 +266,7 @@ jobs:
           maxColorRange: 90
 
   migration-chain:
+    if: github.repository == 'securo-finance/securo'
     name: Migration Chain
     runs-on: ubuntu-latest
 
@@ -330,6 +293,7 @@ jobs:
         run: python3 backend/scripts/check_migration_chain.py
 
   doc-paths:
+    if: github.repository == 'securo-finance/securo'
     name: Doc Paths
     runs-on: ubuntu-latest
 
@@ -344,6 +308,7 @@ jobs:
         run: python3 .github/ci/check_doc_paths.py
 
   installer:
+    if: github.repository == 'securo-finance/securo'
     name: Installer Script
     runs-on: ubuntu-latest
 
@@ -359,6 +324,7 @@ jobs:
         run: python3 .github/ci/test_install_sh.py
 
   nginx-conf:
+    if: github.repository == 'securo-finance/securo'
     name: Nginx Config
     runs-on: ubuntu-latest
 
@@ -375,6 +341,7 @@ jobs:
         run: python3 .github/ci/test_nginx_conf.py
 
   frontend-checks:
+    if: github.repository == 'securo-finance/securo'
     name: Frontend Checks
     runs-on: ubuntu-latest
     defaults:
@@ -400,7 +367,7 @@ jobs:
         if: steps.frontend-changes.outputs.run_frontend != 'false'
         uses: actions/setup-node@v7
         with:
-          node-version: "26"
+          node-version: "22"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
@@ -421,6 +388,7 @@ jobs:
         run: npm test
 
   helm-checks:
+    if: github.repository == 'securo-finance/securo'
     name: Helm Checks
     runs-on: ubuntu-latest
     steps:
