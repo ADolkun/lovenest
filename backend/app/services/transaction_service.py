@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
-from typing import Iterable, Literal, Optional, ParamSpec, TypeVar, cast
+from typing import Literal, Optional, ParamSpec, TypeVar, cast
 
 from sqlalchemy import (
     ARRAY,
@@ -51,7 +51,6 @@ from app.core.shared_scope import (
     viewer_member_predicate,
 )
 from app.models.transaction import USER_EDITED_KEY, Transaction, mark_payee_removed
-from app.models.transaction_category_line import TransactionCategoryLine
 from app.models.reimbursement_allocation import ReimbursementAllocation
 from app.models.transaction_attachment import TransactionAttachment
 from app.models.account import Account, account_shown_name
@@ -133,7 +132,8 @@ from app.services._query_filters import (
     in_bill_window,
     is_not_ignored,
     is_transfer,
-    in_user_pnl_group_row,
+    moves_between_own_accounts,
+    in_total_row,
     is_transfer_row,
     line_category_id,
     line_primary_or_amount,
@@ -423,37 +423,6 @@ ReimbursementFilter = Literal["linked", "anchor", "counterpart", "unlinked"]
 FLAG_DUE_SOON_DAYS = 7
 
 
-def _counts_in_total(direction: str, category_ids: Optional[Iterable[uuid.UUID]] = None):
-    """SQL filter for a transaction list: the row, or a category line of it,
-    counts in the income or in the expense total (`is_money_back`). With
-    `category_ids`, the line that counts is one in those categories, so a
-    credit part salary and part refund is no spending of Salary."""
-    counting = [Category.treat_as_transfer.is_(False), Category.is_ignored.is_(False)]
-    if category_ids is not None:
-        counting.append(Category.id.in_(category_ids))
-    if direction == "expense":
-        shared = (
-            [shared_row_where(lambda c: c.money_back_amount.is_not(None))]
-            if row_security.enabled() else []
-        )
-        return or_(
-            counts_as_spending(Transaction.category_id),
-            and_(
-                Transaction.type == "credit",
-                any_line_in(select(Category.id).where(Category.is_income.is_(False), *counting)),
-            ),
-            *shared,
-        )
-    has_lines = exists().where(TransactionCategoryLine.transaction_id == Transaction.id)
-    return and_(
-        is_income(Transaction.category_id),
-        or_(
-            not_(has_lines),
-            any_line_in(select(Category.id).where(Category.is_income.is_(True), *counting)),
-        ),
-    )
-
-
 async def _shared_lines_share(
     session: AsyncSession, scope_ids, primary, share_fraction, *, transfer: bool
 ) -> dict:
@@ -472,7 +441,7 @@ async def _shared_lines_share(
     if transfer:
         amount, back = c.transfer_amount, literal(None, Numeric)
         own = c.transfer.is_(False)
-        which = (Transaction.transfer_pair_id.is_(None),)
+        which = (not_(moves_between_own_accounts()),)
     else:
         amount, back = c.outside_amount, c.money_back_amount
         own = c.lines_counting.is_(True)
@@ -806,7 +775,8 @@ async def get_transactions(
         )
         foreign_uncat_clause = and_(
             Transaction.workspace_id != workspace_id,
-            Transaction.type == "debit",
+            # What the statement's cell counts of a shared row.
+            counts_as_spending(Transaction.category_id),
             or_(plain_unmapped, split_unmapped),
         )
         base_query = base_query.where(
@@ -818,23 +788,23 @@ async def get_transactions(
                 ),
                 foreign_uncat_clause,
             ),
-            Transaction.transfer_pair_id.is_(None),
+            not_(moves_between_own_accounts()),
         )
     elif uncategorized:
         # A split row has no category of its own, but every part has one.
         base_query = base_query.where(
             Transaction.category_id == None,
             Transaction.has_category_lines.is_(False),
-            Transaction.transfer_pair_id.is_(None),
+            not_(moves_between_own_accounts()),
         )
     if exclude_transfers:
-        base_query = base_query.where(Transaction.transfer_pair_id.is_(None))
+        base_query = base_query.where(not_(moves_between_own_accounts()))
     if user_pnl_only:
         # Closed accounts are not excluded here: their history stays in the
         # period totals this list drills into (issue #1112).
         base_query = base_query.where(counts_as_user_pnl_row())
     if pnl_group:
-        base_query = base_query.where(in_user_pnl_group_row(pnl_group))
+        base_query = base_query.where(in_total_row("income" if pnl_group == "income" else "expense"))
     if exclude_ignored:
         # Only drops rows; the summary below keeps computing over the same
         # filtered set, so the totals a hidden list shows stay the totals of
@@ -867,7 +837,7 @@ async def get_transactions(
         # Not a stored type either: the total a row counts in (#1177). The
         # dashboard's cards open their rows this way. A split credit can be
         # part income and part money back, so it lists in both.
-        in_total = _counts_in_total(
+        in_total = in_total_row(
             txn_type, set(filter_category_ids) | foreign_cat_ids if filter_category_ids else None
         )
         if user_pnl_only and from_date and to_date and not account_ids and not account_id:
@@ -3806,7 +3776,7 @@ async def bulk_update_category(
     if only_uncategorized:
         target += [
             Transaction.category_id.is_(None),
-            Transaction.transfer_pair_id.is_(None),
+            not_(moves_between_own_accounts()),
             Transaction.is_ignored.is_(False),
         ]
     # A category change can alter whether an allocated bank payment contributes
