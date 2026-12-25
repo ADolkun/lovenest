@@ -4,6 +4,7 @@ import csv
 import io
 import json
 import uuid
+from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
@@ -23,7 +24,12 @@ from app.models.asset import Asset
 from app.models.asset_group import AssetGroup
 from app.models.asset_transaction import AssetTransaction
 from app.models.bank_connection import BankConnection
-from app.models.investment_evidence import InvestmentEvent, InvestmentLeg, InvestmentObservation
+from app.models.investment_evidence import (
+    InvestmentEvent,
+    InvestmentLeg,
+    InvestmentObservation,
+    InvestmentObservationLink,
+)
 from app.models.user import User
 from app.models.workspace import Workspace, WorkspaceMember
 from app.providers import register_provider
@@ -889,3 +895,103 @@ async def test_a_holding_moved_to_another_wallet_keeps_syncing_into_one_history(
 
     assert sorted(row.quantity for row in await _rows(venue, AssetTransaction)) == [Decimal(3), Decimal(12)]
     assert {row.group_id for row in await _rows(venue, InvestmentObservation)} == {venue.group.id}
+
+
+async def _own_wallet(v: SimpleNamespace) -> AssetGroup:
+    own = AssetGroup(workspace_id=v.workspace.id, user_id=v.user.id, name="Synthetic own wallet", source="manual")
+    v.session.add(own)
+    await v.session.flush()
+    return own
+
+
+def _manual_buy(v: SimpleNamespace, asset: Asset) -> AssetTransaction:
+    return AssetTransaction(
+        workspace_id=v.workspace.id,
+        asset_id=asset.id,
+        kind="buy",
+        quantity=Decimal(3),
+        price=Decimal(10),
+        date=date(2026, 1, 2),
+        source="manual",
+    )
+
+
+async def test_an_empty_wallet_of_the_same_coin_does_not_stop_new_trades(venue: SimpleNamespace) -> None:
+    second = {
+        **venue.accounts[0],
+        "id": "synthetic-second-wallet",
+        "portfolio_id": "second-portfolio",
+        "created_at": "2026-11-01T00:00:00Z",
+        "balance": {"amount": "0", "currency": "SYN"},
+    }
+    venue.accounts = [second, {**venue.accounts[0], "created_at": "2021-01-01T00:00:00Z"}]
+    venue.history[second["id"]] = []
+    await _sync(venue)
+    venue.history[WALLET] = [_api_row(), _api_row("api-trade-B", quantity="3", amount="30")]
+
+    await _sync(venue)
+
+    original = next(asset for asset in await _rows(venue, Asset) if asset.external_id == WALLET)
+    ledger = await _rows(venue, AssetTransaction)
+    assert sorted((row.asset_id == original.id, row.quantity) for row in ledger) == [(True, 3), (True, 12)]
+
+
+@pytest.mark.parametrize("moved", [False, True], ids=["in-place", "moved"])
+async def test_a_typed_trade_holds_back_the_providers_copy_wherever_the_holding_sits(
+    venue: SimpleNamespace, moved: bool
+) -> None:
+    await _sync(venue)
+    [asset] = await _rows(venue, Asset)
+    if moved:
+        asset.group_id = (await _own_wallet(venue)).id
+    venue.session.add(_manual_buy(venue, asset))
+    await venue.session.commit()
+    venue.history[WALLET] = [_api_row(), _api_row("api-trade-B", quantity="3", amount="30")]
+
+    await _sync(venue)
+
+    ledger = await _rows(venue, AssetTransaction)
+    assert sorted((row.source, row.quantity) for row in ledger) == [("coinbase", 12), ("manual", 3)]
+
+
+async def test_evidence_already_in_another_wallet_is_not_linked_to(venue: SimpleNamespace) -> None:
+    await _sync(venue)
+    own = await _own_wallet(venue)
+    [event] = await _rows(venue, InvestmentEvent)
+    event.group_id = own.id
+    await venue.session.commit()
+    venue.history[WALLET] = [_api_row(network={"status": "confirmed"})]
+    await _sync(venue)
+    venue.history[WALLET].append(_api_row("api-trade-B", quantity="3", amount="30"))
+
+    await _sync(venue)
+
+    assert await _rows(venue, InvestmentObservationLink) == []
+    assert sorted(row.quantity for row in await _rows(venue, AssetTransaction)) == [3, 12]
+
+
+async def test_a_reviewed_ledger_link_survives_moving_the_holding(venue: SimpleNamespace) -> None:
+    await _sync(venue)
+    [asset] = await _rows(venue, Asset)
+    venue.session.add(_manual_buy(venue, asset))
+    await venue.session.commit()
+    stored = await _upload(venue, [_csv_row(Quantity="3", Price="10")])
+    linked = await _confirm(
+        venue,
+        stored["evidence"],
+        [
+            _link_decision(
+                _record(stored["evidence"], "csv-row-Q"),
+                [{"leg_id": _record(stored["evidence"], "csv-row-Q")["candidate_legs"][0]["leg_id"], "quantity": "3"}],
+            )
+        ],
+    )
+    assert linked["linked"] == 1
+    [asset] = await _rows(venue, Asset)
+    asset.group_id = (await _own_wallet(venue)).id
+    await venue.session.commit()
+    venue.history[WALLET] = [_api_row(), _api_row("api-trade-B", quantity="5", amount="50")]
+
+    await _sync(venue)
+
+    assert sorted(row.quantity for row in await _rows(venue, AssetTransaction)) == [3, 5, 12]
