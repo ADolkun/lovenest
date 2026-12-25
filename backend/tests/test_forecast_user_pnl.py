@@ -182,8 +182,11 @@ async def test_a_linked_card_charge_not_yet_due_conserves_projected_net(
     assert before == [(60, 0), (0, 100)]
 
     await reimbursement_service.replace_allocations(
-        session, charge, [ReimbursementAllocationInput(counterpart_id=repaid.id, amount=Decimal("60"))]
+        session,
+        charge,
+        [ReimbursementAllocationInput(counterpart_id=repaid.id, amount=Decimal("60"))],
     )
+    await session.commit()
 
     after = [await _projected(session, test_workspace, test_user, m) for m in (month, bill_month)]
     assert after == [(0, 0), (0, pytest.approx(40))]

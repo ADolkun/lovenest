@@ -43,7 +43,7 @@ throughout, by description, exactly as before.
 The dashboard card, the category breakdown, reports, the transaction list
 footer and budget actuals all read the same helpers. Budgets used to subtract
 every credit in a category, which disagreed with the dashboard about income
-categories; they now use `user_pnl_expense_amount` too. The transaction list
+categories; they now subtract only money back too. The transaction list
 takes `pnl_group` so a category drill-down can show the credits that reduced
 its figure alongside the debits that made it.
 

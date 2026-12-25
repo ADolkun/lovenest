@@ -648,7 +648,7 @@ async def tag_reimbursed_parts(
     transactions: Iterable[Transaction],
     user_id: uuid.UUID,
     workspace_id: uuid.UUID,
-    direction: str,
+    direction: str | None,
     *,
     accounting_mode: str = "cash",
     primary_currency: Optional[str] = None,
@@ -656,7 +656,8 @@ async def tag_reimbursed_parts(
 ) -> None:
     """Fill `reimbursed_part` and `reimbursed_part_primary` on the rows of an
     "income" or "expense" list: what reimbursements take off each one in that
-    total, so the rows add up to the card or budget the list opened from.
+    total, so the rows add up to the card or budget the list opened from. A
+    `direction` of None is both at once, for a list netting credits and debits.
 
     Posted rows take the parts those totals take (`reimbursement_offset_parts`),
     pending and future ones the share their projections leave them. With
@@ -700,9 +701,9 @@ async def tag_reimbursed_parts(
             }
             own = part_pnl_direction(tx, categories.get(part.category_id, tx.category))
             if part.type == part.row_type:
-                if own == direction:
+                if own and direction in (None, own):
                     off[tx.id] = off.get(tx.id, _ZERO) + part.amount
-            elif part.type == ("credit" if direction == "income" else "debit"):
+            elif direction is None or part.type == ("credit" if direction == "income" else "debit"):
                 excess[tx.id] = excess.get(tx.id, _ZERO) - part.amount
         return off, excess
 

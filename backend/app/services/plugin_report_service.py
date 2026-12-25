@@ -40,6 +40,7 @@ from app.services._query_filters import (
     line_primary_or_amount,
     money_back_amount,
     money_back_ids,
+    card_refund_ids,
     reporting_date_col,
     with_category_lines,
 )
@@ -240,6 +241,7 @@ async def _owner_share_offsets(
     )
     rows = result.all()
     money_back = await money_back_ids(session, [row[1] for row in rows])
+    card_refunds = await card_refund_ids(session, [row[0] for row in rows])
     offsets: dict[str, Offsets] = {}
     rates: dict[tuple[str, date], Optional[Decimal]] = {}
     for row in rows:
@@ -257,7 +259,7 @@ async def _owner_share_offsets(
             str(group) if group is not None else NONE_KEY
         )
         credit, debit, returned = offsets.get(key, NO_OFFSETS)
-        if tx_type == "credit" and category_id in money_back:
+        if tx_type == "credit" and (category_id in money_back or tx_id in card_refunds):
             returned += share
         elif tx_type == "credit":
             credit += share
