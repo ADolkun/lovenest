@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.app_clock import app_today
 from app.core.database import get_async_session
+from app.core.module_gate import require_module
 from app.core.workspace_context import (
     WorkspaceContext,
     current_workspace,
@@ -21,8 +22,13 @@ from app.schemas.contribution_import import (
     ContributionImportResult,
 )
 from app.services import contribution_import_service, contribution_service
+from app.services.module_service import ModuleId
 
-router = APIRouter(prefix="/api/contributions", tags=["contributions"])
+router = APIRouter(
+    prefix="/api/contributions",
+    tags=["contributions"],
+    dependencies=[Depends(require_module(ModuleId.ASSETS))],
+)
 
 
 @router.get("", response_model=list[AssetContributionRead])
