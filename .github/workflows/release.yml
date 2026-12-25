@@ -14,6 +14,7 @@ permissions:
 
 jobs:
   build-backend:
+    if: github.repository == 'securo-finance/securo'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -54,6 +55,7 @@ jobs:
           cache-to: type=gha,mode=max
 
   build-frontend:
+    if: github.repository == 'securo-finance/securo'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
