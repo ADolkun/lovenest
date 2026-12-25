@@ -103,7 +103,7 @@ def is_card_refund(tx: Transaction) -> bool:
     return any(word.startswith(CARD_REFUND_PREFIXES) for word in _tx_words(tx))
 
 
-def is_card_payment_credit(tx: Transaction, category: Optional[Category]) -> bool:
+def is_card_payment_credit(tx: Transaction, category: Category | None, *, paired: bool | None = None) -> bool:
     """Whether a credit-card ``credit`` row is a bill payment (not a refund).
 
     Bill payments settle debt oldest-first (first any unpaid prior closed bill,
@@ -112,10 +112,13 @@ def is_card_payment_credit(tx: Transaction, category: Optional[Category]) -> boo
     previous bill is paid. What the bank says the credit is comes before the
     pair and the wording. Under a transfer category only the description
     decides (`is_filed_card_payment`), as the bill and the totals read it.
+
+    `paired` is `has_valid_transfer_pair` where the caller asked for it; a
+    pair id alone may be left over from a deleted leg.
     """
     if tx.card_credit_kind is not None:
         return tx.card_credit_kind == CARD_PAYMENT
-    if tx.transfer_pair_id is not None:
+    if tx.transfer_pair_id is not None if paired is None else paired:
         return True
     if is_credit_card_payment(tx.description, "credit", "credit_card"):
         return True
