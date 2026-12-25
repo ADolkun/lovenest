@@ -5191,9 +5191,10 @@ async def handle_oauth_callback(
                 failover_account_ids=failover_account_ids,
             )
             expected_account_ids = {account.id for account, _ in synced_accounts}
-            all_complete = bool(expected_account_ids) and expected_account_ids.issubset(
-                complete_account_ids
-            )
+            owner_left_all_out = bool(connection_data.accounts) and not syncable_accounts
+            all_complete = owner_left_all_out or bool(
+                expected_account_ids
+            ) and expected_account_ids.issubset(complete_account_ids)
             now = datetime.now(timezone.utc)
             if incomplete_balances:
                 connection.status = "sync_error"
@@ -12782,7 +12783,7 @@ async def _sync_connection(
                     if key != SYNC_BACKOFF_KEY
                 }
             if not incomplete_balances and not incomplete_fetch_account_ids and (
-                accounts_data
+                provider_accounts
                 or connection_had_links
                 or connection.last_sync_at is not None
             ):

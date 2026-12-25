@@ -200,3 +200,26 @@ async def test_reconnect_does_not_reset_the_allowlist(
 
     assert (reconnected.settings or {})["account_allowlist"] == ["acc-1"]
     assert (reconnected.settings or {})["reviewed_account_ids"] == ["acc-1", "acc-2"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("listed", "dated"), [(["acc-1", "acc-2"], True), ([], False)], ids=["all-left-out", "bank-lists-none"]
+)
+async def test_a_sync_is_dated_when_the_owner_left_every_account_out(
+    session: AsyncSession, test_user: User, test_workspace: Workspace, listed: list[str], dated: bool
+) -> None:
+    """Choosing nothing completes a sync; a bank that lists nothing has not been read yet."""
+    provider = _provider([_account(external_id) for external_id in listed])
+    connection = await _connect(session, test_workspace, test_user, provider, account_allowlist=[])
+    if dated:
+        assert connection.last_sync_at is not None
+    else:
+        connection.settings = {"account_allowlist": []}
+    connection.last_sync_at = None
+    await session.commit()
+
+    synced, _, _ = await _sync(session, connection, test_workspace, test_user, provider)
+
+    assert (synced.last_sync_at is not None) is dated
+    assert synced.status == "active"
