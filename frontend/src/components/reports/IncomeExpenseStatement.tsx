@@ -221,8 +221,10 @@ export function IncomeExpenseStatement({ accountIds, month, settings }: IncomeEx
             uncategorized: true,
             sharedAsUncategorized: true,
             // The row is a P&L class, not a transaction type: an uncategorized
-            // card refund sits in the expense row, so `type` would miss it.
-            pnl_group: row.txn_type === 'credit' ? 'income' : 'expenses',
+            // card refund sits in the expense row, so a debit filter would miss it.
+            type: row.txn_type === 'credit' ? 'income' : 'expense',
+            // The server says what was reimbursed only on such a list.
+            ownShareCredits: !accountIds?.length,
           }
         : { category_ids: row.category_ids }),
       account_ids: accountIds,
