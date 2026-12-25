@@ -7,6 +7,9 @@
   "prConcurrentLimit": 5,
   "labels": ["dependencies"],
   "rangeStrategy": "update-lockfile",
+  "constraints": {
+    "npm": "11.x"
+  },
   "lockFileMaintenance": {
     "enabled": true,
     "schedule": ["before 8am on the first day of the month"]
