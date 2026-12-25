@@ -68,7 +68,7 @@ _EMPTY = _each_filled("public", "DELETE FROM public.%I")
 
 
 def use(conftest: dict[str, object]) -> None:
-    """Point `tests/conftest.py` at PostgreSQL; call at its end, so these names win."""
+    """Point `tests/conftest.py` at PostgreSQL and add the `own_tests` selection; call at its end."""
     conftest["pytest_collection_modifyitems"] = own_tests.pytest_collection_modifyitems
     server = server_url()
     if server is None:

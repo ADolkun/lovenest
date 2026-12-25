@@ -1,14 +1,11 @@
-import os
 import subprocess
-import sys
 import textwrap
 from pathlib import Path
 
 import pytest
 
-from tests import own_tests
+from tests import conftest, own_tests
 
-BACKEND = Path(__file__).parents[1]
 OLD = """\
     import pytest
 
@@ -97,6 +94,18 @@ def _edit(old: str, new: str) -> str:
         pytest.param("tests/test_a.py", _edit('"n", [1]', '"n", [1, 2]'), ["test_rows"], id="a-parametrize-line"),
         pytest.param(
             "tests/test_a.py",
+            _edit('    @pytest.mark.parametrize("n", [1])\n', ""),
+            ["test_rows"],
+            id="a-removed-decorator",
+        ),
+        pytest.param(
+            "tests/test_a.py",
+            _edit("        assert helper()\n", "\n\n    def test_added():\n        pass\n"),
+            ["test_one", "test_added"],
+            id="a-last-line-turned-into-a-new-test",
+        ),
+        pytest.param(
+            "tests/test_a.py",
             _edit("        assert True\n\n\n    class", "        assert 1\n\n\n    class"),
             ["test_later"],
             id="an-async-test",
@@ -141,22 +150,16 @@ def test_which_tests_are_ours(tmp_path: Path, path: str, new: str, expected: lis
     assert _ours(tmp_path, path, new) == expected
 
 
-def test_an_empty_selection_fails(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(own_tests.ONLY, "0")
-    with pytest.raises(pytest.UsageError, match="expected at least 1"):
-        own_tests.pytest_collection_modifyitems(request.config, [])
+# The checkout itself is not asked: a shallow clone has no origin/main.
+@pytest.mark.parametrize(("is_ours", "fewest", "floor"), [(False, "0", 1), (True, "2", 2)])
+def test_a_run_that_selects_too_few_fails(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, *, is_ours: bool, fewest: str, floor: int
+) -> None:
+    monkeypatch.setattr(own_tests, "Ours", lambda _root: lambda _path, _name: is_ours)
+    monkeypatch.setenv(own_tests.ONLY, fewest)
+    with pytest.raises(pytest.UsageError, match=f"expected at least {floor}"):
+        own_tests.pytest_collection_modifyitems(request.config, [request.node])
 
 
-# Fails too where conftest stops registering the selection.
-def test_a_run_that_selects_too_few_fails() -> None:
-    done = subprocess.run(
-        [sys.executable, "-m", "pytest", "tests/test_own_tests.py", "--collect-only", "-q", "-p", "no:cacheprovider"],
-        cwd=BACKEND,
-        env={**os.environ, own_tests.ONLY: "1000000"},
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
-    )
-    assert done.returncode != 0
-    assert "expected at least" in done.stdout + done.stderr
+def test_conftest_registers_the_selection() -> None:
+    assert vars(conftest)["pytest_collection_modifyitems"] is own_tests.pytest_collection_modifyitems

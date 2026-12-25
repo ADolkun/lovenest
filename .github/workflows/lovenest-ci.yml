@@ -229,7 +229,7 @@ jobs:
       - name: Run the sweep and the tests we wrote or changed on PostgreSQL
         env:
           SUITE_DATABASE: postgres
-          SUITE_ONLY_OURS: "1500"
+          SUITE_ONLY_OURS: "3300"
           POSTGRES_TEST_URL: postgresql+asyncpg://securo_test:securo_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/securo_test
           REDIS_TEST_URL: redis://127.0.0.1:${{ job.services.redis.ports['6379'] }}/0
           PYTEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
