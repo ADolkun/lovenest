@@ -17,6 +17,7 @@ it('keeps an unavailable balance selectable and preserves an explicitly reported
       allSelected
       isLoading={false}
       isError={false}
+      needsReconnect={false}
       onToggle={onToggle}
       onToggleAll={vi.fn()}
       onRetry={vi.fn()}
