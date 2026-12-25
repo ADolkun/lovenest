@@ -33,6 +33,7 @@ from app.models.bank_connection import BankConnection
 from app.models.reconciliation import ReconciliationEvent
 from app.models.transaction import Transaction
 from app.services import reconciliation_history_service, reconciliation_policy
+from app.services.pending_transaction_service import preserve_pending_override
 from app.services.reconciliation_engine import Expectation, Movement, evaluate
 from app.services.text_similarity import normalize_words, token_overlap
 
@@ -374,6 +375,7 @@ async def ignore_mirrored_card_charges(
             continue
         if evidence[card_tx.account_id] < int(rules["min_pairs"]):
             continue
+        preserve_pending_override(card_tx)
         card_tx.is_ignored = True
         await reconciliation_history_service.record(
             session,

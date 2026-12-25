@@ -1464,7 +1464,7 @@ async def test_preview_rule_is_scoped_to_the_selected_workspace(
     )
     assert other.status_code == 200
     assert other.json() == {
-        "matched": 0, "will_change": 0, "will_apply": True, "sample": [], "offset": 0,
+        "matched": 0, "will_change": 0, "will_apply": True, "sample": [], "offset": 0, "will_share": 0,
     }
 
 
