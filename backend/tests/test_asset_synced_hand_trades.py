@@ -5,7 +5,9 @@ from decimal import Decimal
 
 import pytest
 import pytest_asyncio
+from httpx import AsyncClient
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.asset import Asset
 from app.models.asset_transaction import AssetTransaction
@@ -43,7 +45,9 @@ async def _row(session, asset, kind="buy", quantity="1", **fields) -> AssetTrans
 
 
 @pytest.mark.parametrize("kind", ["buy", "sell"])
-async def test_a_hand_trade_adds_history_and_keeps_the_units(client, auth_headers, session, synced, kind):
+async def test_a_hand_trade_adds_history_and_keeps_the_units(
+    client: AsyncClient, auth_headers: dict[str, str], session: AsyncSession, synced: Asset, kind: str
+) -> None:
     if kind == "sell":
         await _row(session, synced, date=date(2025, 12, 1))
     resp = await client.post(
@@ -56,7 +60,9 @@ async def test_a_hand_trade_adds_history_and_keeps_the_units(client, auth_header
     assert kind in (await session.execute(select(AssetTransaction.kind))).scalars().all()
 
 
-async def test_buying_by_ticker_adds_to_its_history(client, auth_headers, session, synced):
+async def test_buying_by_ticker_adds_to_its_history(
+    client: AsyncClient, auth_headers: dict[str, str], session: AsyncSession, synced: Asset
+) -> None:
     synced.valuation_method = "market_price"  # the only kind a ticker matches
     await session.commit()
     resp = await client.post(
@@ -69,7 +75,9 @@ async def test_buying_by_ticker_adds_to_its_history(client, auth_headers, sessio
     assert synced.units == 100
 
 
-async def test_a_hand_trade_can_be_edited(client, auth_headers, session, synced):
+async def test_a_hand_trade_can_be_edited(
+    client: AsyncClient, auth_headers: dict[str, str], session: AsyncSession, synced: Asset
+) -> None:
     row = await _row(session, synced)
     url = f"/api/assets/transactions/{row.id}"
     edited = await client.patch(url, headers=auth_headers, json={"quantity": 5, "notes": "old entry"})
@@ -80,7 +88,9 @@ async def test_a_hand_trade_can_be_edited(client, auth_headers, session, synced)
 
 
 @pytest.mark.parametrize("method", ["patch", "delete"])
-async def test_a_trade_the_bank_reported_stays_the_banks(client, auth_headers, session, synced, method):
+async def test_a_trade_the_bank_reported_stays_the_banks(
+    client: AsyncClient, auth_headers: dict[str, str], session: AsyncSession, synced: Asset, method: str
+) -> None:
     row = await _row(session, synced, source="test", external_id="trade-1")
     url = f"/api/assets/transactions/{row.id}"
     body = {"json": {"quantity": 5}} if method == "patch" else {}

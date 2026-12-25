@@ -894,7 +894,7 @@ async def test_buy_by_ticker_with_two_hand_kept_holdings_asks_which(
 async def test_buy_by_ticker_adds_history_to_a_synced_holding(
     client: AsyncClient, auth_headers: dict, session: AsyncSession,
     test_user: User, test_workspace, test_connection,
-):
+) -> None:
     synced = _ticker_holding(test_user, test_workspace, "100", test_connection.id)
     session.add(synced)
     await session.commit()
