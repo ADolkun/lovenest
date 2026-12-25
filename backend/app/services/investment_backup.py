@@ -97,13 +97,21 @@ def in_insert_order(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 async def refuse_to_drop(
-    session: AsyncSession, workspace_id: uuid.UUID, *, cleared: set[str], never_backed_up: set[str]
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    *,
+    cleared: set[str],
+    never_backed_up: set[str],
+    put_back: frozenset[tuple[str, str]],
 ) -> None:
-    """Refuse a restore over a workspace that would delete records the archive cannot put back.
+    """Refuse a restore over a workspace that would delete, or unlink, records the archive cannot put back.
 
-    ``cleared`` names the tables the archive holds: the restore empties them and fills them again.
+    ``cleared`` names the tables the archive holds: the restore empties them and fills them again. ``put_back``
+    names the (table, column) links it writes back on rows it leaves in place.
     """
-    lost = await _cascaded_rows(session, workspace_id, cleared=cleared, never_backed_up=never_backed_up)
+    lost = await _unheld_rows(
+        session, workspace_id, cleared=cleared, never_backed_up=never_backed_up, put_back=put_back
+    )
     # Investment records point at holdings from inside their documents, where no foreign key reaches.
     if cleared & {"assets", "asset_groups"}:
         for name, model in MODELS.items():
@@ -115,24 +123,31 @@ async def refuse_to_drop(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=(
-                "This backup does not hold these records of this workspace, and restoring it here would delete them: "
+                "This backup does not hold these records of this workspace, and restoring it here would delete them "
+                "or cut their links: "
                 + ", ".join(sorted(name.replace("_", " ") for name in lost))
                 + ". Restore it into a new workspace instead."
             ),
         )
 
 
-async def _cascaded_rows(
-    session: AsyncSession, workspace_id: uuid.UUID, *, cleared: set[str], never_backed_up: set[str]
+async def _unheld_rows(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    *,
+    cleared: set[str],
+    never_backed_up: set[str],
+    put_back: frozenset[tuple[str, str]],
 ) -> set[str]:
-    """Tables the archive lacks whose rows the database would delete along with a cleared one."""
+    """Tables the archive lacks whose rows the database would delete, or unlink, along with a cleared one."""
     lost: set[str] = set()
     for table in Base.metadata.sorted_tables:
         if table.name in cleared or table.name in never_backed_up:
             continue
         for key in table.foreign_keys:
             parent = key.column.table
-            if key.ondelete != "CASCADE" or parent.name not in cleared:
+            unlinked = key.ondelete == "SET NULL" and (table.name, key.parent.name) not in put_back
+            if parent.name not in cleared or not (key.ondelete == "CASCADE" or unlinked):
                 continue
             parents = select(key.column).where(parent.c.workspace_id == workspace_id)
             if await session.scalar(select(key.parent).where(key.parent.in_(parents)).limit(1)) is not None:
