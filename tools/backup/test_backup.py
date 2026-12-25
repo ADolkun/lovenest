@@ -36,6 +36,24 @@ EXTRAS = (
 # Each call takes the first line of `plan`; the last line stays for every later call.
 FAKE_DOCKER = """#!/bin/sh
 echo "$*" >>"$FAKE/docker.calls"
+case "$*" in
+  *" backend tar "*)
+    mode=$(head -n 1 "$FAKE/files-plan")
+    if [ "$(wc -l <"$FAKE/files-plan")" -gt 1 ]; then
+      tail -n +2 "$FAKE/files-plan" >"$FAKE/files-plan.next" && mv "$FAKE/files-plan.next" "$FAKE/files-plan"
+    fi
+    # As GNU tar writes it: macOS tar would pad its own gzip output with zeros.
+    pack() { tar cf - -C "$FAKE/data" attachments agent_knowledge | gzip; }
+    case $mode in
+      ok) cat >>"$FAKE/docker.stdin"; pack ;;
+      cut) pack | head -c 40 ;;
+      broken) pack; exit 1 ;;
+      silent) ;;
+      *) echo 'service "backend" is not running' >&2; exit 1 ;;
+    esac
+    exit
+    ;;
+esac
 mode=$(head -n 1 "$FAKE/plan")
 if [ "$(wc -l <"$FAKE/plan")" -gt 1 ]; then
   tail -n +2 "$FAKE/plan" >"$FAKE/plan.next" && mv "$FAKE/plan.next" "$FAKE/plan"
@@ -74,6 +92,10 @@ class BackupTest(unittest.TestCase):
             tool.write_text(body)
             tool.chmod(0o755)
         (self.fake / "dump.sql").write_text(DUMP)
+        for folder in ("attachments/ws", "agent_knowledge"):
+            (self.fake / "data" / folder).mkdir(parents=True)
+        (self.fake / "data" / "attachments" / "ws" / "receipt.txt").write_text("invented\n")
+        self.files_plan("ok")
         for path in (
             self.app / ".env",
             self.app / "docker-compose.prod.yml",
@@ -85,6 +107,12 @@ class BackupTest(unittest.TestCase):
 
     def plan(self, *modes: str) -> None:
         (self.fake / "plan").write_text("".join(f"{mode}\n" for mode in modes))
+
+    def files_plan(self, *modes: str) -> None:
+        (self.fake / "files-plan").write_text("".join(f"{mode}\n" for mode in modes))
+
+    def files(self) -> list[str]:
+        return sorted(path.name for path in self.backups.glob("securo-files-*"))
 
     def env(self, **more: str) -> dict[str, str]:
         return {
@@ -167,6 +195,47 @@ class BackupTest(unittest.TestCase):
         for path in self.backups.iterdir():
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600, path.name)
         self.assertEqual(list(self.backups.glob(".*.part")), [])
+
+    def test_uploaded_files_are_archived_right_after_the_dump(self) -> None:
+        self.assertEqual(self.run_backup().returncode, 0, self.log())
+        [dump] = self.dumps()
+        [files] = self.files()
+        self.assertEqual(files, dump.replace("securo-db-", "securo-files-").replace(".sql.gz", ".tgz"))
+        self.assertEqual(stat.S_IMODE((self.backups / files).stat().st_mode), 0o600)
+        with tarfile.open(self.backups / files) as archive:
+            self.assertIn("attachments/ws/receipt.txt", archive.getnames())
+        calls = (self.fake / "docker.calls").read_text().splitlines()
+        self.assertEqual(["pg_dump" in call for call in calls], [True, False])
+
+    def test_no_uploaded_files_is_not_an_error(self) -> None:
+        (self.fake / "data" / "attachments" / "ws" / "receipt.txt").unlink()
+        (self.fake / "data" / "attachments" / "ws").rmdir()
+        self.assertEqual(self.run_backup().returncode, 0, self.log())
+        self.assertEqual(len(self.files()), 1)
+
+    def test_waits_a_moment_for_the_backend_without_dumping_again(self) -> None:
+        self.files_plan("down", "down", "ok")
+        self.assertEqual(self.run_backup().returncode, 0, self.log())
+        self.assertEqual((len(self.dumps()), len(self.files())), (1, 1))
+
+    def test_a_failed_files_archive_keeps_the_dump_and_older_archives(self) -> None:
+        for mode in ("down", "cut", "broken", "silent"):
+            with self.subTest(mode=mode):
+                old = [self.seed(f"securo-files-202601{day:02}-023000.tgz").name for day in range(1, 17)]
+                self.files_plan(mode)
+                result = self.run_backup()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("ERROR", self.log()[-1])
+                self.assertTrue(self.dumps())
+                self.assertEqual(self.files(), old)
+                self.assertEqual(list(self.backups.glob(".*.part")), [])
+
+    def test_files_archives_rotate_like_the_others(self) -> None:
+        old = [self.seed(f"securo-files-202601{day:02}-023000.tgz").name for day in range(1, 17)]
+        self.assertEqual(self.run_backup().returncode, 0, self.log())
+        left = self.files()
+        self.assertEqual(len(left), 14)
+        self.assertEqual(left[:13], old[-13:])
 
     def test_docker_never_reads_the_callers_input(self) -> None:
         self.assertEqual(self.run_backup().returncode, 0, self.log())

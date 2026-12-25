@@ -1,5 +1,6 @@
 #!/bin/bash
-# Nightly backup: database dump, deployment config and the companion app's files.
+# Nightly backup: database dump, uploaded files, deployment config and the
+# companion app's files.
 # docs/self-hosting.md says how it is started and how to restore. Runs under
 # macOS's bash 3.2.
 set -uo pipefail
@@ -99,16 +100,23 @@ limited() {
   ' "$@"
 }
 
-# Leaves a dump under its final name, or nothing. Sets why on failure.
-dump_database() {
-  local final errors limit=$((deadline - SECONDS))
+# How long one docker call may take: never far past the deadline.
+call_limit() {
+  local limit=$((deadline - SECONDS))
   if [ "$limit" -lt 30 ]; then limit=30; fi
   if [ "$limit" -gt "$DUMP_LIMIT_SECONDS" ]; then limit=$DUMP_LIMIT_SECONDS; fi
-  final="$BACKUP_DIR/securo-db-$(date +%Y%m%d-%H%M%S).sql.gz"
+  echo "$limit"
+}
+
+# Leaves a dump under its final name, or nothing. Sets why on failure.
+dump_database() {
+  local final errors
+  dumped=$(date +%Y%m%d-%H%M%S)
+  final="$BACKUP_DIR/securo-db-$dumped.sql.gz"
   part="$BACKUP_DIR/.${final##*/}.part"
   errors="$BACKUP_DIR/.dump-errors.part"
   # -T still hands stdin on, and limited's process group may not read a terminal.
-  if ! limited "$limit" docker compose -f "$COMPOSE" exec -T db \
+  if ! limited "$(call_limit)" docker compose -f "$COMPOSE" exec -T db \
     pg_dump -U postgres --clean --if-exists securo </dev/null 2>"$errors" | gzip >"$part"; then
     why="pg_dump failed: $(tail -n 3 "$errors" | tr '\n' ' ')"
   elif ! sound "$part"; then
@@ -123,6 +131,59 @@ dump_database() {
   fi
   rm -f "$part" "$errors"
   return 1
+}
+
+sound_files() {
+  local listing
+  listing=$(gzip -dc <"$1" 2>/dev/null | tar tf - 2>/dev/null) || return 1
+  grep -qxF 'attachments/' <<<"$listing"
+}
+
+# Read through the running backend, so no volume has to be known. Named with the
+# time of the dump whose rows point at these files. Sets why on failure.
+copy_files() {
+  local final="$BACKUP_DIR/securo-files-$dumped.tgz" errors="$BACKUP_DIR/.dump-errors.part"
+  part="$BACKUP_DIR/.${final##*/}.part"
+  if ! limited "$(call_limit)" docker compose -f "$COMPOSE" exec -T backend \
+    tar czf - -C /app/data attachments agent_knowledge </dev/null 2>"$errors" >"$part"; then
+    why="tar failed: $(tail -n 3 "$errors" | tr '\n' ' ')"
+  elif ! sound_files "$part"; then
+    why="the archive is cut short"
+  elif ! mv -f "$part" "$final"; then
+    why="the archive could not be renamed"
+  else
+    cat "$errors" >>"$LOG"
+    log "files archive ok, $(($(wc -c <"$final"))) bytes"
+    rm -f "$errors"
+    return 0
+  fi
+  rm -f "$part" "$errors"
+  return 1
+}
+
+# A backend still starting after the database needs a moment. The tries stay
+# short: with a good dump in hand, the run must not hold the lock all day.
+archive_files() {
+  local try delay=$((RETRY_SECONDS < 30 ? RETRY_SECONDS : 30))
+  for try in 1 2 3 4 5; do
+    if copy_files; then
+      rotate_archives securo-files
+      return 0
+    fi
+    [ "$try" -lt 5 ] && [ $((SECONDS + delay)) -lt "$deadline" ] || break
+    pause "$delay"
+  done
+  log "ERROR: files archive failed: $why"
+  return 1
+}
+
+# In the background so that a signal is handled at once; 9>&- keeps the lock
+# from outliving this script in a leftover sleep.
+pause() {
+  sleep "$1" 9>&- &
+  sleeper=$!
+  wait "$sleeper"
+  sleeper=
 }
 
 notify_if_stale() {
@@ -180,7 +241,7 @@ main() {
   TS=$(date +%Y%m%d-%H%M%S)
   trap cleanup EXIT
   trap stopped HUP INT TERM
-  rm -f "$BACKUP_DIR"/.{securo-db,securo-config,extras,dump-errors}*.part
+  rm -f "$BACKUP_DIR"/.{securo-db,securo-files,securo-config,extras,dump-errors}*.part
   log "backup $TS start"
   cd "$APP_DIR" || {
     log "ERROR: no folder $APP_DIR"
@@ -204,13 +265,9 @@ main() {
       log "ERROR: $why. Trying again every $RETRY_SECONDS seconds until $UNTIL"
       said=$why
     fi
-    # In the background so that a signal is handled at once; 9>&- keeps the
-    # lock from outliving this script in a leftover sleep.
-    sleep "$RETRY_SECONDS" 9>&- &
-    sleeper=$!
-    wait "$sleeper"
-    sleeper=
+    pause "$RETRY_SECONDS"
   done
+  archive_files || status=1
   rotate_dumps
 
   if [ "$status" -ne 0 ]; then
