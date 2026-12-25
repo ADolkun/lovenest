@@ -20,7 +20,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from sqlalchemy import ColumnElement, case, func, select
+from sqlalchemy import ColumnElement, case, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
@@ -66,6 +66,7 @@ from app.services._query_filters import (
     user_pnl_ratio,
     with_category_lines,
 )
+from app.services.dashboard_service import _balance_history_date_expr, _balance_history_tx_date
 from app.services.reimbursement_netting import reimbursement_share_fractions
 
 DAY = date(2025, 3, 10)
@@ -391,6 +392,45 @@ async def test_a_twin_asked_about_a_row_without_its_facts_refuses(session: Async
     await session.refresh(row, ["category"])
     with pytest.raises(LookupError, match="load_pnl_facts"):
         user_pnl_parts(row)
+
+
+async def _check_balance_history_dates(session: AsyncSession) -> None:
+    """In accrual mode a card row moves to its bill; money that only changed
+    account stays on the day it moved."""
+    book = await seed_book(session)
+    seeded = await seed_kinds(session, book, [*GRID, *VARIANTS])
+    due = date(2025, 4, 12)
+    await session.execute(update(Transaction).where(Transaction.id.in_(seeded)).values(effective_date=due))
+    await session.commit()
+    result = await session.execute(
+        select(Transaction.id, _balance_history_date_expr("accrual"))
+        .outerjoin(Account, Transaction.account_id == Account.id)
+        .outerjoin(Category, Transaction.category_id == Category.id)
+        .where(Transaction.id.in_(seeded))
+    )
+    in_sql = dict(result.tuples().all())
+    rows = {tx.id: tx for tx in await loaded(session, list(seeded))}
+    wrong = []
+    for row_id, kind in seeded.items():
+        # A card credit under a transfer category keeps its day, as upstream's.
+        filed_credit = kind.on_card and kind.type == "credit" and kind.category == "transfer"
+        stays = kind.pair == "paired" or kind.payment or filed_credit
+        found = (in_sql[row_id], _balance_history_tx_date(rows[row_id], "accrual"))
+        if found != ((DAY, DAY) if stays else (due, due)):
+            wrong.append((kind, found))
+    assert not wrong, f"{len(wrong)} rows misdated, first: {wrong[:4]}"
+
+
+@pytest.mark.usefixtures("clean_db")
+async def test_the_balance_history_dates_a_move_on_its_own_day(session: AsyncSession) -> None:
+    await _check_balance_history_dates(session)
+
+
+async def test_the_balance_history_dates_a_move_on_its_own_day_on_postgresql(
+    postgres_sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    async with postgres_sessions() as session:
+        await _check_balance_history_dates(session)
 
 
 LINE_SETS = [
