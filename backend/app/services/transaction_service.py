@@ -87,7 +87,13 @@ from app.services.credit_card_service import (
     cc_cycle_bill_due_dates,
     start_after_published_bill,
 )
-from app.services.reimbursement_netting import excess_rows, tag_reimbursed_parts
+from app.services.reimbursement_netting import (
+    excess_rows,
+    on_a_live_link,
+    reimbursement_offset_parts,
+    reimbursement_share_fractions,
+    tag_reimbursed_parts,
+)
 from app.services.rule_service import (
     apply_rules_to_transaction,
     keep_sharing_rule,
@@ -123,7 +129,8 @@ from app.services._query_filters import (
     in_bill_window,
     is_not_ignored,
     is_transfer,
-    has_transfer_part_row,
+    in_user_pnl_group_row,
+    is_transfer_row,
     line_category_id,
     line_primary_or_amount,
     matching_foreign_category_ids,
@@ -135,6 +142,7 @@ from app.services._query_filters import (
     with_category_lines,
     member_shares,
 )
+from app.services.pending_transaction_service import preserve_pending_override
 from app.services.recurring_transaction_service import _advance_date
 from app.services.transfer_detection_service import _has_transfer_evidence
 
@@ -583,6 +591,10 @@ async def get_transactions(
     # with the dashboard/report/budget aggregations so a transaction lands
     # in the same month everywhere (issue #232).
     date_col = reporting_date_col(accounting_mode or "cash")
+    # The total the list is narrowed to, under either of the names it is asked by.
+    total_side = txn_type if txn_type in ("income", "expense") else None
+    if total_side is None and pnl_group:
+        total_side = "income" if pnl_group == "income" else "expense"
 
     # Group-scope visibility: when the caller filters by a group they
     # have access to (owner or linked member), bypass the user-owns-it
@@ -1307,14 +1319,15 @@ async def get_transactions(
                 ).label("type"),
                 pnl_filter.label("counts"),
                 (func.abs(line_primary_or_amount(viewer)) * viewer_share_fraction).label("amount"),
+                Transaction.id.label("transaction_id"),
             ).select_from(Transaction)
         ).where(Transaction.id.in_(scope_ids))
         if filter_category_ids:
             all_filter_cat_ids = list(set(filter_category_ids) | foreign_cat_ids)
             parts_query = parts_query.where(line_category_id().in_(all_filter_cat_ids))
-        if txn_type == "income":
+        if total_side == "income":
             parts_query = parts_query.where(is_income(line_category_id()))
-        elif txn_type == "expense":
+        elif total_side == "expense":
             parts_query = parts_query.where(counts_as_spending(line_category_id()))
         if txn_type == "transfer":
             # The rows qualify by holding a transfer part; their income and
@@ -1330,11 +1343,10 @@ async def get_transactions(
         parts_subq = parts_query.subquery()
         summary_rows = await session.execute(
             select(
+                parts_subq.c.type,
                 parts_subq.c.counts,
-                func.coalesce(func.sum(parts_subq.c.pnl_income), 0),
-                func.coalesce(func.sum(parts_subq.c.pnl_expense), 0),
                 func.coalesce(func.sum(parts_subq.c.amount), 0),
-            ).group_by(parts_subq.c.counts)
+            ).group_by(parts_subq.c.type, parts_subq.c.counts)
         )
         income = Decimal("0")
         expense = Decimal("0")
@@ -1374,6 +1386,18 @@ async def get_transactions(
                 income -= lines.get("credit", Decimal("0"))
                 expense -= lines.get("debit", Decimal("0"))
             excluded += sum(lines.values(), Decimal("0"))
+
+        # Picked accounts follow cash, as in the reports (ADR 0033).
+        if not account_filtered and txn_type != "transfer":
+            reimbursed_income, reimbursed_expense = await _footer_reimbursements(
+                session, user_id, workspace_id, scope_ids, parts_subq,
+                accounting_mode=accounting_mode or "cash",
+                primary_currency=primary_currency,
+                category_ids=set(filter_category_ids) | foreign_cat_ids,
+                side=total_side,
+            )
+            income -= reimbursed_income
+            expense -= reimbursed_expense
 
         summary = {
             "income": income,
@@ -1578,8 +1602,8 @@ async def get_transactions(
                         if category_counts_as_pnl(line.category)
                         # A card's own list counts only the lines on its side.
                         and (
-                            txn_type not in ("income", "expense")
-                            or pnl_direction(tx.type, line.category) == txn_type
+                            total_side is None
+                            or pnl_direction(tx.type, line.category) == total_side
                         )
                     ),
                     Decimal("0"),
@@ -1587,15 +1611,15 @@ async def get_transactions(
                 if part != abs(Decimal(str(tx.amount))):
                     _set_matched_part(tx, part)
 
-        if user_pnl_only and txn_type in ("income", "expense"):
+        if user_pnl_only and total_side:
             await tag_reimbursed_parts(
-                session, transactions, user_id, workspace_id, txn_type,
+                session, transactions, user_id, workspace_id, total_side,
                 accounting_mode=accounting_mode or "cash",
                 primary_currency=primary_currency,
                 category_ids=set(filter_category_ids) if filter_category_ids else None,
             )
             _tag_settled_lines(
-                transactions, settled_by, txn_type,
+                transactions, settled_by, total_side,
                 set(filter_category_ids) | foreign_cat_ids if filter_category_ids else None,
             )
 
@@ -1607,7 +1631,7 @@ async def get_transactions(
                     category_id, category_ids, payee_id, search, uncategorized,
                     txn_type, tags, status, currency, account_types, transaction_ids,
                     min_amount is not None, max_amount is not None,
-                    exclude_transfers, user_pnl_only, exclude_ignored, flagged_only, flag_due is not None,
+                    exclude_transfers, user_pnl_only, pnl_group, exclude_ignored, flagged_only, flag_due is not None,
                     unpaid_only, unread_only, reimbursement is not None,
                     open_accounts_only, group_id,
                     # `bill_id` and `unbilled_only` pick a card's statement
@@ -1632,6 +1656,74 @@ async def get_transactions(
                     tx.running_balance, tx.running_balance_primary = balances.get(tx.id, (None, None))
 
     return transactions, total or 0, summary
+
+
+async def _footer_reimbursements(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    workspace_id: uuid.UUID,
+    scope_ids,
+    parts,
+    *,
+    accounting_mode: str,
+    primary_currency: Optional[str],
+    category_ids: set[uuid.UUID],
+    side: Optional[str],
+) -> tuple[Decimal, Decimal]:
+    """What reimbursement links take off the list footer's income and expense, as
+    off the dashboard's: posted rows by the parts those totals take, pending and
+    future ones by the share their projections leave them."""
+    income = expense = Decimal("0")
+    for part in await reimbursement_offset_parts(
+        session, user_id, date.min, date.max,
+        use_effective_date=accounting_mode == "accrual",
+        primary_currency=primary_currency,
+        workspace_id=workspace_id,
+        end_inclusive=True,
+        extra_filters=(Transaction.id.in_(scope_ids),),
+    ):
+        # A money-back credit sits in the expense total, negated (#1177).
+        money_back = part.row_type == "credit" and part.money_back
+        in_income = part.type == "credit" and not money_back
+        if (category_ids and part.category_id not in category_ids) or (
+            side is not None and in_income != (side == "income")
+        ):
+            continue
+        if in_income:
+            income += part.amount
+        elif part.type == "credit":
+            expense -= part.amount
+        else:
+            expense += part.amount
+
+    unposted = await session.scalars(
+        select(Transaction)
+        .options(selectinload(Transaction.category))
+        .where(
+            Transaction.id.in_(scope_ids),
+            Transaction.workspace_id == workspace_id,
+            on_a_live_link(workspace_id),
+            or_(Transaction.status != "posted", reporting_date_col(accounting_mode) > app_today()),
+        )
+    )
+    shares = await reimbursement_share_fractions(
+        session, unposted.all(), clamp=True, in_primary=True, primary_currency=primary_currency
+    )
+    if shares:
+        rows = await session.execute(
+            select(parts.c.transaction_id, parts.c.type, func.sum(parts.c.amount))
+            .where(parts.c.counts, parts.c.transaction_id.in_(list(shares)))
+            .group_by(parts.c.transaction_id, parts.c.type)
+        )
+        for transaction_id, row_type, amount in rows:
+            reimbursed = (Decimal(str(amount)) * (1 - shares[transaction_id])).quantize(Decimal("0.01"))
+            if row_type == "credit":
+                income += reimbursed
+            elif row_type == "debit":
+                expense += reimbursed
+            else:
+                expense -= reimbursed
+    return income, expense
 
 
 def _set_matched_part(tx: Transaction, part: Decimal) -> None:
@@ -1965,7 +2057,7 @@ async def _tag_shared_view(
             matched_group = (
                 self_member_to_group.get(match.group_member_id) if match else None
             )
-        if match is None:
+        if match is None or matched_group is None:
             tx.is_shared = False
             tx.viewer_share = None
             tx.group_id = None
@@ -2470,7 +2562,6 @@ async def get_transfer_candidates(
             Transaction.source != "opening_balance",
             Transaction.date >= from_date,
             Transaction.date <= to_date,
-            ~has_reimbursement_links(),
         )
         .options(
             selectinload(Transaction.category),
@@ -2642,12 +2733,6 @@ async def create_transfer_counterpart(
         raise ValueError("Transaction not found")
     if anchor.transfer_pair_id is not None:
         raise ValueError("Transaction is already part of a transfer")
-    await reimbursement_service.ensure_unlinked(
-        session,
-        [anchor.id],
-        "This transaction is linked as a reimbursement. Remove its reimbursement "
-        "links before marking it as a transfer.",
-    )
     if anchor.account_id == to_account_id:
         raise ValueError("Counterpart must be in a different account")
     await _ensure_not_mortgage_linked(session, workspace_id, anchor)
@@ -2893,7 +2978,6 @@ async def _apply_update_to_row(
             for key, value in update_data.items()
             if key not in {"amount", "currency", "date"} or value != getattr(tx, key)
         }
-    await reimbursement_service.ensure_update_keeps_links(session, tx, update_data)
 
     # The stamp is in the row owner's display currency (ADR 0032), whoever
     # edits it; a conversion another member sent is brought back to it.
@@ -2937,6 +3021,12 @@ async def _apply_update_to_row(
     account_inputs_changed = money_inputs_changed or (
         "date" in update_data and update_data["date"] != tx.date
     )
+    pending_financial_fields = {
+        "is_ignored", "status", "amount", "currency", "date", "type", "account_id",
+        "amount_primary", "fx_rate_used", "effective_bill_date", "exclude_from_pnl",
+    }
+    if pending_financial_fields & update_data.keys() or splits_payload is not None:
+        preserve_pending_override(tx, becoming_pending=update_data.get("status") == "pending")
     fx_keys = {"amount_primary", "fx_rate_used"}
     for key, value in update_data.items():
         if key in fx_keys:
@@ -3992,9 +4082,12 @@ async def bulk_add_to_group(
         .options(selectinload(Transaction.splits))
     )
     txs = txs_result.scalars().all()
-    await reimbursement_service.lock_rows(session, [tx.id for tx in txs])
-    reimbursement_linked = await reimbursement_service.linked_totals(
-        session, [tx.id for tx in txs]
+    reimbursement_linked = set(
+        await session.scalars(
+            select(Transaction.id).where(
+                Transaction.id.in_([tx.id for tx in txs]), reimbursement_service.linked_clause()
+            )
+        )
     )
 
     updated = 0
@@ -4010,6 +4103,7 @@ async def bulk_add_to_group(
             skipped += 1
             continue
         await split_service.replace_splits(session, tx, payload, user_id)
+        preserve_pending_override(tx)
         shared.append(tx)
         updated += 1
 

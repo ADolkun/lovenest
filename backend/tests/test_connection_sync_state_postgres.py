@@ -35,12 +35,6 @@ from app.services import connection_service, fx_rate_service
 pytestmark = pytest.mark.asyncio
 
 
-@pytest.fixture
-def mock_fx_provider() -> MagicMock:
-    """The provider the autouse FX patch hands out, for tests that stub its rates."""
-    return fx_rate_service.OpenExchangeRatesProvider.return_value
-
-
 @pytest_asyncio.fixture
 async def session(postgres_sessions: async_sessionmaker[AsyncSession]) -> AsyncIterator[AsyncSession]:
     async with postgres_sessions() as session:
