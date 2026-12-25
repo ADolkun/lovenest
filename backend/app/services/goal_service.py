@@ -122,7 +122,7 @@ async def _resolve_current_amount(
         # Add asset values (scoped by the goal's workspace), at today like the
         # dashboard's net worth, so a future-dated valuation stays out (#640).
         assets_by_currency, _ = await get_asset_values_at(
-            session, workspace_id, as_of_date=today, by_workspace=True
+            session, workspace_id, as_of_date=today, by_workspace=True, for_net_worth=True
         )
         total += await _sum_native_totals_in_currency(session, assets_by_currency, goal_currency)
 
