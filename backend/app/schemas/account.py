@@ -21,7 +21,7 @@ class LoanReadjustment(BaseModel):
     date: date
     # A deflation index can correct the contract down, so a negative percent
     # is allowed; -100 would wipe the debt out and is not a correction.
-    percent: Decimal = Field(gt=-100, le=100, max_digits=9, decimal_places=6)
+    percent: Decimal = Field(gt=Decimal(-100), le=Decimal(100), max_digits=9, decimal_places=6)
 
 
 class LoanReadjustmentRead(BaseModel):

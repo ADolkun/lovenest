@@ -1356,10 +1356,17 @@ async def test_propose_create_asset_manual_and_growth_and_refusals(
         name="Huge Holding",
         type="valuable",
         currency="BRL",
-        units=1_000_000_000.0,
+        units=1e21,
     )
     assert "error" in oversized_units
     assert "units" in oversized_units["error"]
+
+    # The column holds 20 integer digits and 18 decimals, past the 28 a decimal
+    # context keeps by default.
+    large_holding = await handler(
+        session=session, ctx=ext_ctx, name="Large Holding", type="valuable", currency="BRL", units=1e11,
+    )
+    assert large_holding["proposed"]["units"] == 1e11
     assert "kind" not in oversized_units
 
     # valid create preview without apply writes neither asset nor initial snapshot
@@ -1528,7 +1535,7 @@ async def test_propose_update_and_archive_assets_and_refusals(
         session=session,
         ctx=ext_ctx,
         asset_id=str(manual_asset.id),
-        units=1_000_000_000.0,
+        units=1e21,
         apply=False,
     )
     assert "error" in too_large_units

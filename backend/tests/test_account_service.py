@@ -27,6 +27,8 @@ from app.models.goal import Goal
 from app.models.import_log import ImportLog
 from app.models.recurring_transaction import RecurringTransaction
 from app.models.transaction import Transaction
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.schemas.account import AccountCreate, AccountUpdate
 import app.services.account_service as account_service
 from app.services.account_service import (
@@ -1812,14 +1814,14 @@ async def test_account_balance_ignores_unconverted_foreign_rows(
 @pytest.mark.asyncio
 async def test_cash_balance_counts_the_foreign_rows_it_took_as_zero(
     session: AsyncSession,
-    test_user,
-    test_workspace,
-    currency,
-    amount_account,
-    amount_primary,
-    balance,
-    unconverted,
-):
+    test_user: User,
+    test_workspace: Workspace,
+    currency: str,
+    amount_account: Decimal | None,
+    amount_primary: Decimal | None,
+    balance: str,
+    unconverted: int,
+) -> None:
     account = await _make_account(session, test_user.id, "Cash count", currency="BRL")
     row = await _add_txn(session, test_user.id, account.id, 100, "credit", date.today(), currency=currency)
     row.amount_account = amount_account
@@ -1832,7 +1834,9 @@ async def test_cash_balance_counts_the_foreign_rows_it_took_as_zero(
 
 
 @pytest.mark.asyncio
-async def test_one_account_reads_as_the_list_reports_it(session: AsyncSession, test_user, test_workspace):
+async def test_one_account_reads_as_the_list_reports_it(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+) -> None:
     account = await _make_account(session, test_user.id, "Closed read", currency="BRL")
     await _add_txn(session, test_user.id, account.id, 100, "credit", date.today())
     account.is_closed = True
