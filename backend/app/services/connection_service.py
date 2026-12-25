@@ -2658,7 +2658,7 @@ async def _sync_trades(
     await lock_workspace(session, connection.workspace_id)
     try:
         provider = provider or get_provider(
-            connection.provider, settings=await resolve_settings(session)
+            connection.provider, settings=await resolve_settings(session, connection.workspace_id)
         )
         activity = await provider.get_investment_activity(credentials)
         trades = activity.trades

@@ -432,7 +432,7 @@ async def list_provider_accounts(
         from app.services.provider_settings import resolve_settings
 
         return await connection_service.list_provider_accounts(
-            connection, await resolve_settings(session)
+            connection, await resolve_settings(session, ctx.workspace.id)
         )
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
