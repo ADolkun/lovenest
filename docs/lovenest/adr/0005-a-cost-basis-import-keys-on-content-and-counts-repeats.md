@@ -66,10 +66,11 @@ numbers, and every earlier row would import a second time.
 
 The fingerprint's own weakness — two genuinely distinct buys of the same size on
 the same day at the same price collide — is answered by counting rather than by
-changing the key. `_already_imported` returns a multiset, and a matched row
-consumes one occurrence. A file holding that pair twice therefore imports both
-the first time and neither the second, which is what both halves of the problem
-ask for. A plain set could not import the second copy at all.
+changing the key. `_fingerprints` in `asset_import_service` keeps every stored
+row under its key, and `_consume` spends one for each order it matches. A file
+holding that pair twice therefore imports both the first time and neither the
+second, which is what both halves of the problem ask for. A plain set could not
+import the second copy at all.
 
 Two consequences worth naming. Quantities and prices are rounded to the ledger's
 scale *before* the fingerprint is taken, because the database would otherwise
