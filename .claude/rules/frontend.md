@@ -12,3 +12,4 @@ paths:
 - **Type check.** `npm run typecheck` runs the native TypeScript compiler from `@typescript/native`, not `tsc` from the `typescript` package, which stays on 6.x for typescript-eslint.
 - **Class names** are composed with `cn` from `@/lib/utils`.
 - **Dependency ranges are `>=` floors** (`save-prefix` in `frontend/.npmrc`); `package-lock.json` pins what is installed. `typescript` carries an upper cap because typescript-eslint peers on `<6.1`; `renovate.json` holds the same cap.
+- **`workbox-build` is forced onto `glob` 14** by the `overrides` entry, the oldest major that asks for a patched `minimatch`; keep it on a Securo sync and drop it once `workbox-build` asks for that itself. Forcing `minimatch` alone under an older `glob` leaves the service worker precaching nothing.
