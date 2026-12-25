@@ -310,6 +310,8 @@ scoped to one change:
 - `fix: correct SimpleFIN credit-card balance sign`
 - `fix(auth): validate Google OIDC at_hash`
 - `docs: update contributor branch model`
+
+Leave co-author and assistant attribution lines out: the `commit-msg` hook refuses them.
 - `refactor: simplify rule engine matching`
 
 PR titles follow the same convention.
