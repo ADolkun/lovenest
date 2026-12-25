@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-ASSISTANT = r"(an? )?\W*(claude|codex|copilot|chatgpt|gpt|gemini|cursor|aider)\b"
+ASSISTANT = r"(an? )?\W*((openai|github|google|anthropic) )?(claude|codex|copilot|chatgpt|gpt|gemini|cursor|aider)\b"
 ATTRIBUTION = re.compile(
     "|".join(
         (
