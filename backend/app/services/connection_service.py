@@ -3935,6 +3935,12 @@ async def _stamp_synced_primary_amount(
                 session, transaction, bank_amount=account_amount, recompute=restamp_account
             )
         else:
+            # stamp_primary_amount leaves a row alone when it has no rate, which
+            # would keep the old figure's conversion on a changed amount.
+            if transaction.fx_rate_used is not None and transaction.amount_primary_typed is None:
+                transaction.amount_primary = quantize_bounded_conversion(
+                    Decimal(str(transaction.amount)) * Decimal(str(transaction.fx_rate_used))
+                )
             await stamp_primary_amount(
                 session, user_id, transaction,
                 account_amount=account_amount, restamp_account=restamp_account,

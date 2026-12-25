@@ -10303,7 +10303,8 @@ async def test_sync_pending_twin_takes_the_posted_bank_values(
     assert rows[0].reporting_date_override == date(2026, 3, 31)
     assert rows[0].date == date(2026, 9, 2)
     assert rows[0].effective_date == date(2026, 9, 2)
-    assert rows[0].raw_data == posted.raw_data
+    assert {k: v for k, v in rows[0].raw_data.items() if not k.startswith("securo_")} == posted.raw_data
+    assert rows[0].raw_data["securo_previous_versions"] == [{"external_id": "provider-pending", "remittance": None}]
 
     # A stale pending row may remain in later provider responses. Posted truth
     # must keep its final id and values regardless of feed order.
@@ -14956,3 +14957,27 @@ async def test_removing_a_connection_keeps_what_retained_ownership_points_at(
 
     assert guard.await_count == refused
     assert await session.get(BankConnection, conn.id) is not None
+
+
+@pytest.mark.parametrize(
+    ("rate", "typed", "primary"),
+    [("5", None, "360.00"), ("5", "300", "300"), (None, None, None)],
+    ids=["earlier-rate", "typed-conversion", "never-converted"],
+)
+@pytest.mark.asyncio
+async def test_a_changed_synced_amount_is_not_left_with_the_old_conversion(
+    session: AsyncSession, test_user, rate, typed, primary
+):
+    """With no rate at hand, the row's earlier rate converts its new amount."""
+    from app.services.connection_service import _stamp_synced_primary_amount
+
+    row = Transaction(
+        amount=Decimal("72"), currency="XAU", date=date(2026, 4, 13), account_id=uuid.uuid4(),
+        amount_primary=None if rate is None else Decimal("300"),
+        fx_rate_used=None if rate is None else Decimal(rate),
+        amount_primary_typed=None if typed is None else Decimal(typed),
+    )
+
+    await _stamp_synced_primary_amount(session, test_user.id, row, None)
+
+    assert row.amount_primary == (None if primary is None else Decimal(primary))
