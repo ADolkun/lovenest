@@ -260,9 +260,9 @@ def _recompute(
 
 def closed_position(
     transactions: list[AssetTransaction],
-    realized_gain: Optional[Decimal] = None,
+    realized_gain: Decimal | None = None,
     *,
-    asset_type: Optional[str] = None,
+    asset_type: str | None = None,
 ) -> Optional[dict[str, Decimal]]:
     """What a closed holding's sold units cost and brought in, from its ledger.
 

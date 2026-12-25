@@ -777,7 +777,7 @@ def _provider_units(asset: Asset, rows) -> Optional[tuple[Decimal, Decimal, Opti
         return None
     net = sum((q if k == "buy" else -q for k, q in mine), Decimal(0))
     others = [(kind, Decimal(str(qty or 0))) for kind, qty, source in rows if source != asset.source]
-    by_hand: Optional[Decimal] = sum(
+    by_hand: Decimal | None = sum(
         (q if k in ("buy", "move_in") else -q for k, q in others if k != "split"), Decimal(0)
     )
     if any(k == "split" for k, _ in others):
