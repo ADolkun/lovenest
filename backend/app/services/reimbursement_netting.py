@@ -28,12 +28,23 @@ from typing import TYPE_CHECKING, Any, Iterable, Optional
 from sqlalchemy import exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from sqlalchemy.sql.elements import ColumnElement
 
 from app.core.app_clock import app_today
 from app.models.reimbursement_allocation import ReimbursementAllocation
 from app.models.transaction import Transaction
+from app.services._query_filters import (
+    line_cents,
+    load_pnl_facts,
+    part_pnl_direction,
+    pnl_direction,
+    reporting_date_value,
+    taken_by_line,
+    user_pnl_parts,
+)
 
 if TYPE_CHECKING:
+    from app.models.category import Category
     from app.services.viewer_currency import ViewerCurrency
 
 _ZERO = Decimal("0")
@@ -54,6 +65,9 @@ class NettingPart:
     # The type of the row the part belongs to. It differs from `type` for
     # the excess of an anchor paid back more than in full.
     row_type: str = ""
+    # The row is a credit that is money back here, so it sits in the expense
+    # total, negated, and what comes off it comes off there.
+    money_back: bool = False
 
 
 def _counted_ids():
@@ -78,7 +92,7 @@ def _counted_ids():
 
 def _live_allocations(workspace_id: Optional[uuid.UUID]):
     """Filters for the allocations that count, see `_counted_ids`."""
-    filters = [
+    filters: list[ColumnElement[bool]] = [
         ReimbursementAllocation.anchor_id.in_(_counted_ids()),
         ReimbursementAllocation.counterpart_id.in_(_counted_ids()),
     ]
@@ -128,12 +142,13 @@ async def _effective_amounts(
 def _counted_cents(tx: Transaction, full: Decimal) -> list[Decimal]:
     """What the totals read of `tx`, worth `full`, for each of its parts that
     count (`user_pnl_parts`), in whole cents."""
-    from app.services._query_filters import category_counts_as_pnl, line_cents
-
     if not tx.has_category_lines or not tx.category_lines:
         return [full.quantize(_CENT, rounding=ROUND_HALF_UP)]
     cents = line_cents(full, [Decimal(str(line.amount)) for line in tx.category_lines])
-    return [part for line, part in zip(tx.category_lines, cents) if category_counts_as_pnl(line.category)]
+    return [
+        part for line, part in zip(tx.category_lines, cents, strict=True)
+        if part_pnl_direction(tx, line.category) is not None
+    ]
 
 
 def _spread(
@@ -148,8 +163,6 @@ def _spread(
     (`amount` is all it counts of `full`) gives each part the very cents the
     totals read for it, so it leaves none behind in either direction.
     """
-    from app.services._query_filters import category_counts_as_pnl, taken_by_line, user_pnl_parts
-
     parts = user_pnl_parts(tx)
     weights = [ratio for _, _, ratio in parts]
     if tx.has_category_lines and tx.category_lines:
@@ -157,7 +170,7 @@ def _spread(
         # cent would fall short of rounding up (0.14 over 0.01 and 0.27).
         weights = [
             Decimal(str(line.amount)) for line in tx.category_lines
-            if category_counts_as_pnl(line.category)
+            if part_pnl_direction(tx, line.category) is not None
         ] if parts else []
     if not amount or not sum(weights, _ZERO):
         return []
@@ -166,8 +179,11 @@ def _spread(
     read = _counted_cents(tx, full) if full is not None else []
     shares = taken_by_line(read, cents, weights)
     return [
-        NettingPart(tx.id, label, category_id, type_, sign * share, tx.type)
-        for (category_id, _, _), share in zip(parts, shares)
+        NettingPart(
+            tx.id, label, category_id, type_, sign * share, tx.type,
+            money_back=tx.type == "credit" and pnl_direction(tx.type, category) == "expense",
+        )
+        for (category_id, category, _), share in zip(parts, shares, strict=True)
         if share
     ]
 
@@ -372,8 +388,6 @@ async def reimbursement_offset_parts(
     # Every row on either end, with its category loaded: a row's counted share
     # (the ratios of the parts that count toward P&L) is below 1 when part of
     # it sits in an ignored or transfer-like category.
-    from app.services._query_filters import user_pnl_parts
-
     loaded = {tx_id: tx for tx_id, (tx, _) in {**anchors, **counterparts}.items()}
     missing = (
         {a.anchor_id for a in allocations} | {a.counterpart_id for a in allocations}
@@ -385,6 +399,7 @@ async def reimbursement_offset_parts(
             .where(Transaction.id.in_(missing))
         )
         loaded.update({tx.id: tx for tx in rows.scalars().all()})
+    await load_pnl_facts(session, loaded.values())
     counted_share = {
         tx_id: sum((ratio for _, _, ratio in user_pnl_parts(tx)), _ZERO)
         for tx_id, tx in loaded.items()
@@ -536,8 +551,7 @@ async def reimbursement_share_fractions(
         )
         every.update({tx.id: tx for tx in loaded.scalars().all()})
     if in_primary:
-        from app.services._query_filters import user_pnl_parts
-
+        await load_pnl_facts(session, every.values())
         counted = {
             tx_id: sum((ratio for _, _, ratio in user_pnl_parts(tx)), _ZERO)
             for tx_id, tx in every.items()
@@ -650,7 +664,6 @@ async def tag_reimbursed_parts(
     excess (`excess_rows`) has it as its matched part, and
     `reimbursement_excess` set.
     """
-    from app.services._query_filters import pnl_direction, reporting_date_value
 
     linked = {
         tx.id: tx
@@ -682,8 +695,10 @@ async def tag_reimbursed_parts(
             if category_ids is not None and part.category_id not in category_ids:
                 continue
             tx = posted[part.transaction_id]
-            categories = {line.category_id: line.category for line in tx.category_lines or ()}
-            own = pnl_direction(tx.type, categories.get(part.category_id, tx.category))
+            categories: dict[uuid.UUID | None, Category | None] = {
+                line.category_id: line.category for line in tx.category_lines or ()
+            }
+            own = part_pnl_direction(tx, categories.get(part.category_id, tx.category))
             if part.type == part.row_type:
                 if own == direction:
                     off[tx.id] = off.get(tx.id, _ZERO) + part.amount
@@ -692,6 +707,7 @@ async def tag_reimbursed_parts(
         return off, excess
 
     if posted:
+        await load_pnl_facts(session, posted.values())
         native_parts = await posted_parts(None)
         primary_parts = await posted_parts(primary_currency) if primary_currency else ({}, {})
         shown = await _stamps_in_viewer_currency(session, posted.values(), primary_currency)
