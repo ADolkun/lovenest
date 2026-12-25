@@ -67,11 +67,13 @@ case "$action" in
       note 'Dispatcher: missing or unmanaged; run tools/deploy/install-pull-hook.sh enable, or check manual integration.'
       [[ "$enabled" != true ]] || exit 1
     fi
-    exit 0 ;;
+    exit 0
+    ;;
   disable)
     git -C "$ROOT" config --local lovenest.deployOnPull false
     note 'Pull deployment disabled. Other hooks were preserved.'
-    exit 0 ;;
+    exit 0
+    ;;
   enable) ;;
   *) die 'Usage: tools/deploy/install-pull-hook.sh [enable [branch]|disable|status]' ;;
 esac
@@ -101,7 +103,7 @@ if [[ -e "$hook" ]] && ! grep -Fq "$marker" "$hook"; then
 fi
 temporary=$(mktemp "$hooks/lovenest-hook.XXXXXX")
 trap 'rm -f "$temporary"' EXIT
-cat > "$temporary" <<'HOOK'
+cat >"$temporary" <<'HOOK'
 #!/usr/bin/env bash
 # lovenest-managed-pull-hook-v1 — live deployment, independent of indexing tools.
 # lefthook install moves it to post-merge.old, which lefthook never runs: its

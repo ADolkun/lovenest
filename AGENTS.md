@@ -22,7 +22,7 @@ git push -u origin HEAD
 gh pr create --repo ADolkun/lovenest --base lovenest --head <branch>
 ```
 
-Use Conventional Commit titles, e.g. `docs: update branch workflow`.
+Use Conventional Commit titles, e.g. `docs: update branch workflow`. Commit messages carry no co-author or assistant attribution lines.
 
 ## Upstream sync flow
 
@@ -128,6 +128,8 @@ export POSTGRES_TEST_URL=postgresql+asyncpg://securo_test:securo_test@127.0.0.1:
 A line you add must also pass ruff's `ALL`, pyrefly's `strict` preset and the rules in `.standards/`, less what `.standards/rules.toml` and `.standards.toml` leave off; `uv run --locked --project tools python .standards/new_lines.py` checks that alone.
 
 Python files only this fork has are also formatted at 120 columns (`uv run --locked --project tools ruff format <file>`; `tools/checks/format.sh` checks them). Upstream's files keep their layout, and so do migrations up to 193: those up to 140 have run, and 141 to 193 are upstream's under this repository's numbers. Old lines of files only this fork has, those migrations apart, meet the same rules, except the size rules in `.standards/rules.toml`. An `[[off]]` in `.standards.toml` names each other exception, with its reason.
+
+Shell scripts only this fork has are linted and formatted by `tools/checks/shell.sh`.
 
 Before a PR, run the smallest relevant check and report it clearly:
 

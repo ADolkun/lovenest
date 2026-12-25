@@ -25,7 +25,7 @@ progress_plain() {
 }
 
 log_event() {
-  printf '[%s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >> "$log"
+  printf '[%s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >>"$log"
 }
 
 phase_begin() {
@@ -57,7 +57,7 @@ phase_end() {
   [[ "$outcome" == OK ]] || color=$color_fail
   printf '%s%s%s %ss\n' "$color" "$outcome" "$color_reset" "$elapsed" >&3
   log_event "END $phase status=$outcome seconds=$elapsed"
-  printf '%s\t%s\t%s\n' "$phase" "$elapsed" "$outcome" >> "${log%.log}.timings.tsv"
+  printf '%s\t%s\t%s\n' "$phase" "$elapsed" "$outcome" >>"${log%.log}.timings.tsv"
   phase='' progress_kind=''
 }
 
@@ -67,7 +67,7 @@ progress_columns() {
   local size columns
   size=$(stty size <&3 2>/dev/null) || return 1
   columns=${size##* }
-  case "$columns" in ''|*[!0-9]*) return 1 ;; esac
+  case "$columns" in '' | *[!0-9]*) return 1 ;; esac
   [[ ${#columns} -le 4 && "$columns" -ge 2 && "$columns" -le 1000 ]] || return 1
   printf '%s' "$columns"
 }
@@ -81,7 +81,7 @@ progress_draw() {
     # A constant-size segment bounces in both directions. It is not completion.
     position=$((tick % 18))
     [[ "$position" -le 9 ]] || position=$((18 - position))
-    for ((i=0; i<12; i++)); do
+    for ((i = 0; i < 12; i++)); do
       if [[ "$i" -ge "$position" && "$i" -lt $((position + 3)) ]]; then
         bar+='='
       else
@@ -125,7 +125,7 @@ progress_watch() {
       # End the partial line without more terminal controls, then tell the
       # parent to keep completion/failure output plain as well.
       printf '\n' >&3
-      : > "$progress_plain_file"
+      : >"$progress_plain_file"
       progress_animated=false interval=5
     fi
     printf '    %ss elapsed | %s\n' "$((SECONDS - phase_started))" "$detail" >&3
@@ -134,7 +134,7 @@ progress_watch() {
 
 progress_stop() {
   if [[ -n "${progress_pid:-}" ]]; then
-    : > "$progress_stop_file"
+    : >"$progress_stop_file"
     kill "$progress_pid" 2>/dev/null || true
     wait "$progress_pid" 2>/dev/null || true
     progress_pid=''
@@ -155,7 +155,7 @@ progress_stop() {
 
 output_total() {
   log_event "TOTAL seconds=$SECONDS status=$1"
-  printf 'Total\t%s\t%s\n' "$SECONDS" "$1" >> "${log%.log}.timings.tsv"
+  printf 'Total\t%s\t%s\n' "$SECONDS" "$1" >>"${log%.log}.timings.tsv"
 }
 
 # Keep a bounded excerpt, but retain recent error lines even when buffered stdout

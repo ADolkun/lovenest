@@ -14,6 +14,8 @@ valid:
   - "//// @ts-nocheck\nx()"
   - "/* @ts-nocheck */\nx()"
   - "/** @ts-nocheck */\nx()"
+  - "// deno-lint-ignore no-explicit-any -- the payload is untyped\nx()"
+  - "/* deno-lint-ignore-file */\nx()"
 invalid:
   - '/* eslint complexity: ["error", 10], no-console: "off" */'
   - '/* eslint complexity: warn */'
@@ -58,3 +60,6 @@ invalid:
   # oxlint no-alert: off
   - "/* oxlint no-alert: off */\nx()"
   - "/* oxlint no-alert: off -- why it is */\nx()"
+  - "//deno-lint-ignore-file\nx()"
+  - "// deno-lint-ignore-file no-explicit-any\nx()"
+  - "// deno-lint-ignore-file -- the payload is untyped\nx()"

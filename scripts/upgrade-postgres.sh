@@ -8,7 +8,9 @@ set -euo pipefail
 export COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.prod.yml}"
 OLD_DB_IMAGE="${OLD_DB_IMAGE:-docker.io/pgvector/pgvector:pg16}"
 
-die() { printf 'upgrade-postgres: %s\n' "$*" >&2; exit 1; }
+die() {
+  printf 'upgrade-postgres: %s\n' "$*" >&2; exit 1
+}
 log() { printf '==> %s\n' "$*"; }
 
 docker compose version >/dev/null 2>&1 || die "Docker Compose v2 is required."
@@ -29,25 +31,25 @@ pg_db=${pg_db:-$pg_user}
 temp="${project}-pg-upgrade-old"
 
 [[ -n $project && -n $new_image ]] || die "Could not read the project name and db image from the compose config."
-[[ -n $new_volume && $new_volume != *[[:space:]]* ]] \
-  || die "Could not tell which volume the db service uses; set NEW_VOLUME."
-if [[ $new_volume == "$old_volume" ]] \
-  || ! awk '$1 == "target:" && $2 == "/var/lib/postgresql" { found = 1 } END { exit !found }' <<<"$db_config"; then
+[[ -n $new_volume && $new_volume != *[[:space:]]* ]] ||
+  die "Could not tell which volume the db service uses; set NEW_VOLUME."
+if [[ $new_volume == "$old_volume" ]] ||
+  ! awk '$1 == "target:" && $2 == "/var/lib/postgresql" { found = 1 } END { exit !found }' <<<"$db_config"; then
   die "$COMPOSE_FILE still uses the old database layout. Pull the version that runs PostgreSQL 18 first."
 fi
-docker volume inspect "$old_volume" >/dev/null 2>&1 \
-  || die "Volume $old_volume does not exist, so there is nothing to upgrade. A new install needs only 'docker compose up -d'."
+docker volume inspect "$old_volume" >/dev/null 2>&1 ||
+  die "Volume $old_volume does not exist, so there is nothing to upgrade. A new install needs only 'docker compose up -d'."
 if docker volume inspect "$new_volume" >/dev/null 2>&1; then
   die "Volume $new_volume already exists: either this upgrade already ran or 'docker compose up' created it first. Nothing was changed.
 If you are sure $new_volume holds nothing you need, remove it with 'docker compose rm -sf db && docker volume rm $new_volume' and run this again."
 fi
 
 docker image inspect "$OLD_DB_IMAGE" >/dev/null 2>&1 || docker pull "$OLD_DB_IMAGE"
-old_major=$(docker run --rm --network none -v "$old_volume:/old:ro" --entrypoint cat "$OLD_DB_IMAGE" /old/PG_VERSION 2>/dev/null) \
-  || die "Volume $old_volume holds no PostgreSQL data directory."
+old_major=$(docker run --rm --network none -v "$old_volume:/old:ro" --entrypoint cat "$OLD_DB_IMAGE" /old/PG_VERSION 2>/dev/null) ||
+  die "Volume $old_volume holds no PostgreSQL data directory."
 old_image_major=$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$OLD_DB_IMAGE" | sed -n 's/^PG_MAJOR=//p')
-[[ $old_image_major == "$old_major" ]] \
-  || die "Volume $old_volume holds PostgreSQL $old_major data but $OLD_DB_IMAGE is PostgreSQL ${old_image_major:-unknown}; set OLD_DB_IMAGE to a $old_major image."
+[[ $old_image_major == "$old_major" ]] ||
+  die "Volume $old_volume holds PostgreSQL $old_major data but $OLD_DB_IMAGE is PostgreSQL ${old_image_major:-unknown}; set OLD_DB_IMAGE to a $old_major image."
 
 running=$(docker ps --filter "label=com.docker.compose.project=$project" \
   --format '{{.Names}} {{.Label "com.docker.compose.service"}}')
@@ -59,7 +61,7 @@ stage=checks
 on_exit() {
   local status=$?
   docker rm -fv "$temp" >/dev/null 2>&1 || true
-  (( status == 0 )) && return
+  ((status == 0)) && return
   case $stage in
     stopped)
       echo "Nothing was migrated and $old_volume is unchanged." >&2
@@ -111,7 +113,10 @@ extensions_sql="SELECT string_agg(extname || ' ' || extversion, ', ' ORDER BY ex
 
 log "Starting PostgreSQL $old_major on $old_volume with networking disabled"
 docker run -d --name "$temp" --network none -v "$old_volume:/var/lib/postgresql/data" "$OLD_DB_IMAGE" >/dev/null
-wait_ready docker exec "$temp" || { docker logs --tail 30 "$temp" >&2; die "PostgreSQL $old_major did not start on $old_volume."; }
+wait_ready docker exec "$temp" || {
+  docker logs --tail 30 "$temp" >&2
+  die "PostgreSQL $old_major did not start on $old_volume."
+}
 
 umask 077
 dump_file=${DUMP_FILE:-backups/${project}-pg${old_major}-$(date +%Y%m%d-%H%M%S).dump}
@@ -135,8 +140,8 @@ mounted=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/l
 new_version=$(new_psql -c "SELECT split_part(current_setting('server_version'), ' ', 1)")
 
 for ext in $old_extension_names; do
-  [[ $(new_psql -c "SELECT count(*) FROM pg_available_extensions WHERE name = '$ext'") == 1 ]] \
-    || die "The old database uses the '$ext' extension, which $new_image does not provide."
+  [[ $(new_psql -c "SELECT count(*) FROM pg_available_extensions WHERE name = '$ext'") == 1 ]] ||
+    die "The old database uses the '$ext' extension, which $new_image does not provide."
 done
 
 log "Restoring into PostgreSQL $new_version"
