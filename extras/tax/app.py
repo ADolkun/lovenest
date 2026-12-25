@@ -75,11 +75,36 @@ _CARD_CREDIT_PAYMENT_MARKERS = (
     ("ONLINE/MOBILE RECURRING",),
     ("PENDING PAYMENT",),
 )
+# For a card credit filed under a transfer category.
+_FILED_PAYMENT_MARKERS = (
+    ("AUTOPAY",),
+    ("PAGAMENTO",),
+    ("PAGTO",),
+    ("PAYMENT",),
+    ("PGTO",),
+    ("DEBITO AUTOMATICO",),
+    ("DEB AUT",),
+)
+_FILED_REFUND_MARKERS = (
+    ("ESTORN",),
+    ("REFUND",),
+    ("REEMBOLS",),
+    ("DEVOLUC",),
+    ("DEVOLV",),
+    ("CHARGEBACK",),
+    ("CASHBACK",),
+    ("CANCEL",),
+    ("REVERS",),
+)
 _LEDGER_PARAMS = {
-    **{f"card_pmt_{i}": [f"%{marker}%" for marker in group] for i, group in enumerate(_CARD_CREDIT_PAYMENT_MARKERS)},
-    **{
-        f"bank_pmt_{i}": [f"%{marker}%" for marker in group] for i, group in enumerate(_BANK_DEBIT_CARD_PAYMENT_MARKERS)
-    },
+    f"{prefix}_{i}": [f"%{marker}%" for marker in group]
+    for prefix, markers in (
+        ("card_pmt", _CARD_CREDIT_PAYMENT_MARKERS),
+        ("bank_pmt", _BANK_DEBIT_CARD_PAYMENT_MARKERS),
+        ("filed_pmt", _FILED_PAYMENT_MARKERS),
+        ("filed_ref", _FILED_REFUND_MARKERS),
+    )
+    for i, group in enumerate(markers)
 }
 
 
@@ -94,8 +119,15 @@ def _card_payment_sql(t: str, a: str) -> str:
     return f"""(
     ({t}.type = 'credit' AND {t}.card_credit_kind IS NOT DISTINCT FROM 'payment')
     OR ({t}.card_credit_kind IS DISTINCT FROM 'refund' AND (
-        ({a}.type = 'credit_card' AND {t}.type = 'credit'
-         AND ({_matches_any(t, "card_pmt_")} OR UPPER(TRIM({t}.description)) = 'BILL PAYMENT'))
+        ({a}.type = 'credit_card' AND {t}.type = 'credit' AND (
+            {_matches_any(t, "card_pmt_")}
+            OR UPPER(TRIM({t}.description)) = 'BILL PAYMENT'
+            OR (
+                EXISTS (SELECT 1 FROM categories {t}_filed
+                        WHERE {t}_filed.id = {t}.category_id AND {t}_filed.treat_as_transfer)
+                AND ({_matches_any(t, "filed_pmt_")}) AND NOT ({_matches_any(t, "filed_ref_")})
+            )
+        ))
         OR ({a}.type <> 'credit_card' AND {t}.type = 'debit' AND (
             {_matches_any(t, "bank_pmt_")}
             OR UPPER(TRIM({t}.description)) = 'CAPITAL ONE'
