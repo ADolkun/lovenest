@@ -170,7 +170,7 @@ class TransactionCreate(TransactionBase):
 
 class TransactionPaybackPayer(BaseModel):
     member_id: uuid.UUID
-    amount: Decimal = Field(gt=0, decimal_places=2)
+    amount: Decimal = Field(gt=Decimal(0), decimal_places=2)
 
 
 class TransactionPaybackInput(BaseModel):
@@ -321,25 +321,6 @@ class TransactionInvoiceLink(BaseModel):
     amount: Decimal
 
 
-class ReimbursementLinkRead(BaseModel):
-    """One reimbursement link, read from the row it was loaded for.
-
-    On a credit the counterpart is an expense it repays; on a debit it is a
-    credit that repaid it. `amount` is in `currency`, which both rows share.
-    `in_effect` is false while either row is left out of user P&L; reporting
-    then ignores the link (Lovenest ADR 0012).
-    """
-
-    id: uuid.UUID
-    counterpart_id: uuid.UUID
-    counterpart_description: str
-    counterpart_date: _Date
-    counterpart_category_name: Optional[str] = None
-    amount: float
-    currency: str
-    in_effect: bool = True
-
-
 class TransactionTransferCounterpart(BaseModel):
     """The other leg of a linked transfer, as seen from a list row.
 
@@ -364,6 +345,7 @@ class TransactionSettledBy(BaseModel):
 
 class TransactionRead(TransactionBase):
     # A row stored before writes were checked keeps loading.
+    # pyrefly: ignore[bad-override-mutable-attribute]
     type: str  # ty: ignore[incompatible-attribute-override]
     id: uuid.UUID
     user_id: uuid.UUID
@@ -375,7 +357,6 @@ class TransactionRead(TransactionBase):
     #: payment can settle several — a payout net of fees is the
     #: ordinary case, not the exotic one.
     invoice_links: list[TransactionInvoiceLink] = []
-    reimbursement_links: list[ReimbursementLinkRead] = []
     # A stored transaction always has a currency, so the read model narrows
     # the optional input field on purpose.
     currency: str = "USD"
@@ -400,8 +381,7 @@ class TransactionRead(TransactionBase):
     # Whether P&L leaves this row, or for a row split across categories every
     # one of its parts, out as a transfer (`is_transfer_row` in
     # `_query_filters`), which a pair id or category alone cannot tell.
-    # Filled by the paginated list and the single-row reads; null where an
-    # endpoint did not compute it.
+    # Filled by the transaction routes; null where an endpoint did not compute it.
     is_transfer: Optional[bool] = None
     amount_primary: Optional[float] = None
     fx_rate_used: Optional[float] = None

@@ -236,3 +236,71 @@ async def test_counterpart_in_a_moved_account_is_not_named(
     assert by_id[str(out_leg.id)]["transfer_counterpart"] is None
     assert by_id[str(in_leg.id)]["transfer_counterpart"]["account_name"] == test_account.name
     assert "Secret Elsewhere" not in resp.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("account_type", "counted_part"),
+    [("credit_card", None), ("checking", 60.0)],
+    ids=["card-refund-counts-whole", "elsewhere-the-transfer-part-stays-out"],
+)
+async def test_the_drill_down_part_of_a_split_credit_follows_the_totals(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    account_type: str,
+    counted_part: float | None,
+) -> None:
+    account = Account(
+        id=uuid.uuid4(),
+        user_id=test_user.id,
+        workspace_id=test_workspace.id,
+        name="Split",
+        type=account_type,
+        balance=Decimal("0"),
+        currency="BRL",
+    )
+    spending = Category(
+        id=uuid.uuid4(),
+        user_id=test_user.id,
+        workspace_id=test_workspace.id,
+        name="Fees",
+        icon="tag",
+        color="#000000",
+        is_income=False,
+    )
+    transfers = Category(
+        id=uuid.uuid4(),
+        user_id=test_user.id,
+        workspace_id=test_workspace.id,
+        name="Moves",
+        icon="repeat",
+        color="#000000",
+        treat_as_transfer=True,
+    )
+    session.add_all([account, spending, transfers])
+    await session.flush()
+    row = _tx(test_user, account, "STORE RETURN", "credit")
+    row.has_category_lines = True
+    session.add(row)
+    await session.flush()
+    session.add_all(
+        TransactionCategoryLine(
+            workspace_id=test_workspace.id,
+            transaction_id=row.id,
+            category_id=category.id,
+            amount=Decimal(amount),
+            position=position,
+        )
+        for position, (category, amount) in enumerate(((spending, "60.00"), (transfers, "40.00")))
+    )
+    await session.commit()
+
+    resp = await client.get("/api/transactions?user_pnl_only=true&limit=500", headers=auth_headers)
+
+    assert resp.status_code == 200
+    (listed,) = resp.json()["items"]
+    matched = listed["matched_amount"]
+    assert (matched if matched is None else float(matched)) == counted_part
