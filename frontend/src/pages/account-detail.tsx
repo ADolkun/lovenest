@@ -934,7 +934,6 @@ export default function AccountDetailPage() {
       reporting_date_override: null,
       recurring_transaction_id: p.recurring_id,
       splits: [],
-      reimbursement_links: [],
       is_ignored: false,
       virtual: true,
       ...projectedSplitSource(p),

@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next'
 import { useDisplayLocale, useDateLocale } from '@/hooks/use-display-locale'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { format } from 'date-fns'
-import { dashboard, transactions, budgets, categories as categoriesApi, categoryGroups as categoryGroupsApi, accounts as accountsApi, goals as goalsApi, groups as groupsApi, payees as payeesApi, rules as rulesApi, admin } from '@/lib/api'
+import { dashboard, transactions, budgets, categories as categoriesApi, categoryGroups as categoryGroupsApi, accounts as accountsApi, goals as goalsApi, groups as groupsApi, payees as payeesApi, rules as rulesApi } from '@/lib/api'
 import { invalidateFinancialQueries } from '@/lib/invalidate-queries'
 import { toast } from 'sonner'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -65,6 +65,7 @@ import { WorkspaceContext, useHasModule } from '@/contexts/workspace-context'
 import { useCollectionFilter } from '@/contexts/collection-filter-context'
 import { resolveDateFnsLocale } from '@/lib/date-fns-locale'
 import type { Rule, Transaction, TransactionApplyScope } from '@/types'
+import { cn } from '@/lib/utils'
 import { formatCompactCurrency, formatCurrency, formatOutflow, formatPercent, ltrAmount } from '@/lib/format'
 import { shouldShowPendingBadge } from '@/lib/transaction-status'
 import { readCalendarDateBasis } from '@/lib/transaction-calendar'
@@ -141,39 +142,6 @@ function defaultComparisonMonths(availableMonths: string[], viewedMonth: string)
 }
 
 
-function cumulativeBalanceData(balanceHistory: BalanceHistory, selectedMonth: string) {
-  const daysInMonth = monthLastDay(selectedMonth)
-  const opening = balanceHistory.opening_balance
-  const result: {
-    day: number
-    current: number | null
-    comparison: number | null
-    median: number | null
-    band: [number, number] | null
-  }[] = []
-  let lastComparison: number | null = null
-  for (let day = 1; day <= daysInMonth; day++) {
-    const cur = balanceHistory.current.find(d => d.day === day)
-    const comparisonPoint = balanceHistory.comparison?.find(d => d.day === day)
-    if (comparisonPoint?.balance != null && balanceHistory.comparison_opening_balance != null) {
-      lastComparison = comparisonPoint.balance - balanceHistory.comparison_opening_balance
-    } else if (comparisonPoint) {
-      // A null balance is a day after today; only carry over days the comparison month lacks.
-      lastComparison = null
-    }
-    const base = balanceHistory.baseline.find(d => d.day === day)
-    const hasBand = base?.lower_quartile != null && base?.upper_quartile != null
-    result.push({
-      day,
-      current: cur?.balance != null ? cur.balance - opening : null,
-      comparison: lastComparison,
-      median: base?.median ?? null,
-      band: hasBand ? [base!.lower_quartile!, base!.upper_quartile!] : null,
-    })
-  }
-  return result
-}
-
 export default function DashboardPage() {
   const { t, i18n } = useTranslation()
   const navigate = useNavigate()
@@ -223,20 +191,28 @@ export default function DashboardPage() {
   const [calendarSelectedDate, setCalendarSelectedDate] = useState<string>(() => searchParams.get('day') ?? '')
   const [calendarDateBasis, setCalendarDateBasis] = useState(readCalendarDateBasis)
 
-  const [previousSearch, setPreviousSearch] = useState(() => searchParams.toString())
+  const prevSearchRef = useRef<string | null>(null)
   const searchParamsRef = useRef(searchParams)
-  useEffect(() => {
-    searchParamsRef.current = searchParams
-  })
+  // eslint-disable-next-line react-hooks/refs -- upstream's ref write, kept as written so syncs stay clean
+  searchParamsRef.current = searchParams
 
-  // Restore the URL selection before rendering after back/forward navigation.
-  const currentSearch = searchParams.toString()
-  if (previousSearch !== currentSearch) {
-    setPreviousSearch(currentSearch)
-    setSelectedMonth(parseMonthFromParams(searchParams) ?? currentMonth())
+  // Sync state from URL when navigating (e.g. back/forward button)
+  useEffect(() => {
+    const search = searchParams.toString()
+    if (prevSearchRef.current === search) return
+    const isInitial = prevSearchRef.current === null
+    prevSearchRef.current = search
+
+    const parsedMonth = parseMonthFromParams(searchParams)
+    if (parsedMonth) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- upstream's effect, kept as written so syncs stay clean
+      setSelectedMonth(parsedMonth)
+    } else if (!isInitial) {
+      setSelectedMonth(currentMonth())
+    }
     setTxViewMode(searchParams.get('view') === 'calendar' ? 'calendar' : 'list')
     setCalendarSelectedDate(searchParams.get('day') ?? '')
-  }
+  }, [searchParams])
 
   // Sync selectedMonth and the transactions view back to URL
   useEffect(() => {
@@ -390,7 +366,8 @@ export default function DashboardPage() {
       !defaultComparison && requestedMonths.length > 0
         ? requestedMonths.map((value) => `${value}-01`)
         : undefined,
-      true,
+      // Not netted: the line has to match the bank and the balance card beside it.
+      false,
     ),
     enabled: !noAccounts && (defaultComparison || !comparisonMonthsLoading) && shows('balance-flow'),
   })
@@ -413,13 +390,6 @@ export default function DashboardPage() {
     }),
     enabled: !noAccounts && shows('transactions'),
   })
-
-  const { data: accountingModeData } = useQuery({
-    queryKey: ['admin', 'accounting-mode'],
-    queryFn: () => admin.accountingMode(),
-    staleTime: 5 * 60 * 1000,
-  })
-  const isAccrual = accountingModeData?.mode === 'accrual'
 
   // Same month grid the transactions page renders, scoped to the active
   // collection's accounts. Only fetched while the calendar is on screen.
@@ -664,10 +634,40 @@ export default function DashboardPage() {
   }
 
 
-  const cumulativeData = useMemo(
-    () => (balanceHistory ? cumulativeBalanceData(balanceHistory, selectedMonth) : []),
-    [balanceHistory, selectedMonth],
-  )
+  // eslint-disable-next-line react-hooks/preserve-manual-memoization -- upstream's memo, kept as written so syncs stay clean
+  const cumulativeData = useMemo(() => {
+    if (!balanceHistory) return []
+    const daysInMonth = monthLastDay(selectedMonth)
+    const opening = balanceHistory.opening_balance
+    const result: {
+      day: number
+      current: number | null
+      comparison: number | null
+      median: number | null
+      band: [number, number] | null
+    }[] = []
+    let lastComparison: number | null = null
+    for (let day = 1; day <= daysInMonth; day++) {
+      const cur = balanceHistory.current.find(d => d.day === day)
+      const comparisonPoint = balanceHistory.comparison?.find(d => d.day === day)
+      if (comparisonPoint?.balance != null && balanceHistory.comparison_opening_balance != null) {
+        lastComparison = comparisonPoint.balance - balanceHistory.comparison_opening_balance
+      } else if (comparisonPoint) {
+        // A null balance is a day after today; only carry over days the comparison month lacks.
+        lastComparison = null
+      }
+      const base = balanceHistory.baseline.find(d => d.day === day)
+      const hasBand = base?.lower_quartile != null && base?.upper_quartile != null
+      result.push({
+        day,
+        current: cur?.balance != null ? cur.balance - opening : null,
+        comparison: lastComparison,
+        median: base?.median ?? null,
+        band: hasBand ? [base!.lower_quartile!, base!.upper_quartile!] : null,
+      })
+    }
+    return result
+  }, [balanceHistory, selectedMonth])
 
   const lastCurrentPoint = [...cumulativeData].reverse().find(d => d.current !== null)
   const lastDay = lastCurrentPoint?.day ?? 0
@@ -774,9 +774,8 @@ export default function DashboardPage() {
         // need the actual/forecast split, while `projected_total` is the
         // user-visible all-in amount.
         const actual = s.projected_total
-        // Net money back (a reimbursement landing after the spend) is shown,
-        // but it is not spending, so it gets no month-over-month change or
-        // budget bar.
+        // Net money back (a refund landing after the spend) is shown, but it
+        // is not spending, so it gets no month-over-month change or budget bar.
         const moneyBack = actual < 0
         const prevAmount = budget ? Number(budget.projected_prev_month_amount) : 0
         let momPct: number | null = null
@@ -802,17 +801,13 @@ export default function DashboardPage() {
 
   const [txPage, setTxPage] = useState(1)
   const [txSortDesc, setTxSortDesc] = useState(true)
-  const [pageMonth, setPageMonth] = useState(selectedMonth)
-  if (pageMonth !== selectedMonth) {
-    setPageMonth(selectedMonth)
-    setTxPage(1)
-  }
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- upstream's effect, kept as written so syncs stay clean
+  useEffect(() => setTxPage(1), [selectedMonth])
 
   type DisplayRow = {
     key: string
     description: string
     date: string
-    orderDate: string
     type: 'debit' | 'credit'
     amount: number
     amountPrimary: number | null
@@ -930,9 +925,9 @@ export default function DashboardPage() {
         txRef: null,
       })
     }
-    rows.sort((a, b) => txSortDesc ? b.orderDate.localeCompare(a.orderDate) : a.orderDate.localeCompare(b.orderDate))
+    rows.sort((a, b) => txSortDesc ? b.date.localeCompare(a.date) : a.date.localeCompare(b.date))
     return rows
-  }, [currentMonthTxs, projectedTxs, txSortDesc, groupNameById, isAccrual])
+  }, [currentMonthTxs, projectedTxs, txSortDesc, groupNameById])
 
   const txTotalPages = Math.ceil(allDisplayRows.length / txPerPage)
   const pagedRows = allDisplayRows.slice((txPage - 1) * txPerPage, txPage * txPerPage)
@@ -1066,6 +1061,7 @@ export default function DashboardPage() {
             className="min-w-0 text-start cursor-pointer hover:opacity-70 transition-opacity"
             onClick={() => setDrillDown({
               title: t('dashboard.drillDownIncome', { month: monthLabelStr }),
+              sort: 'amount',
               type: 'income',
               from: monthStart,
               to: monthEnd,
@@ -1099,6 +1095,7 @@ export default function DashboardPage() {
             onClick={() => setDrillDown({
               title: t('dashboard.drillDownExpenses', { month: monthLabelStr }),
               // Money back lists here too and comes off the total, as on the card.
+              sort: 'amount',
               type: 'expense',
               from: monthStart,
               to: monthEnd,
@@ -1319,7 +1316,7 @@ export default function DashboardPage() {
                           <div className="flex items-center justify-between gap-2 mb-1">
                             <span className="text-sm font-semibold text-foreground truncate">{item.category_name}</span>
                             <div className="flex items-center gap-2 shrink-0">
-                              <span className={`text-sm font-bold tabular-nums ${item.moneyBack ? 'text-emerald-600' : 'text-foreground'}`}>{mask(formatCurrency(item.actual, userCurrency, locale))}</span>
+                              <span className={cn('text-sm font-bold tabular-nums', item.moneyBack ? 'text-emerald-600' : 'text-foreground')}>{mask(formatCurrency(item.actual, userCurrency, locale))}</span>
                               {item.momPct !== null && (
                                 <span className={`inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums ${item.momPct > 0 ? 'bg-rose-100 text-rose-600 dark:bg-rose-500/20 dark:text-rose-400' : item.momPct < 0 ? 'bg-emerald-100 text-emerald-600 dark:bg-emerald-500/20 dark:text-emerald-400' : 'bg-muted text-muted-foreground'
                                   }`}>
@@ -1850,31 +1847,25 @@ export default function DashboardPage() {
                     ))}
                   </div>
                 ) : (
-                  <Table className="table-fixed">
+                  <Table>
                     <TableHeader>
                       <TableRow className="border-b border-border hover:bg-transparent">
-                        <TableHead className="hidden w-36 ps-5 text-xs font-medium text-muted-foreground md:table-cell">{t('transactions.date')}</TableHead>
+                        <TableHead className="ps-5 text-xs font-medium text-muted-foreground hidden sm:table-cell">{t('transactions.date')}</TableHead>
                         <TableHead className="text-xs font-medium text-muted-foreground">{t('transactions.description')}</TableHead>
-                        <TableHead className="hidden w-64 text-xs font-medium text-muted-foreground md:table-cell">{t('transactions.account')}</TableHead>
-                        <TableHead className="w-36 pe-5 text-end text-xs font-medium text-muted-foreground">{t('transactions.amount')}</TableHead>
+                        <TableHead className="text-xs font-medium text-muted-foreground hidden sm:table-cell">{t('transactions.account')}</TableHead>
+                        <TableHead className="pe-5 text-end text-xs font-medium text-muted-foreground">{t('transactions.amount')}</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {pagedRows.map((row) => {
-                        const acc = row.accountId
-                          ? accountsList?.find((account) => account.id === row.accountId)
-                          : undefined
-                        const accountName = acc ? getAccountName(acc) : null
-                        return (
+                      {pagedRows.map((row) => (
                         <TableRow
                           key={row.key}
-                          className={`border-b border-border last:border-0 ${
-                            row.isProjected
-                              ? ''
-                              : row.isShared
-                                ? 'cursor-pointer hover:bg-muted'
-                                : 'cursor-pointer hover:bg-muted'
-                          }`}
+                          className={`border-b border-border last:border-0 ${row.isProjected
+                            ? ''
+                            : row.isShared
+                              ? 'cursor-pointer hover:bg-muted'
+                              : 'cursor-pointer hover:bg-muted'
+                            }`}
                           onClick={() => {
                             if (row.isProjected) return
                             if (row.isShared) {
@@ -1887,7 +1878,7 @@ export default function DashboardPage() {
                             if (tx) { setEditingTx(tx); setDialogOpen(true) }
                           }}
                         >
-                          <TableCell className="hidden py-2.5 ps-5 text-sm text-muted-foreground tabular-nums whitespace-nowrap md:table-cell">
+                          <TableCell className="py-2.5 ps-5 text-sm text-muted-foreground tabular-nums whitespace-nowrap hidden sm:table-cell">
                             {formatDate(row.date, dateLocale)}
                           </TableCell>
                           {/* w-full max-w-0: the cell takes the free width and lets the description truncate in it */}
@@ -1926,9 +1917,9 @@ export default function DashboardPage() {
                                   )}
                                   {row.isIgnored && (
                                     <span className="ms-2 inline-flex items-center gap-1 text-xs text-gray-600 font-normal bg-gray-100 border border-gray-200 rounded px-1.5 py-0.5">
-                                    <EyeClosed className="h-3 w-3" />
-                                    {t('transactions.ignored')}
-                                    <span title={t('transactions.ignoreTransferHint')}><HelpCircle className="h-3 w-3 text-blue-400" /></span>
+                                      <EyeClosed className="h-3 w-3" />
+                                      {t('transactions.ignored')}
+                                      <span title={t('transactions.ignoreTransferHint')}><HelpCircle className="h-3 w-3 text-blue-400" /></span>
                                     </span>
                                   )}
                                   {row.attachmentCount > 0 && (
@@ -1940,13 +1931,19 @@ export default function DashboardPage() {
                               </div>
                             </div>
                           </TableCell>
-                          <TableCell className="hidden max-w-0 overflow-hidden py-2.5 text-sm text-muted-foreground md:table-cell">
-                            {acc && accountName ? (
-                              <span className="flex min-w-0 items-center gap-2 overflow-hidden">
-                                <AccountIcon account={acc} size="sm" />
-                                <span className="truncate" title={accountName}>{accountName}</span>
-                              </span>
-                            ) : <span className="text-muted-foreground">—</span>}
+                          <TableCell className="py-2.5 text-sm text-muted-foreground hidden sm:table-cell">
+                            {(() => {
+                              const acc = row.accountId
+                                ? accountsList?.find((a) => a.id === row.accountId)
+                                : undefined
+                              if (!acc) return <span className="text-muted-foreground">—</span>
+                              return (
+                                <span className="flex items-center gap-2 min-w-0">
+                                  <AccountIcon account={acc} size="sm" />
+                                  <span className="truncate">{getAccountName(acc)}</span>
+                                </span>
+                              )
+                            })()}
                           </TableCell>
                           <TableCell className="py-2.5 pe-5 text-end">
                             <span className={`text-sm font-semibold tabular-nums ${row.isIgnored ? 'text-gray-500' : row.type === 'credit' ? 'text-emerald-600' : 'text-rose-500'}`}>
@@ -1973,8 +1970,7 @@ export default function DashboardPage() {
                             )}
                           </TableCell>
                         </TableRow>
-                        )
-                      })}
+                      ))}
                     </TableBody>
                   </Table>
                 )}
