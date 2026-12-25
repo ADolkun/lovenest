@@ -8,6 +8,7 @@ x-podman:
   in_pod: false
 
 x-backend-env: &backend-env
+  TZ: ${TZ:-UTC}
   # Unset keeps the historical `postgres` password, so existing installs keep
   # working. The database only reads it when the volume is first created: on
   # an existing install, run ALTER USER postgres PASSWORD '...' in `db` first.
@@ -172,7 +173,10 @@ x-backend-env: &backend-env
   FIRST_ACCESS_TOKEN_MINUTES: ${FIRST_ACCESS_TOKEN_MINUTES:-4320}
 
 x-backend-base: &backend-base
-  image: ghcr.io/securo-finance/securo-backend:latest
+  # Built from this branch so the image includes Lovenest customizations.
+  build:
+    context: ./backend
+  image: lovenest-backend:0.20.0-lovenest
   # Some podman-compose setups start containers in / instead of the image's
   # WORKDIR, and migrate then can't find alembic.ini.
   working_dir: /app
@@ -275,6 +279,24 @@ services:
     ports:
       - "${BACKEND_BIND_ADDRESS:-127.0.0.1}:${BACKEND_PORT:-8000}:8000"
 
+  tax-planner:
+    build:
+      context: ./extras/tax
+    image: lovenest-tax-planner:0.20.0-lovenest
+    environment:
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/securo
+      BACKEND_URL: http://backend:8000
+      HUB_WORKSPACE_ID: ${HUB_WORKSPACE_ID:-}
+      INVESTMENT_WORKSPACE_ID: ${INVESTMENT_WORKSPACE_ID:-}
+      BASE_PATH: /tax
+      TZ: ${TZ:-UTC}
+    depends_on:
+      backend: { condition: service_healthy }
+      db: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:${TAX_PLANNER_PORT:-8088}:8088"
+    restart: unless-stopped
+
   frontend:
     # Built from this branch so the image includes Lovenest customizations.
     build:
@@ -286,7 +308,7 @@ services:
       - "${FRONTEND_PORT:-3000}:8080"
     environment:
       BACKEND_URL: http://backend:8000
-      FRONTEND_URL: http://localhost:3000
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
       NGINX_CLIENT_MAX_BODY_SIZE: ${NGINX_CLIENT_MAX_BODY_SIZE:-30m}
     depends_on:
       backend: { condition: service_healthy }
@@ -364,7 +386,9 @@ services:
   # database, Redis or the internet; each plugin runs as its own user and
   # goes out only through plugins-egress, to the hosts it declared.
   plugins-runner:
-    image: ghcr.io/securo-finance/securo-backend:latest
+    build:
+      context: ./backend
+    image: lovenest-backend:0.20.0-lovenest
     working_dir: /app
     profiles: [plugins]
     command: uvicorn --factory plugin_runner.main:create_app --host 0.0.0.0 --port 8090
@@ -393,7 +417,9 @@ services:
   # pass against the hosts it declared and refuses private addresses. TLS goes
   # through untouched (client certificates keep working).
   plugins-egress:
-    image: ghcr.io/securo-finance/securo-backend:latest
+    build:
+      context: ./backend
+    image: lovenest-backend:0.20.0-lovenest
     working_dir: /app
     profiles: [plugins]
     command: python -m plugin_runner.egress
