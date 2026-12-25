@@ -82,7 +82,9 @@ docker compose -f docker-compose.prod.yml exec -T db pg_dump -U postgres -d secu
 ```
 
 That file contains financial data; restrict access and store an off-machine
-copy. Existing PostgreSQL 16 installations need the explicit
+copy. The app's own workspace backups (its **Backups** page) are ZIP files in
+`data/backups/` inside the clone, or in `BACKUP_HOST_PATH`; scheduled ones are off
+until a workspace turns them on. Copy them off the machine too. Existing PostgreSQL 16 installations need the explicit
 [PostgreSQL upgrade](postgres-upgrade.md) before deploying. The helpers refuse
 to start a new empty PostgreSQL 18 volume over a detected old `pgdata` layout;
 they do not migrate the database automatically. Preserve an existing database's
