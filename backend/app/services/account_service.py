@@ -63,6 +63,7 @@ from app.services._query_filters import (
 from app.services import loan_schedule, mortgage_service
 from app.services.asset_service import held_on
 from app.services.transaction_semantics import credit_card_refund_filter
+from app.services.transfer_detection_service import release_transfer_partners
 from app.services.card_bill_status_service import (
     Settlement,
     get_bill_settlements,
@@ -1551,6 +1552,7 @@ async def delete_account(session: AsyncSession, account_id: uuid.UUID, workspace
     # log rows, otherwise the log delete trips transactions_import_id_fkey.
     # The transaction rows themselves cascade-delete via Account.transactions
     # when session.delete(account) flushes below.
+    await release_transfer_partners(session, Transaction.account_id == account_id)
     await session.execute(
         update(Transaction)
         .where(Transaction.account_id == account_id)
