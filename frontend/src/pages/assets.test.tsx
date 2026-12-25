@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import AssetsPage from './assets'
 import { renderWithProviders, t } from '@/test/utils'
-import { assets, assetGroups, contributions, currencies, onchain } from '@/lib/api'
+import { accounts, admin, assets, assetGroups, contributions, currencies, onchain, priceHistory } from '@/lib/api'
 import { timeline } from '@/lib/timeline-api'
 import type { TimelineRead } from '@/types/timeline'
 import type { Asset, AssetGroup, AssetTransaction } from '@/types'
@@ -52,6 +52,12 @@ beforeEach(() => {
   scope.activeCollectionId = null
   scope.onchainEnabled = false
   scope.canWrite = false
+  vi.spyOn(accounts, 'list').mockResolvedValue([])
+  vi.spyOn(admin, 'numberFormat').mockResolvedValue({ format: 'auto' })
+  vi.spyOn(admin, 'dateFormat').mockResolvedValue({ format: 'auto' })
+  vi.spyOn(assets, 'archivedCount').mockResolvedValue({ count: 0, by_wallet: {}, ungrouped: 0 })
+  vi.spyOn(assets, 'portfolioInvested').mockResolvedValue([])
+  vi.spyOn(priceHistory, 'gaps').mockResolvedValue({ gaps: [], filled_asset_ids: [] })
   vi.spyOn(assets, 'list').mockImplementation(async (archived) => archived ? [held, retired, outside] : [held, outside])
   vi.spyOn(assets, 'portfolioTrend').mockResolvedValue({ assets: [], trend: [], total: 0 })
   vi.spyOn(assets, 'values').mockResolvedValue([])

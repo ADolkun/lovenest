@@ -3,7 +3,7 @@ import { screen, within } from '@testing-library/react'
 
 import AssetsPage from '@/pages/assets'
 import { renderWithProviders, t } from '@/test/utils'
-import { assets, assetGroups, contributions, currencies } from '@/lib/api'
+import { accounts, admin, assets, assetGroups, contributions, currencies, priceHistory } from '@/lib/api'
 import type { Asset, AssetGroup } from '@/types'
 
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ user: { preferences: { currency_display: 'USD' } } }) }))
@@ -31,6 +31,12 @@ function screenWidth(belowLg: boolean) {
 beforeEach(() => {
   vi.restoreAllMocks()
   localStorage.clear()
+  vi.spyOn(accounts, 'list').mockResolvedValue([])
+  vi.spyOn(admin, 'numberFormat').mockResolvedValue({ format: 'auto' })
+  vi.spyOn(admin, 'dateFormat').mockResolvedValue({ format: 'auto' })
+  vi.spyOn(assets, 'archivedCount').mockResolvedValue({ count: 0, by_wallet: {}, ungrouped: 0 })
+  vi.spyOn(assets, 'portfolioInvested').mockResolvedValue([])
+  vi.spyOn(priceHistory, 'gaps').mockResolvedValue({ gaps: [], filled_asset_ids: [] })
   vi.spyOn(assets, 'list').mockResolvedValue([fund])
   vi.spyOn(assets, 'portfolioTrend').mockResolvedValue({ assets: [], trend: [], total: 0 })
   vi.spyOn(assets, 'values').mockResolvedValue([])

@@ -2,8 +2,11 @@ import { expect, it, vi } from 'vitest'
 import { screen, within } from '@testing-library/react'
 import { ProviderAccountPicker } from './provider-account-picker'
 import { renderWithProviders } from '@/test/utils'
+import { admin } from '@/lib/api'
 
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ user: null }) }))
+
+vi.spyOn(admin, 'numberFormat').mockResolvedValue({ format: 'auto' })
 
 it('keeps an unavailable balance selectable and preserves an explicitly reported zero', async () => {
   const onToggle = vi.fn()

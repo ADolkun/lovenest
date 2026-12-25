@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { screen, within } from '@testing-library/react'
 import { AccountBalanceAmount, AccountBalanceBasis, BalanceDetails } from './balance-details'
 import PositionsTab from './positions-tab'
-import { assets } from '@/lib/api'
+import { admin, assets } from '@/lib/api'
 import { renderWithProviders } from '@/test/utils'
 import { reportedWallet } from '@/test/balance-fixtures'
 import type { Account, Asset, AssetGroup } from '@/types'
@@ -16,6 +16,7 @@ const account = { id: wallet.account_id, name: 'Account A', connection_id: walle
 beforeEach(() => {
   localStorage.removeItem('privacyMode')
   vi.restoreAllMocks()
+  vi.spyOn(admin, 'numberFormat').mockResolvedValue({ format: 'auto' })
 })
 
 it('shows the same source basis and explanation from account and wallet entrypoints', async () => {

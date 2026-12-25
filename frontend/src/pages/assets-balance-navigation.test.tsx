@@ -4,7 +4,7 @@ import { useNavigate, useLocation } from 'react-router-dom'
 import AssetsPage from '@/pages/assets'
 import { renderWithProviders } from '@/test/utils'
 import { reportedWallet } from '@/test/balance-fixtures'
-import { assets, assetGroups, contributions, currencies } from '@/lib/api'
+import { accounts, admin, assets, assetGroups, contributions, currencies, priceHistory } from '@/lib/api'
 import type { Asset, AssetGroup } from '@/types'
 
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ user: { preferences: { currency_display: 'USD' } } }) }))
@@ -18,6 +18,12 @@ const coin = { ...stock, id: 'coin', name: 'Synthetic coin', type: 'crypto', tic
 const wallets = [stock, coin].map((h) => reportedWallet({ id: h.group_id, name: h.group_id, source: 'manual', currency: 'USD', account_balance: h.current_value } as AssetGroup, [h]))
 beforeEach(() => {
   vi.restoreAllMocks()
+  vi.spyOn(accounts, 'list').mockResolvedValue([])
+  vi.spyOn(admin, 'numberFormat').mockResolvedValue({ format: 'auto' })
+  vi.spyOn(admin, 'dateFormat').mockResolvedValue({ format: 'auto' })
+  vi.spyOn(assets, 'archivedCount').mockResolvedValue({ count: 0, by_wallet: {}, ungrouped: 0 })
+  vi.spyOn(assets, 'portfolioInvested').mockResolvedValue([])
+  vi.spyOn(priceHistory, 'gaps').mockResolvedValue({ gaps: [], filled_asset_ids: [] })
   vi.spyOn(assets, 'list').mockResolvedValue([stock, coin])
   vi.spyOn(assetGroups, 'list').mockResolvedValue(wallets)
   vi.spyOn(assets, 'income').mockResolvedValue({ holdings: {}, wallets: {} })

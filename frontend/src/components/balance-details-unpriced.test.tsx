@@ -3,9 +3,12 @@ import { screen } from '@testing-library/react'
 import { BalanceDetails } from './balance-details'
 import { renderWithProviders } from '@/test/utils'
 import { reportedWallet } from '@/test/balance-fixtures'
+import { admin } from '@/lib/api'
 import type { AssetGroup } from '@/types'
 
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ user: { preferences: { currency_display: 'USD' } } }) }))
+
+vi.spyOn(admin, 'numberFormat').mockResolvedValue({ format: 'auto' })
 
 it('says how many positions without a trusted price the total leaves out', async () => {
   const wallet = reportedWallet({ id: 'wallet-a', name: 'Wallet A', account_balance: 120 } as AssetGroup)
