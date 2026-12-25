@@ -125,6 +125,7 @@ dependencies = [
     { name = "pyrefly" },
     { name = "ruff" },
     { name = "shellcheck-py" },
+    { name = "shfmt-py" },
     { name = "zizmor" },
 ]
 
@@ -137,6 +138,7 @@ requires-dist = [
     { name = "pyrefly", specifier = ">=1.4.1" },
     { name = "ruff", specifier = ">=0.17.3" },
     { name = "shellcheck-py", specifier = ">=0.12.0.1" },
+    { name = "shfmt-py", specifier = ">=4" },
     { name = "zizmor", specifier = ">=1.33.1" },
 ]
 
@@ -238,6 +240,19 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/3a/43/1005f286d35452e5dbfd31f36fb9584541f449955340b06872950cc47b21/shellcheck_py-0.12.0.1-py2.py3-none-macosx_11_0_arm64.whl", hash = "sha256:f0c890c1a63ac690b570c3e84c8e9f4d37cf82dd0e8166c81ffd99287f9486c7", size = 9462609, upload-time = "2026-12-16T01:37:44.003Z" },
     { url = "https://files.pythonhosted.org/packages/6b/8d/0c0c76099befb65cc242dd437d7cc35f6ce0de48b9503623b1472f96eb27/shellcheck_py-0.12.0.1-py2.py3-none-manylinux1_x86_64.manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_5_x86_64.whl", hash = "sha256:31ffd1104e3855bcb4801325d499bc132128830dd45d32cb867885123b9aa0ef", size = 2003159, upload-time = "2026-12-16T01:41:03.012Z" },
     { url = "https://files.pythonhosted.org/packages/f2/82/efee295dad79dbf6203fd9a19dcfb007ce49fdeed765830b03e61b7ead5c/shellcheck_py-0.12.0.1-py2.py3-none-win_amd64.whl", hash = "sha256:d704211f984dcf4a2af86fa170e93cb1dcdb175da9e2a4d14e4850a8be95b510", size = 2039811, upload-time = "2026-12-16T01:37:46.181Z" },
+]
+
+[[package]]
+name = "shfmt-py"
+version = "4.3.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/91/5e/3121a3f4232a7d1177a844395d28b3ad63a2f96261141da37ed17b2e4f8e/shfmt_py-4.3.0.tar.gz", hash = "sha256:a4b8d7f7deed0e20d06307662152a870334233fbcbe34c7886cc8ec99e98964d", size = 32498, upload-time = "2026-12-08T11:23:04.949Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/1e/37/6dff07812b64d9b7e4dea498bda0e5db34e40fb345fbcee4c3bf4129389e/shfmt_py-4.3.0-py2.py3-none-macosx_10_9_x86_64.whl", hash = "sha256:7766b7e9dae52e535430d3a2fdd8ed2dbf396a780b3d7b180dbdbf9c9e83bbf8", size = 1605035, upload-time = "2026-12-08T11:22:57.877Z" },
+    { url = "https://files.pythonhosted.org/packages/05/d4/3bb1165de812360d1a428a7cc21379c89433c2287a103d496f02ea71163d/shfmt_py-4.3.0-py2.py3-none-macosx_11_0_arm64.whl", hash = "sha256:eb113259137200951451be2cb09fb1d637f9c8dbfcb4465f685a608eefbab805", size = 1470130, upload-time = "2026-12-08T11:22:59.313Z" },
+    { url = "https://files.pythonhosted.org/packages/e6/c6/76cba5a77f6179fdfc9ff4e98737e0ef5442a08d19b9a809601f88e78847/shfmt_py-4.3.0-py2.py3-none-manylinux2014_aarch64.whl", hash = "sha256:bba8946c770183492c994a5264d4f514e02b1d37b0d2e80fceb53341ac0e0813", size = 1444145, upload-time = "2026-12-08T11:23:00.616Z" },
+    { url = "https://files.pythonhosted.org/packages/71/b6/8ecf663425172f937011719209fa91416e9d7a3c3fa05698e8e39a83f42b/shfmt_py-4.3.0-py2.py3-none-manylinux2014_x86_64.whl", hash = "sha256:030c3cb46b7ed3a03245b926d39b1bd481ae47e88596619c60708c0cf4fdcda8", size = 1609769, upload-time = "2026-12-08T11:23:01.857Z" },
+    { url = "https://files.pythonhosted.org/packages/7e/99/663cb9a1d114b0ab787350adddd397708a161a24c59f545fa0c2878b9586/shfmt_py-4.3.0-py2.py3-none-win_amd64.whl", hash = "sha256:0063a02b1ed5f1cc895a1409d23dc868739fbd10446ed14525a16ffca450f58f", size = 1716814, upload-time = "2026-12-08T11:23:03.516Z" },
 ]
 
 [[package]]
