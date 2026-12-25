@@ -1734,9 +1734,9 @@ def _stays_counted(
     if existing is None:
         return not excluded
     if excluded or existing.connection_id not in (None, connection_id):
-        return not existing.is_archived and existing.sell_date is None
+        return not existing.is_archived and not asset_service.is_sold(existing)
     if (
-        existing.sell_date is not None
+        asset_service.is_sold(existing)
         and not _provider_sell_date_reverts(existing)
         and not _archive_sell_date_reverts(existing, connection_id)
     ):
@@ -1818,7 +1818,7 @@ async def _counted_holdings(
                 # they never stand for its auto-invested part.
                 ~Asset.external_id.startswith(_RESERVE_ASSET_PREFIX, autoescape=True),
                 Asset.is_archived.is_(False),
-                Asset.sell_date.is_(None),
+                asset_service.held_on(),
             )
         )
     ).all()

@@ -14907,3 +14907,28 @@ def test_a_balance_observation_reads_the_balance_the_stored_type_takes(account_t
     )
 
     assert connection.settings["account_balance_observations"]["obs-acc"]["amount"] == stored
+
+
+@pytest.mark.parametrize("fetched", [True, False], ids=["payload", "stored"])
+@pytest.mark.parametrize(
+    ("sells_in_days", "counted"), [(None, True), (30, True), (0, False), (-1, False)],
+)
+@pytest.mark.asyncio
+async def test_a_holding_stays_counted_until_its_sale_date(
+    session: AsyncSession, test_user, test_workspace, sells_in_days, counted, fetched
+):
+    from app.core.app_clock import app_today
+    from app.services.connection_service import _counted_holdings
+
+    conn = await _make_connection(session, test_user.id, "Sale Date Bank")
+    holding = _holding("fund-a", "300", account_external_id="acc-a")
+    await _sync_accounts(
+        session, test_user, test_workspace, conn, [_auto_invest_account("acc-a", "1000", "400")], [holding],
+    )
+    asset = (await session.scalars(select(Asset).where(Asset.external_id == "fund-a"))).one()
+    asset.sell_date = None if sells_in_days is None else app_today() + timedelta(days=sells_in_days)
+    await session.commit()
+
+    owners = await _counted_holdings(session, conn, [holding] if fetched else None)
+
+    assert [owner.value for owner in owners] == ([Decimal("300")] if counted else [])
