@@ -1163,7 +1163,7 @@ async def get_spending_by_category(
         accounting_mode=accounting_mode,
     )
     # We need category info for recurring projections — fetch categories
-    cat_cache: dict[str, dict] = {}
+    cat_cache: dict[str | None, dict] = {}
     for proj in projections:
         if proj["type"] != "debit" and not proj["money_back"]:
             continue
@@ -1928,7 +1928,7 @@ async def _unbilled_installments_by_currency(
     ).items():
         currency = currency_of[account_id]
         held = sum(amount for _, amount in installments)
-        if past:
+        if past and cutoff is not None:
             held -= _bought_after(installments, cutoff)
         totals[currency] = totals.get(currency, 0.0) + held
     return totals
