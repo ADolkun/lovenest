@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import HTTPException, status
 from sqlalchemy import select
 
+from app.core.database import Base
 from app.models.asset_contribution import AssetContribution
 from app.models.asset_transaction import AssetTransaction
 from app.models.investment_evidence import (
@@ -95,21 +96,48 @@ def in_insert_order(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted(rows, key=depth)
 
 
-async def refuse_to_drop(session: AsyncSession, workspace_id: uuid.UUID, names: list[str]) -> None:
-    """A restore over a workspace clears its holdings, and with them records an older backup cannot put back."""
-    if "assets" not in names and "asset_groups" not in names:
-        return
-    for name, model in MODELS.items():
-        if name not in names and await session.scalar(
-            select(model.id).where(model.workspace_id == workspace_id).limit(1)
-        ):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=(
-                    "This backup has no investment records (contributions, evidence, transfers, recoveries) "
-                    "and restoring it here would delete them. Restore it into a new workspace instead."
-                ),
-            )
+async def refuse_to_drop(
+    session: AsyncSession, workspace_id: uuid.UUID, *, cleared: set[str], never_backed_up: set[str]
+) -> None:
+    """Refuse a restore over a workspace that would delete records the archive cannot put back.
+
+    ``cleared`` names the tables the archive holds: the restore empties them and fills them again.
+    """
+    lost = await _cascaded_rows(session, workspace_id, cleared=cleared, never_backed_up=never_backed_up)
+    # Investment records point at holdings from inside their documents, where no foreign key reaches.
+    if cleared & {"assets", "asset_groups"}:
+        for name, model in MODELS.items():
+            if name not in cleared and await session.scalar(
+                select(model.id).where(model.workspace_id == workspace_id).limit(1)
+            ):
+                lost.add(name)
+    if lost:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "This backup does not hold these records of this workspace, and restoring it here would delete them: "
+                + ", ".join(sorted(name.replace("_", " ") for name in lost))
+                + ". Restore it into a new workspace instead."
+            ),
+        )
+
+
+async def _cascaded_rows(
+    session: AsyncSession, workspace_id: uuid.UUID, *, cleared: set[str], never_backed_up: set[str]
+) -> set[str]:
+    """Tables the archive lacks whose rows the database would delete along with a cleared one."""
+    lost: set[str] = set()
+    for table in Base.metadata.sorted_tables:
+        if table.name in cleared or table.name in never_backed_up:
+            continue
+        for key in table.foreign_keys:
+            parent = key.column.table
+            if key.ondelete != "CASCADE" or parent.name not in cleared:
+                continue
+            parents = select(key.column).where(parent.c.workspace_id == workspace_id)
+            if await session.scalar(select(key.parent).where(key.parent.in_(parents)).limit(1)) is not None:
+                lost.add(table.name)
+    return lost
 
 
 async def _rows(session: AsyncSession, model: type, workspace_id: uuid.UUID) -> list[Any]:

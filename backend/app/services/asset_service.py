@@ -1828,8 +1828,6 @@ async def delete_asset(
     asset = result.scalar_one_or_none()
     if not asset:
         return False
-    from app.services.owned_transfer_service import guard_asset_mutation
-    await guard_asset_mutation(session, workspace_id, {asset_id})
     await session.delete(asset)
     await session.commit()
     return True
@@ -2228,6 +2226,7 @@ async def get_asset_value_trend(
                     AssetTransaction.legacy_quantity_precision, AssetTransaction.source,
                 )
                 .where(AssetTransaction.asset_id == asset_id)
+                .order_by(AssetTransaction.date, AssetTransaction.created_at, AssetTransaction.id)
             )
         ).all()
     provider_units = _provider_units(asset, [(k, q, src) for _, k, q, _, _, _, _, src in txs])

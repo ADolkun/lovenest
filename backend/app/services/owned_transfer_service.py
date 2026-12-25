@@ -64,6 +64,15 @@ def _error(status: int, code: str, message: str, **details: object) -> HTTPExcep
     return HTTPException(status, {"code": code, "message": message, **details})
 
 
+class InvestmentBusyError(HTTPException):
+    """Another writer holds the investment rows. Nothing failed: the same call succeeds once it is done."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            409, {"code": "investment_busy", "message": "Another operation is changing investment inventory; retry"}
+        )
+
+
 def _digest(value: object) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=str, separators=(",", ":")).encode()).hexdigest()
 
@@ -101,7 +110,7 @@ async def lock_workspace(session: AsyncSession, workspace_id: uuid.UUID) -> None
         if not session.in_nested_transaction():
             await session.rollback()
         if getattr(exc.orig, "sqlstate", None) == "55P03":
-            raise _error(409, "investment_busy", "Another operation is changing investment inventory; retry") from exc
+            raise InvestmentBusyError from exc
         raise
 
 

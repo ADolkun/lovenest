@@ -78,3 +78,8 @@ def latest_value_first():
     is there only to keep the sort total.
     """
     return (desc(AssetValue.date), desc(AssetValue.recorded_at), desc(AssetValue.id))
+
+
+def oldest_value_first() -> tuple[Mapped[_date], Mapped[datetime], Mapped[uuid.UUID]]:
+    """``latest_value_first`` backwards, for readers that let the last row win."""
+    return (AssetValue.date, AssetValue.recorded_at, AssetValue.id)

@@ -525,6 +525,29 @@ describe('Dashboard available balance with reserves', () => {
   })
 })
 
+describe('Dashboard available balance by account type', () => {
+  it.each([
+    { type: 'savings', headline: 140 },
+    { type: 'cash', headline: 140 },
+    { type: 'investment', headline: 100 },
+    { type: 'credit_card', headline: 100 },
+  ])('counts a $type account only when it is money to spend', async ({ type, headline }) => {
+    api.accounts.list.mockResolvedValue([
+      account({ id: 'checking', name: 'Main account', current_balance: 100 }),
+      account({ id: 'other', name: 'Other account', type, current_balance: 40 }),
+    ])
+    renderWithProviders(
+      <TooltipProvider delayDuration={0}>
+        <DashboardPage />
+      </TooltipProvider>,
+    )
+
+    await screen.findByText('Main account')
+    const heading = screen.getByText(t('dashboard.availableBalance'))
+    expect(heading.nextElementSibling).toHaveTextContent(formatCurrency(headline, 'USD', 'en-US'))
+  })
+})
+
 describe('Dashboard available balance without an FX rate', () => {
   const renderDashboard = () => renderWithProviders(
     <TooltipProvider delayDuration={0}>

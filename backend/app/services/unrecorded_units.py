@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 
 from app.models.asset_transaction import AssetTransaction
-from app.models.asset_value import MARKET_HISTORY_SOURCE, AssetValue
+from app.models.asset_value import MARKET_HISTORY_SOURCE, AssetValue, oldest_value_first
 from app.services import asset_service
 
 if TYPE_CHECKING:
@@ -56,7 +56,7 @@ async def closes(
             AssetValue.date.in_({tx.date for tx in rows}),
             AssetValue.price > 0,
         )
-        .order_by(AssetValue.id)
+        .order_by(*oldest_value_first())
     )
     counted = await asset_service.filled_prices_counted(session, assets)
     by_day = {

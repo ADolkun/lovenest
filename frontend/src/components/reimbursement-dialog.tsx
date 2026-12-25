@@ -21,6 +21,7 @@ import { formatAmountInput, formatCurrency, ltrAmount, parseAmountInput } from '
 import { invalidateFinancialQueries } from '@/lib/invalidate-queries'
 import { formatSignedNet } from '@/lib/reimbursements'
 import { useDateLocale, useDisplayLocale } from '@/hooks/use-display-locale'
+import { usePrivacyMode } from '@/hooks/use-privacy-mode'
 import type { ReimbursementLinkedTransaction, Transaction } from '@/types'
 
 /** What the dialog needs of an account: its id and how to name it. */
@@ -85,6 +86,7 @@ export function ReimbursementDialog({ open, onClose, transaction, mode, accounts
   const { t } = useTranslation()
   const locale = useDisplayLocale()
   const dateLocale = useDateLocale()
+  const { mask } = usePrivacyMode()
   const queryClient = useQueryClient()
 
   const [search, setSearch] = useState('')
@@ -178,7 +180,7 @@ export function ReimbursementDialog({ open, onClose, transaction, mode, accounts
   const paidBack = parsed.reduce<number>((sum, value) => sum + (value ?? 0), 0)
   const net = focusAmount - paidBack
   const netLabel = sameCurrency
-    ? ltrAmount(formatSignedNet(net, transaction.type, transaction.currency, locale))
+    ? mask(ltrAmount(formatSignedNet(net, transaction.type, transaction.currency, locale)))
     : null
 
   const linkedIds = new Set(
@@ -218,7 +220,7 @@ export function ReimbursementDialog({ open, onClose, transaction, mode, accounts
           <div className="flex items-center gap-3 rounded-lg border border-border bg-muted/30 p-3">
             <RowSummary row={transaction} accounts={accounts} dateLocale={dateLocale} />
             <p className={`text-sm font-bold tabular-nums shrink-0 ${transaction.type === 'credit' ? 'text-emerald-600' : 'text-rose-500'}`}>
-              {signed(transaction, locale)}
+              {mask(signed(transaction, locale))}
             </p>
           </div>
 
@@ -252,7 +254,7 @@ export function ReimbursementDialog({ open, onClose, transaction, mode, accounts
                           accounts={accounts}
                           dateLocale={dateLocale}
                           extra={t('reimbursements.available', {
-                            amount: ltrAmount(formatCurrency(d.available, d.row.currency, locale)),
+                            amount: mask(ltrAmount(formatCurrency(d.available, d.row.currency, locale))),
                           })}
                         />
                         <Input
@@ -288,7 +290,7 @@ export function ReimbursementDialog({ open, onClose, transaction, mode, accounts
                   <li key={a.id} className="flex items-center gap-2 rounded-lg border border-border bg-card p-2">
                     <RowSummary row={a.transaction} accounts={accounts} dateLocale={dateLocale} />
                     <span className="text-sm tabular-nums shrink-0">
-                      {ltrAmount(formatCurrency(Number(a.amount), transaction.currency, locale))}
+                      {mask(ltrAmount(formatCurrency(Number(a.amount), transaction.currency, locale)))}
                     </span>
                     <button
                       type="button"
@@ -311,7 +313,7 @@ export function ReimbursementDialog({ open, onClose, transaction, mode, accounts
             {mode === 'anchors' && (
               <p className="mt-2 text-xs text-muted-foreground tabular-nums">
                 {t('reimbursements.available', {
-                  amount: ltrAmount(formatCurrency(focusUnallocated, transaction.currency, locale)),
+                  amount: mask(ltrAmount(formatCurrency(focusUnallocated, transaction.currency, locale))),
                 })}
               </p>
             )}
@@ -321,7 +323,7 @@ export function ReimbursementDialog({ open, onClose, transaction, mode, accounts
             <section className="space-y-2 rounded-lg border border-primary/30 p-3">
               <div className="flex items-center gap-2">
                 <RowSummary row={picked.row} accounts={accounts} dateLocale={dateLocale} />
-                <span className="text-sm tabular-nums shrink-0">{signed(picked.row, locale)}</span>
+                <span className="text-sm tabular-nums shrink-0">{mask(signed(picked.row, locale))}</span>
               </div>
               <div className="flex items-center gap-2">
                 <Input
@@ -391,7 +393,7 @@ export function ReimbursementDialog({ open, onClose, transaction, mode, accounts
                           extra={
                             mode === 'counterparts' && Number(c.unallocated) !== Math.abs(Number(c.amount))
                               ? t('reimbursements.available', {
-                                  amount: ltrAmount(formatCurrency(Number(c.unallocated), c.currency, locale)),
+                                  amount: mask(ltrAmount(formatCurrency(Number(c.unallocated), c.currency, locale))),
                                 })
                               : undefined
                           }
@@ -399,7 +401,7 @@ export function ReimbursementDialog({ open, onClose, transaction, mode, accounts
                         <span
                           className={`text-sm font-bold tabular-nums shrink-0 ${c.type === 'credit' ? 'text-emerald-600' : 'text-rose-500'}`}
                         >
-                          {signed(c, locale)}
+                          {mask(signed(c, locale))}
                         </span>
                       </button>
                     </li>

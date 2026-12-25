@@ -80,16 +80,24 @@ class CardPaymentMarkersTest(unittest.TestCase):
         """A repayment the backend recognizes but this app does not would be
         taxed as income.
         """
-        tree = ast.parse(SEMANTICS.read_text())
-        backend = {
-            node.targets[0].id: ast.literal_eval(node.value)
-            for node in tree.body
-            if isinstance(node, ast.Assign)
-            and isinstance(node.targets[0], ast.Name)
-            and node.targets[0].id.endswith("_PAYMENT_MARKERS")
-        }
-        self.assertEqual(backend["_CARD_CREDIT_PAYMENT_MARKERS"], app._CARD_CREDIT_PAYMENT_MARKERS)
-        self.assertEqual(backend["_BANK_DEBIT_CARD_PAYMENT_MARKERS"], app._BANK_DEBIT_CARD_PAYMENT_MARKERS)
+        names = [
+            "_BANK_DEBIT_CARD_PAYMENT_MARKERS",
+            "_CARD_CREDIT_PAYMENT_MARKERS",
+            "_FILED_PAYMENT_MARKERS",
+            "_FILED_REFUND_MARKERS",
+        ]
+        # Some are built from the word lists beside them, so the assignments are run, not read.
+        needed = {*names, "CARD_REFUND_PREFIXES", "CARD_PAYMENT_WORDS"}
+        assignments: list[ast.stmt] = [
+            node
+            for node in ast.parse(SEMANTICS.read_text()).body
+            if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) and node.targets[0].id in needed
+        ]
+        backend: dict[str, object] = {}
+        exec(compile(ast.Module(assignments, []), str(SEMANTICS), "exec"), backend)  # noqa: S102 -- this repository's source
+        for name in names:
+            with self.subTest(name):
+                self.assertEqual(backend[name], getattr(app, name))
 
 
 class SchemaTest(unittest.TestCase):
@@ -293,6 +301,27 @@ class LedgerQueryTest(unittest.TestCase):
 
         self.assertEqual(self._call(app.prefill)["total_income"], sum(case[2] for case in cases))
         self.assertEqual(self._call(app.writeoffs)["totals"]["ded_total"], 100 - sum(case[3] for case in cases))
+
+    def test_a_card_credit_filed_as_a_transfer_is_read_by_its_words(self) -> None:
+        moves = self._row("categories", name="Bill", group_id=self.business, treat_as_transfer=True)
+        cases = [
+            # (description, account, card_credit_kind, taken off write-offs)
+            ("Pagamento recebido", self.card, None, 0),
+            ("DEBITO AUTOMATICO", self.card, None, 0),
+            ("Deb Aut fatura", self.card, None, 0),
+            ("THANK YOU FOR YOUR PAYMENT", self.card, None, 0),
+            ("Estorno de pagamento", self.card, None, 10),
+            ("Refund of your payment", self.card, None, 10),
+            ("Pagamento recebido", self.card, "refund", 10),
+            ("GROCERY CREDIT", self.card, None, 10),
+        ]
+        self._txn("debit", 100, None, self.card, notes="#ded")
+        for description, account, kind, _ in cases:
+            self._txn("credit", 10, moves, account, description=description, card_credit_kind=kind, notes="#ded")
+
+        writeoffs = self._call(app.writeoffs)
+
+        self.assertEqual(writeoffs["totals"]["ded_total"], 100 - sum(case[3] for case in cases))
 
     def test_writeoffs_keep_the_full_expense_when_its_link_is_inert(self) -> None:
         """Both directions: a repaying credit out of user P&L, and a deductible

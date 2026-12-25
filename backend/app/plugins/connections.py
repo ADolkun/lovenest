@@ -761,6 +761,10 @@ async def _write_payload(
             # the connection is left as it is, as if the check at the start had refused.
             await session.rollback()
             raise
+        except connection_service.InvestmentBusyError:
+            # Another writer's turn: nothing failed, the cursor does not move.
+            await session.rollback()
+            raise
         except Exception as exc:  # noqa: BLE001 - recorded on the connection, retried on the next sync
             logger.exception("Writing the records of plugin connection %s failed", connection_id)
             refreshed = await session.get(PluginConnection, connection_id)

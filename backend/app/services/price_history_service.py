@@ -61,7 +61,7 @@ from app.core.money import MoneyOutOfRange, bounded_asset_value
 from app.core.workspace_context import WorkspaceContext
 from app.models.asset import ASSET_PRICE_DECIMALS, Asset
 from app.models.asset_transaction import AssetTransaction
-from app.models.asset_value import AssetValue
+from app.models.asset_value import AssetValue, oldest_value_first
 from app.providers.market_price import DailyCloses, MarketPriceProvider
 from app.services.asset_service import (
     MARKET_HISTORY_SOURCE,
@@ -551,7 +551,7 @@ async def _load(
             select(
                 AssetValue.asset_id, AssetValue.date, AssetValue.amount, AssetValue.price, AssetValue.source,
                 func.row_number()
-                .over(partition_by=AssetValue.asset_id, order_by=(AssetValue.date, AssetValue.id))
+                .over(partition_by=AssetValue.asset_id, order_by=oldest_value_first())
                 .label("rank"),
             )
             .where(AssetValue.asset_id.in_(ids), reported_values())
@@ -560,6 +560,7 @@ async def _load(
         reported = await session.execute(
             select(ranked.c.asset_id, ranked.c.date, ranked.c.amount, ranked.c.price, ranked.c.source)
             .where(ranked.c.rank <= 2)
+            .order_by(ranked.c.asset_id, ranked.c.rank)
         )
         filled = await session.execute(
             select(AssetValue.asset_id, AssetValue.date).where(
@@ -573,7 +574,7 @@ async def _load(
             await session.execute(
                 select(AssetValue.asset_id, AssetValue.date, AssetValue.amount, AssetValue.price, AssetValue.source)
                 .where(AssetValue.asset_id.in_(ids))
-                .order_by(AssetValue.asset_id, AssetValue.date, AssetValue.id)
+                .order_by(AssetValue.asset_id, *oldest_value_first())
             )
         ).all()
     for aid, d, amount, price, source in value_rows:
