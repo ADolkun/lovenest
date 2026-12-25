@@ -648,7 +648,7 @@ async def tag_reimbursed_parts(
     transactions: Iterable[Transaction],
     user_id: uuid.UUID,
     workspace_id: uuid.UUID,
-    direction: Optional[str],
+    direction: str | None,
     *,
     accounting_mode: str = "cash",
     primary_currency: Optional[str] = None,

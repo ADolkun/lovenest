@@ -6,7 +6,7 @@ pending-shares-net aggregation, and the daily-deltas / balance-history
 projection branches that the existing suite doesn't reach.
 """
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -17,12 +17,15 @@ from app.core.app_clock import app_today
 from app.models.account import Account
 from app.models.asset import Asset
 from app.models.asset_value import AssetValue
+from app.models.bank_connection import BankConnection
 from app.models.category import Category
 from app.models.fx_rate import FxRate
 from app.models.group import Group, GroupMember
 from app.models.recurring_transaction import RecurringTransaction
 from app.models.transaction import Transaction
 from app.models.transaction_split import TransactionSplit
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.services.dashboard_service import (
     _balance_at,
     _compute_pending_shares_net,
@@ -762,8 +765,14 @@ async def test_summary_splits_cash_from_investment_accounts(session, test_user, 
 @pytest.mark.parametrize("closed", [False, True], ids=["open", "closed-since"])
 @pytest.mark.asyncio
 async def test_a_past_net_worth_counts_a_synced_holding_once(
-    session: AsyncSession, test_user, test_workspace, test_connection, clean_db, closed: bool
-):
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    test_connection: BankConnection,
+    clean_db: None,
+    *,
+    closed: bool,
+) -> None:
     """A synced account's balance carries its holdings, on every day the
     account counts: one closed since still counted on the days before."""
     account = await _make_account(
@@ -784,7 +793,7 @@ async def test_a_past_net_worth_counts_a_synced_holding_once(
         source="sync",
     ))
     if closed:
-        account.is_closed, account.closed_at = True, datetime.now(timezone.utc)
+        account.is_closed, account.closed_at = True, datetime.now(UTC)
     await session.commit()
     past = app_today() - timedelta(days=40)
 

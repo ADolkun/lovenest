@@ -11,11 +11,12 @@ uncategorized card refund lowers the expense one (Lovenest ADR 0011).
 """
 
 import uuid
+from collections.abc import Iterable
 from datetime import date
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import ColumnElement, SQLColumnExpression, and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.app_clock import app_today
@@ -56,11 +57,11 @@ _Key = uuid.UUID | str | None
 _MonthTotals = dict[_Key, tuple[float, float]]
 
 
-def _is_uncategorized_refund(category_id):
+def _is_uncategorized_refund(category_id: SQLColumnExpression[uuid.UUID | None]) -> ColumnElement[bool]:
     return and_(category_id.is_(None), is_money_back(category_id))
 
 
-def _key(category_id: uuid.UUID | None, card_refund: bool) -> _Key:
+def _key(category_id: uuid.UUID | None, *, card_refund: bool) -> _Key:
     return _CARD_REFUNDS if card_refund else category_id
 
 
@@ -122,26 +123,26 @@ async def _owner_split_offset_by_category(
         .group_by(*columns)
     )
     return _sum_by_type(
-        (_key(cat_id, card_refund), txn_type, others_in_stamp(others, amount, stamp))
+        (_key(cat_id, card_refund=card_refund), txn_type, others_in_stamp(others, amount, stamp))
         for _id, cat_id, card_refund, txn_type, amount, stamp, others in result.all()
     )
 
 
-def _sum_by_category(parts) -> dict[_Key, float]:
+def _sum_by_category(parts: Iterable[tuple[_Key, Decimal]]) -> dict[_Key, float]:
     totals: dict[_Key, Decimal] = {}
     for cat_id, part in parts:
         totals[cat_id] = totals.get(cat_id, Decimal("0")) + part
     return {cat_id: float(total) for cat_id, total in totals.items()}
 
 
-def _sum_by_type(parts) -> _MonthTotals:
+def _sum_by_type(parts: Iterable[tuple[_Key, str, Decimal]]) -> _MonthTotals:
     """`(key, type, amount)` parts as `(credits, debits)` per key."""
     parts = list(parts)
-    credits, debits = (
+    received, paid = (
         _sum_by_category((key, part) for key, txn_type, part in parts if txn_type == wanted)
         for wanted in ("credit", "debit")
     )
-    return {key: (credits.get(key, 0.0), debits.get(key, 0.0)) for key, _type, _part in parts}
+    return {key: (received.get(key, 0.0), paid.get(key, 0.0)) for key, _type, _part in parts}
 
 
 async def _settled_credit_offset_by_category(
@@ -205,7 +206,7 @@ async def _settled_credit_offset_by_category(
     )
     credits: dict[uuid.UUID, list] = {}
     for tx_id, cat_id, amount, stamp, line, reads, part, card_refund in result.all():
-        credits.setdefault(tx_id, []).append((_key(cat_id, card_refund), amount, stamp, line, reads, part))
+        credits.setdefault(tx_id, []).append((_key(cat_id, card_refund=card_refund), amount, stamp, line, reads, part))
 
     def parts():
         for lines in credits.values():
@@ -267,13 +268,13 @@ async def _reimbursement_offset_by_category(
         primary_currency=primary_currency,
         workspace_id=workspace_id,
     ):
-        key = _key(part.category_id, part.money_back and part.category_id is None)
-        credits, debits = totals.get(key, (0.0, 0.0))
+        key = _key(part.category_id, card_refund=part.money_back and part.category_id is None)
+        received, paid = totals.get(key, (0.0, 0.0))
         if part.type == "credit":
-            credits += float(part.amount)
+            received += float(part.amount)
         else:
-            debits += float(part.amount)
-        totals[key] = (credits, debits)
+            paid += float(part.amount)
+        totals[key] = (received, paid)
     return totals
 
 
@@ -310,7 +311,7 @@ async def _member_split_offset_by_category(
         )
     )
     return _sum_by_type(
-        (_key(cat_id, card_refund), txn_type, others_in_stamp(others, amount, stamp))
+        (_key(cat_id, card_refund=card_refund), txn_type, others_in_stamp(others, amount, stamp))
         for cat_id, card_refund, txn_type, amount, stamp, others in result.all()
     )
 
@@ -389,8 +390,8 @@ async def get_category_statement(
             .where(*line_filters, report_date >= m_start, report_date < m_end)
             .group_by(line_category_id(), card_refund)
         )
-        for cat_id, is_refund, credits, debits in result.all():
-            totals[_key(cat_id, is_refund)] = (float(credits or 0), float(debits or 0))
+        for cat_id, is_refund, received, paid in result.all():
+            totals[_key(cat_id, card_refund=is_refund)] = (float(received or 0), float(paid or 0))
 
         if not filtered:
             use_effective_date = accounting_mode == "accrual"

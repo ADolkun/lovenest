@@ -14,11 +14,16 @@ from datetime import timedelta
 from decimal import Decimal
 
 import pytest
+from httpx import AsyncClient
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.app_clock import app_today
+from app.models.account import Account
 from app.models.category import Category
 from app.models.transaction import Transaction
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.services import budget_service, dashboard_service
 from app.services.report_service import get_income_expenses_report
 
@@ -946,7 +951,9 @@ async def _pay_back(session, anchor, counterpart):
     await session.commit()
 
 
-async def _category(session, month, name, **extra):
+async def _category(
+    session: AsyncSession, month: dict[str, Category], name: str, **extra: uuid.UUID | bool
+) -> Category:
     template = month["groceries"]
     category = Category(
         user_id=template.user_id, workspace_id=template.workspace_id,
@@ -958,7 +965,9 @@ async def _category(session, month, name, **extra):
     return category
 
 
-async def _lines(session, row, month, parts):
+async def _lines(
+    session: AsyncSession, row: Transaction, month: dict[str, Category], parts: list[tuple[str, str]]
+) -> None:
     from app.models.transaction_category_line import TransactionCategoryLine
 
     row.has_category_lines = True
@@ -970,7 +979,9 @@ async def _lines(session, row, month, parts):
     await session.flush()
 
 
-async def _statement_cells(client, auth_headers, **params):
+async def _statement_cells(
+    client: AsyncClient, auth_headers: dict[str, str], **params: str
+) -> dict[tuple[str, ...], float]:
     """The month's cell of every category row, by category id."""
     response = await client.get("/api/reports/category-statement", headers=auth_headers, params={
         "month": MONTH.strftime("%Y-%m"), "months": 1, **params,
@@ -987,17 +998,23 @@ async def _statement_cells(client, auth_headers, **params):
 
 @pytest.mark.asyncio
 async def test_a_statement_cell_is_the_sum_of_its_drill_down(
-    client, auth_headers, session, test_user, test_account, test_workspace, month
-):
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    session: AsyncSession,
+    test_user: User,
+    test_account: Account,
+    test_workspace: Workspace,
+    month: dict[str, Category],
+) -> None:
     """A category row asks its list by category alone, and the rows less what
     was reimbursed or settled add up to the cell, which is the dashboard's
     spending for that category."""
 
-    async def row(amount, type_, category=None, **extra):
+    async def row(amount: str, type_: str, category: str | None = None) -> Transaction:
         category_id = month[category].id if category else None
-        return await _row(session, test_user, test_account, amount, type_, category_id, **extra)
+        return await _row(session, test_user, test_account, amount, type_, category_id)
 
-    async def last_month(amount, type_, category=None):
+    async def last_month(amount: str, type_: str, category: str | None = None) -> Transaction:
         old = await row(amount, type_, category)
         old.date = old.effective_date = MONTH - timedelta(days=1)
         return old
@@ -1008,7 +1025,7 @@ async def test_a_statement_cell_is_the_sum_of_its_drill_down(
     dinner = await row("50", "debit", "groceries")
     friend = await row("15", "credit")
     # The month's refund of 30 pays back 20 of last month's trip.
-    refund = await session.scalar(select(Transaction).where(Transaction.amount == Decimal("30")))
+    refund = (await session.execute(select(Transaction).where(Transaction.amount == Decimal("30")))).scalar_one()
     trip = await last_month("200", "debit", "groceries")
     # A split expense paid back in part.
     split = await row("100", "debit")
@@ -1068,8 +1085,14 @@ async def test_a_statement_cell_is_the_sum_of_its_drill_down(
 
 @pytest.mark.asyncio
 async def test_an_overpaid_expense_nets_into_its_category_cell(
-    client, auth_headers, session, test_user, test_account, test_workspace, month
-):
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    session: AsyncSession,
+    test_user: User,
+    test_account: Account,
+    test_workspace: Workspace,
+    month: dict[str, Category],
+) -> None:
     """A gift of 100 paid back 150: the statement nets the 50 into Gifts."""
     await _category(session, month, "Gifts")
     gift = await _row(session, test_user, test_account, "100", "debit", month["gifts"].id)
@@ -1085,8 +1108,14 @@ async def test_an_overpaid_expense_nets_into_its_category_cell(
 
 @pytest.mark.asyncio
 async def test_a_group_cell_leaves_out_the_parts_its_list_leaves_out(
-    client, auth_headers, session, test_user, test_account, test_workspace, month
-):
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    session: AsyncSession,
+    test_user: User,
+    test_account: Account,
+    test_workspace: Workspace,
+    month: dict[str, Category],
+) -> None:
     """A split row under a group with an ignored category lists only the parts
     the group's cell counts."""
     from app.models.category_group import CategoryGroup

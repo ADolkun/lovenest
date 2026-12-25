@@ -18,6 +18,8 @@ from app.core.app_clock import app_today
 from app.models.account import Account
 from app.models.category import Category
 from app.models.transaction import Transaction
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.plugins.manifest import parse_manifest
 from tests.test_data_plugins import MANIFEST, PLUGIN, V1, catalog  # noqa: F401  (fixture)
 
@@ -487,8 +489,8 @@ async def test_a_group_without_a_viewer_member_entry_counts_the_same_in_both_rep
 
 @pytest.mark.asyncio
 async def test_a_shared_card_refund_without_a_category_lowers_expenses_by_the_viewers_share(
-    session, test_user, test_workspace
-):
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+) -> None:
     from app.models.transaction_split import TransactionSplit
     from app.services import plugin_report_service
 

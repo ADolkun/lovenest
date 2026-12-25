@@ -4113,7 +4113,7 @@ def test_infer_decimal_separator():
     ],
     ids=["alone", "beside-one-group", "decorated", "beside-two-groups", "outvoted"],
 )
-def test_a_zero_led_comma_makes_the_comma_the_decimal_separator(column, separator):
+def test_a_zero_led_comma_makes_the_comma_the_decimal_separator(column: list[str], separator: str | None) -> None:
     """ "0,125" is never a grouped number, so its column writes decimals with a
     comma, unless a cell with two comma groups says otherwise."""
     from app.services.import_service import infer_decimal_separator

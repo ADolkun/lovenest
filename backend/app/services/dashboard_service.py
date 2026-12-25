@@ -182,9 +182,9 @@ async def _money_back_rule_categories(
 
 def _is_money_back_rule(
     rule: RecurringTransaction,
-    category_id: Optional[uuid.UUID],
+    category_id: uuid.UUID | None,
     money_back_categories: set[uuid.UUID],
-    account_type: Optional[str],
+    account_type: str | None,
 ) -> bool:
     """`is_money_back` for a rule, or one part of a split one, which has no
     row for the SQL helpers to read: the category decides, and without one
@@ -247,7 +247,7 @@ async def _get_recurring_projections(
     if account_ids:
         stmt = stmt.where(RecurringTransaction.account_id.in_(account_ids))
     result = await session.execute(stmt)
-    account_types = {rec: account_type for rec, account_type in result.all()}
+    account_types = {row[0]: row[1] for row in result.all()}
     recurring_list = list(account_types)
     money_back_categories = await _money_back_rule_categories(session, recurring_list)
     card_cycles = (
@@ -1472,7 +1472,7 @@ async def get_projected_transactions(
     if account_id is not None:
         stmt = stmt.where(RecurringTransaction.account_id == account_id)
     result = await session.execute(stmt)
-    account_types = {rec: account_type for rec, account_type in result.all()}
+    account_types = {row[0]: row[1] for row in result.all()}
     recurring_list = list(account_types)
     card_cycles = (
         await _card_cycles(
