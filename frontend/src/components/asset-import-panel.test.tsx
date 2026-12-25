@@ -104,6 +104,20 @@ beforeEach(() => {
 })
 
 describe('AssetImportPanel column mapping', () => {
+  it('says why a preview failed and reads the file again on retry', async () => {
+    api.previewImport.mockRejectedValueOnce(new Error('unreadable')).mockResolvedValue(successPreview)
+    const rendered = renderWithProviders(<AssetImportPanel />)
+    await uploadFile(rendered)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(t('assetImport.previewError'))
+
+    await rendered.user.click(screen.getByRole('button', { name: t('common.retry') }))
+
+    await screen.findByText(t('assetImport.confirm', { count: 2 }))
+    expect(api.previewImport).toHaveBeenCalledTimes(2)
+    expect(screen.queryByText(t('assetImport.previewError'))).not.toBeInTheDocument()
+  })
+
   it('keeps the column mapping reachable after a successful preview', async () => {
     // Like the real backend: the preview only succeeds once every required
     // column is mapped, so the grid stays open through the whole mapping.
