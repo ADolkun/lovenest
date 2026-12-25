@@ -78,6 +78,7 @@ import { useFeatureFlags } from '@/hooks/use-feature-flags'
 import { Flag, Plus, Puzzle, Search, Sparkles } from 'lucide-react'
 import { useAppTheme } from '@/hooks/use-app-theme'
 import { LibraryProvider } from '@/components/library-provider'
+import { Hint } from '@/components/ui/tooltip'
 import { useLibrary } from '@/contexts/library-context'
 import { AssistantContext, useAssistant } from '@/contexts/assistant-context'
 import { useLocalAuthEnabled } from '@/hooks/use-local-auth'
@@ -693,9 +694,11 @@ export function AppLayout() {
           {/* Account list in sidebar */}
           {allAccounts.length > 0 && (
             <div className={cn('px-3 pb-2 mt-2', desktopSidebarCollapsed && 'lg:hidden')}>
+              <Hint label={t('balanceExplanation.aggregateHint')}>
               <button
                 onClick={() => setAccountsExpanded(!accountsExpanded)}
-                className="flex items-center justify-between w-full px-3 py-2 hover:text-sidebar-foreground transition-colors"
+                aria-expanded={accountsExpanded}
+                className="flex items-center justify-between gap-2 w-full px-3 py-2 text-start hover:text-sidebar-foreground transition-colors"
               >
                 <span className="text-[11px] uppercase tracking-[0.12em] font-semibold text-sidebar-muted">
                   {t('balanceExplanation.accountAggregate')}
@@ -715,10 +718,11 @@ export function AppLayout() {
                   />
                 </div>
               </button>
-              <p className="px-3 pb-1 text-[10px] text-sidebar-muted">
-                {aggregate.incomplete && <span className="block font-medium">{t('balanceExplanation.aggregatePartial')}</span>}
-                {t('balanceExplanation.aggregateHint')}
-              </p>
+              </Hint>
+              {/* A hint never shows on touch, so what changes the total's meaning stays as text. */}
+              {aggregate.incomplete && (
+                <p className="px-3 pb-1 text-[10px] text-sidebar-muted">{t('balanceExplanation.aggregatePartial')}</p>
+              )}
               {accountsExpanded && (
                 <div className="mt-1 space-y-0.5">
                   {sortAccountsByAbsoluteBalance(visibleAccounts, (a) => sharedCardOpenBill(a) ?? accountBalance(a, current?.id)).slice(0, accountsShowAll ? visibleAccounts.length : 3).map((acc) => {
