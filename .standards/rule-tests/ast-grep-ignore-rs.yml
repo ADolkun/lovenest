@@ -1,0 +1,8 @@
+id: ast-grep-ignore-rs
+valid:
+  - '// the ast-grep-ignore comments are counted elsewhere'
+  - 'const S: &str = "// ast-grep-ignore";'
+invalid:
+  - '// ast-grep-ignore'
+  - '/* ast-grep-ignore: section-banner-rs */'
+  - '/// ast-grep-ignore'

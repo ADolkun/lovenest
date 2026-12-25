@@ -7,7 +7,7 @@
 id: suppression-reason-js
 language: tsx
 severity: error
-message: 'A suppression names its rule and says why in the same comment: `// eslint-disable-next-line rule -- why`, `// @ts-expect-error: why`. Never @ts-ignore. Better, fix the finding.'
+message: 'A suppression names its rule and says why in the same comment: `// eslint-disable-next-line rule -- why`, `// deno-lint-ignore rule -- why`, `// @ts-expect-error: why`. Never @ts-ignore. Better, fix the finding.'
 rule:
   kind: comment
   any:

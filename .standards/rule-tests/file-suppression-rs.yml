@@ -1,0 +1,13 @@
+id: file-suppression-rs
+valid:
+  - '#[allow(dead_code, reason = "read by the macro")] fn f() {}'
+  - '#![deny(warnings)]'
+  - '#![no_std]'
+  - 'macro_rules! m { () => { #[allow(dead_code)] fn f() {} }; }'
+  - '#![cfg_attr(test, doc = input.expect("a value"))]'
+invalid:
+  - '#![allow(dead_code)]'
+  - '#![expect(clippy::all, reason = "generated code here")]'
+  - '#![cfg_attr(test, allow(dead_code))]'
+  - 'mod m { #![allow(unused)] }'
+  - 'macro_rules! m { () => { #![allow(unused)] }; }'

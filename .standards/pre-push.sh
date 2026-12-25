@@ -57,5 +57,16 @@ if [ -n "$elsewhere" ]; then
   exit 1
 fi
 # lefthook comes from the root project, or from tools/ where the root holds none.
-[ -f uv.lock ] && exec uv run --locked lefthook run check --no-auto-install
-exec uv run --locked --project tools lefthook run check --no-auto-install
+if [ -f uv.lock ]; then
+  set -- uv run --locked lefthook run check --no-auto-install
+else
+  set -- uv run --locked --project tools lefthook run check --no-auto-install
+fi
+# A machine may name its own limit on heavy runs; without the key nothing changes. The wait is short and the checks
+# then run anyway, since the far end closes a push that waits too long.
+slot=$(git config --global --includes --type=path --get standards.heavy-run-command) || slot=
+# Asked once first: a python3 that cannot start, or a broken slot script, must not refuse the push.
+if [ -f "$slot" ] && python3 -I "$slot" --list >/dev/null 2>&1; then
+  set -- python3 -I "$slot" --wait 60 --or-run -- "$@"
+fi
+exec "$@"

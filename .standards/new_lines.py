@@ -2,7 +2,7 @@
 
 New lines are those the working tree adds since the merge base with the default branch, so uncommitted and untracked
 ones count. On the default branch itself they are those origin's copy of it does not have: unpushed commits and
-uncommitted lines. With an upstream (a fork), lines the upstream already has are left out, and without `base` the
+uncommitted lines. Where no remote branch is known, as before a first push, every line is new. With an upstream (a fork), lines the upstream already has are left out, and without `base` the
 upstream is the base: every line it lacks stays new.
 
 With `[old_lines]` in .standards.toml old lines are judged too, in every file git lists; in a fork only in files the
@@ -13,9 +13,11 @@ Run it with the repository's own Python, which holds ruff, pyrefly and ast-grep-
 
     uv run --locked python .standards/new_lines.py [--base REF] [--json]
 
-The Python, TypeScript and JavaScript files looked at are the changed ones, or with `[old_lines]` all of them. Each is
-judged by each tool for its kind, left out by a named setting, or makes the run fail. JavaScript and TypeScript get the
+The Python, TypeScript, JavaScript and Rust files looked at are the changed ones, or with `[old_lines]` all of them. Each is
+judged by each tool for its kind, left out by a named setting, or makes the run fail. JavaScript, TypeScript and Rust get the
 ast-grep rules only.
+
+A new file in JavaScript is a finding too, under the rule `new-javascript`, which only an [[off]] switches off.
 
 Exit 0: nothing found. 1: findings. 2: something could not be checked.
 """
@@ -40,12 +42,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
 HERE = Path(__file__).resolve().parent
 REPO_CONFIG = ".standards.toml"
 PYTHON = (".py", ".pyi")
-SCRIPT = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+JAVASCRIPT = (".js", ".jsx", ".mjs", ".cjs")
+SCRIPT = (".ts", ".tsx", ".mts", ".cts", *JAVASCRIPT)
+RUST = (".rs",)
 KNOWN_KEYS = {"base": str, "upstream": str, "off": list, "old_lines": dict}
 HUNK = re.compile(rb"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
 # ast-grep honours its ignore comments, even for the rule that refuses them; it scans copies with them disarmed.
@@ -78,6 +82,8 @@ RUFF_SETTINGS = (
     "lint.pylint.max-returns=10",
     "lint.pylint.max-branches=18",
     "lint.pylint.max-statements=80",
+    # rules.toml leaves line length off, and a repository may too: its old `noqa: E501` must not read as unused.
+    'lint.external=["E501"]',
 )
 PYREFLY_ERRORS = ("not-required-key-access", "redundant-cast", "unreachable")
 # What only the Linux run has of these is left to CI on Linux: that run skips blocks, and its platform's packages
@@ -110,7 +116,7 @@ def names(name: str, tool: str, rule: str) -> bool:
 
 def bare_id(rule_id: str) -> str:
     """An ast-grep id without the language it is written for."""
-    return re.sub(r"-(py|js)$", "", rule_id)
+    return re.sub(r"-(py|js|rs)$", "", rule_id)
 
 
 @cache
@@ -293,9 +299,21 @@ def base_ref(asked: str | None) -> str:
     raise UncheckedError(msg)
 
 
+def empty_tree() -> str:
+    return git_bytes("hash-object", "-t", "tree", os.devnull).decode().strip()
+
+
+def base_commit(asked: str | None) -> str:
+    """What new lines are counted from; where no remote branch is known nothing was ever sent, so every line is new."""
+    if not asked and not git_bytes("for-each-ref", "refs/remotes"):
+        return empty_tree()
+    return merge_base(base_ref(asked))
+
+
 def family(path: str) -> str | None:
     name = path.lower()
-    return "python" if name.endswith(PYTHON) else "script" if name.endswith(SCRIPT) else None
+    kinds = {"python": PYTHON, "script": SCRIPT, "rust": RUST}
+    return next((kind for kind, endings in kinds.items() if name.endswith(endings)), None)
 
 
 def renames_since(rev: str) -> dict[str, str | None]:
@@ -358,17 +376,35 @@ def shared_copy() -> set[str]:
 
 
 def new_lines(base: str, upstream: str | None) -> tuple[dict[str, set[int]], dict[str, set[int]] | None]:
-    """The new lines of each changed file, and in a fork also all of its lines that the upstream lacks."""
+    """The new lines of each file changed since `base`, and in a fork also all of its lines that the upstream lacks."""
     copied = shared_copy()
 
     def checked(path: str) -> bool:
         return family(path) is not None and path not in copied
 
-    added = added_since(merge_base(base), checked)
+    added = added_since(base, checked)
     if not upstream:
         return added, None
     ours = added_since(merge_base(upstream), added.__contains__) if added else {}
     return {path: lines & ours.get(path, set()) for path, lines in added.items()}, ours
+
+
+def new_javascript(base: str, upstream: str | None, files: Iterable[str]) -> list[Finding]:
+    """The JavaScript among `files` that was in no JavaScript file before, on the base or in the upstream."""
+    revs = [base, merge_base(upstream)] if upstream else [base]
+    had = {path for one in revs for path in git_names("ls-tree", "-r", "-z", "--name-only", one)}
+    moved = renames_since(base)
+    message = (
+        "A new file in JavaScript: write it in TypeScript (`.ts`, `.tsx`; `.mts` or `.cts` for `.mjs` or `.cjs`). "
+        "Where a tool reads only JavaScript, the file is generated or vendored, or a fork keeps its upstream's "
+        f"language, add an [[off]] for `new-javascript` with its path and that reason to {REPO_CONFIG}."
+    )
+    found: list[Finding] = []
+    for path in files:
+        before = [path, old] if (old := moved.get(path)) else [path]
+        if path.lower().endswith(JAVASCRIPT) and not any(n in had and n.lower().endswith(JAVASCRIPT) for n in before):
+            found.append(Finding("new-lines", "new-javascript", path, 1, 1, message))
+    return found
 
 
 def old_files(upstream: str | None) -> set[str]:
@@ -790,11 +826,17 @@ def main(argv: list[str] | None = None) -> int:
             opt_out = (
                 f"switch it off in the ruff or pyrefly configuration, the reason above it; an ast-grep rule: {opt_out}"
             )
-        added, ours = new_lines(base_ref(args.base or config.base or config.upstream), config.upstream)
+        base = base_commit(args.base or config.base or config.upstream)
+        added, ours = new_lines(base, config.upstream)
+        javascript = new_javascript(base, config.upstream, added)
         old = frozenset[str]() if config.may_miss is None else frozenset(old_files(config.upstream))
         for path in old:
             added.setdefault(path, set())
         found, problems, summary = check(added, config, old, ours)
+        if base == empty_tree():
+            summary += "; every line counts, as no remote branch is known"
+        found += [finding for finding in javascript if not any(off.silences(finding) for off in config.off)]
+        found.sort(key=lambda f: (f.path, f.line, f.rule))
     except UncheckedError as error:
         problems = [str(error)]
     if args.json:
@@ -809,6 +851,8 @@ def main(argv: list[str] | None = None) -> int:
             "`# pyrefly: ignore[name] -- why`, unless `enabled-ignores` is `[]` here), or, for a whole kind, "
             f"{opt_out}."
         )
+    if any(finding.rule == "new-javascript" for finding in found):
+        notes.append(f"`new-javascript` has no line to comment on: only an [[off]] in {REPO_CONFIG} keeps such a file.")
     sys.stderr.writelines(f"{note}\n" for note in notes)
     return 2 if problems else 1 if found else 0
 

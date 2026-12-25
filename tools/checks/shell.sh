@@ -2,6 +2,7 @@
 # usage: shell.sh [FILE...]
 # Lint and format check of the shell scripts only this fork has: those the upstream it has merged lacks.
 set -eu
+[ "${1-}" != -- ] || shift
 cd "$(git rev-parse --show-toplevel)"
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT

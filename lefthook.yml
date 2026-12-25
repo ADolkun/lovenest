@@ -96,6 +96,14 @@ commit-msg:
     - name: commit-message
       run: uv run --locked --project tools python tools/checks/commit_msg.py {1}
       fail_text: "Drop the line from the message; this repository takes no attribution or co-author lines."
+    # .standards/lefthook.yml's job; a machine may name its own check of the message.
+    - name: commit-message
+      run: |
+        check=$(git config --global --includes --type=path --get standards.commit-msg-check)
+        case $? in 0) ;; 1) exit 0 ;; *) exit 1 ;; esac
+        [ -x "$check" ] || { echo "standards.commit-msg-check names no executable file: $check"; exit 1; }
+        "$check" --commit-msg "{1}"
+      fail_text: "Reword the message as named above, or fix the git config key standards.commit-msg-check."
 
 pre-push:
   # `check` runs doc-check. The generated command repeats it, and lefthook skips it on a branch equal to its upstream.
@@ -141,23 +149,23 @@ pre-commit:
       skip: [merge, rebase]
       root: backend/
       glob: "**/*.py"
-      run: ../tools/checks/in.sh backend ruff check --force-exclude {staged_files}
+      run: ../tools/checks/in.sh backend ruff check --force-exclude -- {staged_files}
       fail_text: "Fix what ruff names."
     - name: format-ours
       skip: [merge, rebase]
       glob: "**/*.{py,pyi}"
-      run: tools/checks/format.sh {staged_files}
+      run: tools/checks/format.sh -- {staged_files}
       fail_text: "Run `uv run --locked --project tools ruff format <file>` on each file named."
     - name: shell
       skip: [merge, rebase]
       glob: "**/*.{sh,bash,envsh}"
-      run: tools/checks/shell.sh {staged_files}
+      run: tools/checks/shell.sh -- {staged_files}
       fail_text: "Fix what shellcheck names; `uv run --locked --project tools shfmt -w -i 2 -ci <file>` formats."
     - name: eslint
       skip: [merge, rebase]
       root: frontend/
-      glob: "**/*.{ts,tsx}"
-      run: ../tools/checks/in.sh frontend eslint --max-warnings=0 --no-warn-ignored {staged_files}
+      glob: "**/*.{ts,tsx,mts,cts}"
+      run: ../tools/checks/in.sh frontend eslint --max-warnings=0 --no-warn-ignored -- {staged_files}
       fail_text: "Fix what eslint names, warnings too."
     # Checks statically and starts the app only when the capture is stale. A
     # capture the commit would not hold (rewritten here, or left unstaged) fails

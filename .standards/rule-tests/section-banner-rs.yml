@@ -1,0 +1,24 @@
+id: section-banner-rs
+valid:
+  - '// The lock order is account, then ledger.'
+  - '/// Returns the limit.'
+  - '//! - first -- with a note'
+  - '// - - - -'
+  - '/// --------- ----------'
+  - '//! ---|---|---'
+  - '/// | --- | :---: |'
+  - '/// ~~~'
+  - '//! ~~~text'
+  - '/// --- it does *not* abort the task.'
+  - "// -- so the caller retries."
+invalid:
+  - '// === Helpers ==='
+  - '// ---------'
+  - '/// ----- Parsing -----'
+  - '//! === Module ==='
+  - '/* ===== Types ===== */'
+  - '// -- Helpers'
+  - '/*! ===== Crate ===== */'
+  - '// ~~~'
+  - '// ---|---|---'
+  - '/// --- Parsing ---'

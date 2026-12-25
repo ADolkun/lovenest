@@ -79,6 +79,8 @@ valid:
   - "//deno-lint-ignore no-explicit-any -- the payload is untyped\nx()"
   - "// deno-lint-ignore no-explicit-any no-eval -- the payload is untyped\nx()"
   - "// deno-lint-ignore no-explicit-any,no-eval -- the payload is untyped\nx()"
+  # a stray comma: deno still switches off only the rules named
+  - "// deno-lint-ignore no-explicit-any, -- the payload is untyped\nx()"
   - "// a note that mentions deno-lint-ignore\nx()"
   - "/* deno-lint-ignore no-explicit-any */\nx()"
   - "/// deno-lint-ignore no-explicit-any\nx()"

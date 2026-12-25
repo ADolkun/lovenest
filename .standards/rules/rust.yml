@@ -1,0 +1,85 @@
+# Clippy's `allow_attributes_without_reason` says the same for a repository that switches it on; this holds everywhere.
+# Inside a macro's body an attribute is no `attribute_item`: it is a `#` and then brackets.
+id: suppression-reason-rs
+language: rust
+severity: error
+message: 'A suppression names its lint and says why: `#[expect(clippy::name, reason = "why it is right here")]`. Better, fix the finding.'
+utils:
+  in-attribute:
+    inside:
+      stopBy: end
+      any:
+        - kind: attribute_item
+        - kind: token_tree
+          regex: '^\['
+          follows: {regex: '^#$'}
+rule:
+  # The brackets after `allow` or `expect`, so that each needs its own reason, also under one `cfg_attr`. A word in a
+  # string is no identifier, and `input.expect(..)` or `Option::expect(..)` is a call.
+  kind: token_tree
+  follows:
+    kind: identifier
+    regex: '^(allow|expect)$'
+    not:
+      follows: {regex: '^(\.|::)$'}
+  matches: in-attribute
+  not:
+    # After the `(` or a comma, past any comments: a reason written in a comment is none.
+    # A raw string with hashes may hold quotes, and ends at `"#`.
+    regex: '[(,](\s|//[^\n]*\n|/\*[^*]*\*/)*reason\s*=\s*("(\\[\s\S]|[^"\\\s])+\s+(\\[\s\S]|[^"\\])+"|r"[^"\s]+\s+[^"]+"|r#+"([^"\s]|"+[^"#\s])+"*\s+([^"\s]|"+[^"#\s]|"+\s))'
+---
+id: file-suppression-rs
+language: rust
+severity: error
+message: 'This switches a lint off for the whole file or crate. Suppress the single item, or put the lint under [lints] in Cargo.toml with its reason above it.'
+utils:
+  # `allow` or `expect` before its brackets: not a word in a string, not a method as in `input.expect(..)`, and at any
+  # depth under `cfg_attr`.
+  lint-switch:
+    has:
+      stopBy: end
+      kind: identifier
+      regex: '^(allow|expect)$'
+      precedes: {kind: token_tree}
+      not:
+        follows: {regex: '^(\.|::)$'}
+rule:
+  matches: lint-switch
+  any:
+    - kind: inner_attribute_item
+    - kind: token_tree
+      regex: '^\['
+      follows: {regex: '^!$', follows: {regex: '^#$'}}
+---
+id: ast-grep-ignore-rs
+language: rust
+severity: error
+message: '`ast-grep-ignore` silences every rule on the line. Delete it and fix the finding.'
+rule:
+  any: [{kind: line_comment}, {kind: block_comment}]
+  regex: '^\P{Alphabetic}*ast-grep.ignore'
+---
+id: section-banner-rs
+language: rust
+severity: error
+message: 'Section banner. Delete it; if the file needs sections, split the module.'
+rule:
+  any: [{kind: line_comment}, {kind: block_comment}]
+  regex: '^(//[/!]?|/\*+!?)(\s*([-=─━═*~_]{3,}|/{4,}|[─━═]{2,}(\s|\*+/|$)|.*[-=─━═*~_]{4,}\s*(\*+/)?$)| ?--\s+[^-\s*])'
+  not:
+    any:
+      - regex: '^//[/!]?\s*[-=]+(\s+[-=]+)+\s*$'
+      # Markdown in a doc comment: a table's rule, a `~~~` fence, a dash that wraps onto the next line.
+      - regex: '^//[/!]\s*\|?(\s*:?-{3,}:?\s*\|)+(\s*:?-{3,}:?)?\s*$'
+      - regex: '^//[/!]\s*~{3,}\s*[\w,.-]*\s*$'
+      - regex: '^//[/!]\s*---\s+[a-z].*[^-=\s]\s*$'
+      # A sentence that wraps before `--`.
+      - regex: '^(//[/!]?|/\*+!?) ?--\s.*[.!?]["''`)\]]*\s*(\*+/)?$'
+---
+id: change-marker-rs
+language: rust
+severity: error
+message: 'Change marker. Delete it; git history records what changed.'
+rule:
+  any: [{kind: line_comment}, {kind: block_comment}]
+  regex: '^(//[/!]?|/\*+!?)\s*(NEW|FIX|FIXED|CHANGED|ADDED|REMOVED|UPDATED|MODIFIED)(\s*[:!]|\s+-\s)'

@@ -1,0 +1,43 @@
+id: suppression-reason-rs
+valid:
+  - '#[expect(clippy::too_many_arguments, reason = "one per column")] fn f() {}'
+  - '#[allow(dead_code, reason = "read by the macro")] fn f() {}'
+  - "#[expect(\n    dead_code,\n    reason = \"read by the macro\"\n)]\nfn f() {}"
+  - '#[derive(Debug)] struct S;'
+  - '#[should_panic(expected = "boom")] fn f() {}'
+  - "#[expect(\n    dead_code, // kept for the API\n    /* and */ reason = \"read by the macro\"\n)]\nfn f() {}"
+  - "// #[allow(dead_code)]\nfn f() {}"
+  - '#[error("the policy does not allow (x)")] struct E;'
+  - '#[arg(help = "Paths to allow (repeatable)")] struct A;'
+  - '#[doc = "we expect (in order)"] fn f() {}'
+  - '#[allow(dead_code, reason = r"used by the macro")] fn f() {}'
+  - '#[allow(dead_code, reason = r#"used by the macro"#)] fn f() {}'
+  - 'macro_rules! m { () => { let v = vec![expect(1)]; q.expect("x"); }; }'
+  - 'macro_rules! m { () => { #[expect(dead_code, reason = "read by the macro")] fn f() {} }; }'
+  - '#[case(input.expect("a value"))] fn f() {}'
+  - '#[case::named(x.allow(1).expect("a value"))] fn f() {}'
+  - 'rstest! { #[case(input.expect("a value"))] fn f() {} }'
+  - '#[allow(dead_code, reason = r#"raw "quoted" text"#)] fn f() {}'
+  - '#[allow(dead_code, reason = r#"the "name" is read"#)] fn f() {}'
+  - '#[allow(dead_code, reason = r#"calls "a" b"#)] fn f() {}'
+  - '#[case(Option::expect(x, "a"))] fn f() {}'
+  - '#[allow(dead_code, reason = "\"x\" is read here")] fn f() {}'
+  - "#[allow(dead_code, reason = \"read by the \\\n    macro\")] fn f() {}"
+  - '#[cfg_attr(a, expect(x, reason = "a b"), expect(y, reason = "c d"))] fn f() {}'
+invalid:
+  - '#[allow(dead_code, reason = "\"x\"")] fn f() {}'
+  - '#[cfg_attr(a, expect(x), expect(y, reason = "a b"))] fn f() {}'
+  - '#[cfg_attr(a, expect(x, reason = "a b"), allow(y))] fn f() {}'
+  - '#[allow(dead_code, reason = r#"needed"#)] fn f() {}'
+  - '#[allow(dead_code, reason = r#""#)] fn f() {}'
+  - '#[cfg_attr(test, allow(dead_code, reason = r#"needed"#), doc = "a b")] fn f() {}'
+  - '#[cfg_attr(test, doc = x.expect("a value"), allow(dead_code))] fn f() {}'
+  - '#[allow(dead_code)] fn f() {}'
+  - '#[expect(clippy::unwrap_used)] fn f() {}'
+  - '#[allow(dead_code, reason = "needed")] fn f() {}'
+  - '#[cfg_attr(test, allow(dead_code))] fn f() {}'
+  - '#[allow(dead_code /* reason = "read by the macro" */)] fn f() {}'
+  - "#[allow(\n    dead_code, // reason = \"read by the macro\"\n)]\nfn f() {}"
+  - 'macro_rules! m { () => { #[allow(dead_code)] fn f() {} }; }'
+  - 'bitflags! { #[allow(dead_code)] struct F: u8 {} }'
+  - 'cfg_rt! { #[cfg_attr(test, expect(dead_code))] fn f() {} }'
