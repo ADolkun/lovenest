@@ -468,8 +468,13 @@ async def test_a_hidden_row_takes_no_correction_from_its_twin(session: AsyncSess
     row.is_ignored = True
     await session.commit()
     await _pipeline(session, bank_connection, _account_txns({**_txn("p2", notes="Ihr Einkauf"), "payee": "Example Shop"}), test_user)
-    row = await _only_row(session, bank_connection)
-    assert (row.payee, row.notes) == ("VISA SHOP", None)
+    # A hidden hold absorbs nothing, so the posted entry is counted as its own row.
+    (account,) = await _rows(session, Account, connection_id=bank_connection.id)
+    rows = await _rows(session, Transaction, account_id=account.id)
+    assert sorted((r.is_ignored, r.status, r.payee, r.notes) for r in rows) == [
+        (False, "posted", "Example Shop", "Ihr Einkauf"),
+        (True, "pending", "VISA SHOP", None),
+    ]
 
 
 @pytest.mark.asyncio
@@ -1406,3 +1411,14 @@ async def test_a_plugin_sync_survives_a_failing_queue(
     bank = await _bank(session, connection)
     (account,) = await _rows(session, Account, connection_id=bank.id)
     assert len(await _rows(session, Transaction, account_id=account.id)) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reported", ["wallet", "cash"])
+async def test_a_wallet_account_is_stored_as_cash(session: AsyncSession, bank_connection, test_user, reported):
+    """Upstream's contract calls the cash account type "wallet"; this fork calls it "cash"."""
+    data = payload_data(holdings=[])
+    data["accounts"][0].update(type=reported, transactions=[])
+    await _pipeline(session, bank_connection, data, test_user)
+    (account,) = await _rows(session, Account, connection_id=bank_connection.id)
+    assert account.type == "cash"

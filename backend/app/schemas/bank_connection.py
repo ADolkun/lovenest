@@ -78,6 +78,7 @@ class BankConnectionRead(BankConnectionBase):
     settings: Optional[dict] = None
     status: str
     last_sync_at: Optional[datetime] = None
+    last_sync_error_account_id: Optional[uuid.UUID] = None
     last_sync_failure: Optional[SyncFailureRead] = None
     created_at: datetime
     # Institutions this link spans. Empty for providers that are one
@@ -175,6 +176,17 @@ class ConnectionSettingsUpdate(BaseModel):
     sync_assets: Optional[bool] = None
     # Count the connection's reserved balances as assets (ADR 0093).
     reserves_as_assets: Optional[bool] = None
+    # Provider account ids this connection may sync. Omitted leaves the
+    # connection on legacy behaviour (sync everything); an empty list is a
+    # valid selection meaning "sync nothing", not a reset.
+    account_allowlist: Optional[list[str]] = None
+    # Provider account ids the picker had on screen when the allowlist was
+    # saved. Only the client knows this: an account that turned up at the
+    # provider since the last sync is in no set the server holds yet, so
+    # without it an account the user deliberately unchecked comes back as
+    # pending on the next sync. Read only alongside `account_allowlist`, and
+    # never stored verbatim — it feeds the reviewed set.
+    reviewed_account_ids: Optional[list[str]] = None
 
 
 class ProviderAccountRead(BaseModel):
