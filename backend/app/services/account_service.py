@@ -60,6 +60,8 @@ from app.services._query_filters import (
     with_category_lines,
 )
 from app.services import loan_schedule, mortgage_service
+from app.services.asset_service import held_on
+from app.services.transaction_semantics import credit_card_refund_filter
 from app.services.card_bill_status_service import (
     Settlement,
     get_bill_settlements,
@@ -290,10 +292,6 @@ def _balance_subqueries(today: _Date, account_ids: list[uuid.UUID]):
         select(
             Transaction.account_id,
             func.coalesce(func.sum(signed_amount), 0).label("current_balance"),
-            func.count(Transaction.id).filter(
-                func.upper(Transaction.currency) != func.upper(Account.currency),
-                Transaction.amount_primary.is_(None),
-            ).label("unconverted_count"),
         )
         .join(Account, Transaction.account_id == Account.id)
         .outerjoin(Category, Transaction.category_id == Category.id)
@@ -386,6 +384,25 @@ def _open_bill_subquery(today: _Date, account_ids: list[uuid.UUID]):
             Account.shared_balance_group.isnot(None),
             CreditCardBill.due_date >= today,
         )
+        .subquery()
+    )
+
+
+def _unconverted_subquery(today: _Date, account_ids: list[uuid.UUID]):
+    """Foreign rows each current balance took as zero for want of `amount_account`."""
+    return (
+        select(Transaction.account_id, func.count(Transaction.id).label("unconverted_count"))
+        .join(Account, Transaction.account_id == Account.id)
+        .outerjoin(Category, Transaction.category_id == Category.id)
+        .where(
+            Transaction.account_id.in_(account_ids),
+            counts_in_current_balance(today),
+            Transaction.is_ignored.is_(False),
+            or_(Transaction.category_id.is_(None), Category.is_ignored.is_(False)),
+            func.upper(Transaction.currency) != func.upper(Account.currency),
+            Transaction.amount_account.is_(None),
+        )
+        .group_by(Transaction.account_id)
         .subquery()
     )
 
@@ -541,12 +558,12 @@ def _accounts_with_balances_query(
     balance_sq, prev_balance_sq, future_charges_sq, open_bill_sq = _balance_subqueries(
         today, account_ids
     )
+    unconverted_sq = _unconverted_subquery(today, account_ids)
     return (
         select(
             Account,
             BankConnection,
             func.coalesce(balance_sq.c.current_balance, 0).label("current_balance"),
-            func.coalesce(balance_sq.c.unconverted_count, 0).label("unconverted_count"),
             func.coalesce(prev_balance_sq.c.previous_balance, 0).label("previous_balance"),
             func.coalesce(future_charges_sq.c.future_charges, 0).label("future_charges"),
             open_bill_sq.c.total_amount.label("open_bill_total"),
@@ -566,8 +583,10 @@ def _accounts_with_balances_query(
             .correlate(Account)
             .scalar_subquery()
             .label("balance_date"),
+            func.coalesce(unconverted_sq.c.unconverted_count, 0).label("unconverted_count"),
         )
         .outerjoin(BankConnection)
+        .outerjoin(unconverted_sq, Account.id == unconverted_sq.c.account_id)
         .outerjoin(balance_sq, Account.id == balance_sq.c.account_id)
         .outerjoin(prev_balance_sq, Account.id == prev_balance_sq.c.account_id)
         .outerjoin(future_charges_sq, Account.id == future_charges_sq.c.account_id)
@@ -635,9 +654,17 @@ async def _load_active_connection_links(
     return by_account
 
 
-async def get_accounts(session: AsyncSession, workspace_id: uuid.UUID, include_closed: bool = False) -> list[dict]:
+async def get_accounts(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    include_closed: bool = False,
+    *,
+    account_id: Optional[uuid.UUID] = None,
+) -> list[dict]:
+    from app.services.balance_explanation_service import explain_balance
+
     account_ids = await _account_ids_in_scope(
-        session, workspace_id, include_closed=include_closed
+        session, workspace_id, include_closed=include_closed, account_id=account_id
     )
     if not account_ids:
         return []
@@ -645,16 +672,37 @@ async def get_accounts(session: AsyncSession, workspace_id: uuid.UUID, include_c
         workspace_id, account_ids, app_today()
     ).order_by(account_shown_name())
     rows = (await session.execute(query)).all()
+    accounts = [row[0] for row in rows]
     links_by_account = await _load_active_connection_links(
-        session, workspace_id, [acc.id for acc, *_ in rows]
+        session, workspace_id, [acc.id for acc in accounts]
     )
-    current_bills = await get_current_settlements(session, [row[0] for row in rows])
-    open_bills = await _open_bill_totals(
-        session, workspace_id, [row[0] for row in rows], current_bills
-    )
-    line_bills = await get_shared_line_bills(session, [row[0] for row in rows])
-    return [
-        serialize_account(
+    current_bills = await get_current_settlements(session, accounts)
+    open_bills = await _open_bill_totals(session, workspace_id, accounts, current_bills)
+    line_cards = accounts
+    shared_lines = {acc.shared_balance_group for acc in accounts if acc.type == "credit_card"} - {None}
+    if account_id is not None and shared_lines:
+        # The line is settled with every card on it the workspace sees.
+        in_scope = await _account_ids_in_scope(session, workspace_id)
+        line = await session.scalars(
+            select(Account).where(
+                Account.id.in_(in_scope),
+                Account.shared_balance_group.in_(shared_lines),
+            )
+        )
+        line_cards = list(line)
+    line_bills = await get_shared_line_bills(session, line_cards)
+    reads = []
+    for (
+        acc,
+        connection,
+        current_balance,
+        previous_balance,
+        future_charges,
+        open_bill_total,
+        balance_date,
+        unconverted_count,
+    ) in rows:
+        payload = serialize_account(
             acc,
             current_balance,
             previous_balance,
@@ -666,55 +714,32 @@ async def get_accounts(session: AsyncSession, workspace_id: uuid.UUID, include_c
             connection_links=links_by_account.get(acc.id, []),
             current_bill=current_bills.get(acc.id),
         )
-        for (
-            acc,
-            connection,
-            current_balance,
-            previous_balance,
-            future_charges,
-            open_bill_total,
-            balance_date,
-        ) in rows
-    ]
+        payload["balance_explanation"] = await explain_balance(
+            session, workspace_id, account=acc, connection=connection,
+            current_balance=current_balance, unconverted_count=unconverted_count,
+        )
+        reads.append(payload)
+    return reads
+
+
+async def get_cash_balance(
+    session: AsyncSession, workspace_id: uuid.UUID, account_id: uuid.UUID
+) -> Optional[tuple[Decimal, int]]:
+    """The account's current balance as `get_accounts` reports it, with the
+    count of foreign rows it took as zero for want of a converted amount."""
+    query = _accounts_with_balances_query(workspace_id, [account_id], app_today())
+    row = (await session.execute(query)).first()
+    if row is None:
+        return None
+    return Decimal(str(row.current_balance)), int(row.unconverted_count)
 
 
 async def get_account_with_balances(
     session: AsyncSession, account_id: uuid.UUID, workspace_id: uuid.UUID
 ) -> Optional[dict]:
     """One account, serialized with the same balances the list reports."""
-    account_ids = await _account_ids_in_scope(session, workspace_id, account_id=account_id)
-    if not account_ids:
-        return None
-    query = _accounts_with_balances_query(workspace_id, account_ids, app_today())
-    row = (await session.execute(query)).first()
-    if row is None:
-        return None
-    acc, connection, current_balance, previous_balance, future_charges, open_bill_total, balance_date = row
-    links_by_account = await _load_active_connection_links(session, workspace_id, [acc.id])
-    current_bills = await get_current_settlements(session, [acc])
-    open_bills = await _open_bill_totals(session, workspace_id, [acc], current_bills)
-    line_bills: dict[str, Optional[Decimal]] = {}
-    if acc.type == "credit_card" and acc.shared_balance_group:
-        # The line is settled with every card on it the workspace sees.
-        in_scope = await _account_ids_in_scope(session, workspace_id)
-        line = await session.scalars(
-            select(Account).where(
-                Account.id.in_(in_scope),
-                Account.shared_balance_group == acc.shared_balance_group,
-            )
-        )
-        line_bills = await get_shared_line_bills(session, list(line))
-    return serialize_account(
-        acc,
-        current_balance,
-        previous_balance,
-        connection,
-        future_charges=future_charges,
-        open_bill_total=open_bills.get(acc.id, open_bill_total),
-        line_open_bill_total=line_bills.get(acc.shared_balance_group or ""),
-        balance_date=balance_date,
-        connection_links=links_by_account.get(acc.id, []),
-        current_bill=current_bills.get(acc.id),
+    reads = await get_accounts(
+        session, workspace_id, include_closed=True, account_id=account_id
     )
     return reads[0] if reads else None
 
@@ -1277,7 +1302,7 @@ async def sync_opening_balance_for_connected_account(
         select(Asset.id)
         .where(
             Asset.is_archived == False,  # noqa: E712 — SQL, not Python truth
-            Asset.sell_date.is_(None),
+            held_on(),
             holding_inside_account_balance(account.id),
         )
         .limit(1)
@@ -1985,6 +2010,10 @@ async def get_account_summary(
     # are dropped by `counts_on_bill`, on the bank's word or by its credit-side
     # `treat_as_transfer` exclusion (see its docstring for why that's
     # asymmetric with the debit side).
+    signed_for_bill = case(
+        (Transaction.type == "credit", -func.abs(effective_amount)),
+        else_=func.abs(effective_amount),
+    )
     if account.type == "credit_card":
         expenses_result = await session.execute(
             _scope(summary_select(func.coalesce(func.sum(signed_for_bill), 0)).where(
