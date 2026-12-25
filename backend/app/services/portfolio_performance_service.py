@@ -39,7 +39,7 @@ from app.schemas.asset import (
     PortfolioPerformanceRead,
     PortfolioRiskRead,
 )
-from app.services import asset_service, custom_benchmark_service
+from app.services import asset_service, custom_benchmark_service, movement_replay
 from app.services.fx_rate_service import convert
 from app.services.money_weighted_return import Legs, solve_on_points
 from app.services.portfolio_risk import risk_for_cumulative_series
@@ -1252,10 +1252,10 @@ async def _cash_flows(
     # their own. There, sales of other holdings go first, as they fund the
     # buys, and a holding's own buys precede its sales, so a sale never
     # comes before the buy that gave it the shares.
-    batch_buys = {(tx.asset_id, tx.date, tx.created_at) for tx in tx_rows if tx.kind == "buy"}
+    batch_buys = {(tx.asset_id, tx.date, tx.created_at) for tx in tx_rows if tx.kind in {"buy", "move_in"}}
 
     def ledger_order(tx: AssetTransaction) -> tuple:
-        if tx.kind == "buy":
+        if tx.kind in {"buy", "move_in"}:
             rank = 1
         elif (tx.asset_id, tx.date, tx.created_at) in batch_buys:
             rank = 2
@@ -1277,6 +1277,14 @@ async def _cash_flows(
                 )
             continue
         quantity = Decimal(str(tx.quantity))
+        if tx.kind in movement_replay.KINDS or tx.price is None:
+            # Units only: no price was paid, so no money entered or left.
+            signed = quantity if tx.kind in {"buy", "move_in"} else -quantity
+            if asset.valuation_method == "market_price":
+                positions[asset.id] = positions.get(asset.id, Decimal("0")) + signed
+            else:
+                snapshot_ledger_trades.setdefault(asset.id, []).append((tx.date, signed, Decimal("0")))
+            continue
         gross = quantity * Decimal(str(tx.price))
         fee = Decimal(str(tx.fee or 0))
         native_flow = gross + fee if tx.kind == "buy" else -(gross - fee)
@@ -1493,11 +1501,11 @@ async def _cash_flows(
                 )
         else:
             quantity = Decimal(str(tx.quantity))
-            signed = quantity if tx.kind == "buy" else -quantity
+            signed = quantity if tx.kind in {"buy", "move_in"} else -quantity
             held += signed
             if tx.date in pending_at_exit.get(asset.id, ()):
                 cost = pending_cost.get(asset.id, Decimal("0"))
-                pending_cost[asset.id] = cost + signed * Decimal(str(tx.price))
+                pending_cost[asset.id] = cost + signed * Decimal(str(tx.price or 0))
             else:
                 counted += signed
             if tx.kind == "sell":

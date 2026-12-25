@@ -260,8 +260,8 @@ def test_recompute_applies_a_split_before_the_trades_of_its_day():
 @pytest.mark.parametrize(
     "held,after,legacy_precision",
     [
-        ("10", "3.33333333", False),
-        ("20", "6.66666666", False),  # half-up would round this up
+        ("10", "3.333333333333333333", False),
+        ("20", "6.666666666666666666", False),  # half-up would round this up
         ("10", "3.333333", True),  # a pre-upgrade sale must still close the position
     ],
 )
@@ -381,20 +381,20 @@ async def test_add_buys_sets_units_average_and_cost_basis(session, test_workspac
 async def test_a_quantity_with_more_decimals_than_the_column_is_stored_rounded(
     session, test_workspace, market_asset
 ):
-    """The column keeps eight decimals. Rounding before the checks and the insert
+    """The column keeps eighteen decimals. Rounding before the checks and the insert
     means the ledger that was validated is the ledger that is stored, on any
     database."""
     await asset_transaction_service.add_transaction(
         session, market_asset.id, test_workspace.id,
         AssetTransactionCreate(
-            kind="buy", quantity=Decimal("0.123456785"), price=Decimal("20"),
+            kind="buy", quantity=Decimal("0.0000012345678901234567"), price=Decimal("20"),
             date=date(2026, 1, 1),
         ),
     )
     row = (await session.execute(select(AssetTransaction))).scalar_one()
-    assert row.quantity == Decimal("0.12345679")
+    assert row.quantity == Decimal("0.000001234567890123")
     await session.refresh(market_asset)
-    assert market_asset.units == Decimal("0.12345679")
+    assert market_asset.units == Decimal("0.000001234567890123")
 
 
 @pytest.mark.asyncio

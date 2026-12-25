@@ -115,7 +115,15 @@ def _split_lots(open_lots: list[dict[str, Any]], tx: AssetTransaction) -> list[d
     for lot in open_lots:
         cost = lot["quantity"] * lot["unit_price"] + carried
         before += lot["quantity"]
-        units = split_units(before, tx.old_units, tx.new_units) - after
+        units = (
+            split_units(
+                before,
+                tx.old_units,
+                tx.new_units,
+                legacy_precision=tx.legacy_quantity_precision,
+            )
+            - after
+        )
         after += units
         if not units:
             carried = cost

@@ -15,7 +15,7 @@ alone, so the average price moves by the inverse ratio (issue #944).
 import logging
 import uuid
 from datetime import date, datetime, timezone
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Optional
 
 from fastapi import HTTPException, status
@@ -23,7 +23,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.app_clock import app_timezone, app_today
-from app.models.asset import ASSET_PRICE_DECIMALS, ASSET_QUANTITY_DECIMALS, Asset
+from app.models.asset import ASSET_QUANTITY_DECIMALS, Asset
+from app.models.asset_group import AssetGroup
 from app.models.asset_transaction import AssetTransaction
 from app.providers.market_price import MarketPriceProvider, get_market_price_provider
 from app.schemas.asset import (
@@ -58,14 +59,15 @@ LEDGER_KINDS = frozenset(_VALID_KINDS | MOVEMENT_KINDS)
 # side past this is a typo.
 _MAX_SPLIT_UNITS = 1_000_000
 
-# The most assets.units (Numeric(17, 8)) and asset_values.amount (Numeric(15, 6)) can hold.
-_MAX_STORED_UNITS = Decimal("999999999.99999999")
+# The most assets.units, assets.average_price and asset_transactions.quantity
+# hold: all are Numeric(38, 18).
+_MAX_STORED_UNITS = Decimal("99999999999999999999.999999999999999999")
+# The most asset_values.amount can hold: it is Numeric(19, 6).
 _MAX_STORED_VALUE = Decimal("999999999.999999")
-# The most assets.average_price can hold: it is Numeric(18, 6).
-_MAX_STORED_PRICE = Decimal("999999999999.999999")
-# The most asset_transactions.quantity holds, Numeric(20, 8). A number
-# past it cannot even be rounded to the column's scale.
-_MAX_QUANTITY = Decimal("999999999999.99999999")
+_MAX_QUANTITY = _MAX_STORED_UNITS
+
+# The scale of asset_transactions.price and assets.average_price.
+LEDGER_PRICE_DECIMALS = 18
 
 _TOO_LARGE_DETAIL = (
     "This would leave the holding too large to store. "
@@ -80,6 +82,8 @@ def _d(value) -> Decimal:
 # PostgreSQL would round excess decimals on insert. Check the ledger with
 # the same quantity that the database will store.
 _QUANTITY_QUANTUM = Decimal(1).scaleb(-ASSET_QUANTITY_DECIMALS)
+# Room for every digit of a Numeric(38, 18): the default context keeps 28.
+_STORED_DIGITS = 40
 
 
 def fmt_units(value: Decimal) -> str:
@@ -104,7 +108,8 @@ def stored_quantity(value: Decimal) -> Decimal:
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=_TOO_LARGE_DETAIL,
         )
-    return value.quantize(_QUANTITY_QUANTUM, rounding=ROUND_HALF_UP)
+    with localcontext(prec=_STORED_DIGITS):
+        return value.quantize(_QUANTITY_QUANTUM, rounding=ROUND_HALF_UP)
 
 
 def _created(tx: AssetTransaction) -> datetime:
@@ -154,11 +159,24 @@ def _recompute(
 ) -> dict:
     """Replay a holding's ledger in date order → derived position.
 
-    Returns units (current quantity), average_price (per unit, None when flat),
-    cost_basis (of held units), realized_gain, first_buy/last_sell dates, and
-    what the sells covered: sold_units (in the units held after later splits),
-    gross_sales (price x quantity), sale_proceeds (net of sell fees) and
-    sold_cost (average cost of the units sold).
+    Returns units (negative for a written option), average_price (per unit,
+    None when flat), cost_basis (of the held units — negative for a written
+    option, where it is a credit received rather than a cost), realized_gain,
+    first_open/last_close dates, and realized_events — the per-closing
+    (date, gain) pairs the cumulative figure is made of, so a caller can
+    restrict the gain to a tax year.
+
+    It also returns what the closings covered: sold_units (in the units held
+    after later splits), gross_sales (price x quantity), sale_proceeds (net of
+    fees) and sold_cost (average cost of the units closed). Closing a written
+    option is a buy, so there the premium is the sale and the buy-back the cost.
+
+    `asset_type` carries the two ways an option contract differs: a unit is a
+    hundred shares, so cost and average are per *contract* against a price the
+    broker quotes per share; and the position may run negative, because
+    writing a contract is a position rather than an over-sell. Every other
+    asset class multiplies by one and is refused a negative position, which is
+    what makes this identical to the buy-and-hold replay it replaces.
     """
     if any(tx.kind in {"move_in", "move_out", "fee"} for tx in transactions):
         from app.services.movement_replay import replay
@@ -169,34 +187,16 @@ def _recompute(
     qty = Decimal("0")
     cost = Decimal("0")
     realized = Decimal("0")
-    first_buy: Optional[date] = None
-    last_sell: Optional[date] = None
+    realized_events: list[tuple[date, Decimal]] = []
+    first_open: Optional[date] = None
+    last_close: Optional[date] = None
     sold_units = Decimal("0")
     gross_sales = Decimal("0")
     proceeds = Decimal("0")
     sold_cost = Decimal("0")
 
     for tx in txs:
-        q = _d(tx.quantity)
-        p = _d(tx.price)
-        fee = _d(tx.fee)
-        if tx.kind == "buy":
-            cost += q * p + fee
-            qty += q
-            if first_buy is None:
-                first_buy = tx.date
-        elif tx.kind == "sell":
-            avg = (cost / qty) if qty > 0 else Decimal("0")
-            sell_qty = q if q <= qty else qty  # clamp oversell defensively
-            realized += (p - avg) * sell_qty - fee
-            cost -= avg * sell_qty
-            qty -= sell_qty
-            last_sell = tx.date
-            sold_units += sell_qty
-            gross_sales += p * sell_qty
-            proceeds += p * sell_qty - fee
-            sold_cost += avg * sell_qty
-        elif tx.kind == "split":
+        if tx.kind == "split":
             # A split changes how many units there are, not what they cost: the
             # cost basis and realized gain stay, so the average price moves by
             # the inverse ratio. It closes and opens nothing.
@@ -204,14 +204,53 @@ def _recompute(
             # Exact, so per-unit prices of earlier sells land on the new scale.
             assert tx.old_units is not None and tx.new_units is not None
             sold_units = sold_units * _d(tx.new_units) / _d(tx.old_units)
+            continue
+        q = _d(tx.quantity)
+        p = _d(tx.price) * multiplier
+        fee = _d(tx.fee)
+        signed = q if tx.kind == "buy" else -q
+        closing, opening = _split_trade(signed, qty, allow_short=allow_short)
+        traded = closing + opening
+        # Split in the proportion each half was of the trade. A sell the clamp
+        # swallowed whole traded nothing and still cost its fee.
+        fee_close = fee if traded == 0 else fee * closing / traded
+
+        if closing or traded == 0:
+            side = Decimal("1") if qty > 0 else Decimal("-1")
+            avg = (cost / qty) if qty else Decimal("0")
+            # Long: sold above average. Short: bought back below the premium.
+            gain = side * (p - avg) * closing - fee_close
+            realized += gain
+            realized_events.append((tx.date, gain))
+            sold_units += closing
+            if side < 0 and closing:
+                gross_sales += avg * closing
+                proceeds += avg * closing
+                sold_cost += p * closing + fee_close
+            else:
+                gross_sales += p * closing
+                proceeds += p * closing - fee_close
+                sold_cost += avg * closing
+            cost -= side * avg * closing
+            qty -= side * closing
+            last_close = tx.date
+        if opening:
+            side = Decimal("1") if signed > 0 else Decimal("-1")
+            # A written contract opens for a credit, so its cost is negative
+            # and the fee eats into it from the same side a buy's fee adds to.
+            cost += side * opening * p + (fee - fee_close)
+            qty += side * opening
+            if first_open is None:
+                first_open = tx.date
 
     return {
         "units": qty,
         "average_price": (cost / qty) if qty else None,
         "cost_basis": cost if qty else Decimal("0"),
         "realized_gain": realized,
-        "first_buy": first_buy,
-        "last_sell": last_sell,
+        "realized_events": realized_events,
+        "first_open": first_open,
+        "last_close": last_close,
         "sold_units": sold_units,
         "gross_sales": gross_sales,
         "sale_proceeds": proceeds,
@@ -220,22 +259,25 @@ def _recompute(
 
 
 def closed_position(
-    transactions: list[AssetTransaction], realized_gain: Optional[Decimal] = None
+    transactions: list[AssetTransaction],
+    realized_gain: Decimal | None = None,
+    *,
+    asset_type: str | None = None,
 ) -> Optional[dict[str, Decimal]]:
     """What a closed holding's sold units cost and brought in, from its ledger.
 
-    None when nothing was sold. Per-unit prices are in the units held after the
-    last split, so a sell from before a split reads at the same scale as the rest.
+    None when nothing was sold, or when a reviewed movement left the cost of a
+    sale unknown. Per-unit prices are in the units held after the last split,
+    so a sell from before a split reads at the same scale as the rest.
     `sold_cost` is taken as proceeds minus `realized_gain`, the holding's stored
     one, so the three figures on screen add up to the cent; the average buy
     price comes from the unrounded cost, which a cent would skew on a fraction
-    of a unit. The stored gain is passed in rather than replayed: it was worked
-    out before the price column rounded the prices to six decimals, so a
-    replay of the stored prices can land a cent away from it.
+    of a unit. The stored gain is passed in rather than replayed: a gain stored
+    before the ledger was replayed again can be a cent away from a replay.
     """
-    pos = _recompute(transactions)
+    pos = _recompute(transactions, asset_type=asset_type)
     sold_units = pos["sold_units"]
-    if sold_units <= 0:
+    if sold_units <= 0 or pos["sold_cost"] is None:
         return None
     cent = Decimal("0.01")
     proceeds = pos["sale_proceeds"].quantize(cent, rounding=ROUND_HALF_UP)
@@ -243,15 +285,16 @@ def closed_position(
         realized_gain if realized_gain is not None else pos["realized_gain"]
     ).quantize(cent)
     cost = proceeds - realized
-    price = Decimal(1).scaleb(-ASSET_PRICE_DECIMALS)
-    return {
-        "average_buy_price": (pos["sold_cost"] / sold_units).quantize(price, rounding=ROUND_HALF_UP),
-        "average_sell_price": (pos["gross_sales"] / sold_units).quantize(
-            price, rounding=ROUND_HALF_UP
-        ),
-        "sold_cost": cost,
-        "sale_proceeds": proceeds,
-    }
+    price = Decimal(1).scaleb(-LEDGER_PRICE_DECIMALS)
+    with localcontext(prec=_STORED_DIGITS):
+        return {
+            "average_buy_price": (pos["sold_cost"] / sold_units).quantize(price, rounding=ROUND_HALF_UP),
+            "average_sell_price": (pos["gross_sales"] / sold_units).quantize(
+                price, rounding=ROUND_HALF_UP
+            ),
+            "sold_cost": cost,
+            "sale_proceeds": proceeds,
+        }
 
 
 def _detect_oversell(
@@ -337,7 +380,9 @@ async def _reload_transaction(
     return result.scalar_one_or_none()
 
 
-def _raise_if_oversell(transactions: list[AssetTransaction]) -> None:
+def _raise_if_oversell(
+    transactions: list[AssetTransaction], *, asset_type: Optional[str] = None
+) -> None:
     """Reject a ledger that would drive the position negative (no shorting).
 
     Checked in-memory on the prospective ledger before any insert, so a
@@ -391,12 +436,18 @@ def too_large_to_store(transactions: list[AssetTransaction], asset: Asset) -> bo
     say so while saving. A quote from before a split is never stored against
     the new quantity, so it doesn't count.
     """
-    position = _recompute(transactions)
-    units = position["units"]
-    value = Decimal("0") if _quote_predates_a_split(asset, transactions) else units * _d(asset.last_price)
+    position = _recompute(transactions, asset_type=asset.type)
+    # Magnitudes, because a written option holds a negative position.
+    units = abs(position["units"])
+    value = (
+        Decimal("0")
+        if _quote_predates_a_split(asset, transactions)
+        else units * _d(asset.last_price) * multiplier_for(asset.type)
+    )
     return (
-        units > _MAX_STORED_UNITS or value > _MAX_STORED_VALUE
-        or _d(position["average_price"]) > _MAX_STORED_PRICE
+        units > _MAX_STORED_UNITS
+        or value > _MAX_STORED_VALUE
+        or abs(_d(position["average_price"])) > _MAX_STORED_UNITS
     )
 
 
@@ -512,6 +563,9 @@ async def recompute_and_cache(
     trades match it only within a tolerance, and the holding and today's value
     both take the provider's count.
     """
+    from app.services.movement_replay import KINDS
+    from app.services.owned_transfer_service import prepare_replay
+    await prepare_replay(session, asset.workspace_id, if_movements=True)
     keeps_units = asset.connection_id is not None and not from_sync and bool(asset.units)
     reported_units = asset.units
     result = await session.execute(
@@ -543,9 +597,11 @@ async def recompute_and_cache(
         # Re-opened position (or still open): clear any prior full-exit marker.
         asset.sell_date = None
         asset.sell_price = None
-    elif not keeps_units and txs and pos["last_sell"] is not None:
-        # Fully exited — mark sold so it drops out of the active portfolio.
-        asset.sell_date = pos["last_sell"]
+    elif not keeps_units and txs and pos["last_close"] is not None:
+        # Fully exited — mark sold so it drops out of the active portfolio. The
+        # trade that closes a written contract is a buy, so this is the date
+        # the position went flat, not the date of the last sell.
+        asset.sell_date = pos["last_close"]
 
     # Keep today's chart point in step with the new quantity. A quote from before
     # a split is per pre-split unit, so it waits for the next refresh instead.
@@ -667,6 +723,92 @@ async def list_workspace_transactions(
     return [_tx_to_read(tx, asset) for tx, asset in result.all()]
 
 
+async def reportable_gain(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    *,
+    start: Optional[date] = None,
+    end: Optional[date] = None,
+) -> dict:
+    """Reportable Gain for a workspace: the Realised Gain arising in Taxable
+    Wallets, and nothing else. The only gain figure a tax calculation may
+    consume (CONTEXT.md).
+
+    `start`/`end` bound the sell dates (end exclusive) so a tax year can be
+    asked for; the whole ledger is replayed regardless, because the average
+    cost a sell books against depends on every buy before it.
+
+    `non_reportable_gain` is the rest of the Realised Gain — tax-advantaged
+    wallets, `other`, and holdings sitting in no wallet — reported so a caller
+    can say what it left out instead of silently dropping it.
+
+    Tax character is read from the wallet a holding sits in *now*, so moving a
+    holding between wallets re-characterises gains already closed in earlier
+    years. Fixing that needs the wallet a trade happened in, which the ledger
+    does not record.
+    """
+    from app.services.owned_transfer_service import prepare_replay
+    await prepare_replay(session, workspace_id, if_movements=True)
+    rows = (
+        await session.execute(
+            select(AssetTransaction, AssetGroup.tax_treatment, Asset.type)
+            .join(Asset, AssetTransaction.asset_id == Asset.id)
+            .outerjoin(
+                AssetGroup,
+                (Asset.group_id == AssetGroup.id)
+                & (AssetGroup.workspace_id == workspace_id),
+            )
+            .where(AssetTransaction.workspace_id == workspace_id)
+        )
+    ).all()
+
+    ledgers: dict[uuid.UUID, list[AssetTransaction]] = {}
+    treatments: dict[uuid.UUID, Optional[str]] = {}
+    types: dict[uuid.UUID, Optional[str]] = {}
+    for tx, treatment, asset_type in rows:
+        ledgers.setdefault(tx.asset_id, []).append(tx)
+        treatments[tx.asset_id] = treatment
+        types[tx.asset_id] = asset_type
+
+    reportable = Decimal("0")
+    non_reportable = Decimal("0")
+    complete = non_reportable_complete = True
+    for asset_id, txs in ledgers.items():
+        position = _recompute(txs, asset_type=types[asset_id])
+        incomplete = not position.get("settlement_complete", True) or any(
+            g is None and (start is None or d >= start) and (end is None or d < end)
+            for d, g in position["realized_events"]
+        )
+        if incomplete:
+            if treatments[asset_id] in REPORTABLE_TAX_TREATMENTS:
+                complete = False
+            else:
+                non_reportable_complete = False
+        gain = sum(
+            (
+                g
+                for d, g in position["realized_events"]
+                if g is not None and (start is None or d >= start) and (end is None or d < end)
+            ),
+            Decimal("0"),
+        )
+        if treatments[asset_id] in REPORTABLE_TAX_TREATMENTS:
+            reportable += gain
+        else:
+            non_reportable += gain
+
+    return {
+        "reportable_gain": float(reportable.quantize(Decimal("0.01"))) if complete else None,
+        "known_reportable_gain": float(reportable.quantize(Decimal("0.01"))),
+        "basis_complete": complete,
+        "non_reportable_gain": float(non_reportable.quantize(Decimal("0.01"))) if non_reportable_complete else None,
+        "known_non_reportable_gain": float(non_reportable.quantize(Decimal("0.01"))),
+        "non_reportable_basis_complete": non_reportable_complete,
+        "start": start.isoformat() if start else None,
+        "end": end.isoformat() if end else None,
+    }
+
+
 def split_ratio_in_range(old_units: Optional[int], new_units: Optional[int]) -> bool:
     """Both sides of a split are whole numbers from 1 to `_MAX_SPLIT_UNITS`."""
     return (
@@ -675,8 +817,6 @@ def split_ratio_in_range(old_units: Optional[int], new_units: Optional[int]) -> 
         and 0 < old_units <= _MAX_SPLIT_UNITS
         and 0 < new_units <= _MAX_SPLIT_UNITS
     )
-
-
 def _validate(
     kind: str,
     quantity: Optional[Decimal],
@@ -734,6 +874,8 @@ async def add_transaction(
     workspace_id: uuid.UUID,
     data: AssetTransactionCreate,
 ) -> Optional[AssetRead]:
+    from app.services.owned_transfer_service import guard_asset_mutation
+    await guard_asset_mutation(session, workspace_id, {asset_id}, before_date=data.date)
     asset = await _lock_asset(session, asset_id, workspace_id)
     if asset is None:
         return None
@@ -796,6 +938,10 @@ async def update_transaction(
     tx = result.scalar_one_or_none()
     if tx is None:
         return None
+    from app.services.owned_transfer_service import guard_asset_mutation
+    await guard_asset_mutation(
+        session, workspace_id, {tx.asset_id}, transaction_ids={tx.id}, before_date=min(tx.date, data.date or tx.date)
+    )
     # Resolve and lock the holding before anything is read off the row or
     # mutated: a buy this request only adds a note to may have been edited down
     # to fewer units while it waited, and the checks below have to see the units
@@ -832,15 +978,6 @@ async def update_transaction(
                 "Delete it and add a new entry."
             ),
         )
-    # Resolve the asset before mutating the row: bailing out after the
-    # setattr loop would leave the edits pending in the session, so a later
-    # commit in the same request would persist an update we reported failed.
-    # It also carries the asset class, which decides whether a negative
-    # position is a written contract or an over-sell.
-    asset = await _load_asset(session, tx.asset_id, workspace_id)
-    if asset is None:
-        return None
-
     # Validate the prospective ledger before mutating the row — editing a buy
     # down or a sell up could drive the position negative.
     edited = AssetTransaction(
@@ -865,7 +1002,7 @@ async def update_transaction(
         _raise_if_split_in_future(edited.date)
         _raise_if_movements_in_ledger(others)
         _raise_if_nothing_held_before(others, edited.date)
-    _raise_if_oversell(others + [edited])
+    _raise_if_oversell(others + [edited], asset_type=asset.type)
     _raise_if_too_large_to_store(others + [edited], asset)
     if kind == "split":
         # These stay 0 on a split; validation let through a null, which the
@@ -893,6 +1030,8 @@ async def delete_transaction(
     tx = result.scalar_one_or_none()
     if tx is None:
         return None
+    from app.services.owned_transfer_service import guard_asset_mutation
+    await guard_asset_mutation(session, workspace_id, {tx.asset_id}, transaction_ids={tx.id}, before_date=tx.date)
     # Asset lock first, as in update_transaction and delete_asset: the delete
     # of the entry flushes after it, never before.
     asset = await _lock_asset(session, tx.asset_id, workspace_id)
@@ -908,7 +1047,7 @@ async def delete_transaction(
     others = [t for t in await _load_txs(session, tx.asset_id, refresh=True) if t.id != tx.id]
     # The recompute would clamp a sell that needed the entry's units, which
     # changes the realized gain and can close the holding.
-    if tx.kind in ("buy", "split") and _detect_oversell(others) is not None:
+    if tx.kind in ("buy", "split") and _detect_oversell(others, asset_type=asset.type) is not None:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=(

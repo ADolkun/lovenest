@@ -420,7 +420,11 @@ def _ownership_reasons(state: dict[str, Any], ownership_id: UUID, asset_id: UUID
 
 def movement_key(state: dict[str, Any], leg_id: UUID) -> str:
     _, _, item = _facts(state, leg_id)
-    return physical_movement_key(item) or _digest(["unresolved-leg", str(leg_id)])
+    return physical_movement_key(item) or unresolved_leg_key(leg_id)
+
+
+def unresolved_leg_key(leg_id: UUID | str) -> str:
+    return _digest(["unresolved-leg", str(leg_id)])
 
 
 def physical_movement_key(item: dict[str, Any]) -> str | None:
@@ -516,7 +520,7 @@ def movement_read(state: dict[str, Any], leg_id: UUID) -> MovementRead:
     )
 
 
-def _tx_fingerprint(tx: AssetTransaction) -> str:
+def transaction_fingerprint(tx: AssetTransaction) -> str:
     return _digest(
         [
             str(tx.id),
@@ -575,7 +579,7 @@ def _qualify(state: dict[str, Any]) -> None:
             qualification[row.id]["missing_links"].append("source_history_changed")
         for key, expected in row.payload.get("dependency_transactions", {}).items():
             tx = state["transactions"].get(uuid.UUID(key))
-            if tx is None or _tx_fingerprint(tx) != expected:
+            if tx is None or transaction_fingerprint(tx) != expected:
                 qualification[row.id]["basis_complete"] = False
                 qualification[row.id]["missing_links"].append("acquisition_source_changed")
                 qualification[row.id]["invalid_root_transaction_ids"].append(key)
@@ -1142,7 +1146,7 @@ async def _write_application(
         "request": MovementPreviewRequest(**selection.model_dump(), ordering_reviewed=ordering_reviewed).model_dump(
             mode="json"
         ),
-        "dependency_transactions": {str(tx.id): _tx_fingerprint(tx) for tx in prefix},
+        "dependency_transactions": {str(tx.id): transaction_fingerprint(tx) for tx in prefix},
         "selected_lots": _json(lots),
         "acquisition_observations": acquisition_observations,
         "parent_applications": sorted(parents),
@@ -1238,10 +1242,12 @@ async def qualify_asset_reads(
                         "gain_loss": None,
                         "gain_loss_primary": None,
                         "realized_gain": None,
+                        "sold_cost": None,
+                        "average_buy_price": None,
                     }
                 )
             elif effect.realized_gain is None:
-                shown = read.model_copy(update={"realized_gain": None})
+                shown = read.model_copy(update={"realized_gain": None, "sold_cost": None, "average_buy_price": None})
         result.append(shown)
     return result
 

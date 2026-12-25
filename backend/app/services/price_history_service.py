@@ -134,7 +134,7 @@ class Shares:
             splits_on.setdefault(d, []).append((old_units, new_units, legacy))
         traded_on: dict[date, Decimal] = {}
         for d, kind, quantity, _ in trades:
-            traded_on[d] = traded_on.get(d, Decimal(0)) + (quantity if kind == "buy" else -quantity)
+            traded_on[d] = traded_on.get(d, Decimal(0)) + (quantity if kind in {"buy", "move_in"} else -quantity)
         self.splits = [(d, Decimal(new) / Decimal(old)) for d, old, new, _ in splits if old]
         self._days: list[date] = []
         self._held: list[Decimal] = []
@@ -600,7 +600,7 @@ async def _load(
         trades, splits = ledgers[aid]
         if kind == "split":
             splits.append((d, old_units, new_units, bool(legacy)))
-        elif kind in ("buy", "sell"):
+        else:
             trades.append((d, kind, Decimal(str(qty)), Decimal(str(price)) if price is not None else None))
     return points, ledgers, provider_rows
 
