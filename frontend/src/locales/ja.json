@@ -5731,5 +5731,8 @@
     "lastCharge": "最終請求: {{amount}}",
     "habitsHint": "同じ店での頻繁な支出（金額は毎回異なる）。",
     "onlyActive": "有効のみ"
+  },
+  "evidence": {
+    "standaloneWarning": "単独インポートは注文をそのまま反映します。このモードを使う前に、ソース確認で API・CSV・ロットの重複する証跡を確認してください。"
   }
 }

@@ -6125,5 +6125,8 @@
     "lastCharge": "Ultimo addebito: {{amount}}",
     "habitsHint": "Spese frequenti nello stesso posto, importi variabili.",
     "onlyActive": "Solo attive"
+  },
+  "evidence": {
+    "standaloneWarning": "Le importazioni autonome applicano gli ordini direttamente. Prima di usare questa modalità, controlla in Revisione delle fonti le prove sovrapposte di API, CSV e lotti."
   }
 }

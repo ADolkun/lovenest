@@ -6097,5 +6097,8 @@
     "lastCharge": "最近一次扣费：{{amount}}",
     "habitsHint": "在同一处频繁消费，金额不固定。",
     "onlyActive": "仅显示有效"
+  },
+  "evidence": {
+    "standaloneWarning": "独立导入会直接应用订单。使用此模式前，请在来源审核中检查 API、CSV 与批次中重叠的凭证。"
   }
 }

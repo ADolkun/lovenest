@@ -6152,7 +6152,8 @@
       "quantity_role": "Quantity role",
       "fee_payer": "Fee payer",
       "fee_semantics": "Fee semantics"
-    }
+    },
+    "standaloneWarning": "Standalone imports apply orders directly. Review overlapping API, CSV and lot evidence in Source review before using this mode."
   },
   "balanceExplanation": {
     "title": "Balance details",
