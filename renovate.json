@@ -56,6 +56,12 @@
       "enabled": false
     },
     {
+      "description": "fastapi-users-db-sqlalchemy, the newest being 7.0.0, requires sqlalchemy <2.1, so uv cannot lock 2.1. Lift when it allows 2.1.",
+      "matchManagers": ["pep621"],
+      "matchPackageNames": ["sqlalchemy"],
+      "allowedVersions": "<2.1"
+    },
+    {
       "description": "Keep uv aligned across setup-uv, Docker images and the lock script",
       "matchPackageNames": ["uv", "uv_build", "astral-sh/uv", "ghcr.io/astral-sh/uv"],
       "groupName": "uv"
