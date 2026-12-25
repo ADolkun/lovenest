@@ -106,8 +106,8 @@ commit-msg:
       fail_text: "Reword the message as named above, or fix the git config key standards.commit-msg-check."
 
 pre-push:
-  # `check` runs doc-check. The generated command repeats it, and lefthook skips it on a branch equal to its upstream.
-  commands:
+  # `check` runs doc-check, and the generated script would run it a second time.
+  scripts:
     stack-intel-doc-check:
       skip: true
   jobs:
@@ -137,7 +137,7 @@ post-rewrite:
       run: out=$(tools/dev/sync-deps.sh post-rewrite {0} 2>&1) || { printf '%s\n' "$out"; exit 1; }
 
 pre-commit:
-  # The job itself is in .stack-intel/lefthook.yml, which `stack-intel init` rewrites,
+  # The job itself is in .stack-intel/lefthook.yml, which `stack-intel init` writes,
   # so only its message is here. `lefthook validate` refuses an entry without `run`.
   commands:
     stack-intel-doc-impact:
