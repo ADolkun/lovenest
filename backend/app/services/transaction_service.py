@@ -117,13 +117,13 @@ from app.services._query_filters import (
     counts_as_spending,
     is_income,
     is_money_back,
+    load_pnl_facts,
+    part_pnl_direction,
     others_in_stamp,
     share_by_line,
-    pnl_direction,
     CATEGORY_LINE,
     any_line_in,
     any_unmapped_pnl_line,
-    category_counts_as_pnl,
     counts_as_pnl,
     counts_as_user_pnl_row,
     in_bill_window,
@@ -1563,6 +1563,9 @@ async def get_transactions(
             # setattr so the model doesn't need to declare it.
             setattr(tx, "settled_by", settled_by.get(tx.id, []))
 
+        if user_pnl_only:
+            await load_pnl_facts(session, transactions)
+
         if filter_category_ids:
             # The part of each split row inside the filter, so a drill-down
             # footer computed from the rows matches the report it came from.
@@ -1599,12 +1602,9 @@ async def get_transactions(
                     (
                         Decimal(str(line.amount))
                         for line in tx.category_lines
-                        if category_counts_as_pnl(line.category)
+                        if (side := part_pnl_direction(tx, line.category))
                         # A card's own list counts only the lines on its side.
-                        and (
-                            total_side is None
-                            or pnl_direction(tx.type, line.category) == total_side
-                        )
+                        and total_side in (None, side)
                     ),
                     Decimal("0"),
                 )
@@ -1749,13 +1749,13 @@ def _tag_settled_lines(
         if not settlements or tx.type != "credit" or tx.matched_amount is None:
             continue
         lines = [
-            (line.category_id, Decimal(str(line.amount)), category_counts_as_pnl(line.category))
+            (line.category_id, Decimal(str(line.amount)), part_pnl_direction(tx, line.category) is not None)
             for line in tx.category_lines or ()
         ]
         listed = {
             line.category_id
             for line in tx.category_lines or ()
-            if pnl_direction(tx.type, line.category) == direction
+            if part_pnl_direction(tx, line.category) == direction
             and (category_ids is None or line.category_id in category_ids)
         }
 
