@@ -22,6 +22,44 @@ from app.core.database import Base
 
 SWITCH = "SUITE_DATABASE"
 
+_SQLITE_FUNCTION = "registers a SQL function on a SQLite connection"
+_CASCADE = "reads a cascade: foreign keys are off here, and SQLite's create_all installs triggers in their place"
+_NAIVE_TIME = "compares a stored time with a naive one, which only SQLite returns"
+_ONE_CONNECTION = "opens a second session over its own open transaction, and SQLite shares one connection"
+_TEXT_IN_INTEGER = "writes text into an integer column, which only SQLite takes"
+# Not strict: either order is a pass.
+_TIE = "reads two rows of one date ordered by date alone"
+_OVERFLOW = "upstream's bug: the row is flushed before its size check, so PostgreSQL answers numeric field overflow"
+
+# Upstream's tests that cannot pass here. Strict, so one that starts passing fails the run and leaves the list.
+_IMPORT = "tests/test_asset_import_service.py::"
+_TRADE = "tests/test_asset_transaction_service.py::"
+_CONNECTIONS = "tests/test_connections_api.py::"
+_DASHBOARD = "tests/test_dashboard_service_coverage.py::"
+FAILS_ON_POSTGRES = {
+    f"{_IMPORT}test_a_row_that_would_overflow_the_holding_is_refused[rows0]": _OVERFLOW,
+    f"{_IMPORT}test_a_row_that_would_overflow_the_holding_is_refused[rows1]": _OVERFLOW,
+    f"{_IMPORT}test_undo_is_refused_when_the_position_left_would_be_too_large": _OVERFLOW,
+    f"{_IMPORT}test_a_distinct_order_at_a_converted_rows_price_is_imported": _TIE,
+    f"{_TRADE}test_a_reverse_split_that_lifts_the_average_past_its_column_is_refused": _OVERFLOW,
+    f"{_TRADE}test_a_split_after_the_last_quote_stores_no_price_for_today": _NAIVE_TIME,
+    f"{_TRADE}test_the_refresh_skips_a_close_from_before_the_split": _NAIVE_TIME,
+    f"{_TRADE}test_the_refresh_reads_split_dates_after_locking_the_holdings": _NAIVE_TIME,
+    f"{_TRADE}test_the_single_refresh_skips_a_close_from_before_the_split": _NAIVE_TIME,
+    f"{_TRADE}test_the_single_refresh_survives_a_failed_close_lookup": _NAIVE_TIME,
+    f"{_TRADE}test_the_refresh_fallback_skips_a_quote_on_the_split_day": _NAIVE_TIME,
+    f"{_TRADE}test_a_trade_without_splits_updates_today_but_not_the_quote_time": _NAIVE_TIME,
+    f"{_CONNECTIONS}test_sync_connection_rate_limited_after_mid_sync_delete_returns_404": _ONE_CONNECTION,
+    f"{_CONNECTIONS}test_oauth_callback_suspended_workspace_returns_403": _ONE_CONNECTION,
+    "tests/test_connection_service.py::test_sync_connection_enable_banking_keeps_hold_without_evidence"
+    "[invoice-allocated]": _TEXT_IN_INTEGER,
+    "tests/test_dashboard_service.py::test_spending_and_trend_keep_closed_account_history": _SQLITE_FUNCTION,
+    f"{_DASHBOARD}test_dashboard_projects_pending_owner_share_only": _SQLITE_FUNCTION,
+    f"{_DASHBOARD}test_monthly_trend": _SQLITE_FUNCTION,
+    "tests/test_mortgage_payments_api.py::test_deleting_payment_removes_its_principal_entry": _CASCADE,
+    "tests/test_reimbursement_service.py::test_deleting_a_row_removes_its_allocations": _CASCADE,
+}
+
 
 def server_url() -> URL | None:
     wanted = os.environ.get(SWITCH, "")
@@ -88,10 +126,20 @@ def use(conftest: dict[str, object]) -> None:
     async def clean_db() -> None:
         await _script(engine, _EMPTY)
 
+    @pytest.fixture(autouse=True)
+    def known_failure_on_postgres(request: pytest.FixtureRequest) -> None:
+        if reason := FAILS_ON_POSTGRES.get(request.node.nodeid):
+            request.applymarker(pytest.mark.xfail(reason=reason, strict=reason != _TIE))
+
     sessions = conftest["TestSessionLocal"]
     assert isinstance(sessions, async_sessionmaker)
     sessions.configure(bind=engine)
-    conftest.update(engine=engine, setup_database=setup_database, clean_db=clean_db)
+    conftest.update(
+        engine=engine,
+        setup_database=setup_database,
+        clean_db=clean_db,
+        _known_failure_on_postgres=known_failure_on_postgres,
+    )
 
 
 def use_in_sweep(conftest: dict[str, object]) -> None:

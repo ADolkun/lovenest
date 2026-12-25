@@ -48,7 +48,7 @@ class AllowlistTests(unittest.TestCase):
         self.git("commit", "-qm", "files")
 
     def check(self, entries: str) -> subprocess.CompletedProcess[str]:
-        self.write("frontend/src/test/network-allowlist.ts", f"export const networkAllowlist = {{{entries}}}\n")
+        self.write("frontend/src/test/network-allowlist.ts", f"export const networkAllowlist = {{\n{entries}\n}}\n")
         return subprocess.run(
             [sys.executable, "-I", str(self.root / "tools/checks/network_allowlist.py")],
             cwd=self.root,
@@ -58,23 +58,33 @@ class AllowlistTests(unittest.TestCase):
         )
 
     def test_an_upstream_test_may_be_listed(self) -> None:
-        result = self.check(f"'{THEIRS}': 'why'")
-        self.assertEqual(result.returncode, 0, result.stderr)
+        for value in ("'why'", "WHY_CONSTANT", '"it asks for a row\'s groups"'):
+            with self.subTest(value=value):
+                result = self.check(f"  // a comment\n  '{THEIRS}': {value},")
+                self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_a_test_of_ours_or_a_missing_one_is_refused_however_it_is_quoted(self) -> None:
-        for name in (OURS, "src/pages/gone.test.tsx"):
-            for quote in ("'", '"', "`"):
+    def test_a_test_of_ours_or_a_missing_one_is_refused(self) -> None:
+        for name in (OURS, "src/pages/gone.test.tsx", "src/pages/gone.spec.tsx"):
+            for quote in ("'", '"'):
                 with self.subTest(name=name, quote=quote):
-                    result = self.check(f"'{THEIRS}': 'why', [{quote}{name}{quote}]: 'why'")
+                    result = self.check(f"  '{THEIRS}': 'why',\n  {quote}{name}{quote}: 'why',")
                     self.assertEqual(result.returncode, 1)
                     self.assertIn(name, result.stderr)
 
     def test_a_list_it_cannot_read_fails(self) -> None:
-        self.assertEqual(self.check("").returncode, 2)
+        for extra in (
+            "",
+            "  ['src/pages/' + 'ours.test.ts']: 'why',",
+            "  ...more,",
+            f"  '{THEIRS}': 'why', '{OURS}': 'why',",
+        ):
+            with self.subTest(extra=extra):
+                entries = f"  '{THEIRS}': 'why',\n{extra}" if extra else ""
+                self.assertEqual(self.check(entries).returncode, 2)
 
     def test_missing_upstream_mirror_fails(self) -> None:
         self.git("update-ref", "-d", "refs/remotes/origin/main")
-        result = self.check(f"'{THEIRS}': 'why'")
+        result = self.check(f"  '{THEIRS}': 'why',")
         self.assertEqual(result.returncode, 2)
         self.assertIn("git fetch", result.stderr)
 

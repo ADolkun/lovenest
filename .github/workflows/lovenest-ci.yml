@@ -165,11 +165,15 @@ jobs:
   # The app runs on PostgreSQL and the suite on SQLite: the contract sweep and the
   # tests only this fork has run again where their queries really run.
   backend-postgres:
-    name: Backend tests on PostgreSQL
+    name: Backend tests on PostgreSQL (${{ matrix.shard }})
     needs: changes
     if: needs.changes.outputs.backend != 'false'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     services:
       postgres:
         image: pgvector/pgvector:pg18
@@ -219,14 +223,17 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked --group dev
 
-      # `*_postgres.py` files already run on PostgreSQL in the backend-tests job.
-      - name: Run the sweep and the fork's tests on PostgreSQL
+      # Every file we added a test to, upstream's too. `*_postgres.py` files already
+      # run on PostgreSQL in the backend-tests job.
+      - name: Run the sweep and the tests we wrote or changed on PostgreSQL
         env:
           SUITE_DATABASE: postgres
           POSTGRES_TEST_URL: postgresql+asyncpg://securo_test:securo_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/securo_test
           REDIS_TEST_URL: redis://127.0.0.1:${{ job.services.redis.ports['6379'] }}/0
+          PYTEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
         run: |
-          ours=$(git diff --no-renames --name-only --diff-filter=A --relative origin/main -- 'tests/test_*.py' ':!*_postgres.py')
+          ours=$(git diff --no-renames --name-only --diff-filter=AM --relative origin/main -- 'tests/test_*.py' ':!*_postgres.py')
+          [ -n "$ours" ] || { echo "Found no test file of ours." >&2; exit 1; }
           mapfile -t files <<<"$ours"
           uv run --no-sync pytest tests/api_contract "${files[@]}" -n auto --dist worksteal -ra -W error
 
@@ -383,42 +390,6 @@ jobs:
           LOVENEST_TEST_LEFTHOOK: ${{ github.workspace }}/tools/.venv/bin/lefthook
         run: python3 -I tools/deploy/test_deploy.py
 
-  stack-intel-verify:
-    name: Stack-intel verify
-    needs: changes
-    if: needs.changes.outputs.backend != 'false' || needs.changes.outputs.frontend != 'false'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 15
-
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.14.0"
-          enable-cache: true
-          save-cache: ${{ github.ref == 'refs/heads/lovenest' }}
-          cache-dependency-glob: |
-            backend/uv.lock
-
-      - name: Install backend dependencies
-        working-directory: backend
-        run: uv sync --locked
-
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "26"
-
-      - name: Set up stack-intel
-        run: uvx -p 3.14 'stack-intel[locked]@latest' setup
-
-      - name: Verify the analyzers
-        run: uvx -p 3.14 'stack-intel[locked]@latest' verify
-
   stack-intel-summary:
     name: Stack-intel summary
     needs: changes
@@ -544,6 +515,9 @@ jobs:
           (cd extras/tax && uv sync --locked)
           (cd frontend && npm ci --no-audit --no-fund)
 
+      - name: Set up stack-intel
+        run: uvx -p 3.14 'stack-intel[locked]@latest' setup
+
       # The token enables zizmor's online audits (impostor commits, known-vulnerable actions).
       - name: Check
         env:
@@ -564,7 +538,6 @@ jobs:
       - frontend-static
       - frontend-tests
       - dev-scripts
-      - stack-intel-verify
       - stack-intel-summary
       - helm
       - checks

@@ -11,6 +11,7 @@ import { afterAll, afterEach, type RunnerTestSuite } from 'vitest'
 import { networkAllowlist } from './network-allowlist'
 
 const BLOCKED = 'network blocked in tests'
+Reflect.set(globalThis, 'networkGuardInstalled', true)
 // Set while an already recorded request runs, so its socket is not recorded again.
 const recorded = new AsyncLocalStorage<boolean>()
 let pending: string[] = []

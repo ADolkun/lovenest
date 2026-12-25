@@ -76,6 +76,9 @@ check:
     - name: doc-check
       run: uvx -p 3.14 'stack-intel[locked]@latest' doc-check
       fail_text: "Update the docs or agent files named above."
+    - name: stack-intel-verify
+      run: uvx -p 3.14 'stack-intel[locked]@latest' verify
+      fail_text: "Fix what it names; `uvx -p 3.14 'stack-intel[locked]@latest' setup` provisions a new machine."
     # The fork's own workflows only: upstream's files are not ours to change, and
     # they would fail. List a new fork-only workflow in both jobs below.
     - name: zizmor

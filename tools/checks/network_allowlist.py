@@ -13,6 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 ALLOWLIST = ROOT / "frontend/src/test/network-allowlist.ts"
+ENTRY = r"""['"](src/[^'"]+\.(?:test|spec)\.tsx?)['"]: (?:[A-Z_]+|'[^'\\]*'|"[^"\\]*"),?"""
 NO_MIRROR = (
     "network_allowlist.py: no origin/main; get it with: "
     "git fetch https://github.com/ADolkun/lovenest.git main:refs/remotes/origin/main"
@@ -21,6 +22,16 @@ NO_MIRROR = (
 
 def git(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=False)  # noqa: S603, S607 -- fixed arguments, and git from PATH as in the other checks
+
+
+def listed(source: str) -> list[str] | None:
+    """The files the list names, or None unless each line of it is one entry: a key built in code would pass unseen."""
+    body = re.search(r"networkAllowlist[^=]*=\s*\{(.*?)\}", source, re.DOTALL)
+    if not body:
+        return None
+    lines = [line.strip() for line in body[1].splitlines()]
+    found = [re.fullmatch(ENTRY, line) for line in lines if line and not line.startswith("//")]
+    return [match[1] for match in found if match] if all(found) else None
 
 
 def main() -> int:
@@ -32,10 +43,10 @@ def main() -> int:
     done = git("ls-tree", "-r", "-z", "--name-only", base, "--", "frontend/src")
     done.check_returncode()
     theirs = set(done.stdout.split("\0"))
-    # Any quoting, so that a reformatted entry is not passed over.
-    entries = re.findall(r"""['"`](src/[^'"`]+\.test\.tsx?)['"`]""", ALLOWLIST.read_text(encoding="utf-8"))
+    entries = listed(ALLOWLIST.read_text(encoding="utf-8"))
     if not entries:
-        print("network_allowlist.py: read no entry from the allowlist", file=sys.stderr)  # noqa: T201 -- the check's answer to the person running it
+        unread = "network_allowlist.py: cannot read the allowlist: one 'src/...test.ts(x)': entry per line"
+        print(unread, file=sys.stderr)  # noqa: T201 -- the check's answer to the person running it
         return 2
     refused = sorted({entry for entry in entries if f"frontend/{entry}" not in theirs})
     if refused:

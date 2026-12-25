@@ -1,6 +1,9 @@
+import os
+
 import pytest
 
 from tests import pg_suite
+from tests.conftest import engine
 
 SERVER = "postgresql+asyncpg://user:secret@db.invalid:5432/tests"
 
@@ -42,3 +45,8 @@ def test_a_run_that_cannot_use_postgresql_is_refused(
 
     with pytest.raises(pytest.UsageError, match="POSTGRES_TEST_URL"):
         pg_suite.server_url()
+
+
+# Without conftest's call into pg_suite the run stays on SQLite and passes.
+def test_the_switch_moves_this_run() -> None:
+    assert engine.dialect.name == ("postgresql" if os.environ.get(pg_suite.SWITCH) else "sqlite")

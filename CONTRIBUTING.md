@@ -192,7 +192,7 @@ uncertain change detection runs both or fails the check. Every push to
 `lovenest` runs both full suites. The backend and frontend tests run split
 across parallel jobs (`PYTEST_SHARD=i/n` for pytest, `--shard=i/n` for Vitest);
 locally, run them whole. A `backend-postgres` job runs the contract sweep and the
-test files only this fork has on PostgreSQL (`SUITE_DATABASE=postgres` with
+test files this fork added or changed on PostgreSQL (`SUITE_DATABASE=postgres` with
 `POSTGRES_TEST_URL`). Reproduce the relevant checks locally before opening a
 PR; when changing CI selection, also run `python3 .github/ci/test_changes.py`
 from the repository root.

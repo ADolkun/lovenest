@@ -101,6 +101,9 @@ def walk(url: URL) -> list[str]:
         problems += [f"{revision}: {line}" for line in unexplained(differences, KEPT.get(revision, ()))]
         before = after
     command.upgrade(config, "head")
+    again, head = asyncio.run(_read(plain)), built[revisions[-1]]
+    problems += sorted([f"second upgrade: +{line}" for line in again - head])
+    problems += sorted([f"second upgrade: -{line}" for line in head - again])
     return problems
 
 
