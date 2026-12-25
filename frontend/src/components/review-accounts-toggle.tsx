@@ -25,11 +25,12 @@ export function ReviewAccountsToggle({
     <div className="flex items-start justify-between gap-4 rounded-lg border border-border p-3">
       <div className="space-y-1">
         <Label htmlFor={id}>{t('connections.reviewAccountsFirst')}</Label>
-        <p className="text-xs text-muted-foreground">{t('connections.reviewAccountsFirstHint')}</p>
+        <p id={`${id}-hint`} className="text-xs text-muted-foreground">{t('connections.reviewAccountsFirstHint')}</p>
       </div>
       <input
         id={id}
         type="checkbox"
+        aria-describedby={`${id}-hint`}
         checked={checked}
         onChange={(e) => onChange(e.target.checked)}
         disabled={disabled}

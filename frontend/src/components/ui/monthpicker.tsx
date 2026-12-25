@@ -1,7 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { Hint } from '@/components/ui/tooltip'
 import * as React from 'react'
-import { useTranslation } from 'react-i18next'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { format, type Locale } from 'date-fns'

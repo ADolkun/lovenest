@@ -1,6 +1,8 @@
-import { waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import { AxiosError, AxiosHeaders } from 'axios'
+import { Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, expect, it, vi } from 'vitest'
+import { markReviewOnConnect } from '@/lib/account-allowlist'
 import { renderWithProviders, t } from '@/test/utils'
 import OAuthCallbackPage from './oauth-callback'
 
@@ -67,4 +69,44 @@ it('shows the message of a coded refusal instead of "[object Object]"', async ()
   })
 
   await waitFor(() => expect(api.toastError).toHaveBeenCalledWith('The bank said no'))
+})
+
+function Accounts() {
+  return <div>Back to accounts{useLocation().search}</div>
+}
+
+function renderCallback() {
+  return renderWithProviders(
+    <Routes>
+      <Route path="/oauth/callback" element={<OAuthCallbackPage />} />
+      <Route path="/accounts" element={<Accounts />} />
+    </Routes>,
+    { route: '/oauth/callback?code=synthetic-code&state=synthetic-state' },
+  )
+}
+
+it('opens the account review after a review-first connect', async () => {
+  markReviewOnConnect()
+  api.handleCallback.mockResolvedValue({ id: 'connection-1', status: 'active', settings: { account_allowlist: [] } })
+  renderCallback()
+
+  expect(await screen.findByText('Back to accounts?review=connection-1')).toBeInTheDocument()
+})
+
+it('leaves a reauthorised connection alone when no review was asked for', async () => {
+  api.handleCallback.mockResolvedValue({ id: 'connection-1', status: 'active', settings: { account_allowlist: [] } })
+  renderCallback()
+
+  expect(await screen.findByText('Back to accounts')).toBeInTheDocument()
+})
+
+it('shows the bounded sync conflict and returns to accounts to restart reconnect', async () => {
+  const message = 'Connection sync in progress. Please try again shortly.'
+  api.handleCallback.mockRejectedValue(refused(409, { code: 'sync_in_progress', message }))
+  renderCallback()
+
+  await waitFor(() => expect(api.toastError).toHaveBeenCalledWith(message))
+  expect(await screen.findByText('Back to accounts')).toBeInTheDocument()
+  expect(api.handleCallback).toHaveBeenCalledExactlyOnceWith('synthetic-code', '', 'synthetic-state')
+  expect(sessionStorage.getItem('oauth-submitted:synthetic-code:synthetic-state')).toBeNull()
 })

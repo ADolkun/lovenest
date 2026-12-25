@@ -55,7 +55,7 @@ vi.mock('@/contexts/workspace-context', () => ({
   // The dialog reads the context object itself through useEffectiveTimezone,
   // so it has to be a real one, not just the hook.
   WorkspaceContext: createContext<{ canWrite: boolean } | undefined>({ canWrite: true }),
-  useWorkspace: () => ({ canWrite: true }),
+  useWorkspace: () => ({ canWrite: true, hasModule: () => false, current: null }),
   useHasModule: () => () => true,
 }))
 
