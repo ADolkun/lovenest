@@ -768,20 +768,22 @@ export function RuleDialog({
           // it is expanded — same idiom as the transaction dialog's preview pane.
           // On a phone the dialog keeps the base width (the screen less 1rem a
           // side); the table scrolls inside its own box instead.
-          'max-h-[90vh] overflow-y-auto overflow-x-hidden transition-[max-width] duration-300',
+          // The body scrolls on its own, so Save and Cancel stay in view.
+          'flex max-h-[90vh] flex-col overflow-hidden transition-[max-width] duration-300',
           previewOpen ? 'sm:max-w-5xl' : 'sm:max-w-2xl',
         )}
       >
-        <DialogHeader>
+        <DialogHeader className="shrink-0">
           <DialogTitle>{rule ? t('rules.editRule') : t('rules.newRule')}</DialogTitle>
         </DialogHeader>
         {/* min-w-0: as a grid item the form would otherwise stretch its column
             to the preview table's full width, pushing every field past the
             screen on a phone. */}
-        <form key={rule?.id ?? 'new'} onSubmit={handleSubmit} className="min-w-0 space-y-5">
+        <form key={rule?.id ?? 'new'} onSubmit={handleSubmit} className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto pe-1">
           {/* Name + Priority */}
-          <div className="grid grid-cols-3 gap-3">
-            <div className="col-span-2 space-y-1.5">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="space-y-1.5 sm:col-span-2">
               <Label>{t('rules.name')}</Label>
               <Input value={name} onChange={(e) => setName(e.target.value)} required placeholder="Ex: Uber" />
             </div>
@@ -803,7 +805,7 @@ export function RuleDialog({
 
           {/* Conditions */}
           <div className="space-y-2">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <Label>{t('rules.conditions')}</Label>
               <OpToggle value={conditionsOp} onChange={setConditionsOp} />
             </div>
@@ -1065,8 +1067,9 @@ export function RuleDialog({
             open={previewOpen}
             onOpenChange={setPreviewOpen}
           />
+          </div>
 
-          <DialogFooter>
+          <DialogFooter className="shrink-0 pt-4">
             <Button type="button" variant="outline" onClick={onClose}>{t('common.cancel')}</Button>
             <Button type="submit" disabled={loading || hasBlankCondition || hasInvalidGroupShareAction}>
               {loading ? t('common.loading') : t('common.save')}
