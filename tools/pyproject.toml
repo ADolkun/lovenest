@@ -15,3 +15,7 @@ dependencies = [
     "shfmt-py>=4.3.0",
     "zizmor>=1.33.1",
 ]
+
+[tool.uv]
+# The seven-day cooldown, for the reason backend/pyproject.toml gives.
+exclude-newer = "7 days"

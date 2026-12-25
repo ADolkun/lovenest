@@ -11,4 +11,6 @@ dependencies = [
 ]
 
 [tool.uv]
+# The seven-day cooldown, for the reason backend/pyproject.toml gives.
+exclude-newer = "7 days"
 package = false
