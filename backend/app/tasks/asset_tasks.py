@@ -20,7 +20,7 @@ from app.core.config import get_settings
 from app.core.money import MoneyOutOfRange, bounded_asset_value
 from app.core.row_security import workspace_makers
 from app.models.asset import Asset
-from app.models.asset_value import AssetValue
+from app.models.asset_value import AssetValue, latest_value_first
 from app.services.asset_service import held_on, is_sold, refresh_all_market_prices
 from app.services.workspace_status_service import hold_active, in_active_workspace
 
@@ -119,7 +119,7 @@ async def _apply_growth_rules_in(session_maker) -> int:
                     val_result = await session.execute(
                         select(AssetValue)
                         .where(AssetValue.asset_id == asset.id, AssetValue.date <= today)
-                        .order_by(AssetValue.date.desc(), AssetValue.id.desc())
+                        .order_by(*latest_value_first())
                         .limit(1)
                     )
                     latest = val_result.scalar_one_or_none()

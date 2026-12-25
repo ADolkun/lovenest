@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.app_clock import app_today
 from app.models.asset import RESERVE_ASSET_EXTERNAL_ID_PREFIX, Asset
 from app.models.asset_transaction import AssetTransaction
-from app.models.asset_value import MARKET_HISTORY_SOURCE, AssetValue
+from app.models.asset_value import MARKET_HISTORY_SOURCE, AssetValue, oldest_value_first
 from app.models.custom_benchmark import CustomBenchmark
 from app.models.fx_rate import FxRate
 from app.providers.benchmark import (
@@ -349,7 +349,7 @@ async def _first_provider_snapshots(
                 AssetValue.date <= end_date,
                 asset_service.reported_values(),
             )
-            .order_by(AssetValue.asset_id, AssetValue.date, AssetValue.id)
+            .order_by(AssetValue.asset_id, *oldest_value_first())
         )
     ).all()
     dates_by_asset: dict[uuid.UUID, list[date]] = {}
@@ -387,17 +387,17 @@ async def _snapshot_quantities(
                 AssetValue.date <= end_date,
                 asset_service.reported_values(),
             )
-            .order_by(AssetValue.asset_id, AssetValue.date, AssetValue.id)
+            .order_by(AssetValue.asset_id, *oldest_value_first())
         )
     ).all()
     quantities: dict[uuid.UUID, dict[date, float]] = {asset.id: {} for asset in assets}
     for asset_id, point_date, amount, price in rows:
-        if price is not None and price > 0 and amount > 0:
-            quantities[asset_id][point_date] = float(amount / price)
-        else:
-            # Last write wins: a later price-less row must not inherit a
-            # quantity from an earlier row on the same day.
+        if amount <= 0:
             quantities[asset_id].pop(point_date, None)
+        elif price is not None and price > 0:
+            quantities[asset_id][point_date] = float(amount / price)
+        # A row without a price, such as a value set by hand, says nothing
+        # about the units and leaves the day's count as reported.
     return quantities
 
 
@@ -432,7 +432,7 @@ async def _asset_observation_starts(
                 AssetValue.asset_id.in_([asset.id for asset in assets]),
                 AssetValue.date <= end_date,
             )
-            .order_by(AssetValue.asset_id, AssetValue.date, AssetValue.id)
+            .order_by(AssetValue.asset_id, *oldest_value_first())
         )
     ).all()
     rows_by_asset: dict[uuid.UUID, list[tuple[date, Decimal, str]]] = {

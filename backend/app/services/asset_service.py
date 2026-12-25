@@ -2228,6 +2228,7 @@ async def get_asset_value_trend(
                     AssetTransaction.legacy_quantity_precision, AssetTransaction.source,
                 )
                 .where(AssetTransaction.asset_id == asset_id)
+                .order_by(AssetTransaction.date, AssetTransaction.created_at, AssetTransaction.id)
             )
         ).all()
     provider_units = _provider_units(asset, [(k, q, src) for _, k, q, _, _, _, _, src in txs])

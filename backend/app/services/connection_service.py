@@ -46,7 +46,7 @@ from app.models.asset import (
 from app.models.asset_contribution import AssetContribution
 from app.models.asset_group import AssetGroup
 from app.models.asset_transaction import AssetTransaction
-from app.models.asset_value import AssetValue, reported_values
+from app.models.asset_value import AssetValue, latest_value_first, reported_values
 from app.models.bank_connection import LAST_SYNC_FAILURE_KEY, BankConnection
 from app.models.account import Account
 from app.models.account_card import AccountCard
@@ -1804,7 +1804,7 @@ async def _counted_holdings(
     latest_value = (
         select(AssetValue.amount)
         .where(AssetValue.asset_id == Asset.id, reported_values())
-        .order_by(AssetValue.date.desc())
+        .order_by(*latest_value_first())
         .limit(1)
         .scalar_subquery()
     )
