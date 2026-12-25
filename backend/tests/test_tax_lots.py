@@ -376,6 +376,17 @@ def test_a_split_with_no_later_sale_keeps_each_lots_date_and_cost() -> None:
     assert sum(lot["quantity"] for lot in pos["lots"]) == _recompute(ledger)["units"]
 
 
+@pytest.mark.parametrize(("legacy", "held"), [(False, "3.333333333333333333"), (True, "3.333333")])
+def test_lots_round_a_split_to_the_scale_the_ledger_replays_it_at(legacy: bool, held: str) -> None:
+    split = _split(3, 1, date(2025, 2, 1))
+    split.legacy_quantity_precision = legacy
+    ledger = [_tx("buy", "10", "100", date(2024, 1, 2)), split]
+
+    pos = build_lots(ledger, as_of=date(2025, 3, 1))
+
+    assert sum(lot["quantity"] for lot in pos["lots"]) == Decimal(held) == _recompute(ledger)["units"]
+
+
 def test_a_sale_after_a_split_consumes_the_oldest_lot_in_new_units() -> None:
     ledger = [
         _tx("buy", "10", "100", date(2024, 1, 2)),
