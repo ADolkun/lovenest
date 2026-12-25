@@ -2909,6 +2909,7 @@
     "performanceReturnOnCostHelp": "Gewinn gegenüber dem gezahlten Preis seit dem ersten Kauf, wie in der Positionsliste. Sie hängt nicht vom gewählten Zeitraum ab und enthält keine Dividenden.",
     "performanceReturnOnCostByHolding": "Nach Position ({{total}})",
     "performanceValuationCoverage": "Bewertungen werden ab {{date}} beobachtet. Frühere Portfoliowerte können unvollständig sein.",
+    "performanceLeftOut": "Nicht in dieser Rendite: {{names}}. Anteile wurden an einem Tag ohne Schlusskurs bewegt oder ohne Preis gehandelt.",
     "benchmarkReturn": "Indexrendite",
     "excessReturn": "Überschussrendite",
     "performanceNoData": "Für diesen Zeitraum ist nicht genügend Portfoliohistorie vorhanden.",

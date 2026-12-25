@@ -1,11 +1,13 @@
-"""Hand-recorded trades never replace the position a bank connection reports."""
+"""Hand-recorded trades add history; the position stays what the bank connection reports."""
 import uuid
 from datetime import date
 from decimal import Decimal
 
 import pytest
 import pytest_asyncio
+from httpx import AsyncClient
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.asset import Asset
 from app.models.asset_transaction import AssetTransaction
@@ -14,10 +16,6 @@ from app.services import asset_import_service
 
 pytestmark = pytest.mark.asyncio
 
-REFUSAL = (
-    "This holding is synced from a bank connection, "
-    "so its trades can't be added or edited by hand."
-)
 BUY = {"kind": "buy", "quantity": 1, "price": 20, "date": "2026-01-01"}
 
 
@@ -47,38 +45,59 @@ async def _row(session, asset, kind="buy", quantity="1", **fields) -> AssetTrans
 
 
 @pytest.mark.parametrize("kind", ["buy", "sell"])
-async def test_adding_a_trade_is_refused(client, auth_headers, session, synced, kind):
+async def test_a_hand_trade_adds_history_and_keeps_the_units(
+    client: AsyncClient, auth_headers: dict[str, str], session: AsyncSession, synced: Asset, kind: str
+) -> None:
+    if kind == "sell":
+        await _row(session, synced, date=date(2025, 12, 1))
     resp = await client.post(
         f"/api/assets/{synced.id}/transactions", headers=auth_headers, json={**BUY, "kind": kind}
     )
-    assert (resp.status_code, resp.json()["detail"]) == (422, REFUSAL)
+    assert resp.status_code == 201, resp.text
     await session.refresh(synced)
     assert synced.units == 100
-    assert (await session.execute(select(AssetTransaction))).first() is None
+    assert synced.sell_date is None
+    assert kind in (await session.execute(select(AssetTransaction.kind))).scalars().all()
 
 
-async def test_buying_by_ticker_into_it_is_refused(client, auth_headers, session, synced):
+async def test_buying_by_ticker_adds_to_its_history(
+    client: AsyncClient, auth_headers: dict[str, str], session: AsyncSession, synced: Asset
+) -> None:
     synced.valuation_method = "market_price"  # the only kind a ticker matches
     await session.commit()
     resp = await client.post(
         "/api/assets/buy", headers=auth_headers,
         json={"ticker": "PETR4.SA", "quantity": 1, "price": 20, "date": "2026-01-01"},
     )
-    assert (resp.status_code, resp.json()["detail"]) == (422, REFUSAL)
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["id"] == str(synced.id)
     await session.refresh(synced)
     assert synced.units == 100
 
 
-async def test_only_the_note_of_an_existing_trade_can_be_edited(
-    client, auth_headers, session, synced
-):
+async def test_a_hand_trade_can_be_edited(
+    client: AsyncClient, auth_headers: dict[str, str], session: AsyncSession, synced: Asset
+) -> None:
     row = await _row(session, synced)
     url = f"/api/assets/transactions/{row.id}"
-    refused = await client.patch(url, headers=auth_headers, json={"quantity": 5})
-    assert (refused.status_code, refused.json()["detail"]) == (422, REFUSAL)
-    noted = await client.patch(url, headers=auth_headers, json={"notes": "old entry"})
-    assert noted.status_code == 200, noted.text
-    assert noted.json()["units"] == 100
+    edited = await client.patch(url, headers=auth_headers, json={"quantity": 5, "notes": "old entry"})
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["units"] == 100
+    await session.refresh(row)
+    assert row.quantity == 5
+
+
+@pytest.mark.parametrize("method", ["patch", "delete"])
+async def test_a_trade_the_bank_reported_stays_the_banks(
+    client: AsyncClient, auth_headers: dict[str, str], session: AsyncSession, synced: Asset, method: str
+) -> None:
+    row = await _row(session, synced, source="test", external_id="trade-1")
+    url = f"/api/assets/transactions/{row.id}"
+    body = {"json": {"quantity": 5}} if method == "patch" else {}
+    resp = await getattr(client, method)(url, headers=auth_headers, **body)
+    assert resp.status_code == 409, resp.text
+    await session.refresh(row)
+    assert row.quantity == 1
 
 
 async def test_deleting_an_existing_trade_keeps_the_units(client, auth_headers, session, synced):

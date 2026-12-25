@@ -132,3 +132,47 @@ async def resync_principal_entries(session: AsyncSession, loan: Account) -> None
             if entry is not None:
                 await session.delete(entry)
     await session.flush()
+
+
+async def is_mortgage_linked(
+    session: AsyncSession, workspace_id: uuid.UUID, tx: Transaction
+) -> bool:
+    """A payment with a breakdown already moves its principal to the loan,
+    and the principal entry is that movement; neither can be a transfer too."""
+    return tx.source == MORTGAGE_PRINCIPAL_SOURCE or await has_breakdown(
+        session, workspace_id, tx.id
+    )
+
+
+async def delete_breakdown(
+    session: AsyncSession, payment_id: uuid.UUID, workspace_id: uuid.UUID
+) -> bool:
+    """Remove a payment's breakdown and the principal entries it posted.
+
+    Returns whether there was one. Does not commit.
+    """
+    existing = await session.execute(
+        select(MortgagePaymentAllocation.id, MortgagePaymentAllocation.loan_transaction_id).where(
+            MortgagePaymentAllocation.payment_transaction_id == payment_id,
+            MortgagePaymentAllocation.workspace_id == workspace_id,
+        )
+    )
+    rows = existing.all()
+    if not rows:
+        return False
+    loan_transaction_ids = [entry_id for _, entry_id in rows if entry_id is not None]
+    await session.execute(
+        delete(MortgagePaymentAllocation).where(
+            MortgagePaymentAllocation.payment_transaction_id == payment_id,
+            MortgagePaymentAllocation.workspace_id == workspace_id,
+        )
+    )
+    if loan_transaction_ids:
+        await session.execute(
+            delete(Transaction).where(
+                Transaction.id.in_(loan_transaction_ids),
+                Transaction.source == MORTGAGE_PRINCIPAL_SOURCE,
+            )
+        )
+    await session.flush()
+    return True

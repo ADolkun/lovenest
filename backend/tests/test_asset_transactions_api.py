@@ -891,18 +891,18 @@ async def test_buy_by_ticker_with_two_hand_kept_holdings_asks_which(
 
 
 @pytest.mark.asyncio
-async def test_buy_by_ticker_never_writes_to_a_synced_holding(
+async def test_buy_by_ticker_adds_history_to_a_synced_holding(
     client: AsyncClient, auth_headers: dict, session: AsyncSession,
     test_user: User, test_workspace, test_connection,
-):
+) -> None:
     synced = _ticker_holding(test_user, test_workspace, "100", test_connection.id)
     session.add(synced)
     await session.commit()
 
     r = await _buy_vale(client, auth_headers)
 
-    assert r.status_code == 422
-    assert r.json()["detail"].startswith("This holding is synced from a bank connection")
+    assert r.status_code == 201, r.text
+    assert r.json()["id"] == str(synced.id)
     await session.refresh(synced)
     assert synced.units == Decimal("100")
 
@@ -922,7 +922,7 @@ async def test_buy_by_ticker_skips_an_archived_hand_kept_holding_next_to_a_synce
     test_user: User, test_workspace, test_connection,
 ):
     """An archived hand-kept holding is not where a buy goes: with only the
-    synced twin left, the buy is refused as for a synced holding alone."""
+    synced twin left, the buy adds to its history."""
     archived = _ticker_holding(test_user, test_workspace, "7")
     archived.is_archived = True
     synced = _ticker_holding(test_user, test_workspace, "100", test_connection.id)
@@ -931,12 +931,12 @@ async def test_buy_by_ticker_skips_an_archived_hand_kept_holding_next_to_a_synce
 
     r = await _buy_vale(client, auth_headers)
 
-    assert r.status_code == 422
-    assert r.json()["detail"].startswith("This holding is synced from a bank connection")
+    assert r.status_code == 201, r.text
     for asset, units in ((archived, "7"), (synced, "100")):
         await session.refresh(asset)
         assert asset.units == Decimal(units)
-    assert (await session.execute(select(AssetTransaction))).first() is None
+    [bought] = (await session.execute(select(AssetTransaction.asset_id))).scalars().all()
+    assert bought == synced.id
 
 
 @pytest.mark.asyncio

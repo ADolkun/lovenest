@@ -2908,6 +2908,7 @@
     "performanceReturnOnCostHelp": "Profit over what was paid, since the first purchase, as in the holdings list. It does not depend on the selected period and does not include dividends.",
     "performanceReturnOnCostByHolding": "By holding ({{total}})",
     "performanceValuationCoverage": "Valuations are observed from {{date}}. Earlier portfolio values may be incomplete.",
+    "performanceLeftOut": "Not in this return: {{names}}. Units moved, or were traded without a price, on a day with no closing price.",
     "benchmarkReturn": "Benchmark return",
     "excessReturn": "Excess return",
     "performanceNoData": "There is not enough portfolio history for this period.",

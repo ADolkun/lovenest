@@ -2708,6 +2708,7 @@
     "performanceReturnOnCostHelp": "הרווח ביחס למה ששולם, מאז הקנייה הראשונה, כמו ברשימת האחזקות. היא לא תלויה בתקופה שנבחרה ולא כוללת דיבידנדים.",
     "performanceReturnOnCostByHolding": "לפי אחזקה ({{total}})",
     "performanceValuationCoverage": "הערכות נצפות החל מ־{{date}}. ערכי התיק הקודמים עשויים להיות חלקיים.",
+    "performanceLeftOut": "לא נכללים בתשואה: {{names}}. יחידות הועברו, או נסחרו ללא מחיר, ביום שאין לו שער סגירה.",
     "benchmarkReturn": "תשואת מדד הייחוס",
     "excessReturn": "תשואה עודפת",
     "performanceNoData": "אין מספיק היסטוריה של התיק לתקופה זו.",
