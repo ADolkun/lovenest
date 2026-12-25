@@ -11,6 +11,12 @@ from decimal import Decimal
 from collections.abc import Sequence
 from typing import Any, Optional
 
+from sqlalchemy import or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.account import Account
+from app.models.bank_connection import BankConnection
+from app.models.transaction import Transaction
 from mcp_server.registry import ToolInputError
 
 
