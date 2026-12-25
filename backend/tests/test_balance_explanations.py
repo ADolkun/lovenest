@@ -609,7 +609,7 @@ async def test_database_sync_clock_is_serialized_as_utc(
     test_workspace: Workspace,
 ) -> None:
     account, _, connection, _ = await _portfolio(session, test_user, test_workspace)
-    connection.last_sync_at = T0.replace(tzinfo=None)
+    connection.last_sync_at = T0
     await session.commit()
     response = (await client.get(f"/api/accounts/{account.id}", headers=auth_headers)).json()
     assert response["balance_explanation"]["last_successful_sync_at"] == "2024-02-03T12:00:00Z"
@@ -855,10 +855,10 @@ async def test_asset_api_clocks_match_explanation_instants(
     test_workspace: Workspace,
 ) -> None:
     _, group, _, holdings = await _portfolio(session, test_user, test_workspace)
-    holdings[0].last_price_at = T0.replace(tzinfo=None)
+    holdings[0].last_price_at = T0
     recorded = await session.scalar(select(AssetValue).where(AssetValue.asset_id == holdings[1].id))
     assert recorded is not None
-    recorded.recorded_at = T0.replace(tzinfo=None)
+    recorded.recorded_at = T0
     await session.commit()
     response = await client.get("/api/assets", headers=auth_headers)
     assert response.status_code == 200
