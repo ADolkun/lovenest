@@ -592,17 +592,50 @@ async def test_a_row_paid_back_over_keeps_one_net(session: AsyncSession, expense
         pytest.param("checking", "credit", None, (70, 0), id="uncategorised-income"),
     ],
 )
+# Who paid the row, and whose group it is split in. I owe 70 of it either way.
+@pytest.mark.parametrize(
+    ("paid_by_me", "my_group"),
+    [(True, True), (False, True), (False, False)],
+    ids=["paid-by-me", "paid-by-a-friend-in-my-group", "paid-by-a-friend-in-theirs"],
+)
 @pytest.mark.usefixtures("clean_db")
 async def test_a_group_split_row_has_one_answer(
-    session: AsyncSession, account: str, type_: str, category: str | None, expected: tuple[int, int]
+    session: AsyncSession,
+    account: str,
+    type_: str,
+    category: str | None,
+    expected: tuple[int, int],
+    *,
+    paid_by_me: bool,
+    my_group: bool,
 ) -> None:
     book = await _book(session)
+    payer = User(id=uuid.uuid4(), email="friend@example.com", hashed_password="x")
+    session.add(payer)
+    await session.flush()
     row = book.row(account, type_, category, amount="100.00")
-    group = Group(id=uuid.uuid4(), user_id=book.user.id, workspace_id=book.workspace.id, name="Friends")
+    if not paid_by_me:
+        row.user_id = payer.id
+    owner_id = book.user.id if my_group else payer.id
+    group = Group(id=uuid.uuid4(), user_id=owner_id, workspace_id=book.workspace.id, name="Friends")
     session.add_all([row, group])
     await session.flush()
-    me = GroupMember(id=uuid.uuid4(), group_id=group.id, workspace_id=book.workspace.id, name="Me", is_self=True)
-    friend = GroupMember(id=uuid.uuid4(), group_id=group.id, workspace_id=book.workspace.id, name="Friend")
+    me = GroupMember(
+        id=uuid.uuid4(),
+        group_id=group.id,
+        workspace_id=book.workspace.id,
+        name="Me",
+        linked_user_id=book.user.id,
+        is_self=my_group,
+    )
+    friend = GroupMember(
+        id=uuid.uuid4(),
+        group_id=group.id,
+        workspace_id=book.workspace.id,
+        name="Friend",
+        linked_user_id=payer.id,
+        is_self=not my_group,
+    )
     session.add_all([me, friend])
     await session.flush()
     session.add_all(

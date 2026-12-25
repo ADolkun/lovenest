@@ -2547,7 +2547,7 @@ async def get_asset_values_at(
     if group_ids:
         stmt = stmt.where(Asset.group_id.in_(group_ids))
     if for_net_worth:
-        stmt = stmt.where(~holding_inside_account_balance())
+        stmt = stmt.where(~holding_inside_account_balance(open_on=as_of_date))
     result = await session.execute(stmt)
     assets = list(result.scalars().all())
 

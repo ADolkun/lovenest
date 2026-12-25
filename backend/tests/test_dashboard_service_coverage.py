@@ -13,7 +13,10 @@ import pytest
 from unittest.mock import AsyncMock, patch
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.app_clock import app_today
 from app.models.account import Account
+from app.models.asset import Asset
+from app.models.asset_value import AssetValue
 from app.models.category import Category
 from app.models.fx_rate import FxRate
 from app.models.group import Group, GroupMember
@@ -30,6 +33,7 @@ from app.services.dashboard_service import (
     get_spending_by_category,
     get_summary,
 )
+from app.services.report_service import _net_worth_at
 
 from tests.conftest import sqlite_to_char
 
@@ -721,7 +725,7 @@ async def test_summary_splits_cash_from_investment_accounts(session, test_user, 
         session, test_user.id, test_workspace.id, acc_type="savings", name="Savings",
     )
     wallet = await _make_account(
-        session, test_user.id, test_workspace.id, acc_type="wallet", name="Cash",
+        session, test_user.id, test_workspace.id, acc_type="cash", name="Cash",
     )
     investment = await _make_account(
         session, test_user.id, test_workspace.id, acc_type="investment", name="Broker",
@@ -751,3 +755,42 @@ async def test_summary_splits_cash_from_investment_accounts(session, test_user, 
     assert summary.investment_accounts_primary == pytest.approx(8000.0)
     # Net worth still includes investment accounts (no assets in this fixture).
     assert summary.total_balance.get("BRL") == pytest.approx(9550.0)
+
+
+@pytest.mark.parametrize("closed", [False, True], ids=["open", "closed-since"])
+@pytest.mark.asyncio
+async def test_a_past_net_worth_counts_a_synced_holding_once(
+    session: AsyncSession, test_user, test_workspace, test_connection, clean_db, closed: bool
+):
+    """A synced account's balance carries its holdings, on every day the
+    account counts: one closed since still counted on the days before."""
+    account = await _make_account(
+        session, test_user.id, test_workspace.id, acc_type="investment", name="Broker",
+        balance="1000.00", connection_id=test_connection.id,
+    )
+    account.external_id = "broker-1"
+    bought = app_today() - timedelta(days=90)
+    holding = Asset(
+        id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id, name="Fund",
+        type="investment", currency="BRL", valuation_method="manual", purchase_date=bought,
+        connection_id=test_connection.id, account_external_id="broker-1",
+    )
+    session.add(holding)
+    await session.flush()
+    session.add(AssetValue(
+        asset_id=holding.id, workspace_id=test_workspace.id, amount=Decimal("600.00"), date=bought,
+        source="sync",
+    ))
+    if closed:
+        account.is_closed, account.closed_at = True, datetime.now(timezone.utc)
+    await session.commit()
+    past = app_today() - timedelta(days=40)
+
+    summary = await get_summary(session, test_workspace.id, test_user.id, balance_date=past)
+    report = await _net_worth_at(session, test_workspace.id, past, primary_currency="BRL")
+
+    assert summary.total_balance == {"BRL": pytest.approx(1000.0)}
+    assert summary.assets_value == {"BRL": pytest.approx(600.0)}
+    assert report.value == pytest.approx(1000.0)
+    today = await get_summary(session, test_workspace.id, test_user.id)
+    assert today.total_balance["BRL"] == pytest.approx(600.0 if closed else 1000.0)
