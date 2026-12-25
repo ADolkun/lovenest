@@ -90,6 +90,58 @@ to start a new empty PostgreSQL 18 volume over a detected old `pgdata` layout;
 they do not migrate the database automatically. Preserve an existing database's
 password rather than changing `.env` alone to rotate it.
 
+## Nightly backup (macOS)
+
+`tools/backup/backup.sh` writes a database dump, the uploaded files with the
+assistant's knowledge files, the deployment config (`.env`,
+the Compose file, `secrets/`) and the files of a companion app, kept in a folder
+named lovenest-extras beside the clone (a missing one is logged as an error), to
+`backups/`, and keeps 14 of each. Schedule it daily with a launchd agent, or run it by hand with
+`/bin/bash tools/backup/backup.sh`. While the database does not answer it keeps
+trying until the next scheduled time, which it takes to be `02:30`; it never
+starts OrbStack or the containers. It shows a notification when the newest good
+dump, or a failing files archive's newest good one, is over 36 hours old, and
+`backups/backup.log` says what happened. The
+`LOVENEST_*` variables at the top of the script change the folders and timings.
+The files are read from the running backend right after the dump, into a
+`securo-files-….tgz` with the dump's time in its name. With
+`STORAGE_PROVIDER=s3` the uploads are in the bucket, not in that archive.
+
+To restore a dump, which **replaces everything in the current database**, paste
+the whole block. It stops at the first failure, and drops the current database
+only after the dump has loaded beside it. If the load fails,
+`tools/deploy/deploy.sh` starts the app again on the unchanged database. On a new
+machine, first unpack the settings into the clone with
+`tar xzf backups/securo-config-….tgz .env secrets`.
+
+```bash
+(
+  set -euo pipefail
+  dump=backups/securo-db-YYYYMMDD-HHMMSS.sql.gz
+  gunzip -c "$dump" | tail -n 8 | grep -xF -- '-- PostgreSQL database dump complete' >/dev/null ||
+    { echo "Not a complete dump: $dump" >&2; exit 1; }
+  compose() { docker compose -f docker-compose.prod.yml "$@"; }
+  compose --profile '*' stop
+  compose up -d --wait db
+  compose exec -T db dropdb -U postgres --if-exists --force securo_restore
+  compose exec -T db createdb -U postgres securo_restore
+  gunzip -c "$dump" | compose exec -T db psql -U postgres -d securo_restore -q -v ON_ERROR_STOP=1 --single-transaction
+  compose exec -T db dropdb -U postgres --if-exists --force securo
+  compose exec -T db psql -U postgres -q -c 'ALTER DATABASE securo_restore RENAME TO securo'
+  tools/deploy/deploy.sh
+)
+```
+
+Then, with the app running, put back the files archive of the same time, or the
+nearest one if that night has none. It adds and overwrites files and removes
+none:
+
+```bash
+files=backups/securo-files-YYYYMMDD-HHMMSS.tgz
+tar tzf "$files" >/dev/null &&
+  docker compose -f docker-compose.prod.yml exec -T backend tar xzf - -C /app/data <"$files"
+```
+
 ## Optional rebuild after pulls
 
 Automatic deployment is **off by default**. Enable it only on the main checkout

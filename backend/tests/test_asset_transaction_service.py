@@ -21,6 +21,7 @@ from app.models.asset import Asset
 from app.models.asset_transaction import AssetTransaction
 from app.models.asset_value import AssetValue
 from app.models.user import User
+from app.models.workspace import Workspace
 from app.providers.market_price import LatestClose, MarketPriceProvider, MarketPriceRateLimitedError
 from app.schemas.asset import (
     AssetBuyCreate,
@@ -1418,7 +1419,7 @@ async def test_a_reverse_split_that_lifts_the_average_past_its_column_is_refused
     market_asset.last_price = Decimal("0.0001")
     await session.commit()
     # Numeric(38, 18) holds an average below 10^20: 10^15 a unit becomes 10^21.
-    await _buy(session, test_workspace, market_asset, "1", "1000000000000000", date(2026, 1, 1))
+    await _buy(session, test_workspace, market_asset, "0.001", "1000000000000000", date(2026, 1, 1))
 
     await _too_large(_add_split(session, test_workspace, market_asset, 1_000_000, 1, date(2026, 2, 1)))
 
@@ -1433,6 +1434,31 @@ async def test_a_buy_that_wont_fit_is_refused_without_any_split(session, test_wo
     await _too_large(_buy(session, test_workspace, market_asset, "2000000000", "1", date(2026, 1, 1)))
 
     assert await _ledger(session, test_workspace, market_asset) == []
+
+
+@pytest.mark.asyncio
+async def test_a_buy_that_costs_more_than_its_column_holds_is_refused(
+    session: AsyncSession, test_workspace: Workspace, market_asset: Asset
+) -> None:
+    market_asset.last_price = Decimal("1")
+    await session.commit()
+
+    await _too_large(_buy(session, test_workspace, market_asset, "1000", "10000000000", date(2026, 1, 1)))
+
+    assert await _ledger(session, test_workspace, market_asset) == []
+
+
+@pytest.mark.asyncio
+async def test_a_sale_that_gains_more_than_its_column_holds_is_refused(
+    session: AsyncSession, test_workspace: Workspace, market_asset: Asset
+) -> None:
+    market_asset.last_price = Decimal("1")
+    await session.commit()
+    await _buy(session, test_workspace, market_asset, "1", "1", date(2026, 1, 1))
+
+    await _too_large(_sell(session, test_workspace, market_asset, "1", "20000000000000000", date(2026, 2, 1)))
+
+    assert len(await _ledger(session, test_workspace, market_asset)) == 1
 
 
 # A split recorded before the feed catches up: the cached quote is per pre-split
