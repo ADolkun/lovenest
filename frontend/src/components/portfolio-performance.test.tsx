@@ -527,6 +527,32 @@ describe('PortfolioPerformance', () => {
     ).not.toBeInTheDocument()
   })
 
+  it('names the holdings the return leaves out', async () => {
+    vi.mocked(assets.performance).mockResolvedValue({
+      ...performanceData,
+      left_out: ['Apple', 'Cash reserve'],
+    })
+    renderPerformance()
+
+    expect(
+      await screen.findByText(
+        'Not in this return: Apple, Cash reserve. Units moved, or were traded without a price, on a day with no closing price.',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('says why there is no return when every holding is left out', async () => {
+    vi.mocked(assets.performance).mockResolvedValue({
+      ...performanceData,
+      portfolio_return: null,
+      points: [],
+      left_out: ['Apple'],
+    })
+    renderPerformance()
+
+    expect(await screen.findByText(/^Not in this return: Apple\./)).toBeInTheDocument()
+  })
+
   it('keeps volatility and drawdown but omits ratios on a short risk window', async () => {
     vi.mocked(assets.performance).mockResolvedValue({
       ...performanceData,
