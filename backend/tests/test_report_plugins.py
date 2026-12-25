@@ -486,6 +486,49 @@ async def test_a_group_without_a_viewer_member_entry_counts_the_same_in_both_rep
 
 
 @pytest.mark.asyncio
+async def test_a_shared_card_refund_without_a_category_lowers_expenses_by_the_viewers_share(
+    session, test_user, test_workspace
+):
+    from app.models.transaction_split import TransactionSplit
+    from app.services import plugin_report_service
+
+    account = await _wallet(session, test_user, test_workspace)
+    account.type = "credit_card"
+    _, me, friend = await _group(session, test_user, test_workspace, viewer_is_a_member=True)
+    debit = _row(test_user, test_workspace, account, "debit", "200.00", amount_primary="200.00")
+    refund = _row(test_user, test_workspace, account, "credit", "80.00", amount_primary="80.00")
+    session.add_all([debit, refund])
+    await session.flush()
+    session.add_all(
+        [
+            TransactionSplit(
+                transaction_id=refund.id, workspace_id=test_workspace.id, group_member_id=member.id, share_amount=40
+            )
+            for member in (me, friend)
+        ]
+    )
+    await session.commit()
+
+    manifest = parse_manifest(
+        _manifest(
+            {"key": "by-account", "name": {"en": "By account"}, "group_by": "account", "chart": "table"},
+        )
+    )
+    result = await plugin_report_service.run_report(
+        session,
+        test_workspace.id,
+        test_user.id,
+        manifest,
+        manifest.contributes.reports[0],
+        app_today(),
+        app_today(),
+        None,
+    )
+
+    assert float(result.total) == 160.0
+
+
+@pytest.mark.asyncio
 async def test_a_split_row_without_a_stored_conversion_agrees_with_the_native_report(
     client: AsyncClient, auth_headers: dict, session, test_user, test_workspace
 ):
