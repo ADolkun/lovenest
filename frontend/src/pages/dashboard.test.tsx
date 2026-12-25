@@ -576,18 +576,18 @@ describe('Dashboard balance netting switch', () => {
 
   const lastHistoryCall = () => api.dashboard.balanceHistory.mock.calls.at(-1)
 
-  it('always asks for the netted balance and offers no switch', async () => {
+  it('asks for the real bank balance and offers no switch', async () => {
     renderDashboard()
 
-    await waitFor(() => expect(lastHistoryCall()?.[3]).toBe(true))
+    await waitFor(() => expect(lastHistoryCall()?.[3]).toBe(false))
     expect(screen.queryByRole('switch')).not.toBeInTheDocument()
   })
 
-  it('asks for the netted balance with a collection too', async () => {
+  it('asks for the real bank balance with a collection too', async () => {
     collectionFilter.activeAccountIds = ['checking']
     renderDashboard()
 
-    await waitFor(() => expect(lastHistoryCall()?.[3]).toBe(true))
+    await waitFor(() => expect(lastHistoryCall()?.[3]).toBe(false))
     expect(screen.queryByRole('switch')).not.toBeInTheDocument()
   })
 })
@@ -673,7 +673,7 @@ describe('Dashboard balance comparisons', () => {
     // The legend shows the month itself, not the median wording.
     expect(screen.getAllByText(month('2026-02')).some((el) => !el.closest('button'))).toBe(true)
     expect(screen.queryByText(t('dashboard.balanceMedianLegend'))).not.toBeInTheDocument()
-    expect(api.dashboard.balanceHistory).toHaveBeenCalledWith('2026-04-01', undefined, ['2026-02-01'], true)
+    expect(api.dashboard.balanceHistory).toHaveBeenCalledWith('2026-04-01', undefined, ['2026-02-01'], false)
   })
 
   it('does not carry a comparison month past its last known day', async () => {
@@ -929,7 +929,7 @@ describe('Dashboard balance comparisons', () => {
     })
     // The server picks the same default, so the chart is asked for once, without months.
     expect(api.dashboard.balanceHistory).toHaveBeenCalledTimes(1)
-    expect(api.dashboard.balanceHistory).toHaveBeenCalledWith('2026-04-01', undefined, undefined, true)
+    expect(api.dashboard.balanceHistory).toHaveBeenCalledWith('2026-04-01', undefined, undefined, false)
   })
 
   it('compares to the months the chart came with when the list of months differs', async () => {
@@ -969,7 +969,7 @@ describe('Dashboard balance comparisons', () => {
     renderDashboard('/?month=2026-04')
 
     await waitFor(() => {
-      expect(api.dashboard.balanceHistory).toHaveBeenCalledWith('2026-04-01', undefined, undefined, true)
+      expect(api.dashboard.balanceHistory).toHaveBeenCalledWith('2026-04-01', undefined, undefined, false)
     })
     await waitFor(() => {
       expect(screen.getByRole('button', { name: (name) => name.startsWith(t('dashboard.compareMonths')) }))
@@ -1013,7 +1013,7 @@ describe('Dashboard balance comparisons', () => {
     await user.click(screen.getByRole('button', { name: 'Compare April with March' }))
 
     expect(await screen.findByRole('heading', { name: 'April 2026' })).toBeInTheDocument()
-    await waitFor(() => expect(api.dashboard.balanceHistory).toHaveBeenCalledWith('2026-04-01', undefined, ['2026-03-01'], true))
+    await waitFor(() => expect(api.dashboard.balanceHistory).toHaveBeenCalledWith('2026-04-01', undefined, ['2026-03-01'], false))
     expect(screen.getByTestId('location-search')).toHaveTextContent('comparison_month=2026-03')
   })
 
@@ -1047,7 +1047,7 @@ describe('Dashboard balance comparisons', () => {
       expect(api.dashboard.balanceHistory).toHaveBeenLastCalledWith(
         '2026-04-01',
         undefined,
-        ['2026-02-01', '2026-03-01'], true,
+        ['2026-02-01', '2026-03-01'], false,
       )
     })
     expect(await selectorButton()).toHaveTextContent(`${t('dashboard.compareMonths')} (2)`)
@@ -1064,7 +1064,7 @@ describe('Dashboard balance comparisons', () => {
       expect(api.dashboard.balanceHistory).toHaveBeenLastCalledWith(
         '2026-04-01',
         undefined,
-        ['2026-02-01'], true,
+        ['2026-02-01'], false,
       )
     })
     expect(await selectorButton('2026-02')).toHaveTextContent(month('2026-02'))
@@ -1165,7 +1165,7 @@ describe('Dashboard refresh button', () => {
     )
 
     await waitFor(() => expect(api.dashboard.balanceHistory).toHaveBeenLastCalledWith(
-      '2026-04-01', undefined, ['2026-02-01'], true,
+      '2026-04-01', undefined, ['2026-02-01'], false,
     ))
     const historyCalls = api.dashboard.balanceHistory.mock.calls.length
     const monthOptionsCalls = api.dashboard.balanceHistoryMonths.mock.calls.length
@@ -1177,7 +1177,7 @@ describe('Dashboard refresh button', () => {
       expect(api.dashboard.balanceHistoryMonths.mock.calls.length).toBeGreaterThan(monthOptionsCalls)
     })
     expect(api.dashboard.balanceHistory).toHaveBeenLastCalledWith(
-      '2026-04-01', undefined, ['2026-02-01'], true,
+      '2026-04-01', undefined, ['2026-02-01'], false,
     )
     expect(screen.getByTestId('location-search')).toHaveTextContent('comparison_month=2026-02')
   })
@@ -1368,7 +1368,7 @@ describe('Dashboard uncategorized drill-down', () => {
     api.dashboard.summary.mockResolvedValue({ ...summary, pending_categorization: 1, pending_categorization_amount: 12 })
     api.transactions.list.mockImplementation(async (params?: { uncategorized?: boolean }) => (
       params?.uncategorized
-        ? { items: [uncategorized('first', 'First uncategorized', '2026-09-01')], total: 1 }
+        ? { items: [uncategorized('first', 'First uncategorized', '2026-09-03')], total: 1 }
         : { items: [], total: 0 }
     ))
 
@@ -1395,7 +1395,7 @@ describe('Dashboard uncategorized drill-down', () => {
     ])
     api.transactions.list.mockImplementation(async (params?: { uncategorized?: boolean }) => (
       params?.uncategorized
-        ? { items: [uncategorized('first', 'Investment income', '2026-09-01')], total: 1 }
+        ? { items: [uncategorized('first', 'Investment income', '2026-09-03')], total: 1 }
         : { items: [], total: 0 }
     ))
     api.transactions.update.mockResolvedValue({})
@@ -1434,7 +1434,7 @@ describe('Dashboard uncategorized drill-down', () => {
     ])
     api.transactions.list.mockImplementation(async (params?: { uncategorized?: boolean }) => (
       params?.uncategorized
-        ? { items: [uncategorized('first', 'Investment income', '2026-09-01')], total: 1 }
+        ? { items: [uncategorized('first', 'Investment income', '2026-09-03')], total: 1 }
         : { items: [], total: 0 }
     ))
     api.transactions.update.mockResolvedValue({})
@@ -1462,7 +1462,7 @@ describe('Dashboard uncategorized drill-down', () => {
       params?.uncategorized
         ? {
             items: [
-              uncategorized('first', 'First uncategorized', '2026-09-01'),
+              uncategorized('first', 'First uncategorized', '2026-09-03'),
               uncategorized('second', 'Second uncategorized', '2026-09-02'),
             ],
             total: 2,
@@ -1472,7 +1472,7 @@ describe('Dashboard uncategorized drill-down', () => {
     api.transactions.update.mockResolvedValue({})
     api.transactions.get.mockImplementation(async (id: string) => (
       id === 'first'
-        ? uncategorized('first', 'First uncategorized', '2026-09-01')
+        ? uncategorized('first', 'First uncategorized', '2026-09-03')
         : uncategorized('second', 'Second uncategorized', '2026-09-02')
     ))
 
@@ -1505,9 +1505,9 @@ describe('Dashboard uncategorized drill-down', () => {
   it('re-reads the next row and skips it once a save has categorized it', async () => {
     // Saving the first installment for the whole series also categorizes the second.
     const rows = [
-      uncategorized('first', 'Phone 1/2', '2026-09-01'),
+      uncategorized('first', 'Phone 1/2', '2026-09-03'),
       uncategorized('second', 'Phone 2/2', '2026-09-02'),
-      uncategorized('third', 'Third uncategorized', '2026-09-03'),
+      uncategorized('third', 'Third uncategorized', '2026-09-01'),
     ]
     api.dashboard.summary.mockResolvedValue({ ...summary, pending_categorization: 3, pending_categorization_amount: 36 })
     api.transactions.list.mockImplementation(async (params?: { uncategorized?: boolean }) => (
@@ -1560,9 +1560,9 @@ describe('Dashboard uncategorized drill-down', () => {
 
   it('skips a next row that was ignored after the panel loaded', async () => {
     const rows = [
-      uncategorized('first', 'First row', '2026-09-01'),
+      uncategorized('first', 'First row', '2026-09-03'),
       uncategorized('second', 'Second row', '2026-09-02'),
-      uncategorized('third', 'Third row', '2026-09-03'),
+      uncategorized('third', 'Third row', '2026-09-01'),
     ]
     api.transactions.get.mockImplementation(async (id: string) => {
       const row = rows.find((r) => r.id === id)!
@@ -1579,9 +1579,9 @@ describe('Dashboard uncategorized drill-down', () => {
 
   it('stops at a next row that fails to load, leaving it in the panel', async () => {
     const rows = [
-      uncategorized('first', 'First row', '2026-09-01'),
+      uncategorized('first', 'First row', '2026-09-03'),
       uncategorized('second', 'Second row', '2026-09-02'),
-      uncategorized('third', 'Third row', '2026-09-03'),
+      uncategorized('third', 'Third row', '2026-09-01'),
     ]
     api.transactions.get.mockImplementation(async (id: string) => {
       if (id === 'second') throw { response: { status: 503 } }
@@ -1601,7 +1601,7 @@ describe('Dashboard uncategorized drill-down', () => {
   })
 
   it('opens the row clicked last even when an earlier click loads later', async () => {
-    const rows = [uncategorized('first', 'First row', '2026-09-01'), uncategorized('second', 'Second row', '2026-09-02')]
+    const rows = [uncategorized('first', 'First row', '2026-09-03'), uncategorized('second', 'Second row', '2026-09-02')]
     let finishFirst: (tx: unknown) => void = () => {}
     api.transactions.get.mockImplementation((id: string) => (
       id === 'first' ? new Promise((resolve) => { finishFirst = resolve }) : Promise.resolve(rows[1])
@@ -1619,9 +1619,9 @@ describe('Dashboard uncategorized drill-down', () => {
 
   it('keeps a row opened after closing the dialog when an earlier Save & next finishes late', async () => {
     const rows = [
-      uncategorized('first', 'First row', '2026-09-01'),
+      uncategorized('first', 'First row', '2026-09-03'),
       uncategorized('second', 'Second row', '2026-09-02'),
-      uncategorized('third', 'Third row', '2026-09-03'),
+      uncategorized('third', 'Third row', '2026-09-01'),
     ]
     let finishSecond: (tx: unknown) => void = () => {}
     api.transactions.get.mockImplementation((id: string) => (
