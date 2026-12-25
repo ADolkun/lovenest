@@ -60,7 +60,7 @@ vi.mock('sonner', async (importOriginal) => {
 })
 
 function category(id: string, name: string, is_hidden = false): Category {
-  return { id, user_id: 'u', group_id: 'g', name, icon: 'circle-help', color: '#000', is_system: false, is_hidden, treat_as_transfer: false, is_ignored: false, is_income: false }
+  return { id, user_id: 'u', group_id: 'g', name, icon: 'circle-help', color: '#000', is_system: false, is_hidden, treat_as_transfer: false, is_ignored: false }
 }
 
 function comparisonRow(categoryId: string, actual: number): BudgetVsActual {
@@ -526,7 +526,6 @@ describe('Budget spending in the inline editor', () => {
     api.transactions.list.mockResolvedValue({ items: [{
       id: 'tx-rent', description: 'October rent payment', date: selectedMonth,
       type: 'debit', amount: 450, currency: 'USD', status: 'posted',
-      reimbursement_links: [], effective_date: selectedMonth,
     }], total: 1 })
     const { user } = renderWithProviders(<BudgetsPage />)
     await screen.findByText('$450.00')
@@ -660,7 +659,6 @@ describe('Budget spending in the inline editor', () => {
     api.transactions.list.mockResolvedValue({ items: [{
       id: 'split', description: 'Shared rent', date: selectedMonth, type: 'debit',
       amount: 120, amount_primary: 240, viewer_share: 30, currency: 'EUR', status: 'posted',
-      reimbursement_links: [], effective_date: selectedMonth,
     }], total: 1 })
     const { user } = renderWithProviders(<BudgetsPage />)
     await screen.findByRole('textbox', { name: t('budgets.budgetFor', { category: 'Rent' }) })
@@ -671,7 +669,7 @@ describe('Budget spending in the inline editor', () => {
     expect(panel.getAllByText(accountIds ? '$240.00' : '$60.00').length).toBeGreaterThan(0)
   })
 
-  it('lists the offsets and projections the bar nets in, not just the debits', async () => {
+  it('lists the money back and projections the bar nets in, not just the debits', async () => {
     mockSpending()
     const { user } = renderWithProviders(<BudgetsPage />)
     await screen.findByText('$450.00')
@@ -679,8 +677,7 @@ describe('Budget spending in the inline editor', () => {
     await screen.findByText(t('dashboard.drillDownEmpty'))
 
     const params = api.transactions.list.mock.calls[0][0]
-    expect(params).toMatchObject({ category_id: 'rent', pnl_group: 'expenses', ...monthRange('2026-10') })
-    expect(params.type).toBeUndefined()
+    expect(params).toMatchObject({ category_id: 'rent', type: 'expense', ...monthRange('2026-10') })
     expect(params.status).toBeUndefined()
     expect(api.dashboard.projectedTransactions).toHaveBeenLastCalledWith({ month: '2026-10-01' })
   })
@@ -692,7 +689,6 @@ describe('Budget spending in the inline editor', () => {
     api.transactions.list.mockResolvedValue({ items: [{
       id: 'private-rent', description: 'Private rent payment', date: selectedMonth,
       type: 'debit', amount: 123.45, currency: 'USD', status: 'posted',
-      reimbursement_links: [], effective_date: selectedMonth,
     }], total: 1 })
     const { user } = renderWithProviders(<BudgetsPage />)
     await waitFor(() => expect(api.mask).toHaveBeenCalledWith('$123.45'))
