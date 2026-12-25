@@ -6097,5 +6097,8 @@
     "lastCharge": "最近一次扣費：{{amount}}",
     "habitsHint": "在同一處頻繁消費，金額不固定。",
     "onlyActive": "僅顯示有效"
+  },
+  "evidence": {
+    "standaloneWarning": "獨立匯入會直接套用訂單。使用此模式前，請在來源審核中檢查 API、CSV 與批次中重疊的憑證。"
   }
 }

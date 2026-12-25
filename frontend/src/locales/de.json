@@ -6098,5 +6098,8 @@
     "lastCharge": "Letzte Abbuchung: {{amount}}",
     "habitsHint": "Häufige Ausgaben am selben Ort, wechselnde Beträge.",
     "onlyActive": "Nur aktive"
+  },
+  "evidence": {
+    "standaloneWarning": "Eigenständige Importe wenden Orders direkt an. Prüfen Sie vor der Nutzung dieses Modus in der Quellenprüfung überlappende Nachweise aus API, CSV und Losen."
   }
 }

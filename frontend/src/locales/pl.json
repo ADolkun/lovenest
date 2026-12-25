@@ -6305,5 +6305,8 @@
     "lastCharge": "Ostatnie obciążenie: {{amount}}",
     "habitsHint": "Częste wydatki w tym samym miejscu, różne kwoty.",
     "onlyActive": "Tylko aktywne"
+  },
+  "evidence": {
+    "standaloneWarning": "Samodzielne importy stosują zlecenia bezpośrednio. Przed użyciem tego trybu sprawdź w Przeglądzie źródeł nakładające się dowody z API, CSV i partii."
   }
 }

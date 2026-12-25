@@ -6099,5 +6099,8 @@
     "lastCharge": "Laatste afschrijving: {{amount}}",
     "habitsHint": "Vaak uitgaven op dezelfde plek, wisselende bedragen.",
     "onlyActive": "Alleen actieve"
+  },
+  "evidence": {
+    "standaloneWarning": "Losse imports voeren orders direct door. Controleer in Bronnencontrole overlappend bewijs uit API, CSV en loten voordat u deze modus gebruikt."
   }
 }

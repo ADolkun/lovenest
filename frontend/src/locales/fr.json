@@ -6125,5 +6125,8 @@
     "lastCharge": "Dernier prélèvement : {{amount}}",
     "habitsHint": "Dépenses fréquentes au même endroit, montants variables.",
     "onlyActive": "Actives seulement"
+  },
+  "evidence": {
+    "standaloneWarning": "Les imports autonomes appliquent les ordres directement. Avant d’utiliser ce mode, vérifiez dans la revue des sources les preuves d’API, de CSV et de lots qui se recoupent."
   }
 }

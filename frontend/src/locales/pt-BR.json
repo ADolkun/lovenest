@@ -6171,7 +6171,8 @@
       "quantity_role": "Papel da quantidade",
       "fee_payer": "Pagador das taxas",
       "fee_semantics": "Composição das taxas"
-    }
+    },
+    "standaloneWarning": "Importações avulsas aplicam as ordens diretamente. Antes de usar este modo, confira em Revisão de fontes as evidências sobrepostas de API, CSV e lotes."
   },
   "balanceExplanation": {
     "title": "Detalhes do saldo",
