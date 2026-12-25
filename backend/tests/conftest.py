@@ -10,6 +10,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 # are mounted and the agent models are reachable. Provide deterministic
 # JWT/MCP secrets so test fixtures can mint tokens.
 os.environ.setdefault("AGENTS_ENABLED", "true")
+# The on-chain router is mounted behind this flag, so the suite turns it on to
+# cover the routes. No test reaches a real node: every client is faked.
+os.environ.setdefault("ONCHAIN_ENABLED", "true")
 os.environ.setdefault("AGENTS_MCP_JWT_SECRET", "test-secret-not-for-production-32-bytes")
 os.environ.setdefault("AGENTS_BUILTIN_MCP_URL", "http://test-mcp:8765/mcp")
 # Tests use synthetic credentials, never local deployment secrets. Explicit
@@ -888,8 +891,14 @@ def _no_external_fx_sync():
         mock_provider.name = "test"
         mock_provider.fetch_latest = AsyncMock(return_value={})
         mock_provider.fetch_historical = AsyncMock(return_value={})
-        yield
+        yield mock_provider
     reset_fx_failure_cache()
+
+
+@pytest.fixture
+def mock_fx_provider(_no_external_fx_sync):
+    """The provider instance `_no_external_fx_sync` patched in, for tests that stub its rates."""
+    return _no_external_fx_sync
 
 
 @pytest.fixture(autouse=True)
