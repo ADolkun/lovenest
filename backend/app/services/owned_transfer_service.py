@@ -1238,10 +1238,12 @@ async def qualify_asset_reads(
                         "gain_loss": None,
                         "gain_loss_primary": None,
                         "realized_gain": None,
+                        "sold_cost": None,
+                        "average_buy_price": None,
                     }
                 )
             elif effect.realized_gain is None:
-                shown = read.model_copy(update={"realized_gain": None})
+                shown = read.model_copy(update={"realized_gain": None, "sold_cost": None, "average_buy_price": None})
         result.append(shown)
     return result
 
