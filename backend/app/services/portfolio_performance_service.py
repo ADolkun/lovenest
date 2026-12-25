@@ -2061,6 +2061,7 @@ async def get_portfolio_performance_multi(
     portfolio_return = portfolio_returns[-1][1] if portfolio_returns else None
     portfolio_risk = None
     risk_start = None
+    risk_series: list[tuple[date, float]] = []
     if method == "twr":
         # Early performance points can be synthetic flats while the selected
         # holdings do not all have an observed valuation yet. Measuring their
@@ -2068,7 +2069,6 @@ async def get_portfolio_performance_multi(
         # follows, so both the portfolio and each benchmark use the same
         # observed window. MWR is one IRR path, not a series of periodic
         # portfolio returns, so classic risk statistics do not apply to it.
-        risk_series: list[tuple[date, float]] = []
         for point in portfolio_returns:
             if point[0] < observation_boundary:
                 continue
