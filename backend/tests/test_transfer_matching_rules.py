@@ -214,7 +214,7 @@ async def test_a_suggest_rule_keeps_its_question_when_the_rest_would_pair_whole(
     async def move(name, kind, description="VIREMENT"):
         return await _txn(
             session, test_user.id, ws.id, accounts[name],
-            amount="100.00", kind=kind, when=TODAY, description=description,
+            amount="100.00", kind=kind, when=TODAY, description=f"{description} TRANSFER REF 55501234",
         )
 
     named = await move("Source", "debit", "To FORTUNEO ACCOUNT")

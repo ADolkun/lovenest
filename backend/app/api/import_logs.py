@@ -1,19 +1,22 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
-from app.core.module_gate import assert_module, require_module
-from app.services.module_service import ModuleId
+from app.core.access_token_scopes import import_undo_allowed
 from app.core.database import get_async_session
+from app.core.module_gate import assert_module, require_module
 from app.core.workspace_context import (
     WorkspaceContext,
     current_workspace,
     current_writable_workspace,
 )
+from app.models.asset_transaction import AssetTransaction
 from app.models.import_log import ImportLog
+from app.models.investment_evidence import InvestmentObservation, InvestmentObservationLink
 from app.schemas.import_log import ImportLogRead
-from app.services import asset_import_service, import_log_service
+from app.services import asset_import_service, contribution_service, import_log_service
+from app.services.module_service import ModuleId
 
 router = APIRouter(
     prefix="/api/import-logs", tags=["import-logs"],
@@ -90,6 +93,7 @@ async def delete_import_log(
         )
 
     if log.entity == "asset_evidence":
+        assert_module(ctx, ModuleId.ASSETS)
         from app.services.investment_evidence_service import undo_evidence_import
         await undo_evidence_import(session, ctx.workspace.id, log)
         return

@@ -9,15 +9,15 @@ from __future__ import annotations
 import re
 from datetime import date, datetime, timedelta, timezone, tzinfo
 from decimal import Decimal
-from typing import Any
+from typing import Any, Self
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 import httpx
+import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
-import jwt
 
 from app.core.app_clock import use_resolved_timezone
 from app.providers.base import (
@@ -39,6 +39,8 @@ from app.providers.enable_banking import (
     _txn_fingerprint,
     dated_by_booking_only,
     entry_date,
+    legacy_fallback_candidates,
+    matches_legacy_fallback,
 )
 from app.providers.psu import PsuContext, psu_present
 
@@ -859,7 +861,7 @@ async def test_get_transactions_default_window_is_90_days_inclusive(eb_keys):
         await provider.get_transactions(_CREDENTIALS, "acc-1")
 
     assert len(requests) == 1
-    assert requests[0].url.params["date_to"] == _utc_today().isoformat()
+    assert requests[0].url.params["date_to"] == "2026-05-19"
     assert requests[0].url.params.get("strategy") is None
     assert _span_days(requests[0]) == DEFAULT_HISTORY_DAYS == 90
 

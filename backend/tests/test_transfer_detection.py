@@ -10,15 +10,20 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.app_clock import app_today
 from app.models.account import Account
 from app.models.category import Category
+from app.models.reconciliation import ReconciliationSuggestion
+from app.models.reimbursement_allocation import ReimbursementAllocation
 from app.models.transaction import Transaction
+from app.models.user import User
+from app.models.workspace import Workspace
+from app.services import transfer_detection_service
 from app.services._query_filters import counts_as_pnl
 from app.services.transfer_detection_service import (
     detect_transfer_pairs,
     unlink_transfer_pair,
 )
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -708,6 +713,67 @@ async def test_both_sides_imported_together(session: AsyncSession, test_user, te
     assert debit.transfer_pair_id == credit.transfer_pair_id
 
 
+async def _suggestions(session: AsyncSession, workspace_id) -> list[ReconciliationSuggestion]:
+    result = await session.execute(
+        select(ReconciliationSuggestion).where(
+            ReconciliationSuggestion.workspace_id == workspace_id
+        )
+    )
+    return list(result.scalars().all())
+
+
+@pytest.mark.asyncio
+async def test_uncorroborated_pair_is_neither_linked_nor_suggested(
+    session: AsyncSession, test_user, test_workspace,
+):
+    """Upstream's rules would link or ask; Lovenest's evidence gate removes
+    the candidate before any rule sees it."""
+    checking = await _make_account(session, test_user.id, "Checking")
+    card = await _make_account(session, test_user.id, "Card", acc_type="credit_card")
+    today = app_today()
+    debit = await _add_txn(
+        session, test_user.id, checking.id, 40, "debit", today, description="VENMO 40.00",
+    )
+    credit = await _add_txn(
+        session, test_user.id, card.id, 40, "credit", today + timedelta(days=1),
+        description="AMAZON REFUND 40.00",
+    )
+
+    assert await detect_transfer_pairs(session, test_workspace.id) == 0
+    assert debit.transfer_pair_id is None
+    assert credit.transfer_pair_id is None
+    assert await _suggestions(session, test_workspace.id) == []
+
+
+@pytest.mark.asyncio
+async def test_corroborated_leg_wins_over_an_uncorroborated_rival(
+    session: AsyncSession, test_user, test_workspace,
+):
+    """An evidence-less rival must not make the corroborated pair ambiguous."""
+    first = await _make_account(session, test_user.id, "Joint Checking")
+    second = await _make_account(session, test_user.id, "Student Checking")
+    third = await _make_account(session, test_user.id, "Payroll Checking")
+    today = app_today()
+    debit = await _add_txn(
+        session, test_user.id, first.id, 50, "debit", today,
+        description="Zelle payment to DOE Conf# fake1234x",
+    )
+    credit = await _add_txn(
+        session, test_user.id, second.id, 50, "credit", today,
+        description="Zelle payment from JANE DOE BACfake1234x",
+    )
+    rival = await _add_txn(
+        session, test_user.id, third.id, 50, "credit", today,
+        description="PAYROLL DEPOSIT",
+    )
+
+    assert await detect_transfer_pairs(session, test_workspace.id) == 1
+    assert debit.transfer_pair_id is not None
+    assert debit.transfer_pair_id == credit.transfer_pair_id
+    assert rival.transfer_pair_id is None
+    assert await _suggestions(session, test_workspace.id) == []
+
+
 async def _chain(session, user_id, amount=801.56):
     """Money moved A -> B, then B -> C, the same amount on the same day."""
     a, b, c = [await _make_account(session, user_id, name) for name in ("Chain A", "Chain B", "Chain C")]
@@ -811,3 +877,57 @@ async def test_a_chain_near_a_pair_made_in_pass_one_stays_a_question(session, te
     assert await _pair_of(session, e_out) == await _pair_of(session, f_in) is not None
     for row in rows.values():
         assert await _pair_of(session, row) is None
+
+
+@pytest.mark.parametrize(
+    ("leg", "side"),
+    [
+        pytest.param("debit", "anchor", id="the debit is the anchor"),
+        pytest.param("debit", "counterpart", id="the debit is a counterpart"),
+        pytest.param("credit", "anchor", id="the credit is the anchor"),
+        pytest.param("credit", "counterpart", id="the credit is a counterpart"),
+    ],
+)
+async def test_detect_rechecks_links_saved_before_it_writes_the_pair(
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    monkeypatch: pytest.MonkeyPatch,
+    leg: str,
+    side: str,
+) -> None:
+    checking = await _make_account(session, test_user.id, "Checking")
+    savings = await _make_account(session, test_user.id, "Savings")
+    day = date.today()
+    out = await _add_txn(session, test_user.id, checking.id, 500, "debit", day)
+    into = await _add_txn(session, test_user.id, savings.id, 500, "credit", day)
+    linked_leg = out if leg == "debit" else into
+    other = await _add_txn(
+        session, test_user.id, checking.id, 500, "credit" if leg == "debit" else "debit", day - timedelta(days=20)
+    )
+    anchor, counterpart = (linked_leg, other) if side == "anchor" else (other, linked_leg)
+    link_pair = transfer_detection_service._link_pair
+
+    async def link_then_pair(
+        db: AsyncSession, workspace_id: uuid.UUID, first: Transaction, second: Transaction
+    ) -> uuid.UUID | None:
+        db.add(
+            ReimbursementAllocation(
+                workspace_id=workspace_id,
+                anchor_id=anchor.id,
+                counterpart_id=counterpart.id,
+                amount=Decimal("500.00"),
+            )
+        )
+        await db.flush()
+        monkeypatch.setattr(transfer_detection_service, "_link_pair", link_pair)
+        return await link_pair(db, workspace_id, first, second)
+
+    monkeypatch.setattr(transfer_detection_service, "_link_pair", link_then_pair)
+
+    assert await detect_transfer_pairs(session, test_workspace.id) == 0
+    await session.commit()
+    await session.refresh(out)
+    await session.refresh(into)
+    assert (out.transfer_pair_id, into.transfer_pair_id) == (None, None)
+    assert (await session.execute(select(ReconciliationSuggestion))).first() is None
