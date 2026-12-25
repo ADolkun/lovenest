@@ -27,7 +27,7 @@ from app.schemas.recurring_transaction import (
     ends_before_start,
 )
 from app.services import category_line_service, category_service, recurring_match_service
-from app.services._query_filters import category_counts_as_pnl, line_cents, pnl_direction
+from app.services._query_filters import line_cents, rule_part_is_transfer, rule_part_pnl_direction
 from app.services.business_days import (
     next_banking_day,
     nth_business_day,
@@ -966,7 +966,7 @@ async def get_month_summary(
     # occurrences linked to it, is what counts for it.
     charged = await _charged_occurrences(session, workspace_id, month_start, month_end)
     result = await session.execute(
-        select(RecurringTransaction)
+        select(RecurringTransaction, Account.type)
         .outerjoin(Account, RecurringTransaction.account_id == Account.id)
         .where(
             RecurringTransaction.workspace_id == workspace_id,
@@ -988,7 +988,7 @@ async def get_month_summary(
     income = expenses = Decimal("0")
     transfer_count = unconverted_count = 0
     rates: dict[str, Optional[Decimal]] = {}
-    for rec in result.scalars().all():
+    for rec, account_type in result.all():
         occurrences = get_occurrences_in_range(
             start=_schedule_anchor(rec),
             frequency=rec.frequency,
@@ -1008,12 +1008,11 @@ async def get_month_summary(
         else:
             parts = [(rec.category, template)]
         # The total each part counts in; None for one out of both.
-        directions = [
-            pnl_direction(rec.type, category) if category_counts_as_pnl(category) else None
+        directions = [rule_part_pnl_direction(rec, category, account_type) for category, _ in parts]
+        if any(
+            rule_part_is_transfer(rec, category, account_type) and not (category and category.is_ignored)
             for category, _ in parts
-        ]
-        if any(category and category.treat_as_transfer
-               and not category.is_ignored for category, _ in parts):
+        ):
             transfer_count += len(occurrences)
         if not any(directions) or not template:
             continue
