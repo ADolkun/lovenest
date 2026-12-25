@@ -6,6 +6,7 @@ import {
   formatCompactCurrency,
   formatCompactNumber,
   formatCurrency,
+  formatExactDecimal,
   formatOutflow,
   formatSignedAmount,
   formatUnits,
@@ -17,6 +18,21 @@ import {
   roundHalfUp,
   unitsInputValue,
 } from '@/lib/format'
+
+it.each([
+  ['140.000000000000000000000000000000000000', '140'],
+  ['0.000000000000000000', '0'],
+  ['0E-18', '0'],
+  ['-0.000E+12', '0'],
+  ['+0.000', '0'],
+  ['0.00000000000000000100', '0.000000000000000001'],
+  ['9007199254740993.12345678901234567800', '9007199254740993.123456789012345678'],
+  ['-12.3400', '-12.34'],
+  ['1000', '1000'],
+  ['1E-18', '1E-18'],
+])('displays exact decimal %s as %s without numeric conversion', (value, expected) => {
+  expect(formatExactDecimal(value)).toBe(expected)
+})
 
 describe('formatUnits', () => {
   it('writes the smallest quantity as a plain decimal in the account language', () => {
