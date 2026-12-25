@@ -200,3 +200,18 @@ async def test_reconnect_does_not_reset_the_allowlist(
 
     assert (reconnected.settings or {})["account_allowlist"] == ["acc-1"]
     assert (reconnected.settings or {})["reviewed_account_ids"] == ["acc-1", "acc-2"]
+
+
+@pytest.mark.asyncio
+async def test_accounts_chosen_after_a_review_first_connect_get_their_whole_history(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+) -> None:
+    provider = _provider([_account("acc-1")])
+    connection = await _connect(session, test_workspace, test_user, provider, account_allowlist=[])
+    assert connection.last_sync_at is None
+    connection.settings = {**(connection.settings or {}), "account_allowlist": ["acc-1"]}
+    await session.commit()
+
+    await _sync(session, connection, test_workspace, test_user, provider)
+
+    assert provider.get_transactions.await_args.args[2] is None

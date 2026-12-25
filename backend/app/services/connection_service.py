@@ -6,10 +6,10 @@ import uuid
 from urllib.parse import quote, unquote
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from itertools import combinations
-from typing import Any, Literal, Optional
+from typing import Any, Literal, Optional, cast
 
 from sqlalchemy import case, delete, exists, func, or_, select, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
@@ -77,7 +77,10 @@ from app.models.transaction_split import TransactionSplit
 from app.models.transaction_category_line import TransactionCategoryLine
 from app.providers.base import TransactionCoverage
 from app.services.pending_transaction_service import (
-    pending_matches_bank_evidence, pending_recheck_since, reconcile_pending,
+    pending_matches_bank_evidence,
+    pending_recheck_since,
+    reconcile_pending,
+    retired_by_lifecycle,
 )
 from app.models.user import User
 from app.plugins.contract import SYNCED_TEXT, column_amount
@@ -615,9 +618,10 @@ def _record_balance_observation(
         if paired or recovered_validity or (not previous and metadata):
             # Even the first account-only read carries validity facts. Bind
             # them to the stored sign convention, including user card overrides.
+            stored_type = (account_types or {}).get(account.external_id, account.type)
             amount = _provider_to_internal_balance(
-                connection.provider, (account_types or {}).get(account.external_id, account.type),
-                _account_balance(account, account.balance, auto_invested_deducted or {}),
+                connection.provider, stored_type,
+                _account_balance(account, stored_type, auto_invested_deducted or {}),
             ) if account.balance is not None else None
             snapshots[account.external_id] = {
                 **metadata, "amount": str(amount.quantize(Decimal("0.01"))) if amount is not None else None,
@@ -824,7 +828,7 @@ def _account_balance(
     worth. ``balance`` is ``acc_data.balance`` once the caller has ruled out
     an unknown total.
     """
-    balance = acc_data.balance
+    balance = cast("Decimal", acc_data.balance)
     if account_type != "credit_card" and acc_data.non_card_balance is not None:
         balance = acc_data.non_card_balance
     amount = deducted.get(acc_data.external_id)
@@ -1730,9 +1734,9 @@ def _stays_counted(
     if existing is None:
         return not excluded
     if excluded or existing.connection_id not in (None, connection_id):
-        return not existing.is_archived and existing.sell_date is None
+        return not existing.is_archived and not asset_service.is_sold(existing)
     if (
-        existing.sell_date is not None
+        asset_service.is_sold(existing)
         and not _provider_sell_date_reverts(existing)
         and not _archive_sell_date_reverts(existing, connection_id)
     ):
@@ -1814,7 +1818,7 @@ async def _counted_holdings(
                 # they never stand for its auto-invested part.
                 ~Asset.external_id.startswith(_RESERVE_ASSET_PREFIX, autoescape=True),
                 Asset.is_archived.is_(False),
-                Asset.sell_date.is_(None),
+                asset_service.held_on(),
             )
         )
     ).all()
@@ -2828,7 +2832,11 @@ async def _ledger_reconciles(session: AsyncSession, asset: Asset) -> bool:
     return False
 
 
-def _holding_snapshot_metadata(asset, holding, snapshot, connection_id, source, workspace_id, collected_at, *, identity_verified=False):
+def _holding_snapshot_metadata(
+    asset: Asset | None, holding: HoldingData, snapshot: dict[str, Any] | None,
+    connection_id: uuid.UUID, source: str, workspace_id: uuid.UUID, collected_at: str,
+    *, identity_verified: bool = False,
+) -> dict[str, Any]:
     """Replace provider facts with `snapshot`; retain only compatible, explicitly reviewed identity."""
     metadata = dict(snapshot or {})
     # Providers cannot confer review. This namespace is written by evidence review.
@@ -3931,6 +3939,12 @@ async def _stamp_synced_primary_amount(
                 session, transaction, bank_amount=account_amount, recompute=restamp_account
             )
         else:
+            # stamp_primary_amount leaves a row alone when it has no rate, which
+            # would keep the old figure's conversion on a changed amount.
+            if transaction.fx_rate_used is not None and transaction.amount_primary_typed is None:
+                transaction.amount_primary = quantize_bounded_conversion(
+                    Decimal(str(transaction.amount)) * Decimal(str(transaction.fx_rate_used))
+                )
             await stamp_primary_amount(
                 session, user_id, transaction,
                 account_amount=account_amount, restamp_account=restamp_account,
@@ -5146,7 +5160,7 @@ async def handle_oauth_callback(
     # cannot do implicitly.
     connection_id = connection.id
 
-    starting_version: Optional[int] = None
+    starting_version: int | None = None
     try:
         with rates_in_callers_transaction():
             # Once committed the connection is visible, so a sync can start on it
@@ -5311,8 +5325,8 @@ async def _run_first_import(
     workspace_id: uuid.UUID,
     user_currency: str,
     use_provider_cats: bool,
-    holdings_fetch: Optional[_HoldingsFetch],
-    synced_account_ids: Optional[set[str]],
+    holdings_fetch: _HoldingsFetch | None,
+    synced_account_ids: set[str] | None,
     provider_accounts: list[AccountData],
     auto_invested_deducted: dict[str, Decimal],
     failover_account_ids: Optional[set[uuid.UUID]] = None,
@@ -5542,9 +5556,12 @@ async def _run_first_import(
                 matched_incoming_external_ids.add(txn_data.external_id)
                 if not _is_stale_pending_twin(synced_dup, txn_data):
                     claimed_booked_ids.add(synced_dup.id)
+                if _settle_hidden_hold(synced_dup, txn_data, connection_id=connection.id):
+                    continue
                 if _sync_row_is_frozen(synced_dup, connection.provider):
                     continue
                 settles = synced_dup.status == "pending" and txn_data.status == "posted"
+                manual_description = False
                 if settles:
                     manual_description = await read_description_is_manual(
                         session, synced_dup
@@ -7078,7 +7095,7 @@ def _sync_row_is_frozen(transaction: Transaction, provider_name: str) -> bool:
 
 
 def _holds_authorization(
-    transaction: Transaction, txn_data, provider_name: str
+    transaction: Transaction, txn_data: TransactionData, provider_name: str
 ) -> bool:
     """Whether a pending row keeps its first snapshot until it posts.
 
@@ -7092,7 +7109,7 @@ def _holds_authorization(
     )
 
 
-def _keeps_stored_row(transaction: Transaction, txn_data, provider_name: str) -> bool:
+def _keeps_stored_row(transaction: Transaction, txn_data: TransactionData, provider_name: str) -> bool:
     """Whether a listed entry must leave the row holding its id as it is."""
     if transaction.status == "posted" and txn_data.status == "pending":
         return True
@@ -7105,14 +7122,34 @@ def _keeps_stored_row(transaction: Transaction, txn_data, provider_name: str) ->
     return _holds_authorization(transaction, txn_data, provider_name)
 
 
-def _move_external_id(transaction: Transaction, txn_data) -> None:
+def _settle_hidden_hold(
+    transaction: Transaction, txn_data: TransactionData, *, connection_id: uuid.UUID
+) -> bool:
+    """Post a hold the user hid onto its booked entry, leaving its figures alone.
+
+    It stays hidden under the new id, and no second entry can match it.
+    """
+    if not (
+        transaction.is_ignored
+        and transaction.status == "pending"
+        and txn_data.status == "posted"
+        and not retired_by_lifecycle(transaction)
+    ):
+        return False
+    transaction.status = "posted"
+    transaction.source_connection_id = connection_id
+    _merge_sync_metadata(transaction, txn_data, replace_external_id=transaction.source == "sync")
+    return True
+
+
+def _move_external_id(transaction: Transaction, txn_data: TransactionData) -> None:
     """Follow a held authorization to the id the bank now lists it under."""
     if transaction.source == "sync":
         _remember_previous_version(transaction, txn_data.external_id)
         transaction.external_id = txn_data.external_id
 
 
-def _take_bank_payload(transaction: Transaction, payload: dict) -> None:
+def _take_bank_payload(transaction: Transaction, payload: dict[str, Any]) -> None:
     """Replace the stored bank payload, keeping what Securo recorded on it.
 
     A merge would keep keys only the earlier, pending form of the entry had.
@@ -7123,10 +7160,11 @@ def _take_bank_payload(transaction: Transaction, payload: dict) -> None:
 
 
 def _refresh_bank_payload(
-    transaction: Transaction, txn_data, provider_name: str
+    transaction: Transaction, txn_data: TransactionData, provider_name: str
 ) -> None:
     """Keep a posted SimpleFIN row's bank evidence current; its accounting
-    fields are the user's to edit and stay."""
+    fields are the user's to edit and stay.
+    """
     if (
         provider_name == "simplefin"
         and transaction.status == "posted"
@@ -7374,7 +7412,7 @@ def _eb_exact_twin_in_batch(
     held_text = held.original_description or held.description
     # A row stored before the provider's date order changed keeps the date it
     # was given then; its payload names the date its entry carries now.
-    held_dates = {held.date}
+    held_dates: set[date | None] = {held.date}
     if isinstance(held.raw_data, dict):
         held_dates.add(entry_date(held.raw_data))
     return any(
@@ -8682,7 +8720,7 @@ async def _find_synced_duplicate(
     source_connection_id: Optional[uuid.UUID] = None,
     allow_untagged: bool = True,
     booked_rekey_cache: Optional[_BookedRekeyCache] = None,
-    claimed_holds: Optional[set[uuid.UUID]] = None,
+    claimed_holds: set[uuid.UUID] | None = None,
 ) -> Optional[Transaction]:
     """Find an existing row that the incoming `txn_data` is a twin of.
 
@@ -8732,10 +8770,18 @@ async def _find_synced_duplicate(
     if simplefin and txn_data.status == "pending":
         return None
 
+    def swallows(candidate: Transaction) -> bool:
+        # A retired authorization must not swallow the entry that settles it.
+        return (
+            txn_data.status == "posted"
+            and candidate.status == "pending"
+            and retired_by_lifecycle(candidate)
+        )
+
     # Enable Banking v0.16.3 refined its fallback id. An old key is found only
     # when the stored bank payload independently produces the new identity;
     # same-date rows with different counterparties stay separate.
-    legacy_account_uid: Optional[str] = None
+    legacy_account_uid: str | None = None
     raw = txn_data.raw_data
     if provider == "enable_banking" and isinstance(raw, dict) and "transaction_amount" in raw:
         account = await session.get(Account, account_id)
@@ -8759,7 +8805,7 @@ async def _find_synced_duplicate(
                 .order_by(Transaction.created_at, Transaction.id)
             )
             for candidate in legacy_rows:
-                if matches_legacy_fallback(
+                if not swallows(candidate) and matches_legacy_fallback(
                     account_uid, candidate.external_id, candidate.raw_data, txn_data,
                     pending_to_posted=(
                         candidate.status == "pending" and txn_data.status == "posted"
@@ -8767,10 +8813,10 @@ async def _find_synced_duplicate(
                 ):
                     return candidate
 
-    def requires_legacy_match(candidate: Transaction) -> bool:
+    def must_not_claim(candidate: Transaction) -> bool:
         # A row recognised as legacy-keyed is only claimed by the payload check
         # above; no looser match may override its rejection.
-        return (
+        return swallows(candidate) or (
             legacy_account_uid is not None
             and candidate.source == "sync"
             and is_legacy_fallback(
@@ -8886,7 +8932,7 @@ async def _find_synced_duplicate(
                 continue
             if candidate.external_id and candidate.external_id.startswith("bill_charge:"):
                 continue
-            if requires_legacy_match(candidate):
+            if must_not_claim(candidate):
                 continue
             return _non_4b_match(candidate)
 
@@ -8895,7 +8941,7 @@ async def _find_synced_duplicate(
     # 3, which take the first row that fits and would cross equal purchases.
     if provider != "enable_banking" and allow_booked_dedup:
         matched_cand = await _rekey_match()
-        if matched_cand is not None and not requires_legacy_match(matched_cand):
+        if matched_cand is not None and not must_not_claim(matched_cand):
             return matched_cand
 
     # Path 2: pending↔posted twin on the same account/date/amount/type/currency. The
@@ -8926,13 +8972,12 @@ async def _find_synced_duplicate(
         Transaction.amount == txn_data.amount,
         Transaction.type == txn_data.type,
         Transaction.status != txn_data.status,
-        # A retired authorization must not swallow the entry that settles it.
-        Transaction.is_ignored.is_(False),
     )
     if resolved_currency is not None:
         path2_stmt = path2_stmt.where(Transaction.currency == resolved_currency)
     path2_rows = [] if simplefin else (await session.scalars(path2_stmt)).all()
-    for candidate in path2_rows:
+    # A hold the user hid takes the entry only when no visible row does.
+    for candidate in sorted(path2_rows, key=lambda row: row.is_ignored):
         if (
             candidate.external_id == txn_data.external_id
             and _tx_matches_feed(
@@ -8942,7 +8987,7 @@ async def _find_synced_duplicate(
             continue
         if candidate.external_id and candidate.external_id.startswith("bill_charge:"):
             continue
-        if requires_legacy_match(candidate):
+        if must_not_claim(candidate):
             continue
         # A pending row the provider still returns, cancelled ones included,
         # is an entry of its own, so only one that left the feed is matched
@@ -8993,7 +9038,7 @@ async def _find_synced_duplicate(
             )
         )
         for candidate in result.scalars():
-            if requires_legacy_match(candidate):
+            if must_not_claim(candidate):
                 continue
             if candidate.external_id and candidate.external_id.startswith("bill_charge:"):
                 continue
@@ -9032,7 +9077,7 @@ async def _find_synced_duplicate(
             path3_stmt = path3_stmt.where(Transaction.currency == resolved_currency)
         result = await session.execute(path3_stmt)
         for candidate in result.scalars():
-            if requires_legacy_match(candidate):
+            if must_not_claim(candidate):
                 continue
             if candidate.external_id and candidate.external_id.startswith("bill_charge:"):
                 continue
@@ -9133,7 +9178,7 @@ async def _find_synced_duplicate(
         for candidate in result.scalars():
             if candidate.external_id in incoming_external_ids:
                 continue
-            if not isinstance(candidate.raw_data, dict) or requires_legacy_match(candidate):
+            if not isinstance(candidate.raw_data, dict) or must_not_claim(candidate):
                 continue
             stored_date = entry_date(candidate.raw_data)
             if abs((candidate.date - txn_data.date).days) > 3 and (
@@ -9201,7 +9246,7 @@ async def _find_synced_duplicate(
         and live_external_ids is not None
     ):
         matched_cand = await _rekey_match()
-        if matched_cand is not None and not requires_legacy_match(matched_cand):
+        if matched_cand is not None and not must_not_claim(matched_cand):
             return matched_cand
 
     # Path 5: local import history from before the account was connected.
@@ -9227,7 +9272,7 @@ async def _find_synced_duplicate(
         session, account_id, txn_data, live_external_ids, incoming_batch,
     )
     if settled_hold is not None:
-        if requires_legacy_match(settled_hold):
+        if must_not_claim(settled_hold):
             return None
         if claimed_holds is not None:
             claimed_holds.add(settled_hold.id)
@@ -9240,7 +9285,7 @@ async def _find_synced_duplicate(
         session, account_id, txn_data, live_external_ids, claimed_booked_ids,
         incoming_batch,
     )
-    if scored_twin is None or requires_legacy_match(scored_twin):
+    if scored_twin is None or must_not_claim(scored_twin):
         return None
     return _non_4b_match(scored_twin)
 
@@ -10826,7 +10871,7 @@ RETRY_AFTER_MAX = timedelta(hours=24)
 RATE_LIMITED_RETRY_DEFAULT = timedelta(hours=6)
 
 
-def _with_incomplete_attempt(settings: Optional[dict]) -> dict:
+def _with_incomplete_attempt(settings: dict[str, Any] | None) -> dict[str, Any]:
     """Settings noting a run that could not move the sync checkpoint.
 
     Such a connection stays stale, so the scheduler would fetch it again every
@@ -10836,7 +10881,7 @@ def _with_incomplete_attempt(settings: Optional[dict]) -> dict:
         **(settings or {}),
         SYNC_BACKOFF_KEY: {
             "failures": 1,
-            "last_attempt_at": datetime.now(timezone.utc).isoformat(),
+            "last_attempt_at": datetime.now(UTC).isoformat(),
             "rate_limited": False,
         },
     }
@@ -12097,9 +12142,13 @@ async def _sync_connection(
                     matched_incoming_external_ids.add(txn_data.external_id)
                     if not _is_stale_pending_twin(synced_dup, txn_data):
                         claimed_booked_ids.add(synced_dup.id)
+                    if _settle_hidden_hold(synced_dup, txn_data, connection_id=connection.id):
+                        settled_pending_ids.add(txn_data.external_id)
+                        continue
                     if _sync_row_is_frozen(synced_dup, connection.provider):
                         continue
                     settles = synced_dup.status == "pending" and txn_data.status == "posted"
+                    manual_description = False
                     if settles:
                         manual_description = await read_description_is_manual(
                             session, synced_dup
@@ -12966,9 +13015,9 @@ DISCONNECTED_STATUS = "disconnected"
 async def _set_sync_status_if_current(
     session: AsyncSession,
     connection_id: uuid.UUID,
-    starting_version: Optional[int],
+    starting_version: int | None,
     status: str,
-    error_account_id: Optional[uuid.UUID] = None,
+    error_account_id: uuid.UUID | None = None,
     *,
     keep: tuple[str, ...] = (),
     retry_after: Optional[float] = None,
@@ -13007,7 +13056,7 @@ async def _mark_failed_sync(
     connection_id: uuid.UUID,
     status: str,
     *,
-    starting_version: Optional[int] = None,
+    starting_version: int | None = None,
     keep: tuple[str, ...] = (),
     retry_after: Optional[float] = None,
     failure: Optional[dict] = None,
@@ -13036,7 +13085,7 @@ async def _mark_initial_import_failed(
     session: AsyncSession,
     connection_id: uuid.UUID,
     error: Exception,
-    starting_version: Optional[int] = None,
+    starting_version: int | None = None,
 ) -> None:
     """Leave a new connection usable after its first import was refused.
 
@@ -13502,6 +13551,9 @@ async def unlink_connection(
     connection = await _get_connection_for_mutation(session, connection_id, workspace_id)
     if not connection:
         return False
+    from app.services.owned_transfer_service import guard_scope_mutation
+
+    await guard_scope_mutation(session, workspace_id, connection_ids={connection_id})
     await _detach_or_promote_joint_accounts(session, connection)
     await _mark_reserve_assets_archived(session, connection_id)
     await session.execute(
@@ -13571,6 +13623,11 @@ async def delete_connection(
             await session.flush()
         return True
 
+    # Only a deletion takes away the wallets retained ownership evidence points
+    # at; an archived connection keeps them.
+    from app.services.owned_transfer_service import guard_scope_mutation
+
+    await guard_scope_mutation(session, workspace_id, connection_ids={connection_id})
     await _detach_or_promote_joint_accounts(session, connection)
 
     # Archive synced investment assets rather than deleting them: the user

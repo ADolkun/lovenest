@@ -1,3 +1,4 @@
+import contextlib
 import uuid
 from copy import deepcopy
 from dataclasses import replace
@@ -20,6 +21,8 @@ from app.models.category import Category
 from app.models.import_log import ImportLog
 from app.models.institution import Institution
 from app.models.transaction import USER_EDITED_KEY, Transaction
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.schemas.rule import RuleAction, RuleCondition, RuleCreate
 from app.providers.base import (
     AccountData,
@@ -45,6 +48,7 @@ from app.services.connection_service import (
     _eb_scored_pair,
     _merge_sync_metadata,
     _match_pluggy_category,
+    _record_balance_observation,
     _set_sync_status_if_current,
     _sync_duplicate_description_match,
     _sync_row_is_frozen,
@@ -3093,7 +3097,7 @@ async def test_sync_connection_rules_skip_an_ignored_twin(
     rows = await _account_rows(session, account_id)
     assert [
         (row.id, row.status, row.is_ignored, row.category_id, row.notes) for row in rows
-    ] == [(held_id, "pending", True, None, None)]
+    ] == [(held_id, "posted", True, None, None)]
 
 
 @pytest.mark.asyncio
@@ -10234,7 +10238,7 @@ async def test_sync_upgrades_pending_to_posted_when_twin_arrives(
 @pytest.mark.asyncio
 async def test_sync_pending_twin_takes_the_posted_bank_values(
     session: AsyncSession, test_user, test_workspace,
-):
+) -> None:
     """When the pending row was synced first and the posted twin arrives on
     the next sync with a different external_id, the existing row must be
     upgraded in place — not duplicated."""
@@ -10301,7 +10305,9 @@ async def test_sync_pending_twin_takes_the_posted_bank_values(
     assert rows[0].reporting_date_override == date(2026, 3, 31)
     assert rows[0].date == date(2026, 9, 2)
     assert rows[0].effective_date == date(2026, 9, 2)
-    assert rows[0].raw_data == posted.raw_data
+    assert rows[0].raw_data is not None
+    assert {k: v for k, v in rows[0].raw_data.items() if not k.startswith("securo_")} == posted.raw_data
+    assert rows[0].raw_data["securo_previous_versions"] == [{"external_id": "provider-pending", "remittance": None}]
 
     # A stale pending row may remain in later provider responses. Posted truth
     # must keep its final id and values regardless of feed order.
@@ -13388,6 +13394,11 @@ async def test_enable_banking_legacy_rekey_preserves_frozen_pending_row(
         Transaction.account_id == account.id, Transaction.source == "sync",
     )))
     assert rows == [row]
+    if user_edit == "ignored":
+        # A hold the user hid settles: the new id, its figures untouched.
+        assert row.raw_data is not None
+        assert row.raw_data["booking_date"] == "2026-08-23"
+        before |= {"external_id": incoming.external_id, "status": "posted", "raw_data": row.raw_data}
     assert {field: getattr(row, field) for field in fields} == before
 
 
@@ -13445,6 +13456,7 @@ async def test_enable_banking_pending_with_moved_date_posts_onto_the_held_row(
     assert row.status == "posted"
     assert row.amount == posted.amount
     assert row.date == posted.date
+    assert row.raw_data is not None
     assert {k: v for k, v in row.raw_data.items() if k != "securo_previous_versions"} == posted.raw_data
     assert row.notes == "Keep my note"
 
@@ -14817,8 +14829,8 @@ async def test_reserved_balances_follow_an_account_into_the_connection_workspace
     ids=["entry-date", "booking-date-of-older-rows", "earlier-value-date", "other-date", "moved-by-hand"],
 )
 def test_a_pending_row_is_frozen_only_by_a_date_its_payload_does_not_give(
-    transaction_date, stored_on, frozen,
-):
+    transaction_date: str, stored_on: int, frozen: bool,
+) -> None:
     row = Transaction(
         source="sync", status="pending", amount=Decimal("5"), currency="EUR", type="debit",
         date=date(2026, 11, stored_on), is_ignored=False, transfer_amount_explicit=False,
@@ -14832,3 +14844,149 @@ def test_a_pending_row_is_frozen_only_by_a_date_its_payload_does_not_give(
     )
 
     assert _sync_row_is_frozen(row, "enable_banking") is frozen
+
+
+@pytest.mark.parametrize(
+    ("holds", "posted_ids", "expected"),
+    [
+        (["by-user"], ["b1"], [("b1", "posted", True)]),
+        (["by-user"], ["b1", "b2"], [("b1", "posted", True), ("b2", "posted", False)]),
+        (["retired"], ["b1"], [("b1", "posted", False), ("h0", "pending", True)]),
+        (["by-user", "visible"], ["b1"], [("b1", "posted", False), ("h0", "pending", True)]),
+    ],
+    ids=["hidden-by-user", "hidden-absorbs-one", "retired-by-lifecycle", "visible-hold-first"],
+)
+async def test_sync_settles_onto_a_hidden_hold_only_when_the_user_hid_it(
+    session: AsyncSession, test_user: User, test_workspace: Workspace,
+    holds: list[str], posted_ids: list[str], expected: list[tuple[str, str, bool]],
+) -> None:
+    """A hold the user hid stays hidden when it posts under a new id. One the
+    pending lifecycle retired never swallows the entry that settles it."""
+    conn = await _make_connection(session, test_user.id, "Hidden Hold Bank")
+    provider = AsyncMock()
+    provider.refresh_credentials.return_value = {"token": "t"}
+    provider.get_accounts.return_value = [AccountData(
+        external_id="hold-acc", name="Checking", type="checking",
+        balance=Decimal("0"), currency="BRL",
+    )]
+
+    def entry(external_id: str, status: str) -> TransactionData:
+        return TransactionData(
+            external_id=external_id, description="CORNER MARKET 42", amount=Decimal("12.00"),
+            date=date(2026, 4, 20), type="debit", currency="BRL", status=status,
+        )
+
+    pending = [entry(f"h{index}", "pending") for index in range(len(holds))]
+    provider.get_transactions.return_value = pending
+    with patch("app.services.connection_service.get_provider", return_value=provider):
+        await sync_connection(session, conn.id, test_workspace.id, test_user.id)
+        for index, hold in enumerate(holds):
+            row = (await session.scalars(
+                select(Transaction).where(Transaction.external_id == f"h{index}")
+            )).one()
+            if hold == "visible":
+                continue
+            row.is_ignored = True
+            row.sync_metadata = {
+                "by-user": {"pending_manual_override": True, "pending_ignore_owned": False},
+                "retired": {"pending_ignore_owned": True, "pending_retired_at": "2026-04-19T00:00:00+00:00"},
+            }[hold]
+        await session.commit()
+        provider.get_transactions.return_value = [entry(external_id, "posted") for external_id in posted_ids]
+        for _ in range(2):
+            await sync_connection(session, conn.id, test_workspace.id, test_user.id)
+
+    rows = (await session.scalars(select(Transaction).where(Transaction.source == "sync"))).all()
+    assert sorted((row.external_id, row.status, row.is_ignored) for row in rows) == expected
+
+
+@pytest.mark.parametrize(
+    ("account_type", "stored"), [("credit_card", "40.00"), ("checking", "25.00")],
+)
+def test_a_balance_observation_reads_the_balance_the_stored_type_takes(account_type: str, stored: str) -> None:
+    connection = BankConnection(provider="pluggy", settings={})
+    account = AccountData(
+        external_id="obs-acc", name="Card", type="credit_card", balance=Decimal("40.00"),
+        non_card_balance=Decimal("25.00"), currency="BRL", balance_metadata={"value_available": True},
+    )
+
+    _record_balance_observation(
+        connection, [account], MagicMock(), account_types={"obs-acc": account_type},
+    )
+
+    assert connection.settings is not None
+    assert connection.settings["account_balance_observations"]["obs-acc"]["amount"] == stored
+
+
+@pytest.mark.parametrize("fetched", [True, False], ids=["payload", "stored"])
+@pytest.mark.parametrize(
+    ("sells_in_days", "counted"), [(None, True), (30, True), (0, False), (-1, False)],
+)
+@pytest.mark.asyncio
+async def test_a_holding_stays_counted_until_its_sale_date(
+    session: AsyncSession, test_user: User, test_workspace: Workspace,
+    sells_in_days: int | None, counted: bool, fetched: bool,
+) -> None:
+    from app.core.app_clock import app_today
+    from app.services.connection_service import _counted_holdings
+
+    conn = await _make_connection(session, test_user.id, "Sale Date Bank")
+    holding = _holding("fund-a", "300", account_external_id="acc-a")
+    await _sync_accounts(
+        session, test_user, test_workspace, conn, [_auto_invest_account("acc-a", "1000", "400")], [holding],
+    )
+    asset = (await session.scalars(select(Asset).where(Asset.external_id == "fund-a"))).one()
+    asset.sell_date = None if sells_in_days is None else app_today() + timedelta(days=sells_in_days)
+    await session.commit()
+
+    owners = await _counted_holdings(session, conn, [holding] if fetched else None)
+
+    assert [owner.value for owner in owners] == ([Decimal("300")] if counted else [])
+
+
+@pytest.mark.parametrize(
+    ("operation", "options", "refused"),
+    [("delete_connection", {}, True), ("delete_connection", {"keep_accounts": True}, False),
+     ("unlink_connection", {}, True)],
+    ids=["delete", "disconnect", "unlink"],
+)
+@pytest.mark.asyncio
+async def test_removing_a_connection_keeps_what_retained_ownership_points_at(
+    session: AsyncSession, test_user: User, test_workspace: Workspace,
+    operation: str, options: dict[str, bool], refused: bool,
+) -> None:
+    from app.services import connection_service
+
+    conn = await _make_connection(session, test_user.id, "Retained Wallet")
+    guard = AsyncMock(side_effect=RuntimeError("retained ownership"))
+    with patch("app.services.owned_transfer_service.guard_scope_mutation", guard), (
+        pytest.raises(RuntimeError, match="retained ownership") if refused else contextlib.nullcontext()
+    ):
+        await getattr(connection_service, operation)(session, conn.id, test_workspace.id, **options)
+
+    assert guard.await_count == refused
+    assert await session.get(BankConnection, conn.id) is not None
+
+
+@pytest.mark.parametrize(
+    ("rate", "typed", "primary"),
+    [("5", None, "360.00"), ("5", "300", "300"), (None, None, None)],
+    ids=["earlier-rate", "typed-conversion", "never-converted"],
+)
+@pytest.mark.asyncio
+async def test_a_changed_synced_amount_is_not_left_with_the_old_conversion(
+    session: AsyncSession, test_user: User, rate: str | None, typed: str | None, primary: str | None,
+) -> None:
+    """With no rate at hand, the row's earlier rate converts its new amount."""
+    from app.services.connection_service import _stamp_synced_primary_amount
+
+    row = Transaction(
+        amount=Decimal("72"), currency="XAU", date=date(2026, 4, 13), account_id=uuid.uuid4(),
+        amount_primary=None if rate is None else Decimal("300"),
+        fx_rate_used=None if rate is None else Decimal(rate),
+        amount_primary_typed=None if typed is None else Decimal(typed),
+    )
+
+    await _stamp_synced_primary_amount(session, test_user.id, row, None)
+
+    assert row.amount_primary == (None if primary is None else Decimal(primary))
