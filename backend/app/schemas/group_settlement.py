@@ -42,7 +42,7 @@ class GroupSettlementCreate(GroupSettlementBase):
 class GroupSettlementUpdate(BaseModel):
     from_member_id: Optional[uuid.UUID] = None
     to_member_id: Optional[uuid.UUID] = None
-    amount: Optional[Decimal] = Field(default=None, gt=Decimal(0), max_digits=15, decimal_places=2)
+    amount: Decimal | None = Field(default=None, gt=Decimal(0), max_digits=15, decimal_places=2)
     currency: Optional[str] = Field(default=None, min_length=3, max_length=3)
     date: Optional[_Date] = None
     transaction_id: Optional[uuid.UUID] = None

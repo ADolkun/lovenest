@@ -9,8 +9,11 @@ from typing import Iterable, Literal, Optional, ParamSpec, TypeVar, cast
 
 from sqlalchemy import (
     ARRAY,
+    CompoundSelect,
     CursorResult,
     Numeric,
+    Select,
+    Subquery,
     Uuid,
     and_,
     any_,
@@ -1662,17 +1665,18 @@ async def _footer_reimbursements(
     session: AsyncSession,
     user_id: uuid.UUID,
     workspace_id: uuid.UUID,
-    scope_ids,
-    parts,
+    scope_ids: Select[tuple[uuid.UUID]] | CompoundSelect[tuple[uuid.UUID]],
+    parts: Subquery,
     *,
     accounting_mode: str,
-    primary_currency: Optional[str],
+    primary_currency: str | None,
     category_ids: set[uuid.UUID],
-    side: Optional[str],
+    side: str | None,
 ) -> tuple[Decimal, Decimal]:
     """What reimbursement links take off the list footer's income and expense, as
     off the dashboard's: posted rows by the parts those totals take, pending and
-    future ones by the share their projections leave them."""
+    future ones by the share their projections leave them.
+    """
     income = expense = Decimal("0")
     for part in await reimbursement_offset_parts(
         session, user_id, date.min, date.max,

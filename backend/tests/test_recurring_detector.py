@@ -3,6 +3,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account
 from app.models.reimbursement_allocation import ReimbursementAllocation
@@ -519,7 +520,9 @@ async def test_refunds_are_not_recurring_income(session):
     [("20.00", [Decimal("10.00")]), ("30.00", [])],
     ids=["partly-repaid", "repaid-in-full"],
 )
-async def test_a_reimbursed_charge_recurs_at_what_is_left_of_it(session, repaid, detected):
+async def test_a_reimbursed_charge_recurs_at_what_is_left_of_it(
+    session: AsyncSession, repaid: str, detected: list[Decimal]
+) -> None:
     user_id, ws, account = await _detector_workspace(session, "Reimbursed Bill WS")
     for month in (4, 5, 6, 7):
         charge = _posted_tx(user_id, ws.id, account.id, "Netflix", "30.00", date(2026, month, 1))
