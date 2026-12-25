@@ -1757,7 +1757,7 @@ def _set_matched_part(tx: Transaction, part: Decimal) -> None:
 def _tag_settled_lines(
     transactions: list[Transaction],
     settled_by: dict[uuid.UUID | None, list[GroupSettlement]],
-    direction: Optional[str],
+    direction: str | None,
     category_ids: Optional[set[uuid.UUID]],
 ) -> None:
     """Add to `reimbursed_part` what settlements take off the listed lines of

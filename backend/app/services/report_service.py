@@ -170,7 +170,7 @@ async def _get_report_assets(
     return _ReportAssets(
         assets,
         await _load_asset_native_values(session, assets),
-        {asset_id: account for asset_id, account in holders.all()},
+        dict(holders.tuples().all()),
     )
 
 
@@ -180,7 +180,7 @@ async def _net_worth_at(
     account_ids: Optional[list[uuid.UUID]] = None,
     asset_group_ids: Optional[list[uuid.UUID]] = None,
     accounts: Optional[list[Account]] = None,
-    assets: Optional[_ReportAssets] = None,
+    assets: _ReportAssets | None = None,
     balances: Optional[dict[tuple[uuid.UUID, date], float]] = None,
     rates: Optional[DatedRateBook] = None,
     last_items: Optional[dict[str, tuple[float, Decimal, ReportCompositionItem]]] = None,

@@ -2974,15 +2974,15 @@ def infer_decimal_separator(values) -> str | None:
             zero_comma = True
         elif _COMMA_THOUSANDS.match(s):
             comma_thousands = True
-            two_groups = two_groups or s.count(',') > 1
+            two_groups = two_groups or s.count(",") > 1
     if len(votes) == 1:
         return votes.pop()
     if votes:
         return None
     if zero_comma:
         # "1,125,000" cannot be a decimal, so such a column is read cell by cell.
-        return None if two_groups else ','
-    return '.' if comma_thousands else None
+        return None if two_groups else ","
+    return "." if comma_thousands else None
 
 
 def normalize_amount(amount_str: str | None, decimal_separator: str | None = None) -> str:

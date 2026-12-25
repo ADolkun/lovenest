@@ -29,6 +29,8 @@ from app.models.group import Group, GroupMember
 from app.models.recurring_transaction import RecurringTransaction
 from app.models.transaction import Transaction
 from app.models.transaction_split import TransactionSplit
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.services import dashboard_service
 from app.services.category_statement_service import get_category_statement
 from app.services.report_service import (
@@ -1388,8 +1390,8 @@ async def _friend_owes(session: AsyncSession, user_id: uuid.UUID, txn: Transacti
 )
 async def test_a_card_refund_lowers_spending_on_every_screen(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
     *,
     shared: bool,
     bank_says_refund: bool,
@@ -1445,8 +1447,8 @@ async def test_a_card_refund_lowers_spending_on_every_screen(
 )
 async def test_a_rule_without_a_category_is_read_like_its_rows(
     session: AsyncSession,
-    test_user,
-    test_workspace,
+    test_user: User,
+    test_workspace: Workspace,
     *,
     account_type: str,
     description: str,
@@ -1474,7 +1476,7 @@ async def test_a_rule_without_a_category_is_read_like_its_rows(
 
 @pytest.mark.parametrize("paired", [False, True], ids=["one-sided", "orphan-leg"])
 async def test_a_one_sided_investment_move_shows_in_the_cash_flow(
-    session: AsyncSession, test_user, test_workspace, *, paired: bool
+    session: AsyncSession, test_user: User, test_workspace: Workspace, *, paired: bool
 ) -> None:
     account = await _make_account(session, test_user.id, "Checking")
     invest = await _make_category(session, test_user.id, "Invest")

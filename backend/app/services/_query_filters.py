@@ -6,7 +6,7 @@ signal) only need to be made here.
 """
 import functools  # noqa: I001 - the imports below keep upstream's order and wrapping
 import uuid
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from itertools import accumulate
 from types import SimpleNamespace
@@ -2141,7 +2141,9 @@ def holding_account_join() -> tuple[ColumnElement[bool], ...]:
     )
 
 
-def holding_inside_account_balance(account_id: Optional[uuid.UUID] = None, *, open_on: Optional[date] = None):
+def holding_inside_account_balance(
+    account_id: uuid.UUID | None = None, *, open_on: date | None = None
+) -> ColumnElement[bool]:
     """SQL predicate: a Holding its own Account's balance already carries.
 
     An Account's balance is the account's *total* — the Liquid Cash and the
@@ -2168,7 +2170,7 @@ def holding_inside_account_balance(account_id: Optional[uuid.UUID] = None, *, op
     if open_on is not None:
         # Closed on a later day of the app's calendar (`dashboard_service._open_on`).
         next_day = datetime.combine(open_on + timedelta(days=1), time.min, app_timezone())
-        counted = or_(counted, Account.closed_at >= next_day.astimezone(timezone.utc))
+        counted = or_(counted, Account.closed_at >= next_day.astimezone(UTC))
     conditions = [*holding_account_join(), counted]
     if account_id is not None:
         conditions.append(Account.id == account_id)
