@@ -11,7 +11,7 @@ from decimal import Decimal
 from itertools import accumulate
 from types import SimpleNamespace
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, NamedTuple, Optional, cast
+from typing import TYPE_CHECKING, Literal, NamedTuple, Optional, cast
 
 from sqlalchemy import (
     ARRAY, Numeric, SQLColumnExpression, Uuid, and_, any_, case, exists, func, literal_column, not_, or_, select,
@@ -562,9 +562,9 @@ def is_money_back(category_id):
     The category decides: a credit filed in a category without `is_income`
     gives money back to that category's spending and nets against it. A
     credit in an income category is income. With no category it is income,
-    except on a card, where one that is no payment is a refund. Pass
-    `line_category_id()` after `with_category_lines`, as for
-    `counts_as_pnl`.
+    except on a card, where one that is no payment is a refund. A split row has
+    no category of its own but is not uncategorized: its lines decide, so pass
+    `line_category_id()` after `with_category_lines`, as for `counts_as_pnl`.
 
     Under row security the category of a row shared from another workspace
     is hidden, so Postgres answers for it (`shared_classification`).
@@ -573,7 +573,7 @@ def is_money_back(category_id):
         Transaction.type == "credit",
         or_(
             and_(category_id.is_not(None), category_id.in_(_money_back_category_ids())),
-            and_(category_id.is_(None), credit_card_refund_filter()),
+            and_(category_id.is_(None), Transaction.has_category_lines.is_(False), credit_card_refund_filter()),
         ),
     )
     if not row_security.enabled():
@@ -1105,27 +1105,38 @@ def counts_as_user_pnl_row():
     )
 
 
-def in_user_pnl_group_row(pnl_group: str) -> ColumnElement[bool]:
-    """SQL filter for a transaction *list*: the row, or for a split row any
-    of its counted parts, falls in `pnl_group`: "income", or "expenses" for
-    debits and money back. A split credit can hold both, so it is listed
-    under each. Pair with `counts_as_user_pnl_row`.
+def in_total_row(
+    side: Literal["income", "expense"], category_ids: Iterable[uuid.UUID] | None = None
+) -> ColumnElement[bool]:
+    """SQL filter for a transaction *list*: the row, or a counted line of a
+    split one, is in the income or the expense total. A split credit can be in
+    both, so it is listed under each; with `category_ids`, the line that counts
+    is in them, so one part salary and part refund is no spending of Salary.
+    A debit is listed by its direction alone: `counts_as_user_pnl_row` leaves
+    out the rows that count nowhere.
     """
 
-    def in_group(category_id: SQLColumnExpression[uuid.UUID | None]) -> ColumnElement[bool]:
-        return is_income(category_id) if pnl_group == "income" else not_(is_income(category_id))
+    def on_side(category_id: SQLColumnExpression[uuid.UUID | None]) -> ColumnElement[bool]:
+        return is_income(category_id) if side == "income" else is_money_back(category_id)
 
-    return or_(
-        and_(Transaction.has_category_lines.is_(False), in_group(Transaction.category_id)),
-        and_(
-            Transaction.has_category_lines.is_(True),
-            exists().where(
-                TransactionCategoryLine.transaction_id == Transaction.id,
-                _line_counts(),
-                in_group(TransactionCategoryLine.category_id),
-            ),
+    # `exists`, not the flag: row security hides a shared row's lines, and it
+    # is then read by its own category.
+    has_lines = exists().where(TransactionCategoryLine.transaction_id == Transaction.id)
+    wanted = [] if category_ids is None else [TransactionCategoryLine.category_id.in_(list(category_ids))]
+    clauses = [
+        and_(not_(has_lines), on_side(Transaction.category_id)),
+        exists().where(
+            TransactionCategoryLine.transaction_id == Transaction.id,
+            _line_counts(),
+            on_side(TransactionCategoryLine.category_id),
+            *wanted,
         ),
-    )
+    ]
+    if side == "expense":
+        clauses.append(Transaction.type == "debit")
+        if row_security.enabled():
+            clauses.append(shared_row_where(lambda c: c.money_back_amount.is_not(None)))  # pyrefly: ignore[implicit-any-lambda] -- the classification columns have no type
+    return or_(*clauses)
 
 
 def _viewer_member_ids(user_id: uuid.UUID):
