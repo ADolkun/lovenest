@@ -131,6 +131,10 @@ describe('nginx proxy configuration for manual connection sync (#2016)', () => {
   it('keeps Docker and Helm nginx location blocks in sync', () => {
     const dockerLocations = parseLocations(dockerConfig)
     const helmLocations = parseLocations(helmConfig)
+    // The tax planner is the fork's own sidecar, which the chart does not deploy.
+    for (const selector of ['= /tax', '/tax/']) {
+      expect(dockerLocations.delete(selector), `${selector} is not in the Docker template`).toBe(true)
+    }
     expect([...helmLocations.entries()]).toEqual([...dockerLocations.entries()])
   })
 })
