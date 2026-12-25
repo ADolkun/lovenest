@@ -1,4 +1,4 @@
-"""The transaction list's footer takes reimbursements off as the dashboard does."""
+"""The transaction list's footer on the shapes Lovenest reads its own way."""
 
 import uuid
 from datetime import timedelta
@@ -11,10 +11,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.app_clock import app_today
 from app.models.account import Account
 from app.models.category import Category
+from app.services.transaction_service import get_transactions
 from app.models.reimbursement_allocation import ReimbursementAllocation
 from app.models.transaction import Transaction
 from app.models.user import User
 from app.models.workspace import Workspace
+from tests import test_pnl_totals_agree as totals
 
 
 @pytest.mark.asyncio
@@ -124,3 +126,19 @@ async def test_the_footer_takes_off_what_was_repaid(
     assert resp.status_code == 200
     summary = resp.json()["summary"]
     assert (summary["income"], summary["expense"]) == (income, expense)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("seat", ["payer", "member"])
+async def test_the_footer_gives_each_seat_its_share_of_money_back(
+    session: AsyncSession,
+    clean_db: None,
+    seat: str,
+) -> None:
+    seats = await totals._shared_workspace_split(session)
+    user_id, workspace_id = seats[seat]
+
+    _, _, footer = await get_transactions(session, workspace_id, user_id, user_pnl_only=True, include_summary=True)
+
+    assert footer is not None
+    assert (float(footer["expense"]), float(footer["income"])) == (totals.SPLIT_EXPENSES[seat], 0)
