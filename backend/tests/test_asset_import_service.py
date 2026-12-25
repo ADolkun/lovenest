@@ -999,7 +999,7 @@ class ResolvesButCannotQuote(FakeProvider):
     """The batch check finds the ticker; the quote needed to create the
     holding never comes."""
 
-    async def get_latest_prices(self, symbols):
+    async def get_latest_prices(self, symbols: Iterable[str]) -> dict[str, Decimal | None]:
         self.latest_price_calls += 1
         return {s.upper(): Decimal("100") for s in symbols}
 
@@ -1147,7 +1147,7 @@ async def test_native_and_explicit_shekel_prices_stay_in_shekels(
         "ticker,date,quantity,price,currency", f"TEVA.TA,2026-01-15,10,6000,{currency}",
     ), provider)
     assert result["imported"] == 1
-    assert sorted(tx.price for tx in await _ledger(session)) == [60, 6000]
+    assert sorted(tx.price or 0 for tx in await _ledger(session)) == [60, 6000]
 
 
 @pytest.mark.asyncio
