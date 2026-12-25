@@ -8,6 +8,7 @@ from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_async_session
+from app.core.module_gate import require_module
 from app.core.workspace_context import WorkspaceContext, current_workspace, current_writable_workspace
 from app.schemas.recovery_evidence import (
     AssertionStatus,
@@ -19,8 +20,13 @@ from app.schemas.recovery_evidence import (
     State,
 )
 from app.services import recovery_evidence_service as service
+from app.services.module_service import ModuleId
 
-router = APIRouter(prefix="/api/assets/recovery", tags=["recovery evidence"])
+router = APIRouter(
+    prefix="/api/assets/recovery",
+    tags=["recovery evidence"],
+    dependencies=[Depends(require_module(ModuleId.ASSETS))],
+)
 
 
 def filters(
