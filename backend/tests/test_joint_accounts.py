@@ -5023,7 +5023,6 @@ async def test_regular_sync_new_account_keeps_full_balance_when_transaction_fetc
         name="CDB Automatico",
         currency="BRL",
         current_value=Decimal("400.00"),
-        account_external_id="reg-auto-acc-1",
     )
 
     mock_provider = AsyncMock()
