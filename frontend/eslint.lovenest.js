@@ -3,7 +3,10 @@
 // code, or allow it here with the reason.
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import js from '@eslint/js'
+import { defineConfig } from 'eslint/config'
 import betterTailwind from 'eslint-plugin-better-tailwindcss'
+import tseslint from 'typescript-eslint'
 import buttonHasName from './eslint-rules/button-has-name.js'
 
 // ESLint's cache keys on the config, not on what a rule reads: hash the rule's
@@ -15,6 +18,8 @@ function hash(path) {
 }
 
 export default [
+  // eslint.config.js reads .ts and .tsx only, and a new script may be either of these.
+  ...defineConfig({ files: ['**/*.{mts,cts}'], extends: [js.configs.recommended, tseslint.configs.recommended] }),
   {
     files: ['**/*.{ts,tsx}'],
     plugins: {

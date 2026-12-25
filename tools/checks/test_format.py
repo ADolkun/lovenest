@@ -100,6 +100,12 @@ class FormatListTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.handed_over(), sorted(OURS))
 
+    def test_the_hooks_end_of_options_is_not_a_file(self) -> None:
+        self.write(self.root / "-c.py")
+        result = self.check("--", "-c.py")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.handed_over(), ["-c.py"])
+
     def test_staged_files_that_are_all_left_out_pass_without_the_formatter(self) -> None:
         for name in LEFT_OUT_PYTHON:
             self.write(self.root / name)

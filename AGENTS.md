@@ -102,6 +102,8 @@ tools/dev/sync-deps.sh
 uv run --locked --project tools lefthook install
 ```
 
+Run the install again when `lefthook.yml` gains a hook. An agent runs it neither in the checkout that deploys on a pull nor in any worktree of that checkout: they share its hooks.
+
 A `lovenest` work branch cut before the hooks came from `tools/uv.lock` needs `lovenest` merged in before it can commit.
 
 Claude Code runs the hooks in `.claude/settings.json` and enables the `stack-intel` MCP server once you trust the folder.

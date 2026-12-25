@@ -1,0 +1,11 @@
+id: change-marker-rs
+valid:
+  - '// New entries go at the end.'
+  - '/// Fixed-point, two decimals.'
+invalid:
+  - '// NEW: retry'
+  - '// FIX: off by one'
+  - '/// ADDED: a limit'
+  - '/* CHANGED - the order */'
+  - '/*! NEW: a limit */'
+  - '//! FIX: off by one'

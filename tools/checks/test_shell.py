@@ -86,6 +86,12 @@ class ShellListTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.handed_to("shfmt"), sorted(OURS))
 
+    def test_the_hooks_end_of_options_is_not_a_file(self) -> None:
+        self.write(self.root / "-c.sh")
+        result = self.check("--", "-c.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.handed_to("shfmt"), ["-c.sh"])
+
     def test_named_files_that_are_all_upstreams_pass_without_the_tools(self) -> None:
         self.assertEqual(self.check(*UPSTREAM).returncode, 0)
         self.assertEqual(self.handed_to("shfmt"), [])

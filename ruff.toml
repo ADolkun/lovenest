@@ -8,3 +8,6 @@ extend-exclude = [".standards"]
 # S602 reports on a call's first line, which the new-lines check misses for an added
 # argument, and that check skips old lines in upstream's files, so it covers every file here.
 select = ["S602"]
+# Line length is the formatter's: what it leaves long is a string, comment or signature.
+ignore = ["E501"]
+external = ["E501"]

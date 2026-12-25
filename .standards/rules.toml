@@ -23,6 +23,11 @@ rules = ["D205", "D401"]
 reason = "How a docstring is worded says nothing about what the code does."
 
 [[off]]
+rules = ["E501"]
+reason = """The formatter wraps at 120 columns. What it leaves longer is a string, a docstring, a comment or a signature, \
+and none of 25 cases opened was a fault."""
+
+[[off]]
 rules = ["EM101", "EM102", "TRY003"]
 reason = "An error carries its message at the raise site."
 

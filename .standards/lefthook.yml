@@ -1,0 +1,66 @@
+# The jobs every repository has, whatever it is written in. Its own lefthook.yml names this file under `extends` and
+# adds its language's jobs. In a job of the same name there, the keys set here still win and the others are merged in.
+# A clone needs gitleaks on PATH and `uv run --locked lefthook install` once. No job writes a file.
+assert_lefthook_installed: true
+no_auto_install: true
+output: [failure, execution_out]
+
+# Staged files only. A merge's or rebase's were checked on their own branch; `secrets` runs anyway: history is permanent.
+pre-commit:
+  parallel: true
+  jobs:
+    - name: comments
+      glob: "*.{py,pyi,ts,tsx,mts,cts,js,jsx,mjs,cjs,rs}"
+      run: uv run --locked ast-grep scan -c .standards/sgconfig.yml -- {staged_files}
+      fail_text: "Delete the banner or marker; a suppression names its rule and says why."
+      skip: [merge, rebase]
+    - name: secrets
+      run: gitleaks git --pre-commit --staged --no-banner --redact
+      fail_text: "Take the secret out. A made-up fixture gets `gitleaks:allow` on its line. No gitleaks: `mise use -g gitleaks`."
+    - name: doc-impact
+      run: unset GIT_DIR GIT_WORK_TREE; uvx -p 3.14 'stack-intel[locked]@latest' doc-impact --staged --fail-on-broken
+      fail_text: "Update the docs named above in this commit."
+      skip: [merge, rebase]
+
+check:
+  parallel: true
+  fail_on_changes: always
+  jobs:
+    - name: new-lines
+      run: uv run --locked python .standards/new_lines.py
+      fail_text: "Fix each line it names, or keep it with its code and a reason."
+    - name: shared-copy
+      run: cd .standards && shasum -a 256 -c --quiet SHA256
+      fail_text: "Do not edit .standards/: change the source and sync it."
+    - name: uv-lock
+      run: uv lock --check
+      fail_text: "Run `uv lock` and commit uv.lock."
+    - name: workflows
+      run: uv run --locked zizmor --quiet .github
+      fail_text: "Fix the workflow finding it names."
+    - name: secrets
+      # Every commit HEAD holds, and not the folder: a build folder or an ignored .env holds keys that are never sent.
+      run: gitleaks git --no-banner --redact --verbose --log-opts="--full-history --ignore-missing HEAD"
+      fail_text: "Take the secret out. A made-up fixture gets `gitleaks:allow` on its line. No gitleaks: `mise use -g gitleaks`."
+    - name: docs
+      run: unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE; uvx -p 3.14 'stack-intel[locked]@latest' doc-check
+      fail_text: "Make the docs named above match the code. A uv error means stack-intel did not start: check the network."
+
+# A machine may name its own check of the message; without the key nothing runs.
+commit-msg:
+  jobs:
+    - name: commit-message
+      run: |
+        check=$(git config --global --includes --type=path --get standards.commit-msg-check)
+        case $? in 0) ;; 1) exit 0 ;; *) exit 1 ;; esac
+        [ -x "$check" ] || { echo "standards.commit-msg-check names no executable file: $check"; exit 1; }
+        "$check" --commit-msg "{1}"
+      fail_text: "Reword the message as named above, or fix the git config key standards.commit-msg-check."
+
+# A script, not a `run` job: lefthook skips those when a push leaves no pushed file.
+pre-push:
+  jobs:
+    - name: check
+      script: standards.sh
+      runner: sh
+      use_stdin: true

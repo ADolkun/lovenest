@@ -4,6 +4,7 @@
 # Upstream's files keep upstream's layout. So do migrations up to 193: those up to 140 have run,
 # and 141 to 193 are upstream's under this repository's numbers.
 set -eu
+[ "${1-}" != -- ] || shift
 cd "$(git rev-parse --show-toplevel)"
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
