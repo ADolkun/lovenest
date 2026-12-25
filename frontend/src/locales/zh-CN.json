@@ -2888,6 +2888,7 @@
     "performanceReturnOnCostHelp": "自首次买入以来相对已付成本的盈亏，与持仓列表一致。它不受所选期间影响，也不包含股息。",
     "performanceReturnOnCostByHolding": "按持仓（{{total}}）",
     "performanceValuationCoverage": "估值从 {{date}} 开始观测。此前的投资组合数值可能不完整。",
+    "performanceLeftOut": "未计入此收益率：{{names}}。这些持仓在没有收盘价的日期发生了份额转移，或进行了无价格的交易。",
     "benchmarkReturn": "基准指数收益",
     "excessReturn": "超额收益",
     "performanceNoData": "该时间段内的投资组合历史数据不足。",

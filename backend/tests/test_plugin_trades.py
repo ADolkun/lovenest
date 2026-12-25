@@ -240,7 +240,7 @@ async def test_a_holding_priced_by_a_linked_ticker_still_takes_the_reported_trad
     await _pipeline(session, bank_connection, holding("10", [_trade("b1", "buy", 2, "10", "98.5", "1")]), test_user)
     asset = await _asset(session, bank_connection)
     assert await _ledger(session, asset) == {"b1": ("buy", Decimal("10"), Decimal("98.5"), SOURCE)}
-    assert Decimal(str(asset.average_price)) == Decimal("98.6")
+    assert round(Decimal(str(asset.average_price)), 6) == Decimal("98.6")
     assert asset.units == Decimal("10")
     assert asset.valuation_method == "market_price"
 

@@ -119,7 +119,7 @@ class _Card:
     async def checking_debit(self, amount: str, days_ago: int) -> Transaction:
         tx = Transaction(
             id=uuid.uuid4(), user_id=self.user_id, workspace_id=self.workspace_id,
-            account_id=self.checking_id, description="checking debit", amount=Decimal(amount),
+            account_id=self.checking_id, description="checking debit TRANSFER REF 55501234", amount=Decimal(amount),
             currency="BRL", date=_day(days_ago), type="debit", source="sync", status="posted",
             created_at=datetime.now(timezone.utc),
         )
@@ -210,9 +210,8 @@ async def test_payment_of_the_previous_bill_leaves_new_purchases_alone(card, pai
     if paired:
         await card.checking_debit("300.00", 15)
 
-    await card.sync(
-        _raw("old", 300, 40), *_purchases(), _raw("pay", -300, 15, "PAGAMENTO_FATURA"),
-    )
+    pay = {**_raw("pay", -300, 15, "PAGAMENTO_FATURA"), "description": "ENTRY pay TRANSFER REF 55501234"}
+    await card.sync(_raw("old", 300, 40), *_purchases(), pay)
 
     assert ((await card.row("pay")).transfer_pair_id is not None) is paired
     assert await card.bill_total() == Decimal("100.00")
@@ -226,14 +225,14 @@ async def test_rows_without_the_signal_keep_the_older_reading(card):
         *_purchases(),
         _raw("plain", -10, 5),
         _raw("filed", -15, 5, "OUTROS"),
-        _raw("paired", -25, 5, "PAGAMENTO"),
+        {**_raw("paired", -25, 5, "PAGAMENTO"), "description": "ENTRY paired TRANSFER REF 55501234"},
     )
     await card.file_as_transfer("filed")
 
     assert (await card.row("paired")).transfer_pair_id is not None
-    # `plain` comes off as a refund and `filed` stays off the bill as a
-    # payment. `paired` is a payment with no older debt to settle first.
-    assert await card.bill_total() == Decimal("65.00")
+    # `plain` and `filed` come off as refunds: a transfer category doesn't
+    # make a payment. `paired` is a payment with no older debt to settle first.
+    assert await card.bill_total() == Decimal("50.00")
 
 
 @pytest.mark.parametrize(
@@ -260,7 +259,8 @@ def test_pluggy_classifies_only_what_the_bank_names(operation, amount, account_t
 async def test_a_stored_row_takes_the_mark_when_listed_again(card):
     await card.sync(*_purchases(), _raw("refund", -10, 5))
     await card.file_as_transfer("refund")
-    assert await card.bill_total() == Decimal("100.00")
+    assert (await card.row("refund")).card_credit_kind is None
+    assert await card.bill_total() == Decimal("90.00")
 
     await card.sync(*_purchases(), _raw("refund", -10, 5, "ESTORNO"))
     assert await card.bill_total() == Decimal("90.00")

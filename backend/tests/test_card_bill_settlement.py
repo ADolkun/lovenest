@@ -20,6 +20,7 @@ from app.models.transaction import CARD_PAYMENT, CARD_REFUND, Transaction
 from app.plugins.contract import Bill
 from app.providers.base import BillData, BillPaymentData
 from app.services import card_bill_status_service
+from app.services.account_service import get_account_summary
 from app.services.connection_service import _sync_credit_card_bills
 
 TODAY = date(2026, 12, 10)
@@ -604,3 +605,43 @@ def test_plugin_bill_payments():
     assert Bill.model_validate(paid).to_data().payments == [
         BillPaymentData(Decimal("10"), date(2026, 12, 8), "BRL")
     ]
+
+
+@pytest.mark.parametrize(
+    ("description", "kind", "filed_as_transfer", "paid"),
+    [
+        ("STORE CREDIT", None, True, False),
+        ("STORE CREDIT", None, False, False),
+        ("STORE CREDIT", CARD_REFUND, True, False),
+        ("STORE CREDIT", CARD_PAYMENT, True, True),
+        ("ACH DEPOSIT INTERNET TRANSFER FROM ACCOUNT 0001", None, False, True),
+        ("ONLINE/MOBILE RECURRING", None, True, True),
+    ],
+)
+async def test_the_bill_its_settlement_and_spending_read_a_card_credit_alike(
+    card, session, description, kind, filed_as_transfer, paid,
+):
+    transfers = Category(
+        id=uuid.uuid4(), user_id=card.user_id, workspace_id=card.workspace_id,
+        name="Transfers", icon="x", color="#000000", treat_as_transfer=True,
+    )
+    session.add(transfers)
+    await session.commit()
+    await card.bill()
+    await card.row("1000", date(2026, 11, 20), "debit")
+    await card.row("300", date(2026, 12, 5), "debit")
+    await card.row(
+        "1000", date(2026, 12, 8), description=description, card_credit_kind=kind,
+        category_id=transfers.id if filed_as_transfer else None,
+    )
+
+    settlement = _state(await card.current())
+    cycle = await get_account_summary(
+        session, card.id, card.workspace_id, date_from=date(2026, 12, 4), date_to=date(2026, 12, 12),
+    )
+    listed = await card.client.get("/api/transactions", params={"account_id": str(card.id)}, headers=card.headers)
+
+    assert cycle is not None
+    assert (settlement[0], cycle["monthly_expenses"], listed.json()["summary"]["expense"]) == (
+        ("paid", 300, 1300) if paid else ("open", -700, 300)
+    )

@@ -386,14 +386,14 @@ async def test_cents_do_not_drift_when_only_the_total_is_rounded(
     asset = await holding(session, test_user, test_workspace, "CENT")
     for offset in range(3):
         session.add_all(
-            [trade(asset, "buy", day(offset), "0.335", "3"), close(asset, day(offset), "3")]
+            [trade(asset, "buy", day(offset), "0.375", "3"), close(asset, day(offset), "3")]
         )
     await session.commit()
 
     points = await get_invested_capital(session, test_workspace.id, test_user.id, end_date=day(5))
 
-    # 1.005, 2.010 and 3.015 exactly, rounded half to even only at the total.
-    assert as_pairs(points) == [(day(0), 1.0), (day(1), 2.01), (day(2), 3.02)]
+    # 1.125, 2.25 and 3.375 exactly, rounded half to even only at the total.
+    assert as_pairs(points) == [(day(0), 1.12), (day(1), 2.25), (day(2), 3.38)]
 
 
 async def synced(

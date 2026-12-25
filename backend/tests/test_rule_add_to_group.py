@@ -12,6 +12,10 @@ from tests.test_transactions_bulk_add_to_group import (
 )
 
 
+# A pair needs evidence on both legs: here a shared reference.
+DEBIT = "SPOTIFY FAMILY TRANSFER REF 55501234"
+
+
 async def _rule(client, auth_headers, share: dict, *more_actions):
     return await client.post("/api/rules", headers=auth_headers, json={
         "name": "Family plan",
@@ -180,15 +184,15 @@ async def test_rule_leaves_an_expense_that_pairs_as_a_transfer(client, auth_head
         checking = await _create_account(client, auth_headers, f"Checking {path}")
         savings = await _create_account(client, auth_headers, f"Savings {path}")
         await client.post("/api/transactions", headers=auth_headers, json={
-            "account_id": savings["id"], "description": "From checking", "amount": "45.01",
+            "account_id": savings["id"], "description": "From checking TRANSFER REF 55501234", "amount": "45.01",
             "date": "2026-11-28", "type": "credit", "currency": "USD",
         })
         if path == "manual":
-            tx = await _arrive(client, auth_headers, checking["id"])
+            tx = await _arrive(client, auth_headers, checking["id"], description=DEBIT)
         else:
             resp = await client.post("/api/transactions/import", headers=auth_headers, json={
                 "account_id": checking["id"], "transactions": [{
-                    "description": "SPOTIFY FAMILY", "amount": "45.01",
+                    "description": DEBIT, "amount": "45.01",
                     "date": "2026-11-28", "type": "debit",
                 }],
             })
@@ -317,13 +321,13 @@ async def test_an_installment_that_pairs_as_a_transfer_is_not_shared(client, aut
     group, _members = await _create_group_with_members(client, auth_headers, "Me", "Ana")
     assert (await _rule(client, auth_headers, {"group_id": group["id"]})).status_code == 201
     await client.post("/api/transactions", headers=auth_headers, json={
-        "account_id": savings["id"], "description": "From checking", "amount": "45.01",
+        "account_id": savings["id"], "description": "From checking TRANSFER REF 55501234", "amount": "45.01",
         "date": "2026-11-28", "type": "credit", "currency": "USD",
     })
 
     resp = await client.post("/api/transactions/installments", headers=auth_headers, json={
         "installments": 2, "base": {
-            "account_id": checking["id"], "description": "SPOTIFY FAMILY", "amount": "45.01",
+            "account_id": checking["id"], "description": DEBIT, "amount": "45.01",
             "date": "2026-11-28", "type": "debit",
         },
     })
