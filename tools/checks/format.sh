@@ -1,7 +1,8 @@
 #!/bin/sh
 # usage: format.sh [FILE...]
 # Checks the formatting of the Python files only this fork has: those the upstream it has merged lacks.
-# Upstream's files keep upstream's layout, and migrations up to 140 have run, so they are history.
+# Upstream's files keep upstream's layout. So do migrations up to 193: those up to 140 have run,
+# and 141 to 193 are upstream's under this repository's numbers.
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 dir=$(mktemp -d)
@@ -23,7 +24,7 @@ else
   printf '%s\n' "$@" > "$dir/files"
 fi
 grep -vxF -f "$dir/upstream" "$dir/files" > "$dir/new" || [ $? -eq 1 ]
-grep -E -v -e '^backend/alembic/versions/(0[0-9]{2}|1[0-3][0-9]|140)_' -e '^\.standards/' "$dir/new" > "$dir/ours" || [ $? -eq 1 ]
+grep -E -v -e '^backend/alembic/versions/(0[0-9]{2}|1[0-8][0-9]|19[0-3])_' -e '^\.standards/' "$dir/new" > "$dir/ours" || [ $? -eq 1 ]
 if [ ! -s "$dir/ours" ]; then
   [ $# -gt 0 ] && exit 0
   echo "format.sh: found no files of our own to check" >&2

@@ -20,9 +20,20 @@ OURS = (
     "app/a 'quote'.py",
     'app/a "double".py',
     "app/ours é.py",
-    "backend/alembic/versions/141_new.py",
+    "backend/alembic/versions/194_new.py",
+    "backend/alembic/versions/200_new.py",
 )
-LEFT_OUT = ("backend/alembic/versions/140_old.py", ".standards/new_lines.py", "app/notes.txt")
+# 140 has run; 141 and 193 are the ends of upstream's migrations under the fork's numbers.
+LEFT_OUT = (
+    ".standards/new_lines.py",
+    "app/notes.txt",
+    "backend/alembic/versions/140_old.py",
+    "backend/alembic/versions/141_upstreams.py",
+    "backend/alembic/versions/189_upstreams.py",
+    "backend/alembic/versions/190_upstreams.py",
+    "backend/alembic/versions/193_upstreams.py",
+)
+LEFT_OUT_PYTHON = tuple(name for name in LEFT_OUT if name.endswith(".py"))
 
 
 class FormatListTests(unittest.TestCase):
@@ -83,16 +94,16 @@ class FormatListTests(unittest.TestCase):
         self.assertEqual(self.handed_over(), sorted(OURS))
 
     def test_staged_files_are_filtered_the_same_way(self) -> None:
-        for name in (*OURS, *LEFT_OUT[:2]):
+        for name in (*OURS, *LEFT_OUT_PYTHON):
             self.write(self.root / name)
-        result = self.check(*OURS, *UPSTREAM, *LEFT_OUT[:2])
+        result = self.check(*OURS, *UPSTREAM, *LEFT_OUT_PYTHON)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.handed_over(), sorted(OURS))
 
     def test_staged_files_that_are_all_left_out_pass_without_the_formatter(self) -> None:
-        for name in LEFT_OUT[:2]:
+        for name in LEFT_OUT_PYTHON:
             self.write(self.root / name)
-        self.assertEqual(self.check(*UPSTREAM, *LEFT_OUT[:2]).returncode, 0)
+        self.assertEqual(self.check(*UPSTREAM, *LEFT_OUT_PYTHON).returncode, 0)
         self.assertEqual(self.handed_over(), [])
 
     def test_a_tree_with_nothing_of_ours_fails(self) -> None:
