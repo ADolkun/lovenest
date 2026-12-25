@@ -81,6 +81,8 @@ import {
 } from 'recharts'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { PageHeader } from '@/components/page-header'
+import { CompactHoldingRow, CompactHoldingsTable } from '@/components/compact-holdings'
+import { useBelowLg } from '@/hooks/use-below-lg'
 import { HoldingPriceHistory } from '@/components/price-history-fill'
 import { PortfolioPerformance } from '@/components/portfolio-performance'
 import { ExchangeRateSetupAction, ExchangeRateSetupIcon } from '@/components/exchange-rate-setup-notice'
@@ -546,6 +548,7 @@ function TradeNumberFields({
 
 export default function AssetsPage() {
   const { t } = useTranslation()
+  const compact = useBelowLg()
   const navigate = useNavigate()
   const { onchainEnabled } = useFeatureFlags()
   const locale = useDisplayLocale()
@@ -1576,6 +1579,35 @@ export default function AssetsPage() {
     return (
       <>
         <AssetRowContextMenu actions={actions}>
+        {compact ? (
+          <CompactHoldingRow
+            {...order?.drag.surface}
+            asset={asset}
+            variant={variant}
+            expanded={isExpanded}
+            onToggle={() => setExpandedId(isExpanded ? null : asset.id)}
+            handle={order?.drag.handle}
+            icon={<AssetIcon logoUrl={asset.logo_url} Icon={Icon} colorClass={config.color} bgClass={config.bg} size={16} tile="w-8 h-8" />}
+            name={displayName}
+            secondary={label.secondary ?? t(assetTypeI18nKey(asset.type))}
+            actions={actions}
+            profit={profit}
+            share={pctOfPortfolio}
+            investedShare={pctOfInvested}
+            showUnrealized={showUnrealized}
+            needsBuys={needsBuys}
+            onAddBuys={needsBuys && canWrite ? () => openAddTransaction(asset.id) : undefined}
+            unconverted={unconverted}
+            staleSince={staleValueDate}
+            providerOwned={isProviderOwned}
+            rateSetup={needsExchangeRate && <ExchangeRateSetupIcon from={asset.currency} to={userCurrency} isAdmin={Boolean(user?.is_superuser)} />}
+            updated={formatRelativeTime(asset.value_updated_at, dateLocale)}
+            userCurrency={userCurrency}
+            locale={locale}
+            dateLocale={dateLocale}
+            mask={mask}
+          />
+        ) : (
         <div
           {...order?.drag.surface}
           className="grid items-center gap-2 px-3 py-3 cursor-pointer hover:bg-muted/20 transition-colors text-sm"
@@ -1770,6 +1802,7 @@ export default function AssetsPage() {
             {isExpanded ? <ChevronUp size={15} className="text-muted-foreground" /> : <ChevronDown size={15} className="text-muted-foreground" />}
           </div>
         </div>
+        )}
         </AssetRowContextMenu>
 
         {isExpanded && (
@@ -1918,6 +1951,13 @@ export default function AssetsPage() {
     ) : (
       rows.map((row) => <div key={row.id} className={rowClass}>{renderHoldingRow(row, variant)}</div>)
     )
+    if (compact) {
+      return (
+        <CompactHoldingsTable variant={variant} sort={sort} onSort={(key) => toggleSort(variant, key)}>
+          {body}
+        </CompactHoldingsTable>
+      )
+    }
     return (
       // A container, so an opened holding's detail can take the card's
       // visible width (100cqw) instead of the 720px the columns need.
@@ -2174,7 +2214,7 @@ export default function AssetsPage() {
           )}
         </div>
         {!isCollapsed && walletAssets.length > 0 && (
-          <div className="ps-4">
+          <div className="lg:ps-4">
             {renderHoldingsTable(walletAssets, 'holding', { orderable: true })}
           </div>
         )}
