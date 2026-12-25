@@ -8,7 +8,7 @@ from typing import List, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.app_clock import app_today
@@ -22,6 +22,7 @@ from app.core.workspace_context import (
     current_writable_workspace,
 )
 from app.models.account import Account, account_shown_name
+from app.models.bank_connection import BankConnection
 from app.models.transaction import Transaction
 from app.schemas.transaction import BulkAddToGroupRequest, BulkCategorizeRequest, DescriptionSuggestion, BulkFlagRequest, BulkTagsRequest, CreateCounterpartRequest, FlaggedSummary, InstallmentSeriesCreate, LinkTransferRequest, TransactionBulkDeleteRequest, TransactionCreate, TransactionRead, TransactionTransferCounterpart, TransactionUpdate, TransferCreate, TransferRead
 from app.schemas.transaction_calendar import TransactionCalendarResponse
@@ -31,7 +32,7 @@ from app.services.category_line_service import csv_export_parts
 from app.services.csv_safety import csv_safe as _csv_safe
 from app.services.admin_service import get_credit_card_accounting_mode
 from app.services.transaction_calendar_service import get_transaction_calendar
-from app.services._query_filters import reporting_date_value
+from app.services._query_filters import reporting_date_value, transfer_ids
 from app.services.viewer_currency import viewer_currency
 from app.services.module_service import ModuleId
 
@@ -78,28 +79,6 @@ async def _attach_invoice_links(session, ctx, items: list) -> None:
         item.invoice_links = [
             TransactionInvoiceLink(**link) for link in links.get(item.id, [])
         ]
-
-
-async def _attach_reimbursement_links(session, ctx, items: list) -> None:
-    """Fill each row's reimbursement links, one query per link side for the
-    whole page."""
-    links = await reimbursement_service.links_for_transactions(
-        session, ctx.workspace.id, [item.id for item in items]
-    )
-    for item in items:
-        item.reimbursement_links = [
-            ReimbursementLinkRead(**link) for link in links.get(item.id, [])
-        ]
-
-
-async def _read(session, ctx, transaction) -> TransactionRead:
-    item = _tag_fx_fallback(
-        TransactionRead.model_validate(transaction, from_attributes=True),
-        ctx.user.primary_currency,
-    )
-    await _attach_reimbursement_links(session, ctx, [item])
-    await _attach_transfer_flags(session, [item])
-    return item
 
 
 async def _attach_transfer_flags(
@@ -269,6 +248,7 @@ async def _read_all_in_viewer_currency(
     for item in items:
         if item.id not in converted:
             _tag_fx_fallback(item, primary_currency)
+    await _attach_transfer_flags(session, items)
     return await _in_viewer_currency(session, primary_currency, items)
 
 
@@ -349,6 +329,7 @@ async def list_transactions(
     include_running_balance: bool = Query(False, description="Fill running_balance per row (issue #1202): one account, `from` set, include_opening_balance, default order, and no filter beyond a credit card's statement window (`bill_id`/`unbilled_only`); null otherwise"),
     exclude_transfers: bool = Query(False),
     user_pnl_only: bool = Query(False, description="Return only rows that count toward dashboard/user income/expense totals"),
+    pnl_group: Optional[Literal["income", "expenses"]] = Query(None, description="Return only rows in this user P&L group: expenses includes credits that offset spending (refunds, reimbursements), income excludes them"),
     workspace_only: bool = Query(False, description="Only rows of this workspace: drop the viewer's shares of group expenses that live in another workspace (queue views, #469)"),
     open_accounts_only: bool = Query(False, description="Drop rows of closed accounts, as the dashboard's categorize counter does (#2172)"),
     exclude_ignored: bool = Query(False, description="Drop rows the user marked ignored, or whose category is ignored"),
@@ -403,9 +384,7 @@ async def list_transactions(
     primary_currency = ctx.user.primary_currency
     items = await _read_all_in_viewer_currency(session, primary_currency, transactions)
     await _attach_invoice_links(session, ctx, items)
-    await _attach_reimbursement_links(session, ctx, items)
     await _attach_transfer_counterparts(session, ctx.workspace.id, items)
-    await _attach_transfer_flags(session, items)
     summary_out = (
         TransactionsSummary(**summary, currency=primary_currency)
         if summary is not None
@@ -522,8 +501,6 @@ async def export_transactions(
     output = io.StringIO()
     output.write("﻿")  # UTF-8 BOM for Excel
     writer = csv.writer(output)
-    # Free text goes through csv_safe; the amounts, dates and codes are written
-    # by this endpoint and cannot carry a formula.
     writer.writerow(["date", "description", "amount", "type", "currency", "category", "account", "payee", "payee_name", "notes", "status", "source", "amount_primary", "fx_rate_used", "split_group", "split_index", "reporting_date", "reporting_date_override"])
     for tx in transactions:
         # A transaction split across categories leaves one row per part, so
@@ -533,7 +510,7 @@ async def export_transactions(
         for amount, amount_primary, category, split_group, split_index in csv_export_parts(tx):
             writer.writerow([
                 tx.date.isoformat(),
-                csv_safe(tx.description),
+                _csv_safe(tx.description),
                 str(amount),
                 tx.type,
                 tx.currency,
