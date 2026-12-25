@@ -153,6 +153,8 @@ export function ProposalCard({ toolCallId, data, showRaw = true }: Props) {
   const summary = renderSummary(kind, data, t, dateLocale, displayLocale)
   const isApplied = appliedAt !== null
   const isStale = !isApplied && staleMessage !== null
+  const isUncorroborated = kind === 'link_transfer' && data.corroborated === false
+  const needsConfirmation = isUncorroborated && !confirmingUncorroborated
 
   return (
     <div
@@ -201,6 +203,12 @@ export function ProposalCard({ toolCallId, data, showRaw = true }: Props) {
           )}
           <SplitPreview proposed={data.proposed} />
           <ProposalChanges data={data} />
+          {isUncorroborated && !isApplied && (
+            <Alert variant="warning" className="mt-2 px-2.5 py-2 text-[13px] leading-snug">
+              <AlertTriangle className="h-4 w-4 mt-0.5" />
+              <span>{t('agents.proposal.notCorroborated')}</span>
+            </Alert>
+          )}
         </div>
         <div className="shrink-0 flex items-center gap-1.5">
           {isApplied ? (

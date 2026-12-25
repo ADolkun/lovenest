@@ -4,10 +4,21 @@ import { useQueryClient } from '@tanstack/react-query'
 import { PluggyConnect } from 'react-pluggy-connect'
 import { connections } from '@/lib/api'
 import { useQuotaNotice } from '@/hooks/use-quota'
+import { needsAccountReview } from '@/lib/account-allowlist'
 import { invalidateSyncedRecords } from '@/lib/invalidate-queries'
 import { isSyncGatewayTimeout } from '@/lib/sync-failure'
 import type { BankConnection } from '@/types'
 import { toast } from 'sonner'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Button } from '@/components/ui/button'
+import { ReviewAccountsToggle } from '@/components/review-accounts-toggle'
 
 interface BankConnectDialogProps {
   open: boolean
@@ -38,6 +49,11 @@ function BankConnectSession({
   const queryClient = useQueryClient()
   const quotaNotice = useQuotaNotice()
   const [connectToken, setConnectToken] = useState<string | null>(null)
+  const [reviewAccounts, setReviewAccounts] = useState(false)
+  const [optionsConfirmed, setOptionsConfirmed] = useState(false)
+  // Reconnects keep the settings the connection already has, allowlist included.
+  // Without a handler nothing could open the account picker afterwards.
+  const needsReviewStep = !reconnectConnectionId && !!onReviewAccounts && !optionsConfirmed
 
   const onTokenError = useEffectEvent(() => {
     toast.error(t('accounts.connectError'))
@@ -45,10 +61,7 @@ function BankConnectSession({
   })
 
   useEffect(() => {
-    if (!open) {
-      setConnectToken(null)
-      return
-    }
+    if (needsReviewStep) return
 
     let cancelled = false
     const fetchToken = async () => {
@@ -66,7 +79,7 @@ function BankConnectSession({
     fetchToken()
 
     return () => { cancelled = true }
-  }, [open, reconnectConnectionId, provider])
+  }, [reconnectConnectionId, provider, needsReviewStep])
 
   const handleSuccess = async (data: { item: { id: string } }) => {
     let syncing = false
@@ -88,8 +101,15 @@ function BankConnectSession({
           undefined,
           // Holdings are imported by default, without a step before the
           // bank's own screen; the connection's settings turn it off later.
-          supportsAssetSync ? { sync_assets: true } : undefined,
+          supportsAssetSync || reviewAccounts
+            ? {
+                ...(supportsAssetSync ? { sync_assets: true } : {}),
+                // Empty means "import nothing yet": the picker opens next.
+                ...(reviewAccounts ? { account_allowlist: [] } : {}),
+              }
+            : undefined,
         )
+        if (needsAccountReview(connection)) onReviewAccounts?.(connection)
         if (knownConnectionIds.has(connection.id)) {
           // Connecting the bank again re-authored the connection that already
           // held it (#1224): the callback only replaced its credentials, so the
@@ -123,6 +143,28 @@ function BankConnectSession({
   const handleClose = () => {
     setConnectToken(null)
     onClose()
+  }
+
+  if (open && needsReviewStep) {
+    return (
+      <Dialog open onOpenChange={(v) => !v && handleClose()}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t('connections.initialSyncSettings')}</DialogTitle>
+            <DialogDescription>{t('connections.initialSyncSettingsDesc')}</DialogDescription>
+          </DialogHeader>
+          <ReviewAccountsToggle
+            id="initial-review-accounts"
+            checked={reviewAccounts}
+            onChange={setReviewAccounts}
+          />
+          <DialogFooter>
+            <Button variant="outline" onClick={handleClose}>{t('common.cancel')}</Button>
+            <Button onClick={() => setOptionsConfirmed(true)}>{t('connections.continueToConnector')}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    )
   }
 
   if (!open || !connectToken) return null
