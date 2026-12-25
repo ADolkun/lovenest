@@ -40,6 +40,11 @@ def preserve_pending_override(transaction: Transaction, *, becoming_pending: boo
         }
 
 
+def retired_by_lifecycle(transaction: Transaction) -> bool:
+    """Whether `reconcile_pending` hid the row. One the user hid does not count."""
+    return bool((transaction.sync_metadata or {}).get("pending_ignore_owned"))
+
+
 def _source_date(transaction: Transaction) -> date | None:
     # Use immutable bank evidence, never the user's display/effective date.
     raw = transaction.raw_data or {}

@@ -4,6 +4,10 @@ Decisions this fork made about how Lovenest differs from upstream Securo: invest
 
 `docs/adr/` is upstream's and upstream-owned: the fork never edits it, so a sync merges cleanly. Lovenest decisions go here.
 
+Upstream's ADRs and docs cite upstream's migration numbers: ours are upstream's + 21 for 099 to 118, and + 22 from 119 on. `docs/provider-settings.md` carries ours, because its rollback commands are run as written.
+
+The fork also enforces two things upstream's records call unchecked: ruff refuses `date.today()` outside tests (ADR 0009; `backend/pyproject.toml`), and import-linter holds the layers (ADR 0011; `backend/.importlinter`).
+
 ## Adding one
 
 - Take the next number in this directory and name the file `NNNN-the-decision-as-a-sentence.md`.
@@ -25,3 +29,4 @@ Decisions this fork made about how Lovenest differs from upstream Securo: invest
 - [0011 A credit's category decides whether it is income](0011-a-credits-category-decides-whether-it-is-income.md)
 - [0012 A reimbursement is booked against the expense it repays](0012-a-reimbursement-is-booked-against-the-expense-it-repays.md)
 - [0013 A wallet's balances are read from the chain](0013-a-wallet-is-read-from-the-chain.md)
+- [0014 Trades can be typed on a synced holding](0014-trades-can-be-typed-on-a-synced-holding.md)

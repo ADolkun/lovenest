@@ -4,6 +4,8 @@ from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.balance_explanation import BalanceExplanation
+from app.schemas.category import ICON_MAX_LENGTH
+from app.schemas.ordering import ListPosition, OrderedIds
 
 # Roth, traditional and HSA are the tax-advantaged treatments; `other` covers
 # accounts whose character is neither (e.g. a foreign or trust account).
@@ -18,9 +20,9 @@ REPORTABLE_TAX_TREATMENTS = frozenset({"taxable"})
 
 class AssetGroupBase(BaseModel):
     name: str
-    icon: str = "wallet"
+    icon: str = Field("wallet", max_length=ICON_MAX_LENGTH)
     color: str = "#0EA5E9"
-    position: int = 0
+    position: ListPosition = 0
     tax_treatment: TaxTreatment = "taxable"
 
 
@@ -30,16 +32,23 @@ class AssetGroupCreate(AssetGroupBase):
 
 class AssetGroupUpdate(BaseModel):
     name: Optional[str] = None
-    icon: Optional[str] = None
+    icon: Optional[str] = Field(None, max_length=ICON_MAX_LENGTH)
     color: Optional[str] = None
-    position: Optional[int] = None
+    position: Optional[ListPosition] = None
     tax_treatment: Optional[TaxTreatment] = None
     account_id: Optional[uuid.UUID] = None
+
+
+class AssetGroupReorder(BaseModel):
+    group_ids: OrderedIds
 
 
 class AssetGroupRead(AssetGroupBase):
     watched_address_keys: list[str] = Field(default_factory=list)
     balance_explanation: BalanceExplanation | None = None
+    # Read back as stored: a wallet saved with a negative position before the
+    # range check still has to list.
+    position: int = 0
     id: uuid.UUID
     user_id: uuid.UUID
     source: str = "manual"

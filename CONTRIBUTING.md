@@ -116,6 +116,9 @@ development tools, use the [self-hosting setup](docs/self-hosting.md):
 tools/deploy/setup.sh
 ```
 
+The backend image uses `RUN --mount` (a dependency cache), which needs BuildKit. Docker Engine 23+ and Docker Desktop use it
+by default, and Podman supports it too. The legacy builder (`DOCKER_BUILDKIT=0`) fails on it; unset that variable to build.
+
 For development, install the Python/Node tools and dependencies described below.
 The git hooks in `lefthook.yml` keep dependencies in sync after a checkout, merge or
 rebase, lint staged files and check their formatting before a commit and run the whole `check` group before a
@@ -141,11 +144,15 @@ in `.standards/`, less what `.standards/rules.toml` and `.standards.toml` leave 
 checks that alone.
 
 Python files only this fork has are also formatted at 120 columns
-(`uv run --locked --project tools ruff format <file>`). Upstream's files keep
-their layout, and so do migrations up to 140, which have run. Old lines of files only
-this fork has, those migrations apart, meet the same rules, except the size rules
-in `.standards/rules.toml`. An `[[off]]` in `.standards.toml` names each other
-exception, with its reason.
+((`uv run --locked --project tools ruff format <file>`). Upstream's files keep
+their layout, and so do migrations up to 193: those up to 140 have run, and 141 to 193
+are upstream's under this repository's numbers. Old lines of files only this fork has,
+those migrations apart, meet the same rules, except the size rules in
+`.standards/rules.toml`. An `[[off]]` in `.standards.toml` names each other exception,
+with its reason.
+
+`backend/pyrefly-baseline.json` holds the type errors of upstream's own tests that the
+fork has not changed; `tools/checks/pyrefly_baseline.py` refuses any other file there.
 
 In Claude Code, trust the folder once: that enables the `stack-intel` MCP server and
 the hooks in `.claude/settings.json`.

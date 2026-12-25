@@ -1,5 +1,12 @@
 # A reimbursement is booked against the expense it repays
 
+> Superseded by [ADR 0033](../../adr/0033-reimbursement-allocations.md), upstream's
+> reimbursement allocations; the passages below are history. The fork keeps two
+> rules on top: a card payment or a transfer leg can't be linked (a leg whose
+> other side is gone can), and links follow their rows when a bank sync moves
+> them to another workspace (`rehome_links_for_accounts`).
+> `backend/tests/test_reimbursement_links.py` holds both.
+
 Lovenest ADR 0011 nets a reimbursement against its category, but only in the month it
 posts. Trip meals in September repaid by an employer in October overstate
 September and understate October; a $100 Zelle covering four months of a

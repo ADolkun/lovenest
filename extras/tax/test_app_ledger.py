@@ -1,5 +1,5 @@
-"""Money back on spending — Lovenest ADR 0011's spending offsets and reimbursement
-links — stays out of income and comes off write-offs. Income counts what user
+"""Money back on spending — ADR 0086's spending offsets and ADR 0033's reimbursement
+allocations — stays out of income and comes off write-offs. Income counts what user
 P&L counts; write-offs keep their own inclusion rules.
 
 The query tests need Postgres: point TAX_TEST_DATABASE_URL at a disposable
@@ -9,6 +9,7 @@ database. Every table is TEMP, so nothing outlives the test's session.
 import ast
 import os
 import pathlib
+import re
 import unittest
 import uuid
 from collections.abc import Callable, Generator
@@ -21,7 +22,8 @@ import psycopg
 from psycopg import sql
 
 TEST_DB = os.environ.get("TAX_TEST_DATABASE_URL", "")
-SEMANTICS = pathlib.Path(__file__).resolve().parents[2] / "backend" / "app" / "services" / "transaction_semantics.py"
+BACKEND = pathlib.Path(__file__).resolve().parents[2] / "backend" / "app"
+SEMANTICS = BACKEND / "services" / "transaction_semantics.py"
 WS = str(uuid.uuid4())
 
 SCHEMA = """
@@ -54,13 +56,24 @@ CREATE TEMP TABLE transactions (
     source text NOT NULL DEFAULT 'manual',
     is_ignored boolean NOT NULL DEFAULT false,
     exclude_from_pnl boolean NOT NULL DEFAULT false,
-    transfer_pair_id uuid
+    transfer_pair_id uuid,
+    card_credit_kind text
 );
-CREATE TEMP TABLE transaction_reimbursements (
+CREATE TEMP TABLE transaction_category_lines (
+    id uuid PRIMARY KEY,
+    transaction_id uuid NOT NULL,
+    category_id uuid NOT NULL,
+    amount numeric(15, 2) NOT NULL CHECK (amount > 0)
+);
+CREATE TEMP TABLE transaction_splits (
+    id uuid PRIMARY KEY,
+    transaction_id uuid NOT NULL
+);
+CREATE TEMP TABLE reimbursement_allocations (
     id uuid PRIMARY KEY,
     workspace_id uuid NOT NULL,
-    reimbursement_id uuid NOT NULL,
-    expense_id uuid NOT NULL,
+    anchor_id uuid NOT NULL,
+    counterpart_id uuid NOT NULL,
     amount numeric(15, 2) NOT NULL CHECK (amount > 0),
     created_at timestamptz NOT NULL DEFAULT now()
 );
@@ -73,16 +86,54 @@ class CardPaymentMarkersTest(unittest.TestCase):
         """A repayment the backend recognizes but this app does not would be
         taxed as income.
         """
-        tree = ast.parse(SEMANTICS.read_text())
-        backend = {
-            node.targets[0].id: ast.literal_eval(node.value)
-            for node in tree.body
-            if isinstance(node, ast.Assign)
-            and isinstance(node.targets[0], ast.Name)
-            and node.targets[0].id.endswith("_PAYMENT_MARKERS")
-        }
-        self.assertEqual(backend["_CARD_CREDIT_PAYMENT_MARKERS"], app._CARD_CREDIT_PAYMENT_MARKERS)
-        self.assertEqual(backend["_BANK_DEBIT_CARD_PAYMENT_MARKERS"], app._BANK_DEBIT_CARD_PAYMENT_MARKERS)
+        names = [
+            "_BANK_DEBIT_CARD_PAYMENT_MARKERS",
+            "_CARD_CREDIT_PAYMENT_MARKERS",
+            "_FILED_PAYMENT_MARKERS",
+            "_FILED_REFUND_MARKERS",
+        ]
+        # Some are built from the word lists beside them, so the assignments are run, not read.
+        needed = {*names, "CARD_REFUND_PREFIXES", "CARD_PAYMENT_WORDS"}
+        assignments: list[ast.stmt] = [
+            node
+            for node in ast.parse(SEMANTICS.read_text()).body
+            if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) and node.targets[0].id in needed
+        ]
+        backend: dict[str, object] = {}
+        exec(compile(ast.Module(assignments, []), str(SEMANTICS), "exec"), backend)  # noqa: S102 -- this repository's source
+        for name in names:
+            with self.subTest(name):
+                self.assertEqual(backend[name], getattr(app, name))
+
+
+class SchemaTest(unittest.TestCase):
+    @unittest.skipUnless(BACKEND.exists(), "backend source not checked out")
+    def test_every_column_the_queries_get_here_is_the_backends(self) -> None:
+        """This app reads the backend's tables itself, so a renamed or dropped one
+        would pass the query tests below and fail in production.
+        """
+        models: dict[str, set[str]] = {}
+        for path in (BACKEND / "models").glob("*.py"):
+            for node in ast.parse(path.read_text()).body:
+                if not isinstance(node, ast.ClassDef):
+                    continue
+                assigned = {
+                    target.id: item.value
+                    for item in node.body
+                    if isinstance(item, ast.Assign | ast.AnnAssign)
+                    for target in (item.targets if isinstance(item, ast.Assign) else [item.target])
+                    if isinstance(target, ast.Name)
+                }
+                table = assigned.get("__tablename__")
+                if isinstance(table, ast.Constant):
+                    models[str(table.value)] = set(assigned)
+        tables = re.findall(r"CREATE TEMP TABLE (\w+) \((.*?)\);", SCHEMA, re.DOTALL)
+        self.assertGreater(len(tables), 1)
+        for table, body in tables:
+            with self.subTest(table):
+                self.assertIn(table, models)
+                columns = set(re.findall(r"(?:^|,)\s*([a-z_]+) ", body))
+                self.assertEqual(columns - models[table], set())
 
 
 @unittest.skipUnless(TEST_DB, "set TAX_TEST_DATABASE_URL to a disposable Postgres")
@@ -127,12 +178,12 @@ class LedgerQueryTest(unittest.TestCase):
             **extra,
         )
 
-    def _link(self, reimbursement: object, expense: object, amount: float) -> None:
+    def _link(self, counterpart: object, anchor: object, amount: float) -> None:
         self._row(
-            "transaction_reimbursements",
+            "reimbursement_allocations",
             workspace_id=WS,
-            reimbursement_id=reimbursement,
-            expense_id=expense,
+            counterpart_id=counterpart,
+            anchor_id=anchor,
             amount=amount,
         )
 
@@ -194,8 +245,9 @@ class LedgerQueryTest(unittest.TestCase):
         self.assertEqual([i["amount"] for i in writeoffs["schedule_c"][0]["items"]], [80, 260])
 
     def test_a_link_counts_only_while_both_rows_are_in_user_pnl(self) -> None:
-        """Lovenest ADR 0012: a link whose other row left user P&L, or sits on a closed
-        account, moves nothing, so the credit is income in full again.
+        """ADR 0033: a link whose other row left user P&L, or is split among people,
+        moves nothing, so the credit is income in full again. A closed account keeps
+        its rows in user P&L, so its link counts.
         """
         moves = self._row("categories", name="Moves", treat_as_transfer=True)
         hidden = self._row("categories", name="Hidden", is_ignored=True)
@@ -207,14 +259,124 @@ class LedgerQueryTest(unittest.TestCase):
             self._txn("debit", 10, hidden),
             self._txn("debit", 10, self.dining, description="CHASE CREDIT CRD AUTOPAY 4410"),
             self._txn("debit", 10, self.dining, source="settlement"),
-            self._txn("debit", 10, self.dining, account=closed),
+            self._txn("debit", 10, self.dining),
         ]
+        self._row("transaction_splits", transaction_id=expenses[-1])
+        expenses.append(self._txn("debit", 10, self.dining, account=closed))
         for expense in expenses:
             self._link(self._txn("credit", 10, description="ACME PAYROLL EXPENSES"), expense, 10)
         counted = self._txn("debit", 10, self.dining)
         self._link(self._txn("credit", 10, description="ACME PAYROLL EXPENSES"), counted, 10)
 
         self.assertEqual(self._call(app.prefill)["total_income"], 70)
+
+    def test_what_is_paid_back_beyond_the_expense_counts_the_other_way(self) -> None:
+        self._txn("debit", 80, self.software)
+        software = self._txn("debit", 100, self.software)
+        self._link(self._txn("credit", 150, description="ACME PAYROLL EXPENSES"), software, 150)
+
+        self.assertEqual(self._call(app.prefill)["total_income"], 50)
+        self.assertEqual(self._call(app.writeoffs)["totals"]["schedule_c_total"], 30)
+
+    def test_a_credit_shrunk_below_its_links_scales_them_down(self) -> None:
+        payback = self._txn("credit", 100, description="ACME PAYROLL EXPENSES")
+        for _ in range(2):
+            self._link(payback, self._txn("debit", 100, self.software), 80)
+
+        self.assertEqual(self._call(app.prefill)["total_income"], 0)
+        self.assertEqual(self._call(app.writeoffs)["totals"]["schedule_c_total"], 100)
+
+    def test_a_link_moves_both_sides_at_the_credits_rate(self) -> None:
+        flight = self._txn("debit", 600, self.travel, amount_primary=600)
+        self._link(self._txn("credit", 120, amount_primary=480, description="ACME PAYROLL EXPENSES"), flight, 100)
+
+        self.assertEqual(self._call(app.prefill)["total_income"], 80)
+        self.assertEqual(self._call(app.writeoffs)["totals"]["schedule_c_total"], 200)
+
+    def test_the_banks_word_on_a_card_credit_comes_first(self) -> None:
+        cases = [
+            # (description, card_credit_kind, income, taken off write-offs)
+            ("THANK YOU", "payment", 0, 0),
+            ("AUTOPAY PAYMENT", "refund", 0, 10),
+            ("AUTOPAY PAYMENT", None, 0, 0),
+            ("AMAZON REFUND", None, 0, 10),
+        ]
+        self._txn("debit", 100, None, self.card, notes="#ded")
+        for description, kind, _, _ in cases:
+            self._txn("credit", 10, None, self.card, description=description, card_credit_kind=kind, notes="#ded")
+
+        self.assertEqual(self._call(app.prefill)["total_income"], sum(case[2] for case in cases))
+        self.assertEqual(self._call(app.writeoffs)["totals"]["ded_total"], 100 - sum(case[3] for case in cases))
+
+    def test_a_card_credit_filed_as_a_transfer_is_read_by_its_words(self) -> None:
+        moves = self._row("categories", name="Bill", group_id=self.business, treat_as_transfer=True)
+        cases = [
+            # (description, account, card_credit_kind, taken off write-offs)
+            ("Pagamento recebido", self.card, None, 0),
+            ("DEBITO AUTOMATICO", self.card, None, 0),
+            ("Deb Aut fatura", self.card, None, 0),
+            ("THANK YOU FOR YOUR PAYMENT", self.card, None, 0),
+            ("Estorno de pagamento", self.card, None, 10),
+            ("Refund of your payment", self.card, None, 10),
+            ("Pagamento recebido", self.card, "refund", 10),
+            ("GROCERY CREDIT", self.card, None, 10),
+        ]
+        self._txn("debit", 100, None, self.card, notes="#ded")
+        for description, account, kind, _ in cases:
+            self._txn("credit", 10, moves, account, description=description, card_credit_kind=kind, notes="#ded")
+
+        writeoffs = self._call(app.writeoffs)
+
+        self.assertEqual(writeoffs["totals"]["ded_total"], 100 - sum(case[3] for case in cases))
+
+    def _split(self, row: object, *parts: tuple[object, float]) -> None:
+        for category, amount in parts:
+            self._row("transaction_category_lines", transaction_id=row, category_id=category, amount=amount)
+
+    def test_a_split_row_counts_line_by_line(self) -> None:
+        moves = self._row("categories", name="Moves", treat_as_transfer=True)
+        self._split(self._txn("debit", 100, notes="#ded-gift"), (self.software, 40), (self.dining, 60))
+        # On a card, a split credit is not one uncategorized refund: the salary
+        # line is income, the other two give spending back or move money.
+        credit = self._txn("credit", 100, None, self.card, description="INTEREST AND MORE", notes="#ded-gift")
+        self._split(credit, (self.salary, 70), (self.software, 30))
+        self._split(self._txn("credit", 50), (self.salary, 20), (moves, 30))
+
+        income = self._call(app.prefill)
+        result = self._call(app.writeoffs)
+
+        self.assertEqual((income["total_income"], income["interest_income"]), (90, 70))
+        self.assertEqual([(c["category"], c["total"], c["count"]) for c in result["schedule_c"]], [("Software", 10, 2)])
+        self.assertEqual([(t["tag"], t["total"], t["count"]) for t in result["deduction_tags"]], [("#ded-gift", 70, 2)])
+
+    def test_a_link_counts_by_the_smaller_counted_share_of_its_rows(self) -> None:
+        """The backend's rule (reimbursement_netting): half of an expense counting
+        halves what its payback moves, and so does a payback counting in part.
+        What comes off a split row comes off its counting lines only.
+        """
+        moves = self._row("categories", name="Moves", treat_as_transfer=True)
+        part_expense = self._txn("debit", 100)
+        self._split(part_expense, (self.software, 50), (moves, 50))
+        self._link(self._txn("credit", 50, description="ACME PAYROLL EXPENSES"), part_expense, 50)
+        flight = self._txn("debit", 50, self.travel)
+        part_credit = self._txn("credit", 100, description="ACME PAYROLL EXPENSES")
+        self._split(part_credit, (self.salary, 70), (moves, 30))
+        self._link(part_credit, flight, 50)
+
+        writeoffs = self._call(app.writeoffs)
+
+        self.assertEqual(self._call(app.prefill)["total_income"], 25 + 35)
+        self.assertEqual({c["category"]: c["total"] for c in writeoffs["schedule_c"]}, {"Software": 25, "Travel": 15})
+
+    def test_interest_is_income_that_says_so(self) -> None:
+        moves = self._row("categories", name="Moves", treat_as_transfer=True)
+        self._txn("credit", 3, self.salary, description="INTEREST PAID")
+        self._txn("credit", 5, description="Interest earned")
+        self._txn("credit", 100, moves, description="TRANSFER OF INTEREST")
+        self._txn("credit", 7, self.dining, description="INTEREST CHARGE REFUND")
+        self._txn("credit", 2, None, self.card, description="INTEREST CHARGE REVERSAL")
+
+        self.assertEqual(self._call(app.prefill)["interest_income"], 8)
 
     def test_writeoffs_keep_the_full_expense_when_its_link_is_inert(self) -> None:
         """Both directions: a repaying credit out of user P&L, and a deductible

@@ -1,10 +1,14 @@
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from httpx import AsyncClient
+from fastapi import HTTPException
+from httpx import ASGITransport, AsyncClient
+from pydantic import ValidationError
 from starlette.requests import Request
 
+from app.core.config import Settings, get_settings
 from app.core.rate_limit import RateLimiter, resolve_client_ip
+from app.main import app
 
 
 def _request(client_host, forwarded_for=None):
@@ -56,6 +60,57 @@ def test_resolve_client_ip_missing_header_is_unknown():
     assert resolve_client_ip(request, trusted_proxy_hops=1) == "unknown"
 
 
+# --- Only a trusted proxy's X-Forwarded-For is read (ADR 0024) ---------------
+#
+# Two topologies are shipped: nginx alone in front of the backend
+# (TRUSTED_PROXY_HOPS=1) and Traefik in front of that nginx (=2). In both, a
+# caller who reaches a port behind the outer proxy directly must not be able
+# to write its own identity into the header.
+
+
+def test_direct_caller_cannot_pick_its_address_with_the_header():
+    """A public peer on the backend port is the client, whatever it forwards."""
+    request = _request("198.51.100.7", forwarded_for="1.2.3.4")
+    assert resolve_client_ip(request, trusted_proxy_hops=1) == "198.51.100.7"
+
+
+def test_direct_caller_cannot_pick_its_address_behind_traefik_setting():
+    request = _request("198.51.100.7", forwarded_for="1.2.3.4, 10.0.0.5")
+    assert resolve_client_ip(request, trusted_proxy_hops=2) == "198.51.100.7"
+
+
+def test_caller_skipping_traefik_is_keyed_by_the_address_nginx_saw():
+    """With hops=2, a request that reaches nginx without Traefik carries one
+    real hop. The forged entry left of it must not become the key."""
+    request = _request("172.26.0.3", forwarded_for="1.2.3.4, 198.51.100.7")
+    assert resolve_client_ip(request, trusted_proxy_hops=2) == "198.51.100.7"
+
+
+def test_traefik_in_front_of_nginx_reaches_the_visitor():
+    request = _request("172.26.0.3", forwarded_for="1.2.3.4, 203.0.113.9, 172.30.0.2")
+    assert resolve_client_ip(request, trusted_proxy_hops=2) == "203.0.113.9"
+
+
+def test_trusted_networks_can_be_narrowed():
+    """Only the networks configured are proxies: a private peer outside them
+    is a client like any other."""
+    request = _request("192.168.1.20", forwarded_for="1.2.3.4")
+    assert (
+        resolve_client_ip(request, trusted_proxy_hops=1, trusted_proxy_networks="172.26.0.0/16")
+        == "192.168.1.20"
+    )
+    request = _request("172.26.0.3", forwarded_for="203.0.113.9")
+    assert (
+        resolve_client_ip(request, trusted_proxy_hops=1, trusted_proxy_networks="172.26.0.0/16")
+        == "203.0.113.9"
+    )
+
+
+def test_trusted_proxy_networks_setting_rejects_a_typo():
+    with pytest.raises(ValidationError, match="TRUSTED_PROXY_NETWORKS"):
+        Settings(trusted_proxy_networks="10.0.0.0/8,not-a-network", _env_file=None, _secrets_dir=None)
+
+
 @pytest.fixture(autouse=True)
 def _override_redis_with_counter(_mock_redis):
     """Override the autouse _mock_redis with one that counts requests for rate limiting."""
@@ -94,7 +149,7 @@ def _override_redis_with_counter(_mock_redis):
 
     with patch("app.core.redis.get_redis", _fake), \
          patch("app.core.rate_limit.get_redis", _fake), \
-         patch("app.api.custom_auth.get_redis", _fake), \
+         patch("app.services.session_service.get_redis", _fake), \
          patch("app.api.two_factor.get_redis", _fake):
         yield counters
 
@@ -136,22 +191,60 @@ async def test_totp_verify_rate_limit(client: AsyncClient):
     assert "Retry-After" in response.headers
 
 
-@pytest.mark.parametrize("per_client", [True, False])
-async def test_forwarded_clients_preserve_bucket_scope(per_client):
+async def _login_attempts(peer: str, forwarded_for: list[str], hops: int) -> list[int]:
+    """One failed login per X-Forwarded-For value, all from the same socket peer."""
+    settings = Settings(trusted_proxy_hops=hops, _env_file=None, _secrets_dir=None)
+    transport = ASGITransport(app=app, client=(peer, 40000))
+    statuses = []
+    with patch("app.core.rate_limit.get_settings", return_value=settings):
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            for value in forwarded_for:
+                response = await client.post(
+                    "/api/auth/login",
+                    data={"username": "nobody@example.com", "password": "wrong"},
+                    headers={"X-Forwarded-For": value},
+                )
+                statuses.append(response.status_code)
+    return statuses
+
+
+@pytest.mark.parametrize(
+    ("hops", "visitor_a", "visitor_b"),
+    [
+        (1, "203.0.113.9", "198.51.100.7"),
+        (2, "203.0.113.9, 172.30.0.2", "198.51.100.7, 172.30.0.2"),
+    ],
+    ids=["nginx", "traefik-then-nginx"],
+)
+async def test_two_visitors_behind_the_proxies_get_separate_buckets(hops, visitor_a, visitor_b):
+    """nginx (172.26.0.3) is the socket peer; with Traefik, 172.30.0.2 is Traefik."""
+    first = await _login_attempts("172.26.0.3", [visitor_a] * 6, hops)
+    assert first[-1] == 429
+    assert await _login_attempts("172.26.0.3", [visitor_b], hops) == [400]
+
+
+@pytest.mark.parametrize("hops", [1, 2], ids=["nginx", "traefik-then-nginx"])
+async def test_direct_caller_rotating_the_header_stays_in_one_bucket(hops):
+    forged = [f"1.2.3.{n}, 10.0.0.{n}" for n in range(6)]
+    statuses = await _login_attempts("198.51.100.7", forged, hops)
+    assert statuses == [400] * 5 + [429]
+
+
+@pytest.mark.parametrize("per_client", [True, False], ids=["per-client", "server-wide"])
+async def test_a_second_visitor_shares_only_a_server_wide_bucket(
+    monkeypatch: pytest.MonkeyPatch, *, per_client: bool
+) -> None:
     limiter = RateLimiter(max_requests=1, window_seconds=60, per_client=per_client)
     first = _request("172.26.0.3", forwarded_for="203.0.113.9")
     second = _request("172.26.0.3", forwarded_for="203.0.113.10")
     for request in (first, second):
         request.scope.update(scheme="http", path="/scope-check", query_string=b"")
+    monkeypatch.setattr(get_settings(), "trusted_proxy_hops", 1)
 
-    with patch("app.core.rate_limit.get_settings") as settings:
-        settings.return_value.trusted_proxy_hops = 1
-        await limiter(first)
-        if per_client:
+    await limiter(first)
+    if per_client:
+        await limiter(second)
+    else:
+        with pytest.raises(HTTPException) as refused:
             await limiter(second)
-        else:
-            from fastapi import HTTPException
-
-            with pytest.raises(HTTPException) as error:
-                await limiter(second)
-            assert error.value.status_code == 429
+        assert refused.value.status_code == 429

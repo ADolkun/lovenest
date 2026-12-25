@@ -19,16 +19,26 @@ from mcp_server.tools.proposals import _APPLY_FIELD, _PROPOSAL_PREFACE, _can_app
 
 _RULE_CAPABILITIES = (
     " Conditions combine with AND/OR and filter description, payee, notes, "
-    "amount, type, account_id, payee_id, date, or status (pending/posted). "
+    "amount, type, account_id, payee_id, category_id, category_group_id, "
+    "date, status (pending/posted), or "
+    "provider_category (the bank or provider's own category, when reported). "
     "A condition is an object with field, op, and value. The accepted ops are "
     "contains, not_contains, equals, not_equals, starts_with, ends_with, "
-    "regex, gt, gte, lt, lte, and status accepts only equals and not_equals. "
+    "regex, gt, gte, lt, lte; status, category_id, and category_group_id "
+    "accept only equals and not_equals (use category id and group_id UUIDs "
+    "from list_categories), while provider_category accepts only the text ops "
+    "(contains, not_contains, equals, not_equals, starts_with, ends_with, "
+    "regex). It reads the "
+    "provider's own payload, so it only matches connections whose provider "
+    "reports a category there (Pluggy today); plugin connections do not "
+    "persist one, and rows without a category never match, not even with "
+    "not_equals or not_contains. "
     "Write numeric comparisons as {\"field\": \"amount\", \"op\": \"gt\", "
     "\"value\": 0}; symbolic forms such as `amount > 0` are not accepted. "
     "Amount is signed in comparisons: credits are positive, debits negative, "
     "so op gt with value 0 selects income and op lt with value 0 selects "
     "expenses. Actions can set category, payee, or description, append notes, "
-    "or ignore the transaction."
+    "ignore the transaction, or share an expense with a group (add_to_group)."
 )
 
 
@@ -73,7 +83,8 @@ async def list_rules(*, session: AsyncSession, ctx: CallContext) -> dict[str, An
     description=(
         "Preview an advanced categorization rule without saving or applying it. "
         "Returns exact match/change counts and a page of matching transactions. "
-        "Use category, payee, and account UUIDs obtained from their list tools."
+        "Use category, category group (group_id from list_categories), payee, "
+        "and account UUIDs obtained from their list tools."
     )
     + _RULE_CAPABILITIES,
     parameters=RulePreviewRequest.model_json_schema(),
@@ -279,7 +290,7 @@ async def propose_update_rule(
         return proposal
 
     updated = await rule_service.update_rule(
-        session, uuid.UUID(rule_id), workspace_id, update
+        session, uuid.UUID(rule_id), workspace_id, update, editor_id=ctx.user_id
     )
     if updated is None:
         return {"error": "rule not found"}

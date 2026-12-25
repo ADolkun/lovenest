@@ -75,11 +75,36 @@ _CARD_CREDIT_PAYMENT_MARKERS = (
     ("ONLINE/MOBILE RECURRING",),
     ("PENDING PAYMENT",),
 )
+# For a card credit filed under a transfer category.
+_FILED_PAYMENT_MARKERS = (
+    ("AUTOPAY",),
+    ("PAGAMENTO",),
+    ("PAGTO",),
+    ("PAYMENT",),
+    ("PGTO",),
+    ("DEBITO AUTOMATICO",),
+    ("DEB AUT",),
+)
+_FILED_REFUND_MARKERS = (
+    ("ESTORN",),
+    ("REFUND",),
+    ("REEMBOLS",),
+    ("DEVOLUC",),
+    ("DEVOLV",),
+    ("CHARGEBACK",),
+    ("CASHBACK",),
+    ("CANCEL",),
+    ("REVERS",),
+)
 _LEDGER_PARAMS = {
-    **{f"card_pmt_{i}": [f"%{marker}%" for marker in group] for i, group in enumerate(_CARD_CREDIT_PAYMENT_MARKERS)},
-    **{
-        f"bank_pmt_{i}": [f"%{marker}%" for marker in group] for i, group in enumerate(_BANK_DEBIT_CARD_PAYMENT_MARKERS)
-    },
+    f"{prefix}_{i}": [f"%{marker}%" for marker in group]
+    for prefix, markers in (
+        ("card_pmt", _CARD_CREDIT_PAYMENT_MARKERS),
+        ("bank_pmt", _BANK_DEBIT_CARD_PAYMENT_MARKERS),
+        ("filed_pmt", _FILED_PAYMENT_MARKERS),
+        ("filed_ref", _FILED_REFUND_MARKERS),
+    )
+    for i, group in enumerate(markers)
 }
 
 
@@ -89,17 +114,29 @@ def _matches_any(t: str, prefix: str) -> str:
 
 # Ledger query fragments over a transaction alias, its account and its
 # category (LEFT JOINed), mirroring backend/app/services/_query_filters.py.
+# A split row has no category of its own, so `c` is each line's in turn.
 def _card_payment_sql(t: str, a: str) -> str:
+    """What the bank calls a card credit comes first; without its word, the description decides."""
     return f"""(
-    ({a}.type = 'credit_card' AND {t}.type = 'credit'
-     AND ({_matches_any(t, "card_pmt_")} OR UPPER(TRIM({t}.description)) = 'BILL PAYMENT'))
-    OR ({a}.type <> 'credit_card' AND {t}.type = 'debit' AND (
-        {_matches_any(t, "bank_pmt_")}
-        OR UPPER(TRIM({t}.description)) = 'CAPITAL ONE'
-        OR ({t}.description ILIKE '%%BILT CARD%%' AND {t}.description ILIKE '%%PMT%%'
-            AND {t}.description NOT ILIKE '%%HOUSING%%' AND {t}.description NOT ILIKE '%%RENT%%')
+    ({t}.type = 'credit' AND {t}.card_credit_kind IS NOT DISTINCT FROM 'payment')
+    OR ({t}.card_credit_kind IS DISTINCT FROM 'refund' AND (
+        ({a}.type = 'credit_card' AND {t}.type = 'credit' AND (
+            {_matches_any(t, "card_pmt_")}
+            OR UPPER(TRIM({t}.description)) = 'BILL PAYMENT'
+            OR (
+                EXISTS (SELECT 1 FROM categories {t}_filed
+                        WHERE {t}_filed.id = {t}.category_id AND {t}_filed.treat_as_transfer)
+                AND ({_matches_any(t, "filed_pmt_")}) AND NOT ({_matches_any(t, "filed_ref_")})
+            )
+        ))
+        OR ({a}.type <> 'credit_card' AND {t}.type = 'debit' AND (
+            {_matches_any(t, "bank_pmt_")}
+            OR UPPER(TRIM({t}.description)) = 'CAPITAL ONE'
+            OR ({t}.description ILIKE '%%BILT CARD%%' AND {t}.description ILIKE '%%PMT%%'
+                AND {t}.description NOT ILIKE '%%HOUSING%%' AND {t}.description NOT ILIKE '%%RENT%%')
+        ))
     ))
-)"""
+)"""  # noqa: S608 -- only this file's aliases and parameter names
 
 
 def _counts_as_user_pnl_sql(t: str, a: str, c: str) -> str:
@@ -116,7 +153,7 @@ def _counts_as_user_pnl_sql(t: str, a: str, c: str) -> str:
     AND NOT {_card_payment_sql(t, a)}
     AND {t}.exclude_from_pnl = false
     AND {t}.source <> 'settlement'
-    AND ({t}.category_id IS NULL OR (
+    AND ({c}.id IS NULL OR (
         {c}.is_ignored = false
         AND ({c}.treat_as_transfer = false OR ({a}.type = 'credit_card' AND {t}.type = 'credit'))
     ))
@@ -125,44 +162,86 @@ def _counts_as_user_pnl_sql(t: str, a: str, c: str) -> str:
 
 _CARD_PAYMENT_SQL = _card_payment_sql("t", "a")
 
-# Lovenest ADR 0011: a credit filed under a non-income category, or an uncategorized
-# card refund, is money back on spending rather than income.
+# ADR 0086: a credit filed under a non-income category, or an uncategorized card
+# refund, is money back on spending rather than income.
 _SPENDING_OFFSET_SQL = f"""(
     t.type = 'credit' AND NOT {_CARD_PAYMENT_SQL} AND (
-        (t.category_id IS NOT NULL AND c.is_income = false)
-        OR (t.category_id IS NULL AND a.type = 'credit_card')
+        (c.id IS NOT NULL AND c.is_income = false)
+        OR (c.id IS NULL AND a.type = 'credit_card')
     )
 )"""
 
 
-# Lovenest ADR 0012: a link is in effect only while both of its rows are in user P&L on
-# open accounts. The backend checks only the row's own account, since every
-# report there already drops a row outside user P&L; write-offs keep such
-# rows, so here both sides are checked in full.
-def _link_side_counts_sql(t: str, a: str, c: str) -> str:
-    return f"({_counts_as_user_pnl_sql(t, a, c)} AND {a}.is_closed = false)"
+# ADR 0033: an allocation counts only while both of its rows count toward user P&L
+# and neither is split among people.
+def _allocatable_sql(t: str, a: str, c: str) -> str:
+    return f"""(
+    {_counts_as_user_pnl_sql(t, a, c)} AND {t}.type IN ('debit', 'credit')
+    AND NOT EXISTS (SELECT 1 FROM transaction_splits {t}_split WHERE {t}_split.transaction_id = {t}.id)
+)"""  # noqa: S608 -- this module's SQL only; values are bound
 
 
-_LINKS_JOIN = f"""
+def _counted_share_sql(t: str, a: str) -> str:
+    """The share of a row that counts toward user P&L (`user_pnl_parts`): of a split
+    row, its counting lines over its amount; of any other, all of it.
+    """
+    return f"""COALESCE((
+    SELECT COALESCE(SUM({t}_line.amount) FILTER (WHERE {_counts_as_user_pnl_sql(t, a, f"{t}_part")}), 0)
+        / NULLIF(ABS({t}.amount), 0)
+    FROM transaction_category_lines {t}_line
+    JOIN categories {t}_part ON {t}_part.id = {t}_line.category_id
+    WHERE {t}_line.transaction_id = {t}.id
+    HAVING COUNT(*) > 0
+), 1)"""  # noqa: S608 -- this module's SQL only; values are bound
+
+
+# What the allocations take off this row, on either side of them, at the rate of the
+# counterpart (the row that paid back). A counterpart a sync shrank below its
+# allocations has them scaled down to fit, and a link moves no more than the
+# counted share of either of its rows.
+_ALLOCATED_JOIN = f"""
     LEFT JOIN LATERAL (
-        SELECT SUM(r.amount) AS amount
-        FROM transaction_reimbursements r
-        JOIN transactions o ON o.id = CASE
-            WHEN r.reimbursement_id = t.id THEN r.expense_id ELSE r.reimbursement_id
-        END
-        JOIN accounts oa ON oa.id = o.account_id
-        LEFT JOIN categories oc ON oc.id = o.category_id
-        WHERE t.id IN (r.reimbursement_id, r.expense_id)
-          AND {_link_side_counts_sql("o", "oa", "oc")}
-          AND {_link_side_counts_sql("t", "a", "c")}
-    ) linked ON true
+        SELECT SUM(
+            r.amount
+            * LEAST(1, ABS(cp.amount) / NULLIF(out_of_cp.total, 0))
+            * ABS(COALESCE(cp.amount_primary, cp.amount) / NULLIF(cp.amount, 0))
+            * LEAST({_counted_share_sql("cp", "cpa")}, {_counted_share_sql("an", "ana")})
+        ) AS amount
+        FROM reimbursement_allocations r
+        JOIN transactions cp ON cp.id = r.counterpart_id
+        JOIN accounts cpa ON cpa.id = cp.account_id
+        LEFT JOIN categories cpc ON cpc.id = cp.category_id
+        JOIN transactions an ON an.id = r.anchor_id
+        JOIN accounts ana ON ana.id = an.account_id
+        LEFT JOIN categories anc ON anc.id = an.category_id
+        CROSS JOIN LATERAL (
+            SELECT SUM(s.amount) AS total FROM reimbursement_allocations s
+            WHERE s.counterpart_id = r.counterpart_id
+        ) out_of_cp
+        WHERE t.id IN (r.anchor_id, r.counterpart_id)
+          AND {_allocatable_sql("cp", "cpa", "cpc")}
+          AND {_allocatable_sql("an", "ana", "anc")}
+    ) allocated ON true
 """  # noqa: S608 -- this module's SQL only; values are bound
 
-# A link records how much of one row repaid another, so each side counts only
-# for the part no link explains.
-_PNL_AMOUNT_SQL = """(
-    ABS(COALESCE(t.amount_primary, t.amount))
-    * (1 - LEAST(1, COALESCE(linked.amount / NULLIF(ABS(t.amount), 0), 0)))
+# One row of the query for each part of `t`, with the part's category.
+_PARTS_JOIN = """
+    LEFT JOIN transaction_category_lines l ON l.transaction_id = t.id
+    LEFT JOIN categories c ON c.id = COALESCE(l.category_id, t.category_id)
+"""
+
+# What the part still counts for in the row's own direction; below zero once an
+# expense was paid back more than in full, and then the rest counts the other way.
+# The counting parts of a row give up what its links take off, between them.
+_PNL_AMOUNT_SQL = f"""(
+    (ABS(COALESCE(t.amount_primary, t.amount))
+        - CASE
+            WHEN allocated.amount IS NULL THEN 0
+            WHEN {_counts_as_user_pnl_sql("t", "a", "c")}
+                THEN COALESCE(allocated.amount / NULLIF({_counted_share_sql("t", "a")}, 0), 0)
+            ELSE 0
+        END)
+    * COALESCE(l.amount / NULLIF(ABS(t.amount), 0), 1)
 )"""
 
 app = FastAPI(title="Lovenest — Tax & Planning")
@@ -353,12 +432,12 @@ def writeoffs(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[st
             cur.execute(
                 # pyrefly: ignore[bad-argument-type] -- assembled from this module's literals only
                 f"""
-                SELECT c.name, t.date, t.description, {signed_amount}
+                SELECT c.name, t.date, t.description, SUM({signed_amount})
                 FROM transactions t
                 JOIN accounts a ON a.id = t.account_id
-                JOIN categories c ON c.id = t.category_id
+                {_PARTS_JOIN}
                 JOIN category_groups g ON g.id = c.group_id
-                {_LINKS_JOIN}
+                {_ALLOCATED_JOIN}
                 WHERE (t.type = 'debit' OR {_SPENDING_OFFSET_SQL})
                   AND t.is_ignored = false
                   AND t.status = 'posted'
@@ -366,6 +445,7 @@ def writeoffs(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[st
                   AND t.date < %(end)s
                   AND g.name = 'Business / Schedule C'
                   {ws_sql}
+                GROUP BY c.name, t.id
                 ORDER BY c.name, t.date DESC
             """,  # noqa: S608 -- this module's SQL only; values are bound
                 params,
@@ -383,11 +463,11 @@ def writeoffs(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[st
             cur.execute(
                 # pyrefly: ignore[bad-argument-type] -- assembled from this module's literals only
                 f"""
-                SELECT t.notes, t.date, t.description, {signed_amount}
+                SELECT t.notes, t.date, t.description, SUM({signed_amount})
                 FROM transactions t
                 JOIN accounts a ON a.id = t.account_id
-                LEFT JOIN categories c ON c.id = t.category_id
-                {_LINKS_JOIN}
+                {_PARTS_JOIN}
+                {_ALLOCATED_JOIN}
                 WHERE (t.type = 'debit' OR {_SPENDING_OFFSET_SQL})
                   AND t.is_ignored = false
                   AND t.status = 'posted'
@@ -395,6 +475,7 @@ def writeoffs(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[st
                   AND t.date < %(end)s
                   AND t.notes ILIKE '%%#ded%%'
                   {ws_sql}
+                GROUP BY t.id
                 ORDER BY t.date DESC
             """,  # noqa: S608 -- this module's SQL only; values are bound
                 params,
@@ -535,8 +616,8 @@ def prefill(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[str,
     uncategorized and not a card refund. Refunds and reimbursements filed
     under a spending category are money back, not income, and a credit linked
     to the expense it repaid counts only for the part the link leaves over.
-    interest_income: credits in a category named 'Income' or whose description
-    mentions 'interest' — heuristic, surfaced as a suggestion only.
+    interest_income: the part of that whose description mentions 'interest' —
+    heuristic, surfaced as a suggestion only.
     reportable_gain: Realised Gain arising in Taxable Wallets only.
     ordinary_dividends / other_ordinary_income: investment income arising in
     Taxable Wallets only. Qualified dividends are not derived — the holding
@@ -562,19 +643,23 @@ def prefill(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[str,
 
     try:
         with db_conn() as conn, conn.cursor() as cur:
-            # counts_as_user_pnl for credits, plus the posted / not-opening-
-            # balance filters every user P&L figure adds.
+            # counts_as_user_pnl for credits and for debits paid back more than in
+            # full, plus the posted / not-opening-balance filters every user P&L
+            # figure adds.
+            counted = f"GREATEST(CASE WHEN t.type = 'credit' THEN 1 ELSE -1 END * {_PNL_AMOUNT_SQL}, 0)"
             income_sql = f"""
-                SELECT COALESCE(SUM({_PNL_AMOUNT_SQL}), 0)::float8
+                SELECT COALESCE(SUM({counted}), 0)::float8,
+                    COALESCE(SUM({counted}) FILTER (
+                        WHERE t.type = 'credit' AND t.description ILIKE '%%interest%%'
+                    ), 0)::float8
                 FROM transactions t
                 JOIN accounts a ON a.id = t.account_id
-                LEFT JOIN categories c ON c.id = t.category_id
-                {_LINKS_JOIN}
-                WHERE t.type = 'credit'
+                {_PARTS_JOIN}
+                {_ALLOCATED_JOIN}
+                WHERE (t.type = 'debit' OR NOT {_SPENDING_OFFSET_SQL})
                   AND t.status = 'posted'
                   AND t.source <> 'opening_balance'
                   AND {_counts_as_user_pnl_sql("t", "a", "c")}
-                  AND NOT {_SPENDING_OFFSET_SQL}
                   AND t.date >= %(start)s
                   AND t.date < %(end)s
                   {ws_sql}
@@ -584,25 +669,10 @@ def prefill(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[str,
                 income_sql,
                 {"start": YTD_START, "end": _ytd_end(), **ws_params, **_LEDGER_PARAMS},
             )
-            # pyrefly: ignore[unsupported-operation] -- an aggregate without GROUP BY returns one row
-            result["total_income"] = round(cur.fetchone()[0], 2)
-
-            interest_sql = f"""
-                SELECT COALESCE(SUM(COALESCE(t.amount_primary, t.amount)), 0)::float8
-                FROM transactions t
-                LEFT JOIN categories c ON c.id = t.category_id
-                WHERE t.type = 'credit'
-                  AND t.is_ignored = false
-                  AND t.status = 'posted'
-                  AND t.date >= %(start)s
-                  AND t.date < %(end)s
-                  AND t.description ILIKE '%%interest%%'
-                  {ws_sql}
-            """  # noqa: S608 -- this module's SQL only; values are bound
-            # pyrefly: ignore[bad-argument-type] -- assembled from this module's literals only
-            cur.execute(interest_sql, {"start": YTD_START, "end": _ytd_end(), **ws_params})
-            # pyrefly: ignore[unsupported-operation] -- an aggregate without GROUP BY returns one row
-            result["interest_income"] = round(cur.fetchone()[0], 2)
+            # pyrefly: ignore[not-iterable] -- an aggregate without GROUP BY returns one row
+            total, interest = cur.fetchone()
+            result["total_income"] = round(total, 2)
+            result["interest_income"] = round(interest, 2)
 
     except Exception:
         logger.exception("Projection feed query failed")

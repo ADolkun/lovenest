@@ -1,27 +1,32 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from app.core.access_token_scopes import import_undo_allowed
 from app.core.database import get_async_session
+from app.core.module_gate import assert_module, require_module
 from app.core.workspace_context import (
     WorkspaceContext,
     current_workspace,
     current_writable_workspace,
 )
-from app.models.import_log import ImportLog
 from app.models.asset_transaction import AssetTransaction
+from app.models.import_log import ImportLog
 from app.models.investment_evidence import InvestmentObservation, InvestmentObservationLink
-from app.models.transaction import Transaction
 from app.schemas.import_log import ImportLogRead
-from app.services import asset_import_service, contribution_service
+from app.services import asset_import_service, contribution_service, import_log_service
+from app.services.module_service import ModuleId
 
-router = APIRouter(prefix="/api/import-logs", tags=["import-logs"])
+router = APIRouter(
+    prefix="/api/import-logs", tags=["import-logs"],
+    dependencies=[Depends(require_module(ModuleId.IMPORT))],
+)
 
 
 @router.get("", response_model=list[ImportLogRead])
 async def list_import_logs(
+    request: Request,
     ctx: WorkspaceContext = Depends(current_workspace),
     session: AsyncSession = Depends(get_async_session),
 ):
@@ -32,7 +37,13 @@ async def list_import_logs(
         .order_by(ImportLog.created_at.desc())
     )
     logs = result.scalars().unique().all()
-    evidence = {log.id: {"observations": 0, "applications": 0, "links": 0} for log in logs if log.entity == "asset_evidence"}
+    # Investment evidence is closed to access tokens, its record counts included.
+    by_token = getattr(request.state, "access_token", None) is not None
+    evidence = {
+        log.id: {"observations": 0, "applications": 0, "links": 0}
+        for log in logs
+        if log.entity == "asset_evidence" and not by_token
+    }
     if evidence:
         for model, field in ((InvestmentObservation, "observations"), (AssetTransaction, "applications"), (InvestmentObservationLink, "links")):
             query = select(model.import_id, func.count()).where(
@@ -47,7 +58,7 @@ async def list_import_logs(
             id=log.id,
             user_id=log.user_id,
             account_id=log.account_id,
-            account_name=log.account.name if log.account else None,
+            account_name=log.account.shown_name if log.account else None,
             account_currency=log.account.currency if log.account else None,
             entity=log.entity,
             evidence=evidence.get(log.id),
@@ -89,6 +100,7 @@ async def delete_import_log(
         )
 
     if log.entity == "asset_evidence":
+        assert_module(ctx, ModuleId.ASSETS)
         from app.services.investment_evidence_service import undo_evidence_import
         await undo_evidence_import(session, ctx.workspace.id, log)
         return
@@ -102,32 +114,13 @@ async def delete_import_log(
         return
 
     if log.entity == "asset_orders":
+        # Undoing orders writes holdings, so it needs the assets module
+        # as well as import.
+        assert_module(ctx, ModuleId.ASSETS)
         # Orders derive a position, so undoing them is more than a delete:
         # the service recomputes what is left and drops holdings the import
         # itself created.
         await asset_import_service.undo_import(session, ctx.workspace.id, log)
         return
 
-    # Clean up attachment files before deleting transactions
-    from app.services.attachment_service import cleanup_attachment_files
-    tx_result = await session.execute(
-        select(Transaction.id).where(Transaction.import_id == log_id)
-    )
-    tx_ids = [row[0] for row in tx_result.all()]
-    await cleanup_attachment_files(session, tx_ids)
-
-    # Also delete attachment DB records (raw SQL delete bypasses ORM cascade)
-    from app.models.transaction_attachment import TransactionAttachment
-    if tx_ids:
-        await session.execute(
-            delete(TransactionAttachment).where(
-                TransactionAttachment.transaction_id.in_(tx_ids)
-            )
-        )
-
-    # Delete all transactions from this import
-    await session.execute(
-        delete(Transaction).where(Transaction.import_id == log_id)
-    )
-    await session.delete(log)
-    await session.commit()
+    await import_log_service.undo_transaction_import(session, ctx.workspace.id, log)

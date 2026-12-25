@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import { formatCurrency } from '@/lib/format'
 import { useDisplayLocale } from '@/hooks/use-display-locale'
@@ -13,6 +14,7 @@ interface ProviderAccountPickerProps {
   allSelected: boolean
   isLoading: boolean
   isError: boolean
+  needsReconnect: boolean
   onToggle: (externalId: string) => void
   onToggleAll: () => void
   onRetry: () => void
@@ -24,17 +26,19 @@ export function ProviderAccountPicker({
   allSelected,
   isLoading,
   isError,
+  needsReconnect,
   onToggle,
   onToggleAll,
   onRetry,
 }: ProviderAccountPickerProps) {
   const { t } = useTranslation()
   const locale = useDisplayLocale()
+  const titleId = useId()
 
   return (
-    <div className="space-y-2 border-t border-border pt-4">
+    <div role="group" aria-labelledby={titleId} className="space-y-2 border-t border-border pt-4">
       <div className="flex items-center justify-between gap-4">
-        <Label>{t('connections.syncedAccounts')}</Label>
+        <Label id={titleId}>{t('connections.syncedAccounts')}</Label>
         {!!accounts?.length && (
           <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onToggleAll}>
             {allSelected ? t('connections.deselectAll') : t('connections.selectAll')}
@@ -44,6 +48,10 @@ export function ProviderAccountPicker({
       <p className="text-[11px] text-muted-foreground">{t('connections.syncedAccountsHint')}</p>
       {isLoading ? (
         <p className="text-xs text-muted-foreground">{t('common.loading')}</p>
+      ) : needsReconnect ? (
+        <Alert variant="warning" className="px-3 py-2 text-xs">
+          <p>{t('accounts.connectionStatus.error')}</p>
+        </Alert>
       ) : isError ? (
         <Alert variant="warning" className="justify-between gap-3 px-3 py-2 text-xs">
           <p>{t('connections.accountsLoadError')}</p>

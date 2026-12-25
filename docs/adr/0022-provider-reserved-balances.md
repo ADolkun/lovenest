@@ -1,6 +1,6 @@
 # 0022. Provider reserved balances are shown, never summed into a total
 
-- Status: Accepted
+- Status: Superseded by [0093](0093-reserved-balances-as-assets.md)
 - Date: 2026-11-17
 - Origin: #1507, discussion in #1512
 
@@ -24,7 +24,7 @@ forecast. Any future inclusion rule needs evidence about the institution's
 balance contract and a separate decision; #1512 tracks that discussion.
 
 - **Storage**: `app/models/account_reserved_balance.py`, migration
-  `alembic/versions/139_account_reserved_balances.py`. One row per
+  `alembic/versions/118_account_reserved_balances.py`. One row per
   `(account_id, external_id, currency)`, carrying the account's `workspace_id`.
   The provider's identification is the identity; a rename only updates `name`.
 - **Provider contract**: `ReservedBalanceData` and

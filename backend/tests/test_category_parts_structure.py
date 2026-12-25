@@ -22,20 +22,30 @@ FILTERS = {"counts_as_pnl", "counts_as_user_pnl", "is_transfer", "is_not_transfe
 
 #: (file, enclosing function) -> why judging the whole row is right there.
 WHOLE_ROW: dict[tuple[str, str], str] = {
-    ("app/services/_query_filters.py", "has_transfer_part_row"):
-        "list filter; split rows are matched through any_line_in",
     ("app/services/_query_filters.py", "is_transfer_row"):
+        "list filter; split rows are matched through any_line_in",
+    ("app/services/_query_filters.py", "transfer_ids"):
         "row flag; a split row is a transfer when all its lines are",
     ("app/services/_query_filters.py", "counts_as_user_pnl_row"):
         "list filter; split rows are matched through their lines",
-    ("app/services/_query_filters.py", "viewer_shared_pnl"):
+    ("app/services/_query_filters.py", "_owner_split_rows"):
         "group-split shares; a group-split row cannot be split by category",
-    ("app/services/_query_filters.py", "viewer_shared_spending_by_category"):
+    ("app/services/_query_filters.py", "_viewer_shared_filters"):
         "group-split shares; a group-split row cannot be split by category",
-    ("app/services/dashboard_service.py", "get_summary"):
+    ("app/services/dashboard_service.py", "pending_categorization_filters"):
         "pending-categorization count (split rows excluded) and viewer shares",
     ("app/services/report_service.py", "get_income_expenses_report"):
-        "the viewer's group-split shares of other workspaces' rows",
+        "owner and viewer group-split offsets",
+    ("app/services/category_statement_service.py", "get_category_statement"):
+        "owner and member group-split offsets",
+    ("app/services/plugin_report_service.py", "_owner_share_offsets"):
+        "group-split shares; a group-split row cannot be split by category",
+    ("app/services/reimbursement_service.py", "link_block_reason"):
+        "which row can be linked; a split row is linked whole and netting reads its parts",
+    ("app/services/reimbursement_service.py", "find_candidates"):
+        "which row can be linked; a split row is linked whole and netting reads its parts",
+    ("app/services/transaction_service.py", "_shared_lines_share"):
+        "shared split rows whose lines row security hides; Postgres gives their parts' amounts",
 }
 
 
@@ -193,7 +203,7 @@ def _is_whole_row(arg) -> bool:
     return (
         isinstance(arg, ast.Attribute)
         and arg.attr == "category_id"
-        and getattr(arg.value, "id", None) in {"Transaction", "entity"}
+        and getattr(arg.value, "id", None) == "Transaction"
     )
 
 

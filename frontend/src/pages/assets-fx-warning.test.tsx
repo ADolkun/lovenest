@@ -6,7 +6,7 @@ import { renderWithProviders, t } from '@/test/utils'
 import type { Asset } from '@/types'
 
 const api = vi.hoisted(() => ({
-  assets: { list: vi.fn(), portfolioTrend: vi.fn() },
+  assets: { list: vi.fn(), archivedCount: vi.fn(), portfolioTrend: vi.fn() },
   assetGroups: { list: vi.fn() },
   currencies: { list: vi.fn() },
   fxRates: { status: vi.fn() },
@@ -16,11 +16,13 @@ const auth = vi.hoisted(() => ({ isSuperuser: true }))
 vi.mock('@/lib/api', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/lib/api')>()), ...api }))
 vi.mock('@/hooks/use-display-locale', () => ({
   useDisplayLocale: () => 'en-US',
+  useDisplayLocaleSettled: () => true,
   useDateLocale: () => 'en-US',
 }))
 vi.mock('@/hooks/use-privacy-mode', () => ({
   usePrivacyMode: () => ({ mask: (value: string) => value, privacyMode: false }),
 }))
+vi.mock('@/hooks/use-timezone', () => ({ useEffectiveTimezone: () => 'UTC' }))
 vi.mock('@/contexts/auth-context', () => ({
   useAuth: () => ({ user: { is_superuser: auth.isSuperuser, preferences: { currency_display: 'USD' } } }),
 }))
@@ -38,13 +40,13 @@ function asset(currency: string): Asset {
   return {
     id: 'asset-1', user_id: 'user-1', name: 'Holding', type: 'other', currency,
     units: null, valuation_method: 'manual', purchase_date: null, purchase_price: null,
-    sell_date: null, sell_price: null, growth_type: null, growth_rate: null,
+    sell_date: null, sell_price: null, is_sold: false, growth_type: null, growth_rate: null,
     growth_frequency: null, growth_start_date: null, is_archived: false, position: 0,
     current_value: 100, current_value_primary: null, gain_loss: null, gain_loss_primary: null,
     value_count: 0, source: 'manual', connection_id: null, isin: null, maturity_date: null,
     group_id: null, ticker: null, ticker_exchange: null, last_price: null, last_price_at: null,
-    logo_url: null, average_price: null, total_invested: null, realized_gain: null,
-    transaction_count: 0, external_id: null, value_updated_at: null,
+    logo_url: null, provider_value_date: null, average_price: null, total_invested: null,
+    realized_gain: null, transaction_count: 0,
   }
 }
 
@@ -52,6 +54,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   auth.isSuperuser = true
   api.assets.list.mockResolvedValue([asset('EUR')])
+  api.assets.archivedCount.mockResolvedValue({ count: 0, by_wallet: {}, ungrouped: 0 })
   api.assets.portfolioTrend.mockResolvedValue({ assets: [], trend: [], total: 0 })
   api.assetGroups.list.mockResolvedValue([])
   api.currencies.list.mockResolvedValue([])
@@ -62,7 +65,7 @@ describe('Assets exchange rate setup warning', () => {
   it('links an admin to exchange rate settings when a valued asset needs conversion', async () => {
     renderWithProviders(<AssetsPage />)
 
-    const warning = (await screen.findByText(t('assets.fxRateMissing', { currencies: 'EUR' }))).closest('[role="alert"]')!
+    const warning = (await screen.findByText(t('assets.fxRateMissing', { currencies: 'EUR' }))).closest('[role="status"]')!
     expect(await within(warning as HTMLElement).findByRole('link', { name: t('assets.exchangeRateSetupLink') }))
       .toHaveAttribute('href', '/admin#provider-exchangeRates')
     expect(screen.getByRole('button', { name: t('assets.exchangeRateSetupAction', { from: 'EUR', to: 'USD' }) }))
@@ -93,7 +96,7 @@ describe('Assets exchange rate setup warning', () => {
     auth.isSuperuser = false
     renderWithProviders(<AssetsPage />)
 
-    const warning = (await screen.findByText(t('assets.fxRateMissing', { currencies: 'EUR' }))).closest('[role="alert"]')!
+    const warning = (await screen.findByText(t('assets.fxRateMissing', { currencies: 'EUR' }))).closest('[role="status"]')!
     expect(await within(warning as HTMLElement).findByText(t('assets.exchangeRateSetupContactAdmin'))).toBeVisible()
     expect(within(warning as HTMLElement).queryByRole('link')).not.toBeInTheDocument()
     await waitFor(() => expect(api.fxRates.status).toHaveBeenCalledTimes(1))
@@ -112,7 +115,7 @@ describe('Assets exchange rate setup warning', () => {
     api.assets.list.mockResolvedValue([{ ...asset('EUR'), current_value_primary: 108 }])
     renderWithProviders(<AssetsPage />)
 
-    const warning = (await screen.findByText(t('assets.exchangeRateSetupWarning'))).closest('[role="alert"]')!
+    const warning = (await screen.findByText(t('assets.exchangeRateSetupWarning'))).closest('[role="status"]')!
     expect(within(warning as HTMLElement).getByRole('link', { name: t('assets.exchangeRateSetupLink') }))
       .toHaveAttribute('href', '/admin#provider-exchangeRates')
     expect(screen.queryByText(t('assets.fxRateMissing', { currencies: 'EUR' }))).not.toBeInTheDocument()

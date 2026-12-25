@@ -7,11 +7,12 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.app_clock import app_today
 from app.core.config import get_settings
 from app.models.account import Account
 from app.models.asset import ASSET_PRICE_DECIMALS, Asset
 from app.models.asset_group import AssetGroup
-from app.models.asset_value import AssetValue, latest_value_first
+from app.models.asset_value import AssetValue, latest_value_first, reported_values
 from app.models.bank_connection import BankConnection
 from app.models.investment_evidence import InvestmentHistoryCollection
 from app.models.user import User
@@ -21,9 +22,10 @@ from app.schemas.asset_group import (
     AssetGroupUpdate,
     TaxTreatment,
 )
-from app.services.fx_rate_service import convert_or_none
-from app.services.asset_valuation import current_value_amount
 from app.schemas.balance_explanation import BalanceExplanation
+from app.services.asset_valuation import current_value_amount
+from app.services.fx_rate_service import convert_or_none
+from app.services.ordering import place_in_order
 
 
 async def ensure_group_in_workspace(
@@ -38,10 +40,14 @@ async def ensure_group_in_workspace(
 
 
 async def _latest_value_amount(session: AsyncSession, asset_id: uuid.UUID) -> Optional[Decimal]:
-    """Return the most recent AssetValue.amount for an asset, or None."""
+    """Return the AssetValue.amount the asset is worth today, or None.
+
+    A valuation dated after today has not happened yet: left out, as the
+    asset list and the dashboard leave it out (#646).
+    """
     row = await session.execute(
         select(AssetValue.amount)
-        .where(AssetValue.asset_id == asset_id)
+        .where(AssetValue.asset_id == asset_id, AssetValue.date <= app_today(), reported_values())
         .order_by(*latest_value_first())
         .limit(1)
     )
@@ -123,7 +129,8 @@ async def _rollup(
 
     Mirrors the filters used by dashboard net worth so wallet headers
     agree with the top-level total: excludes archived assets AND sold
-    assets (sell_date is not null). Primary-currency totals convert through
+    assets (sale date today or earlier; a sale dated later still counts,
+    as on the dashboard). Primary-currency totals convert through
     `fx_rate_service` — no crude ratio tricks — so BRL/USD/EUR wallets all
     sum consistently, and a holding no rate converts is left out of the
     primary total and counted as unconverted rather than taken at 1:1.
@@ -136,12 +143,15 @@ async def _rollup(
     bare foreign key, so a row written before the write paths validated it
     would otherwise be totalled in a workspace it does not belong to.
     """
+    # Local import: asset_service imports this module.
+    from app.services.asset_service import held_on
+
     assets = await session.execute(
         select(Asset).where(
             Asset.group_id == group.id,
             Asset.workspace_id == group.workspace_id,
             Asset.is_archived == False,
-            Asset.sell_date.is_(None),
+            held_on(),
         )
     )
     asset_list = list(assets.scalars().all())
@@ -196,13 +206,15 @@ async def ungrouped_value(
     it cannot be bucketed, and any total built from tax character has to say
     how much it left behind rather than quietly shrink.
     """
+    from app.services.asset_service import held_on  # noqa: PLC0415 -- asset_service imports this module
+
     primary = await _primary_currency_for(session, user_id)
     result = await session.execute(
         select(Asset).where(
             Asset.workspace_id == workspace_id,
             Asset.group_id.is_(None),
             Asset.is_archived == False,
-            Asset.sell_date.is_(None),
+            held_on(),
         )
     )
     _, primary_total, _, _ = await _sum_asset_values(session, list(result.scalars().all()), primary)
@@ -245,14 +257,16 @@ async def _account_for_group(session: AsyncSession, group: AssetGroup) -> Option
             Account.id == group.account_id,
             Account.workspace_id == group.workspace_id,
         ))).scalar_one_or_none()
+    from app.services.asset_service import held_on  # noqa: PLC0415 -- asset_service imports this module
+
     query = (
-        select(Account)
+        select(Account.id)
         .join(Asset, Asset.account_external_id == Account.external_id)
         .where(
             Asset.group_id == group.id,
             Asset.workspace_id == group.workspace_id,
             Asset.is_archived == False,  # noqa: E712 — SQL, not Python truthiness
-            Asset.sell_date.is_(None),
+            held_on(),
             Account.workspace_id == group.workspace_id,
         )
     )
@@ -261,8 +275,9 @@ async def _account_for_group(session: AsyncSession, group: AssetGroup) -> Option
         # two live connections carrying the same provider id would otherwise let
         # a wallet read the sibling's balance.
         query = query.where(Account.connection_id == group.connection_id)
-    rows = (await session.execute(query.distinct().limit(2))).scalars().all()
-    return rows[0] if len(rows) == 1 else None
+    # Only the id: PostgreSQL cannot compare the JSON columns of a whole account.
+    account_ids = (await session.execute(query.distinct().limit(2))).scalars().all()
+    return await session.get(Account, account_ids[0]) if len(account_ids) == 1 else None
 
 
 async def _account_type_and_balance_for(
@@ -408,11 +423,18 @@ async def get_group(
     )
 
 
-async def _next_position(session: AsyncSession, workspace_id: uuid.UUID) -> int:
+async def _next_position(
+    session: AsyncSession, user_id: uuid.UUID, workspace_id: Optional[uuid.UUID]
+) -> int:
+    # Wallets are ordered per workspace, whoever created them. A sync that
+    # names no workspace falls back to the user's own wallets.
+    scope = (
+        AssetGroup.workspace_id == workspace_id
+        if workspace_id is not None
+        else AssetGroup.user_id == user_id
+    )
     row = await session.execute(
-        select(func.coalesce(func.max(AssetGroup.position), -1) + 1).where(
-            AssetGroup.workspace_id == workspace_id
-        )
+        select(func.coalesce(func.max(AssetGroup.position), -1) + 1).where(scope)
     )
     return int(row.scalar() or 0)
 
@@ -427,7 +449,7 @@ async def create_group(
     # groups don't fight with existing drag-ordered ones.
     position = data.position
     if position == 0:
-        position = await _next_position(session, workspace_id)
+        position = await _next_position(session, user_id, workspace_id)
     group = AssetGroup(
         user_id=user_id,
         workspace_id=workspace_id,
@@ -480,6 +502,51 @@ async def update_group(
         balance_explanation=await _balance_explanation_for_group(session, group),
         unconverted_count=unconverted,
     )
+
+
+async def reorder_groups(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    group_ids: list[uuid.UUID],
+) -> bool:
+    """Reorder the requested wallets while preserving every other wallet's place.
+
+    The API can receive a subset when a Collection filter is active. Replacing
+    only that subset's slots lets users rearrange what they see without moving
+    hidden wallets unexpectedly. Normalizing all positions also repairs the
+    duplicate/default positions left by older data.
+
+    The rows are locked in id order first: the positions are what concurrent
+    reorders change, so locking in position order lets two of them take the
+    same locks in different orders and deadlock. The slots are then read in
+    the database's own order, so names that tie on position keep the order
+    the database's collation gives them. Only the locked rows are read back:
+    a wallet created after the lock is left where it is, since renumbering it
+    would wait on a row lock this reorder doesn't hold.
+    """
+    locked_ids = (
+        await session.execute(
+            select(AssetGroup.id)
+            .where(AssetGroup.workspace_id == workspace_id)
+            .order_by(AssetGroup.id)
+            .with_for_update()
+        )
+    ).scalars().all()
+    result = await session.execute(
+        select(AssetGroup)
+        .where(AssetGroup.workspace_id == workspace_id, AssetGroup.id.in_(locked_ids))
+        .order_by(AssetGroup.position, AssetGroup.name, AssetGroup.id)
+        .execution_options(populate_existing=True)
+    )
+    groups = list(result.scalars().all())
+    reordered = place_in_order(groups, group_ids)
+    if reordered is None:
+        return False
+    for position, group in enumerate(reordered):
+        group.position = position
+
+    await session.commit()
+    return True
 
 
 async def delete_group(session: AsyncSession, group_id: uuid.UUID, workspace_id: uuid.UUID) -> bool:
@@ -548,7 +615,7 @@ async def ensure_group_for_connection(
     if group:
         return _align(group)
 
-    position = await _next_position(session, workspace_id)
+    position = await _next_position(session, user_id, workspace_id)
     # Disambiguate when the user has multiple connections from the same
     # institution (common with Pluggy sandbox, where every item comes back
     # as "MeuPluggy"). Appends " 2", " 3", etc. until we find a free name.

@@ -4,7 +4,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { History, Trash2 } from 'lucide-react'
 
-import { importLogs as importLogsApi, assetErrorMessage } from '@/lib/api'
+import { importLogs as importLogsApi } from '@/lib/api'
+import { extractApiError } from '@/lib/api-errors'
 import { invalidateFinancialQueries } from '@/lib/invalidate-queries'
 import { formatCurrency } from '@/lib/format'
 import { useDisplayLocale, useDateLocale } from '@/hooks/use-display-locale'
@@ -55,13 +56,16 @@ export function ImportHistory({ entity, onUndo, disabled = false }: ImportHistor
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['import-logs'] })
       queryClient.invalidateQueries({ queryKey: ['assets'] })
+      if (entity === 'asset_orders') {
+        queryClient.invalidateQueries({ queryKey: ['asset-performance'] })
+      }
       invalidateFinancialQueries(queryClient)
       queryClient.invalidateQueries({ queryKey: ['investment-evidence'] })
       onUndo?.()
       setDeleteTarget(null)
       toast.success(t('import.undone'))
     },
-    onError: (failure) => toast.error(assetErrorMessage(failure, t('common.error'))),
+    onError: (error) => toast.error(extractApiError(error, t('common.error'))),
   })
 
   const rows = logs.filter((log) => (log.entity ?? 'transactions') === entity)
@@ -75,7 +79,7 @@ export function ImportHistory({ entity, onUndo, disabled = false }: ImportHistor
       </div>
 
       {entity === 'asset_evidence' && <p className="mb-3 text-sm text-muted-foreground">{t('evidence.historyHelp', 'Workspace evidence history. Saving retains observations; only an application run owns financial rows. Undo reverses the selected run’s active applications and links, preserving source evidence and replay protection. Independently supported activity may remain; dependent activity can prevent undo.')}</p>}
-      {isError ? <div role="alert" className="space-y-2 rounded-xl border border-border p-4 text-sm"><p>{assetErrorMessage(error, t('evidence.historyError', 'Import history could not be loaded.'))}</p><button onClick={() => refetch()} className="underline">{t('common.retry', 'Retry')}</button></div> : isPending ? <p role="status">{t('common.loading', 'Loading…')}</p> : rows.length === 0 ? (
+      {isError ? <div role="alert" className="space-y-2 rounded-xl border border-border p-4 text-sm"><p>{extractApiError(error, t('evidence.historyError', 'Import history could not be loaded.'))}</p><button onClick={() => refetch()} className="underline">{t('common.retry', 'Retry')}</button></div> : isPending ? <p role="status">{t('common.loading', 'Loading…')}</p> : rows.length === 0 ? (
         <div className="rounded-xl border border-border bg-card p-8 text-center text-muted-foreground">
           {t('import.noHistory')}
         </div>
@@ -159,7 +163,7 @@ export function ImportHistory({ entity, onUndo, disabled = false }: ImportHistor
               })}
             </DialogDescription>
           </DialogHeader>
-          {deleteMutation.isError && <p role="alert" className="text-sm text-destructive">{assetErrorMessage(deleteMutation.error, t('common.error'))}</p>}
+          {deleteMutation.isError && <p role="alert" className="text-sm text-destructive">{extractApiError(deleteMutation.error, t('common.error'))}</p>}
           <DialogFooter>
             <button
               onClick={() => setDeleteTarget(null)}

@@ -17,11 +17,11 @@ from typing import Any
 from unittest.mock import patch
 
 import httpx
+import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from httpx import Request, Response
-from jose import jwt  # pyrefly: ignore[untyped-import] -- python-jose ships no type stubs
 
 from app.agents.services.crypto import encrypt
 from app.providers.base import (
@@ -30,6 +30,7 @@ from app.providers.base import (
     SessionExpiredError,
 )
 from app.providers.coinbase import (
+    TOKEN_LIFETIME_SECONDS,
     TX_INCOME,
     TX_TRADE,
     TX_UNKNOWN,
@@ -341,13 +342,16 @@ async def test_token_claim_covers_method_host_and_path_without_query() -> None:
     with _patched_client(handler):
         await provider.get_accounts(_credentials(private_pem))
 
-    assert captured["claims"]["uri"] == "GET api.coinbase.com/v2/accounts"
-    assert captured["claims"]["sub"] == KEY_NAME
-    assert captured["claims"]["iss"] == "cdp"
-    assert captured["claims"]["exp"] > captured["claims"]["nbf"]
-    assert captured["header"]["alg"] == "ES256"
-    assert captured["header"]["kid"] == KEY_NAME
-    assert captured["header"]["nonce"]
+    claims, header = captured["claims"], captured["header"]
+    assert claims == {
+        "sub": KEY_NAME,
+        "iss": "cdp",
+        "nbf": claims["nbf"],
+        "exp": claims["nbf"] + TOKEN_LIFETIME_SECONDS,
+        "uri": "GET api.coinbase.com/v2/accounts",
+    }
+    assert header == {"alg": "ES256", "typ": "JWT", "kid": KEY_NAME, "nonce": header["nonce"]}
+    assert header["nonce"]
 
 
 @pytest.mark.asyncio

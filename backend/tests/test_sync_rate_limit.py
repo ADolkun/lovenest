@@ -195,6 +195,7 @@ async def test_full_sync_advances_checkpoint_and_clears_backoff(
     assert result_conn.settings is not None
     assert SYNC_BACKOFF_KEY not in result_conn.settings
     assert result_conn.settings["payee_source"] == "auto"
+    assert result_conn.settings["sync_revision"] == 1
 
 
 @pytest.mark.asyncio

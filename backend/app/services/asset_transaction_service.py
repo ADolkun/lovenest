@@ -15,7 +15,7 @@ alone, so the average price moves by the inverse ratio (issue #944).
 import logging
 import uuid
 from datetime import date, datetime, timezone
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Optional
 
 from fastapi import HTTPException, status
@@ -23,7 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.app_clock import app_timezone, app_today
-from app.models.asset import Asset
+from app.models.asset import ASSET_QUANTITY_DECIMALS, Asset
 from app.models.asset_group import AssetGroup
 from app.models.asset_transaction import AssetTransaction
 from app.providers.market_price import MarketPriceProvider, get_market_price_provider
@@ -59,14 +59,57 @@ LEDGER_KINDS = frozenset(_VALID_KINDS | MOVEMENT_KINDS)
 # side past this is a typo.
 _MAX_SPLIT_UNITS = 1_000_000
 
-# The most assets.units and assets.average_price can hold: both are Numeric(38, 18).
+# The most assets.units, assets.average_price and asset_transactions.quantity
+# hold: all are Numeric(38, 18).
 _MAX_STORED_UNITS = Decimal("99999999999999999999.999999999999999999")
-# The most asset_values.amount can hold: it is Numeric(15, 6).
+# The most asset_values.amount can hold: it is Numeric(19, 6).
 _MAX_STORED_VALUE = Decimal("999999999.999999")
+_MAX_QUANTITY = _MAX_STORED_UNITS
+
+# The scale of asset_transactions.price and assets.average_price.
+LEDGER_PRICE_DECIMALS = 18
+
+_TOO_LARGE_DETAIL = (
+    "This would leave the holding too large to store. "
+    "Check the quantity, price and ratio."
+)
 
 
 def _d(value) -> Decimal:
     return Decimal(str(value or 0))
+
+
+# PostgreSQL would round excess decimals on insert. Check the ledger with
+# the same quantity that the database will store.
+_QUANTITY_QUANTUM = Decimal(1).scaleb(-ASSET_QUANTITY_DECIMALS)
+# Room for every digit of a Numeric(38, 18): the default context keeps 28.
+_STORED_DIGITS = 40
+
+
+def fmt_units(value: Decimal) -> str:
+    return f"{value:.{ASSET_QUANTITY_DECIMALS}f}".rstrip("0").rstrip(".")
+
+
+def quantity_too_large(value: Decimal) -> bool:
+    """Whether a quantity has more digits than the column (and its scale) holds.
+
+    `stored_quantity` cannot even round a number this size: `quantize` needs
+    more digits of precision than the decimal context keeps, and raises instead
+    of answering. The caller reports it as too large, the way the size check
+    reports the ledgers that the asset's own columns cannot hold.
+    """
+    return abs(value) > _MAX_QUANTITY
+
+
+def stored_quantity(value: Decimal) -> Decimal:
+    """The quantity as the ledger stores it, so checks and storage agree."""
+    if quantity_too_large(value):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=_TOO_LARGE_DETAIL,
+        )
+    with localcontext(prec=_STORED_DIGITS):
+        return value.quantize(_QUANTITY_QUANTUM, rounding=ROUND_HALF_UP)
 
 
 def _created(tx: AssetTransaction) -> datetime:
@@ -84,7 +127,9 @@ def _replay_order(tx: AssetTransaction) -> tuple[date, int, datetime]:
 def _units_after_split(qty: Decimal, tx: AssetTransaction) -> Decimal:
     # The table's check constraint guarantees a split row carries its ratio.
     assert tx.old_units is not None and tx.new_units is not None
-    return asset_service.split_units(qty, tx.old_units, tx.new_units)
+    return asset_service.split_units(
+        qty, tx.old_units, tx.new_units, legacy_precision=bool(tx.legacy_quantity_precision),
+    )
 
 
 def _split_trade(
@@ -121,6 +166,11 @@ def _recompute(
     (date, gain) pairs the cumulative figure is made of, so a caller can
     restrict the gain to a tax year.
 
+    It also returns what the closings covered: sold_units (in the units held
+    after later splits), gross_sales (price x quantity), sale_proceeds (net of
+    fees) and sold_cost (average cost of the units closed). Closing a written
+    option is a buy, so there the premium is the sale and the buy-back the cost.
+
     `asset_type` carries the two ways an option contract differs: a unit is a
     hundred shares, so cost and average are per *contract* against a price the
     broker quotes per share; and the position may run negative, because
@@ -140,6 +190,10 @@ def _recompute(
     realized_events: list[tuple[date, Decimal]] = []
     first_open: Optional[date] = None
     last_close: Optional[date] = None
+    sold_units = Decimal("0")
+    gross_sales = Decimal("0")
+    proceeds = Decimal("0")
+    sold_cost = Decimal("0")
 
     for tx in txs:
         if tx.kind == "split":
@@ -147,6 +201,9 @@ def _recompute(
             # cost basis and realized gain stay, so the average price moves by
             # the inverse ratio. It closes and opens nothing.
             qty = _units_after_split(qty, tx)
+            # Exact, so per-unit prices of earlier sells land on the new scale.
+            assert tx.old_units is not None and tx.new_units is not None
+            sold_units = sold_units * _d(tx.new_units) / _d(tx.old_units)
             continue
         q = _d(tx.quantity)
         p = _d(tx.price) * multiplier
@@ -165,6 +222,15 @@ def _recompute(
             gain = side * (p - avg) * closing - fee_close
             realized += gain
             realized_events.append((tx.date, gain))
+            sold_units += closing
+            if side < 0 and closing:
+                gross_sales += avg * closing
+                proceeds += avg * closing
+                sold_cost += p * closing + fee_close
+            else:
+                gross_sales += p * closing
+                proceeds += p * closing - fee_close
+                sold_cost += avg * closing
             cost -= side * avg * closing
             qty -= side * closing
             last_close = tx.date
@@ -185,7 +251,50 @@ def _recompute(
         "realized_events": realized_events,
         "first_open": first_open,
         "last_close": last_close,
+        "sold_units": sold_units,
+        "gross_sales": gross_sales,
+        "sale_proceeds": proceeds,
+        "sold_cost": sold_cost,
     }
+
+
+def closed_position(
+    transactions: list[AssetTransaction],
+    realized_gain: Decimal | None = None,
+    *,
+    asset_type: str | None = None,
+) -> Optional[dict[str, Decimal]]:
+    """What a closed holding's sold units cost and brought in, from its ledger.
+
+    None when nothing was sold, or when a reviewed movement left the cost of a
+    sale unknown. Per-unit prices are in the units held after the last split,
+    so a sell from before a split reads at the same scale as the rest.
+    `sold_cost` is taken as proceeds minus `realized_gain`, the holding's stored
+    one, so the three figures on screen add up to the cent; the average buy
+    price comes from the unrounded cost, which a cent would skew on a fraction
+    of a unit. The stored gain is passed in rather than replayed: a gain stored
+    before the ledger was replayed again can be a cent away from a replay.
+    """
+    pos = _recompute(transactions, asset_type=asset_type)
+    sold_units = pos["sold_units"]
+    if sold_units <= 0 or pos["sold_cost"] is None:
+        return None
+    cent = Decimal("0.01")
+    proceeds = pos["sale_proceeds"].quantize(cent, rounding=ROUND_HALF_UP)
+    realized = (
+        realized_gain if realized_gain is not None else pos["realized_gain"]
+    ).quantize(cent)
+    cost = proceeds - realized
+    price = Decimal(1).scaleb(-LEDGER_PRICE_DECIMALS)
+    with localcontext(prec=_STORED_DIGITS):
+        return {
+            "average_buy_price": (pos["sold_cost"] / sold_units).quantize(price, rounding=ROUND_HALF_UP),
+            "average_sell_price": (pos["gross_sales"] / sold_units).quantize(
+                price, rounding=ROUND_HALF_UP
+            ),
+            "sold_cost": cost,
+            "sale_proceeds": proceeds,
+        }
 
 
 def _detect_oversell(
@@ -224,11 +333,51 @@ def _detect_oversell(
     return None
 
 
-async def _load_txs(session: AsyncSession, asset_id: uuid.UUID) -> list[AssetTransaction]:
-    result = await session.execute(
-        select(AssetTransaction).where(AssetTransaction.asset_id == asset_id)
-    )
+async def _load_txs(
+    session: AsyncSession, asset_id: uuid.UUID, *, refresh: bool = False,
+) -> list[AssetTransaction]:
+    """The holding's ledger. ``refresh`` is for a read that follows a lock: a
+    row this session already loaded would otherwise come back with the values
+    it had then, and the checks would run on a ledger somebody has since
+    edited."""
+    statement = select(AssetTransaction).where(AssetTransaction.asset_id == asset_id)
+    if refresh:
+        statement = statement.execution_options(populate_existing=True)
+    result = await session.execute(statement)
     return list(result.scalars().all())
+
+
+# Sources whose rows the user owns. Any other source is a connected
+# provider: its sync rewrites those rows from what the provider reports, so
+# an edit there would be silently undone.
+_USER_SOURCES = frozenset({"manual", "import"})
+
+
+def _raise_if_provider_trade(tx: AssetTransaction, asset: Asset) -> None:
+    if tx.source not in _USER_SOURCES and asset.connection_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This trade comes from a connected bank and its sync keeps it up to date.",
+        )
+
+
+async def _reload_transaction(
+    session: AsyncSession, tx_id: uuid.UUID, workspace_id: uuid.UUID
+) -> Optional[AssetTransaction]:
+    """The row as it stands in the database, or None when it is no longer there.
+
+    A reselect rather than `session.refresh`: if another request deleted this
+    entry while this one waited for the holding lock, `refresh` raises and the
+    request answers 500 where the row is simply gone.
+    """
+    result = await session.execute(
+        select(AssetTransaction)
+        .where(
+            AssetTransaction.id == tx_id, AssetTransaction.workspace_id == workspace_id
+        )
+        .execution_options(populate_existing=True)
+    )
+    return result.scalar_one_or_none()
 
 
 def _raise_if_oversell(
@@ -242,14 +391,51 @@ def _raise_if_oversell(
     over = _detect_oversell(transactions, asset_type=asset_type)
     if over is not None:
         attempted, available = over
-        fmt = lambda q: f"{q:.6f}".rstrip("0").rstrip(".")  # noqa: E731
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=(
-                f"Cannot sell {fmt(attempted)} units — only {fmt(available)} held at that date. "
+                f"Cannot sell {fmt_units(attempted)} units — "
+                f"only {fmt_units(available)} held at that date. "
                 "Short positions aren't supported."
             ),
         )
+
+
+def nothing_held_before(transactions: list[AssetTransaction], on: date) -> bool:
+    """Whether the ledger holds no units just before `on`, where a split would apply.
+
+    Strictly before: a split is applied ahead of the trades on its own date.
+    """
+    return _recompute([t for t in transactions if t.date < on])["units"] <= 0
+
+
+def split_not_allowed(asset: Asset) -> bool:
+    """Splits live in the ledger of holdings tracked here. A synced holding
+    takes its units from the provider, which reflects the split itself."""
+    return asset.valuation_method != "market_price" or asset.connection_id is not None
+
+
+def too_large_to_store(transactions: list[AssetTransaction], asset: Asset) -> bool:
+    """Whether the ledger would leave more units, more value at the current
+    price or a higher average price than the asset's columns hold.
+
+    The ledger's own limits don't rule this out, and the database would only
+    say so while saving. A quote from before a split is never stored against
+    the new quantity, so it doesn't count.
+    """
+    position = _recompute(transactions, asset_type=asset.type)
+    # Magnitudes, because a written option holds a negative position.
+    units = abs(position["units"])
+    value = (
+        Decimal("0")
+        if _quote_predates_a_split(asset, transactions)
+        else units * _d(asset.last_price) * multiplier_for(asset.type)
+    )
+    return (
+        units > _MAX_STORED_UNITS
+        or value > _MAX_STORED_VALUE
+        or abs(_d(position["average_price"])) > _MAX_STORED_UNITS
+    )
 
 
 def _raise_if_nothing_held_before(transactions: list[AssetTransaction], on: date) -> None:
@@ -258,8 +444,7 @@ def _raise_if_nothing_held_before(transactions: list[AssetTransaction], on: date
     holding whose units predate the ledger (a "no cost" holding) would
     recompute its units to zero.
     """
-    # Strictly before: a split is applied ahead of the trades on its own date.
-    if _recompute([t for t in transactions if t.date < on])["units"] <= 0:
+    if nothing_held_before(transactions, on):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=(
@@ -284,9 +469,7 @@ def _raise_if_split_in_future(on: date) -> None:
 
 
 def _raise_if_split_not_allowed(asset: Asset) -> None:
-    # Splits live in the ledger of holdings tracked here. A synced holding
-    # takes its units from the provider, which reflects the split itself.
-    if asset.valuation_method != "market_price" or asset.connection_id is not None:
+    if split_not_allowed(asset):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=(
@@ -311,47 +494,67 @@ def _raise_if_movements_in_ledger(transactions: list[AssetTransaction]) -> None:
 
 
 def _quote_predates_a_split(asset: Asset, transactions: list[AssetTransaction]) -> bool:
-    if asset.last_price_at is None:
+    """Whether the cached quote can be per unit from before a recorded split.
+
+    A quote from a day before the split is. One from the split day itself is
+    too, unless it was stored after the split was recorded: every refresh path
+    then made sure it came from the split day's session, while a
+    quote stored earlier that day may still be the previous session's close.
+    """
+    quoted_at = asset.last_price_at
+    if quoted_at is None:
         return False
-    quoted_on = asset.last_price_at.astimezone(app_timezone()).date()
-    return any(tx.kind == "split" and tx.date > quoted_on for tx in transactions)
+    if quoted_at.tzinfo is None:
+        quoted_at = quoted_at.replace(tzinfo=timezone.utc)
+    quoted_on = quoted_at.astimezone(app_timezone()).date()
+    for tx in transactions:
+        if tx.kind != "split" or tx.date < quoted_on:
+            continue
+        if tx.date > quoted_on:
+            return True
+        recorded_at = tx.created_at
+        if recorded_at is None:
+            return True
+        if recorded_at.tzinfo is None:
+            recorded_at = recorded_at.replace(tzinfo=timezone.utc)
+        if quoted_at <= recorded_at:
+            return True
+    return False
 
 
 def _raise_if_too_large_to_store(transactions: list[AssetTransaction], asset: Asset) -> None:
-    # The ledger's own limits can still leave more units, more value at the
-    # current price or a higher average price than the columns hold, and the
-    # database would only say so while saving. A quote from before a split is
-    # never stored against the new quantity, so it doesn't count.
-    # Magnitudes, because a written option holds a negative position.
-    position = _recompute(transactions, asset_type=asset.type)
-    units = abs(position["units"])
-    value = (
-        Decimal("0")
-        if _quote_predates_a_split(asset, transactions)
-        else units * _d(asset.last_price) * multiplier_for(asset.type)
-    )
-    if (
-        units > _MAX_STORED_UNITS
-        or value > _MAX_STORED_VALUE
-        or abs(_d(position["average_price"])) > _MAX_STORED_UNITS
-    ):
+    if too_large_to_store(transactions, asset):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="This would leave the holding too large to store. Check the quantity, price and ratio.",
+            detail=_TOO_LARGE_DETAIL,
         )
 
 
-async def recompute_and_cache(session: AsyncSession, asset: Asset) -> None:
+async def recompute_and_cache(
+    session: AsyncSession,
+    asset: Asset,
+    *,
+    from_sync: bool = False,
+    provider_units: Optional[Decimal] = None,
+) -> None:
     """Recompute the derived position from the ledger and cache it on the asset.
 
     Keeps `purchase_price` as the cost basis of the held units so the existing
     `gain_loss = current_value - purchase_price` math reads as the unrealized
     gain, and refreshes today's AssetValue so the portfolio chart matches the
     new quantity.
+
+    A synced holding keeps the units its provider reports, and is never closed
+    by its ledger, unless the sync itself asks for the replay (`from_sync`).
+    The sync passes the position the provider reports as `provider_units`: the
+    trades match it only within a tolerance, and the holding and today's value
+    both take the provider's count.
     """
     from app.services.movement_replay import KINDS
     from app.services.owned_transfer_service import prepare_replay
     await prepare_replay(session, asset.workspace_id, if_movements=True)
+    keeps_units = asset.connection_id is not None and not from_sync and bool(asset.units)
+    reported_units = asset.units
     result = await session.execute(
         select(AssetTransaction).where(AssetTransaction.asset_id == asset.id)
     )
@@ -363,7 +566,10 @@ async def recompute_and_cache(session: AsyncSession, asset: Asset) -> None:
         asset.average_price = asset.purchase_price = asset.realized_gain = None
         return
 
-    asset.units = pos["units"]
+    if provider_units is not None:
+        asset.units = provider_units
+    else:
+        asset.units = reported_units if keeps_units else pos["units"]
     asset.average_price = pos["average_price"]
     asset.realized_gain = pos["realized_gain"].quantize(Decimal("0.01")) if pos["realized_gain"] is not None else None
     # Open in either direction, so a written contract caches the credit it was
@@ -378,7 +584,7 @@ async def recompute_and_cache(session: AsyncSession, asset: Asset) -> None:
         # Re-opened position (or still open): clear any prior full-exit marker.
         asset.sell_date = None
         asset.sell_price = None
-    elif txs and pos["last_close"] is not None:
+    elif not keeps_units and txs and pos["last_close"] is not None:
         # Fully exited — mark sold so it drops out of the active portfolio. The
         # trade that closes a written contract is a buy, so this is the date
         # the position went flat, not the date of the last sell.
@@ -423,6 +629,30 @@ async def _load_asset(
 ) -> Optional[Asset]:
     result = await session.execute(
         select(Asset).where(Asset.id == asset_id, Asset.workspace_id == workspace_id)
+    )
+    return result.scalar_one_or_none()
+
+
+async def _lock_asset(
+    session: AsyncSession, asset_id: uuid.UUID, workspace_id: uuid.UUID
+) -> Optional[Asset]:
+    """Load the holding under FOR UPDATE, for callers that write its ledger.
+
+    Every ledger write takes the Asset lock before touching transaction rows,
+    the same order delete_asset uses: a refresh holding the Asset cannot end up
+    in a lock cycle with an edit or a delete of one of its entries, which would
+    make PostgreSQL abort one of them. The order import takes it too: two
+    writers landing together would otherwise each pass on the ledger they read
+    and the later one would commit over the other's units.
+
+    `populate_existing` because, after waiting for the lock, the row is what is
+    stored now, not the copy this session loaded before.
+    """
+    result = await session.execute(
+        select(Asset)
+        .where(Asset.id == asset_id, Asset.workspace_id == workspace_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     return result.scalar_one_or_none()
 
@@ -566,7 +796,14 @@ async def reportable_gain(
     }
 
 
-
+def split_ratio_in_range(old_units: Optional[int], new_units: Optional[int]) -> bool:
+    """Both sides of a split are whole numbers from 1 to `_MAX_SPLIT_UNITS`."""
+    return (
+        old_units is not None
+        and new_units is not None
+        and 0 < old_units <= _MAX_SPLIT_UNITS
+        and 0 < new_units <= _MAX_SPLIT_UNITS
+    )
 def _validate(
     kind: str,
     quantity: Optional[Decimal],
@@ -582,12 +819,7 @@ def _validate(
             detail="kind must be 'buy', 'sell' or 'split'",
         )
     if kind == "split":
-        if (
-            old_units is None
-            or new_units is None
-            or not 0 < old_units <= _MAX_SPLIT_UNITS
-            or not 0 < new_units <= _MAX_SPLIT_UNITS
-        ):
+        if not split_ratio_in_range(old_units, new_units):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=(
@@ -631,14 +863,20 @@ async def add_transaction(
 ) -> Optional[AssetRead]:
     from app.services.owned_transfer_service import guard_asset_mutation
     await guard_asset_mutation(session, workspace_id, {asset_id}, before_date=data.date)
-    asset = await _load_asset(session, asset_id, workspace_id)
+    asset = await _lock_asset(session, asset_id, workspace_id)
     if asset is None:
         return None
+    is_split = data.kind == "split"
+    # Only a trade is rounded: a split must state no quantity at all, and that
+    # is a fact about what was entered. Rounding a tiny nonzero quantity
+    # first could make it pass as "no quantity".
+    quantity = None if data.quantity is None else (
+        data.quantity if is_split else stored_quantity(data.quantity)
+    )
     _validate(
-        data.kind, data.quantity, data.price,
+        data.kind, quantity, data.price,
         fee=data.fee, old_units=data.old_units, new_units=data.new_units,
     )
-    is_split = data.kind == "split"
     if is_split:
         _raise_if_split_not_allowed(asset)
         _raise_if_split_in_future(data.date)
@@ -646,7 +884,7 @@ async def add_transaction(
         asset_id=asset.id,
         workspace_id=workspace_id,
         kind=data.kind,
-        quantity=Decimal("0") if is_split else data.quantity,
+        quantity=Decimal("0") if is_split else quantity,
         price=Decimal("0") if is_split else data.price,
         fee=Decimal("0") if is_split else (data.fee or Decimal("0")),
         date=data.date,
@@ -686,9 +924,35 @@ async def update_transaction(
     if tx is None:
         return None
     from app.services.owned_transfer_service import guard_asset_mutation
-    await guard_asset_mutation(session, workspace_id, {tx.asset_id}, transaction_ids={tx.id}, before_date=min(tx.date, data.date or tx.date))
+    await guard_asset_mutation(
+        session, workspace_id, {tx.asset_id}, transaction_ids={tx.id}, before_date=min(tx.date, data.date or tx.date)
+    )
+    # Resolve and lock the holding before anything is read off the row or
+    # mutated: a buy this request only adds a note to may have been edited down
+    # to fewer units while it waited, and the checks below have to see the units
+    # that are stored, not the ones this session loaded earlier. Bailing out
+    # after the setattr loop would also leave the edits pending in the session,
+    # so a later commit in the same request would persist an update we reported
+    # failed. The lock is taken before the ledger is read, so nothing lands
+    # between the checks and the write.
+    asset = await _lock_asset(session, tx.asset_id, workspace_id)
+    if asset is None:
+        return None
+    # The row and the ledger it is measured against, as they stand once the
+    # holding is locked (`populate_existing`): an instance already in the
+    # identity map would otherwise come back with the values it had then.
+    tx = await _reload_transaction(session, tx_id, workspace_id)
+    if tx is None:
+        return None
+    _raise_if_provider_trade(tx, asset)
     fields = data.model_dump(exclude_unset=True)
     kind = fields.get("kind", tx.kind)
+    if fields.get("quantity") is not None and kind != "split":
+        # The checks below and the row that is written have to hold the same
+        # number after rounding to the column's scale. A split
+        # is left as stated, so a quantity on it is refused rather than
+        # rounded down to the zero that "no quantity" looks like.
+        fields["quantity"] = stored_quantity(fields["quantity"])
     if (kind == "split") != (tx.kind == "split"):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -697,15 +961,6 @@ async def update_transaction(
                 "Delete it and add a new entry."
             ),
         )
-    # Resolve the asset before mutating the row: bailing out after the
-    # setattr loop would leave the edits pending in the session, so a later
-    # commit in the same request would persist an update we reported failed.
-    # It also carries the asset class, which decides whether a negative
-    # position is a written contract or an over-sell.
-    asset = await _load_asset(session, tx.asset_id, workspace_id)
-    if asset is None:
-        return None
-
     # Validate the prospective ledger before mutating the row — editing a buy
     # down or a sell up could drive the position negative.
     edited = AssetTransaction(
@@ -717,25 +972,28 @@ async def update_transaction(
         date=fields.get("date", tx.date),
         old_units=fields.get("old_units", tx.old_units),
         new_units=fields.get("new_units", tx.new_units),
+        legacy_quantity_precision=tx.legacy_quantity_precision,
         created_at=tx.created_at,
     )
     _validate(
         edited.kind, edited.quantity, edited.price,
         fee=edited.fee, old_units=edited.old_units, new_units=edited.new_units,
     )
-    others = [t for t in await _load_txs(session, tx.asset_id) if t.id != tx.id]
+
+    others = [t for t in await _load_txs(session, tx.asset_id, refresh=True) if t.id != tx.id]
     if kind == "split":
         _raise_if_split_in_future(edited.date)
         _raise_if_movements_in_ledger(others)
         _raise_if_nothing_held_before(others, edited.date)
     _raise_if_oversell(others + [edited], asset_type=asset.type)
-
     _raise_if_too_large_to_store(others + [edited], asset)
     if kind == "split":
         # These stay 0 on a split; validation let through a null, which the
         # columns would reject.
         for key in ("quantity", "price", "fee"):
             fields.pop(key, None)
+    elif edited.quantity != tx.quantity:
+        tx.legacy_quantity_precision = False
     for key, value in fields.items():
         setattr(tx, key, value)
     await session.flush()
@@ -757,20 +1015,26 @@ async def delete_transaction(
         return None
     from app.services.owned_transfer_service import guard_asset_mutation
     await guard_asset_mutation(session, workspace_id, {tx.asset_id}, transaction_ids={tx.id}, before_date=tx.date)
-    asset = await _load_asset(session, tx.asset_id, workspace_id)
+    # Asset lock first, as in update_transaction and delete_asset: the delete
+    # of the entry flushes after it, never before.
+    asset = await _lock_asset(session, tx.asset_id, workspace_id)
     if asset is None:
         return None
-    others = [t for t in await _load_txs(session, tx.asset_id) if t.id != tx.id]
-    # Deleting a buy can strand a later sell that depended on its units, which
-    # is the same negative position `add`/`update` already refuse, and so can
-    # deleting the split whose units a later sell needed. `_recompute` would
-    # clamp it silently and book the realized gain against a quantity that
-    # never left, so the ledger has to be checked before the row goes.
-    if tx.kind == "split" and _detect_oversell(others, asset_type=asset.type) is not None:
+    # What is deleted and what the delete is measured against, as they stand
+    # once the holding is locked: the row this session loaded may have been
+    # edited into (or out of) a split since.
+    tx = await _reload_transaction(session, tx_id, workspace_id)
+    if tx is None:
+        return None
+    _raise_if_provider_trade(tx, asset)
+    others = [t for t in await _load_txs(session, tx.asset_id, refresh=True) if t.id != tx.id]
+    # The recompute would clamp a sell that needed the entry's units, which
+    # changes the realized gain and can close the holding.
+    if tx.kind in ("buy", "split") and _detect_oversell(others, asset_type=asset.type) is not None:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=(
-                "This split can't be deleted because a later sell depends on its units. "
+                f"This {tx.kind} can't be deleted because a later sell depends on its units. "
                 "Delete or edit that sell first."
             ),
         )
@@ -783,6 +1047,27 @@ async def delete_transaction(
     return await asset_service.get_asset(session, asset.id, workspace_id)
 
 
+def _holding_to_buy_into(matches: list[Asset], ticker: str) -> Optional[Asset]:
+    """The holding a buy by ticker consolidates onto, or None for a new one.
+
+    A wallet can hold the same ticker twice, e.g. one typed by hand next to
+    one a bank connection syncs. The buy goes to the hand-kept one, and to the
+    synced one only when there is no other, where it adds to its history and
+    the units stay the provider's. Two hand-kept ones leave no right answer,
+    so the person records the buy on the holding they mean.
+    """
+    manual = [asset for asset in matches if asset.connection_id is None]
+    if len(manual) > 1:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"This wallet has {len(manual)} holdings of {ticker}. "
+                "Record the buy on the holding itself."
+            ),
+        )
+    return next(iter(manual or matches), None)
+
+
 async def buy_into_holding(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -793,19 +1078,28 @@ async def buy_into_holding(
 ) -> AssetRead:
     """Record a buy, consolidating onto the existing ticker holding in the
     chosen wallet (`group_id`) or creating a new market-priced holding."""
-    _validate("buy", data.quantity, data.price)
+    quantity = stored_quantity(data.quantity)
+    _validate("buy", quantity, data.price)
     await ensure_group_in_workspace(session, data.group_id, workspace_id)
     ticker = data.ticker.upper()
 
     result = await session.execute(
-        select(Asset).where(
+        select(Asset)
+        .where(
             Asset.workspace_id == workspace_id,
             Asset.ticker == ticker,
             Asset.valuation_method == "market_price",
             Asset.group_id == data.group_id,
+            # An archived holding is put away: a buy never lands in it.
+            Asset.is_archived.is_(False),
         )
+        # Locked like the other ledger writes: its units are read below and
+        # written after the quote lookup. By id, like the order import, so two
+        # writers matching the same holdings never take them in opposite order.
+        .order_by(Asset.id)
+        .with_for_update()
     )
-    asset = result.scalar_one_or_none()
+    asset = _holding_to_buy_into(list(result.scalars().all()), ticker)
     ledger = [] if asset is None else await _load_txs(session, asset.id)
 
     if asset is None:
@@ -839,7 +1133,7 @@ async def buy_into_holding(
     new_tx = AssetTransaction(
         workspace_id=workspace_id,
         kind="buy",
-        quantity=data.quantity,
+        quantity=quantity,
         price=data.price,
         fee=data.fee or Decimal("0"),
         date=data.date,

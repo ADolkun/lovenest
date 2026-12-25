@@ -1,5 +1,19 @@
 # A credit's category decides whether it is income
 
+> Amended by [ADR 0086](../../adr/0086-the-category-decides-what-a-credit-means.md):
+> upstream took this decision, and its rule is the one in force. An
+> uncategorized credit is income, except on a credit card. The helper names
+> below are history. Four rules on top of it are the fork's, inside
+> `is_transfer`, `is_money_back`, `counts_as_pnl` and `counts_on_bill` in
+> `_query_filters.py`, and `backend/tests/test_query_filters.py` holds them:
+>
+> - a pair whose other leg is gone is not a transfer;
+> - a card payment known by its text is a transfer, paired or not. Under a
+>   transfer category a card credit's own words ("payment", "pagamento") are
+>   enough (`is_filed_card_payment`);
+> - an uncategorized card credit that is no payment is money back;
+> - a card refund filed under a transfer category still lowers spending.
+
 Amounts are stored unsigned and direction lives in `Transaction.type`, so user
 P&L has to decide what a credit *means*. It used to decide by account: a credit
 on a credit card that was not a repayment was a refund and reduced spending;
@@ -31,7 +45,7 @@ throughout, by description, exactly as before.
 The dashboard card, the category breakdown, reports, the transaction list
 footer and budget actuals all read the same helpers. Budgets used to subtract
 every credit in a category, which disagreed with the dashboard about income
-categories; they now use `user_pnl_expense_amount` too. The transaction list
+categories; they now subtract only money back too. The transaction list
 takes `pnl_group` so a category drill-down can show the credits that reduced
 its figure alongside the debits that made it.
 

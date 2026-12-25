@@ -1,545 +1,122 @@
-"""Reimbursement links: a credit booked against the expenses it repays.
+"""Reimbursements and refunds: a part of one transaction paying back another.
 
-Lovenest ADR 0012. A link moves P&L between months and categories without changing
-any total; reporting reads it through `reimbursement_unlinked_share` in
-`_query_filters.py`. Everything here keeps one invariant that reporting
-relies on: for every row, the links touching it add up to no more than its
-amount, so the share it keeps is never negative and net cash flow is
-conserved.
+The anchor is the original row, the counterpart a row in the other direction
+that pays part of it back (friends paying back a dinner, a refund for
+returned clothes). Both rows stay as the bank reports them; user-level P&L
+counts only the net (see `reimbursement_netting`, ADR 0033).
+
+This module is the only writer of `reimbursement_allocations`, and it keeps
+these invariants:
+
+- an anchor and its counterparts have opposite directions and share a
+  workspace,
+- a row is never both an anchor and a counterpart, so links do not chain,
+- the allocations out of a counterpart add up to at most its amount (an
+  anchor has no cap: being paid back more than in full is allowed),
+- neither side is a row P&L already leaves out or nets another way
+  (transfers, card payments, ignored rows, settlements, group splits, ...).
 """
 
 import uuid
-from collections import defaultdict
 from collections.abc import Collection
-from datetime import timedelta
-from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
-from typing import Any, Protocol
+from datetime import date, timedelta
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Iterable, Literal, Optional
 
-from sqlalchemy import and_, case, delete, exists, func, or_, select, update
+from sqlalchemy import delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased, selectinload
+from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
-from sqlalchemy.sql.selectable import Exists, ScalarSelect
 
-from app.core.app_clock import app_today
 from app.models.category import Category
-from app.models.payee import Payee
+from app.models.mortgage_payment_allocation import MORTGAGE_PRINCIPAL_SOURCE
+from app.models.reimbursement_allocation import ReimbursementAllocation
 from app.models.transaction import Transaction
-from app.models.transaction_attachment import TransactionAttachment
-from app.models.transaction_reimbursement import TransactionReimbursement
 from app.models.transaction_split import TransactionSplit
-from app.services._query_filters import (
-    counts_as_user_pnl_row,
-    has_valid_transfer_pair,
-    reimbursement_link_side_counts,
+from app.schemas.reimbursement import (
+    ReimbursementAllocationInput,
+    ReimbursementAllocationRead,
+    ReimbursementLinkedTransaction,
+    TransactionReimbursementsRead,
 )
-from app.services.transaction_semantics import credit_card_payment_filter
+from app.services._query_filters import is_transfer, moves_between_own_accounts
 
-CENT = Decimal("0.01")
-CANDIDATE_DAYS_BEFORE = 180
-CANDIDATE_DAYS_AFTER = 14
+_CENT = Decimal("0.01")
+_ZERO = Decimal("0")
+# How far either side of a row the picker suggests rows without a search.
+SUGGESTION_DAYS = 30
 
-# Fields whose change can leave a row's links pointing at something the
-# eligibility rules would refuse. Everything else (category, description,
-# flags) is safe to edit while linked: a row that leaves user P&L only makes
-# its links inert (`reimbursement_link_side_counts`).
-_LINK_SENSITIVE_FIELDS = frozenset({"amount", "type", "currency", "status", "date"})
+# Rows that are bookkeeping rather than spending or earning.
+_UNLINKABLE_SOURCES = frozenset({"opening_balance", "settlement", MORTGAGE_PRINCIPAL_SOURCE})
 
 
-class ReimbursementError(ValueError):
-    """A link the rules refuse. The message is shown to the user as is."""
+def _quantize(amount: Decimal) -> Decimal:
+    return amount.quantize(_CENT, rounding=ROUND_HALF_UP)
 
 
-class _EligibilityFlags(Protocol):
-    paired: bool
-    card_payment: bool
-    split: bool
-    counts: bool
+def _magnitude(tx: Transaction) -> Decimal:
+    return abs(Decimal(str(tx.amount or 0)))
 
 
-def _money(amount: Decimal, currency: str) -> str:
-    return f"{amount:,.2f} {currency}"
-
-
-def _has_group_splits() -> Exists:
-    return exists(select(1).where(TransactionSplit.transaction_id == Transaction.id))
-
-
-def _eligible_row() -> ColumnElement[bool]:
-    """SQL counterpart of `_ineligibility`, for searching candidates."""
-    return and_(
-        Transaction.status == "posted",
-        Transaction.date <= app_today(),
-        Transaction.source.not_in(("settlement", "opening_balance")),
-        ~has_valid_transfer_pair(),
-        ~credit_card_payment_filter(),
-        ~_has_group_splits(),
-        counts_as_user_pnl_row(),
+async def link_block_reason(session: AsyncSession, tx: Transaction) -> Optional[str]:
+    """Why `tx` cannot take part in a reimbursement link, or None when it can."""
+    moves = select(Transaction.id).where(Transaction.id == tx.id, moves_between_own_accounts())
+    if await session.scalar(moves) is not None:
+        return "A transfer cannot be linked as a reimbursement"
+    if tx.is_ignored or tx.exclude_from_pnl:
+        return "A transaction left out of reports cannot be linked as a reimbursement"
+    if tx.source in _UNLINKABLE_SOURCES:
+        return "This transaction cannot be linked as a reimbursement"
+    if not _magnitude(tx):
+        return "A transaction with no amount cannot be linked as a reimbursement"
+    blocked = select(Transaction.id).where(
+        Transaction.id == tx.id,
+        or_(is_transfer(Transaction.category_id), _in_ignored_category()),
     )
-
-
-async def _eligibility_flags(
-    session: AsyncSession, transaction_ids: list[uuid.UUID]
-) -> dict[uuid.UUID, _EligibilityFlags]:
-    result = await session.execute(
-        select(
-            Transaction.id,
-            has_valid_transfer_pair().label("paired"),
-            credit_card_payment_filter().label("card_payment"),
-            _has_group_splits().label("split"),
-            counts_as_user_pnl_row().label("counts"),
-        ).where(Transaction.id.in_(transaction_ids))
+    if await session.scalar(blocked) is not None:
+        return "A transaction in an ignored or transfer category cannot be linked as a reimbursement"
+    has_group_split = await session.scalar(
+        select(TransactionSplit.id).where(TransactionSplit.transaction_id == tx.id).limit(1)
     )
-    return {row.id: row for row in result.all()}
-
-
-def _ineligibility(tx: Transaction, flags: _EligibilityFlags) -> str | None:
-    """Why this row can't take part in a link, phrased to follow "it"."""
-    if tx.status != "posted":
-        return "is still pending. Link it once it posts."
-    if tx.date > app_today():
-        return "is dated in the future."
-    if tx.source == "settlement":
-        return "is a group settlement."
-    if tx.source == "opening_balance":
-        return "is an opening balance."
-    if flags.paired:
-        return "is part of a transfer."
-    if flags.card_payment:
-        return "is a credit card payment."
-    if flags.split:
-        return "is split with a group. Use a group settlement to record what others paid back."
-    if tx.is_ignored:
-        return "is ignored."
-    if tx.exclude_from_pnl:
-        return "is excluded from income and expenses."
-    if not flags.counts:
-        return "is filed under a category left out of income and expenses."
+    if has_group_split is not None:
+        return "A transaction split among people cannot be linked as a reimbursement"
     return None
 
 
-async def linked_totals(session: AsyncSession, transaction_ids: list[uuid.UUID]) -> dict[uuid.UUID, Decimal]:
-    """Sum of link amounts per row, whichever side of the link it is on.
-    Rows without links are absent.
-    """
-    if not transaction_ids:
-        return {}
-    wanted = set(transaction_ids)
-    result = await session.execute(
-        select(
-            TransactionReimbursement.reimbursement_id,
-            TransactionReimbursement.expense_id,
-            TransactionReimbursement.amount,
-        ).where(
-            or_(
-                TransactionReimbursement.reimbursement_id.in_(transaction_ids),
-                TransactionReimbursement.expense_id.in_(transaction_ids),
-            )
+def _in_ignored_category() -> ColumnElement[bool]:
+    return exists().where(Category.id == Transaction.category_id, Category.is_ignored.is_(True))
+
+
+def linked_clause():
+    """SQL: the `Transaction` row is on either side of an allocation."""
+    return exists().where(
+        or_(
+            ReimbursementAllocation.anchor_id == Transaction.id,
+            ReimbursementAllocation.counterpart_id == Transaction.id,
         )
     )
-    totals: dict[uuid.UUID, Decimal] = defaultdict(Decimal)
-    for reimbursement_id, expense_id, amount in result.all():
-        for side in (reimbursement_id, expense_id):
-            if side in wanted:
-                totals[side] += amount
-    return dict(totals)
 
 
-async def lock_rows(session: AsyncSession, transaction_ids: list[uuid.UUID]) -> None:
-    """Hold these rows until commit, so a link edit can't land between a
-    caller's check and its write. Id order, as `replace_reimbursements`
-    takes them, so the two can't deadlock.
-    """
-    if not transaction_ids:
-        return
-    await session.execute(
-        select(Transaction.id).where(Transaction.id.in_(transaction_ids)).order_by(Transaction.id).with_for_update()
-    )
+async def ensure_can_be_transfer(session: AsyncSession, transaction_id: uuid.UUID) -> None:
+    """Refuse pairing a linked row as a transfer: its link would stop netting
+    and could no longer be seen or removed from the row."""
+    if await is_linked(session, transaction_id):
+        raise ValueError("Unlink the reimbursements before linking it as a transfer")
 
 
-async def ensure_unlinked(session: AsyncSession, transaction_ids: list[uuid.UUID], message: str) -> None:
-    """Refuse when any of these rows is linked, and keep them unlinked until
-    the caller commits.
-    """
-    await lock_rows(session, transaction_ids)
-    if await linked_totals(session, transaction_ids):
-        raise ReimbursementError(message)
-
-
-async def links_for_transactions(
-    session: AsyncSession, workspace_id: uuid.UUID, transaction_ids: list[uuid.UUID]
-) -> dict[uuid.UUID, list[dict[str, Any]]]:
-    """Each row's links, read from that row's side. One query per side for a
-    whole page, so the transaction list never turns into an N+1.
-
-    `in_effect` is whether reporting applies the link right now, which it
-    does only while both rows count (`reimbursement_link_side_counts`).
-    """
-    if not transaction_ids:
-        return {}
-    links: dict[uuid.UUID, list[dict[str, Any]]] = defaultdict(list)
-    sides = (
-        (TransactionReimbursement.reimbursement_id, TransactionReimbursement.expense_id),
-        (TransactionReimbursement.expense_id, TransactionReimbursement.reimbursement_id),
-    )
-    own = aliased(Transaction)
-    in_effect = and_(reimbursement_link_side_counts(), reimbursement_link_side_counts(own))
-    for own_side, counterpart_side in sides:
-        result = await session.execute(
-            select(
-                own_side,
-                TransactionReimbursement.id,
-                TransactionReimbursement.amount,
-                Transaction.id,
-                Transaction.description,
-                Transaction.date,
-                Transaction.currency,
-                Category.name,
-                in_effect,
-            )
-            .select_from(TransactionReimbursement)
-            .join(Transaction, Transaction.id == counterpart_side)
-            .join(own, own.id == own_side)
-            .outerjoin(Category, Category.id == Transaction.category_id)
-            .where(
-                TransactionReimbursement.workspace_id == workspace_id,
-                own_side.in_(transaction_ids),
-            )
-            .order_by(Transaction.date, Transaction.created_at)
-        )
-        for (
-            own_id,
-            link_id,
-            amount,
-            counterpart_id,
-            description,
-            on,
-            currency,
-            category_name,
-            applies,
-        ) in result.all():
-            links[own_id].append(
-                {
-                    "id": link_id,
-                    "counterpart_id": counterpart_id,
-                    "counterpart_description": description,
-                    "counterpart_date": on,
-                    "counterpart_category_name": category_name,
-                    "amount": float(amount),
-                    "currency": currency,
-                    "in_effect": bool(applies),
-                }
-            )
-    return dict(links)
-
-
-async def get_reimbursements(
-    session: AsyncSession, workspace_id: uuid.UUID, transaction_id: uuid.UUID
-) -> list[dict[str, Any]]:
+async def is_linked(session: AsyncSession, transaction_id: uuid.UUID) -> bool:
+    """Whether the row is on either side of an allocation."""
     found = await session.scalar(
-        select(Transaction.id).where(Transaction.id == transaction_id, Transaction.workspace_id == workspace_id)
-    )
-    if found is None:
-        raise LookupError("Transaction not found")
-    links = await links_for_transactions(session, workspace_id, [transaction_id])
-    return links.get(transaction_id, [])
-
-
-async def replace_reimbursements(
-    session: AsyncSession,
-    workspace_id: uuid.UUID,
-    credit_id: uuid.UUID,
-    allocations: list[tuple[uuid.UUID, Decimal]],
-) -> list[dict[str, Any]]:
-    """Make `allocations` the whole set of expenses this credit repays."""
-    requested: dict[uuid.UUID, Decimal] = {}
-    for expense_id, raw_amount in allocations:
-        if expense_id in requested:
-            raise ReimbursementError("Each expense can appear only once in a reimbursement.")
-        amount = Decimal(str(raw_amount)).quantize(CENT, rounding=ROUND_HALF_UP)
-        if amount <= 0:
-            raise ReimbursementError("Each reimbursed amount must be greater than zero.")
-        requested[expense_id] = amount
-    if credit_id in requested:
-        raise ReimbursementError("A transaction can't reimburse itself.")
-
-    # Locked in id order so two edits touching the same expense queue up
-    # instead of both reading its remaining amount before either writes.
-    locked_result = await session.execute(
-        select(Transaction)
+        select(ReimbursementAllocation.id)
         .where(
-            Transaction.id.in_([credit_id, *requested]),
-            Transaction.workspace_id == workspace_id,
-        )
-        .order_by(Transaction.id)
-        .with_for_update(of=Transaction)
-    )
-    locked = {tx.id: tx for tx in locked_result.scalars().all()}
-    credit = locked.get(credit_id)
-    if credit is None:
-        raise LookupError("Transaction not found")
-    if credit.type != "credit":
-        raise ReimbursementError("Only a credit can reimburse expenses. This transaction is a debit.")
-    if any(expense_id not in locked for expense_id in requested):
-        raise ReimbursementError("One of the expenses no longer exists in this workspace.")
-
-    existing_result = await session.execute(
-        select(TransactionReimbursement).where(TransactionReimbursement.reimbursement_id == credit.id)
-    )
-    existing = {link.expense_id: link for link in existing_result.scalars().all()}
-    # Eligibility gates making a link. One made earlier stays editable after
-    # a side leaves user P&L or its account closes; reporting ignores it
-    # meanwhile, so keeping or resizing it can't move a figure.
-    new_expense_ids = [expense_id for expense_id in requested if expense_id not in existing]
-
-    if requested:
-        flags: dict[uuid.UUID, _EligibilityFlags] = {}
-        if new_expense_ids:
-            flags = await _eligibility_flags(session, [credit.id, *new_expense_ids])
-            reason = _ineligibility(credit, flags[credit.id])
-            if reason:
-                raise ReimbursementError(f"This credit can't be linked as a reimbursement: it {reason}")
-        for expense_id in requested:
-            expense = locked[expense_id]
-            if expense.type != "debit":
-                raise ReimbursementError(f'"{expense.description}" is not an expense, so a credit can\'t reimburse it.')
-            if expense.currency != credit.currency:
-                raise ReimbursementError(
-                    f'"{expense.description}" is in {expense.currency} and this credit is '
-                    f"in {credit.currency}. A reimbursement can only link transactions "
-                    "in the same currency."
-                )
-            reason = _ineligibility(expense, flags[expense_id]) if expense_id in flags else None
-            if reason:
-                raise ReimbursementError(f'"{expense.description}" can\'t be reimbursed: it {reason}')
-
-        credit_amount = abs(Decimal(credit.amount))
-        total = sum(requested.values(), Decimal("0"))
-        if total > credit_amount:
-            raise ReimbursementError(
-                f"These amounts add up to {_money(total, credit.currency)}, more than "
-                f"this credit's {_money(credit_amount, credit.currency)}."
-            )
-
-        claimed_elsewhere: dict[uuid.UUID, Decimal] = defaultdict(Decimal)
-        others = await session.execute(
-            select(TransactionReimbursement.expense_id, TransactionReimbursement.amount).where(
-                TransactionReimbursement.expense_id.in_(list(requested)),
-                TransactionReimbursement.reimbursement_id != credit.id,
-            )
-        )
-        for expense_id, amount in others.all():
-            claimed_elsewhere[expense_id] += amount
-        for expense_id, amount in requested.items():
-            expense = locked[expense_id]
-            available = abs(Decimal(expense.amount)) - claimed_elsewhere[expense_id]
-            if amount > available:
-                if available <= 0:
-                    raise ReimbursementError(f'"{expense.description}" is already fully reimbursed by other credits.')
-                raise ReimbursementError(
-                    f'"{expense.description}" has {_money(available, expense.currency)} left '
-                    f"to reimburse, less than the {_money(amount, expense.currency)} asked for."
-                )
-
-    for expense_id, link in existing.items():
-        if expense_id not in requested:
-            await session.delete(link)
-    for expense_id, amount in requested.items():
-        link = existing.get(expense_id)
-        if link is None:
-            session.add(
-                TransactionReimbursement(
-                    workspace_id=workspace_id,
-                    reimbursement_id=credit.id,
-                    expense_id=expense_id,
-                    amount=amount,
-                )
-            )
-        else:
-            link.amount = amount
-    await session.commit()
-    links = await links_for_transactions(session, workspace_id, [credit.id])
-    return links.get(credit.id, [])
-
-
-async def delete_reimbursement(
-    session: AsyncSession,
-    workspace_id: uuid.UUID,
-    transaction_id: uuid.UUID,
-    link_id: uuid.UUID,
-) -> None:
-    link = await session.scalar(
-        select(TransactionReimbursement).where(
-            TransactionReimbursement.id == link_id,
-            TransactionReimbursement.workspace_id == workspace_id,
             or_(
-                TransactionReimbursement.reimbursement_id == transaction_id,
-                TransactionReimbursement.expense_id == transaction_id,
-            ),
-        )
-    )
-    if link is None:
-        raise LookupError("Reimbursement link not found")
-    await session.delete(link)
-    await session.commit()
-
-
-async def reimbursement_candidates(
-    session: AsyncSession,
-    workspace_id: uuid.UUID,
-    credit_id: uuid.UUID,
-    q: str | None = None,
-    limit: int = 20,
-) -> list[tuple[Transaction, Decimal, Decimal]]:
-    """Expenses this credit could repay, best guesses first, each with what is
-    still unclaimed by other credits and what this credit already links.
-    """
-    credit = await session.scalar(
-        select(Transaction).where(Transaction.id == credit_id, Transaction.workspace_id == workspace_id)
-    )
-    if credit is None:
-        raise LookupError("Transaction not found")
-    if credit.type != "credit":
-        raise ReimbursementError("Only a credit can reimburse expenses. This transaction is a debit.")
-
-    def linked(*conditions: ColumnElement[bool]) -> ScalarSelect[Decimal]:
-        return (
-            select(func.coalesce(func.sum(TransactionReimbursement.amount), 0))
-            .where(TransactionReimbursement.expense_id == Transaction.id, *conditions)
-            .correlate(Transaction)
-            .scalar_subquery()
-        )
-
-    claimed_elsewhere = linked(TransactionReimbursement.reimbursement_id != credit.id)
-    allocated_here = linked(TransactionReimbursement.reimbursement_id == credit.id)
-
-    stmt = (
-        select(Transaction, claimed_elsewhere, allocated_here)
-        .outerjoin(Payee, Transaction.payee_id == Payee.id)
-        .where(
-            Transaction.workspace_id == workspace_id,
-            Transaction.type == "debit",
-            Transaction.currency == credit.currency,
-            _eligible_row(),
-            func.abs(Transaction.amount) > claimed_elsewhere,
-        )
-        .options(
-            selectinload(Transaction.category),
-            selectinload(Transaction.account),
-            selectinload(Transaction.payee_entity),
-            selectinload(Transaction.splits),
-        )
-    )
-    if q and q.strip():
-        term = f"%{q.strip()}%"
-        stmt = stmt.where(
-            or_(
-                Transaction.description.ilike(term),
-                Transaction.payee.ilike(term),
-                Payee.name.ilike(term),
+                ReimbursementAllocation.anchor_id == transaction_id,
+                ReimbursementAllocation.counterpart_id == transaction_id,
             )
         )
-    else:
-        stmt = stmt.where(
-            Transaction.date >= credit.date - timedelta(days=CANDIDATE_DAYS_BEFORE),
-            Transaction.date <= credit.date + timedelta(days=CANDIDATE_DAYS_AFTER),
-        )
-
-    # What this credit already repays comes first, so editing a link starts
-    # from it. Then expenses repaid later, the common case: the ones on or
-    # before the credit's date, nearest first; the few days after follow.
-    on_or_before = Transaction.date <= credit.date
-    same_category = (
-        case((Transaction.category_id == credit.category_id, 0), else_=1) if credit.category_id is not None else None
+        .limit(1)
     )
-    ordering = [
-        case((allocated_here > 0, 0), else_=1),
-        *([same_category] if same_category is not None else []),
-        case((on_or_before, 0), else_=1),
-        case((on_or_before, Transaction.date)).desc(),
-        case((~on_or_before, Transaction.date)).asc(),
-        Transaction.created_at.desc(),
-        Transaction.id,
-    ]
-    result = await session.execute(stmt.order_by(*ordering).limit(limit))
-    rows = [
-        (tx, abs(Decimal(tx.amount)) - Decimal(str(elsewhere)), Decimal(str(here)))
-        for tx, elsewhere, here in result.all()
-    ]
-
-    if rows:
-        count_rows = await session.execute(
-            select(TransactionAttachment.transaction_id, func.count(TransactionAttachment.id))
-            .where(TransactionAttachment.transaction_id.in_([tx.id for tx, _, _ in rows]))
-            .group_by(TransactionAttachment.transaction_id)
-        )
-        counts = {transaction_id: count for transaction_id, count in count_rows.all()}
-        for tx, _, _ in rows:
-            tx.attachment_count = counts.get(tx.id, 0)
-            tx.payee_name = tx.payee_entity.name if tx.payee_entity else None
-    return rows
-
-
-async def ensure_update_keeps_links(session: AsyncSession, tx: Transaction, update_data: dict[str, Any]) -> None:
-    """Refuse an edit that would leave this row's links invalid."""
-    if not _LINK_SENSITIVE_FIELDS & update_data.keys():
-        return
-    # Locks out a concurrent link edit between reading the total and writing
-    # the new amount.
-    await session.execute(select(Transaction.id).where(Transaction.id == tx.id).with_for_update())
-    linked = (await linked_totals(session, [tx.id])).get(tx.id)
-    if not linked:
-        return
-    first = "Remove its reimbursement links first."
-    if "type" in update_data and update_data["type"] != tx.type:
-        raise ReimbursementError(f"This transaction is linked as a reimbursement, so its type can't change. {first}")
-    if "currency" in update_data and update_data["currency"] != tx.currency:
-        raise ReimbursementError(
-            f"This transaction is linked as a reimbursement, so its currency can't change. {first}"
-        )
-    if update_data.get("status", "posted") != "posted":
-        raise ReimbursementError(
-            f"This transaction is linked as a reimbursement, so it can't go back to pending. {first}"
-        )
-    if "date" in update_data and update_data["date"] > app_today():
-        raise ReimbursementError(
-            f"This transaction is linked as a reimbursement, so it can't move to a future date. {first}"
-        )
-    if "amount" in update_data and abs(Decimal(str(update_data["amount"]))) < linked:
-        raise ReimbursementError(
-            f"Reimbursement links on this transaction add up to {_money(linked, tx.currency)}, "
-            "so its amount can't go below that. Reduce or remove the links first."
-        )
-
-
-async def fit_links_to_amount(session: AsyncSession, transaction: Transaction) -> None:
-    """Shrink a row's links to fit an amount a provider changed under them.
-
-    Only ever shrinks, proportionally, and only when the links no longer fit:
-    growing a link could push the row on its other side past its own amount,
-    and the money that changed hands is what the user linked, not what the
-    bank re-reported. Rounded down so no link grows and the total never
-    exceeds the new amount; a link that rounds to nothing is dropped.
-    """
-    result = await session.execute(
-        select(TransactionReimbursement).where(
-            or_(
-                TransactionReimbursement.reimbursement_id == transaction.id,
-                TransactionReimbursement.expense_id == transaction.id,
-            )
-        )
-    )
-    links = list(result.scalars().all())
-    capacity = abs(Decimal(transaction.amount)).quantize(CENT)
-    total = sum((link.amount for link in links), Decimal("0"))
-    if total <= capacity:
-        return
-    for link in links:
-        fitted = (link.amount * capacity / total).quantize(CENT, rounding=ROUND_DOWN)
-        if fitted > 0:
-            link.amount = fitted
-        else:
-            await session.delete(link)
+    return found is not None
 
 
 async def rehome_links_for_accounts(session: AsyncSession, account_ids: Collection[uuid.UUID]) -> None:
@@ -550,38 +127,432 @@ async def rehome_links_for_accounts(session: AsyncSession, account_ids: Collecti
     rows now sit in two workspaces is dropped: neither can see both sides.
 
     Call it once, after every account moving together has moved. Called per
-    account, a link between two of them (a card charge repaid from checking
-    on the same connection) would look split while the second account's rows
-    were still in the old workspace, and be dropped.
+    account, a link between two of them would look split while the second
+    account's rows were still in the old workspace, and be dropped.
     """
     if not account_ids:
         return
-    link = aliased(TransactionReimbursement)
-    reimbursement = aliased(Transaction)
-    expense = aliased(Transaction)
+    link = aliased(ReimbursementAllocation)
+    anchor = aliased(Transaction)
+    counterpart = aliased(Transaction)
     touched = (
         select(link.id)
-        .join(reimbursement, reimbursement.id == link.reimbursement_id)
-        .join(expense, expense.id == link.expense_id)
+        .join(anchor, anchor.id == link.anchor_id)
+        .join(counterpart, counterpart.id == link.counterpart_id)
+        .where(or_(anchor.account_id.in_(account_ids), counterpart.account_id.in_(account_ids)))
+    )
+    split_apart = touched.where(anchor.workspace_id != counterpart.workspace_id)
+    await session.execute(
+        delete(ReimbursementAllocation)
+        .where(ReimbursementAllocation.id.in_(split_apart))
+        .execution_options(synchronize_session="fetch")
+    )
+    anchors_workspace = select(Transaction.workspace_id).where(Transaction.id == ReimbursementAllocation.anchor_id)
+    await session.execute(
+        update(ReimbursementAllocation)
+        .where(ReimbursementAllocation.id.in_(touched.where(link.workspace_id != anchor.workspace_id)))
+        .values(workspace_id=anchors_workspace.scalar_subquery())
+        .execution_options(synchronize_session="fetch")
+    )
+
+
+async def allocated_from(
+    session: AsyncSession,
+    counterpart_ids: Iterable[uuid.UUID],
+    *,
+    excluding_anchor_id: Optional[uuid.UUID] = None,
+) -> dict[uuid.UUID, Decimal]:
+    """The total allocated out of each counterpart, in its own currency."""
+    ids = list(set(counterpart_ids))
+    if not ids:
+        return {}
+    stmt = (
+        select(ReimbursementAllocation.counterpart_id, func.sum(ReimbursementAllocation.amount))
+        .where(ReimbursementAllocation.counterpart_id.in_(ids))
+        .group_by(ReimbursementAllocation.counterpart_id)
+    )
+    if excluding_anchor_id is not None:
+        stmt = stmt.where(ReimbursementAllocation.anchor_id != excluding_anchor_id)
+    result = await session.execute(stmt)
+    return {cid: Decimal(str(total or 0)) for cid, total in result.all()}
+
+
+_DIRECTIONS = ("debit", "credit")
+
+
+class LinkTypeError(ValueError):
+    """A row stored with a type other than debit or credit, which no netting
+    can place, offered as one end of a link."""
+
+
+async def replace_allocations(
+    session: AsyncSession,
+    anchor: Transaction,
+    allocations: list[ReimbursementAllocationInput],
+) -> None:
+    """Replace every allocation of `anchor` with `allocations`.
+
+    An empty list unlinks the anchor. Raises ValueError when an invariant
+    would break; nothing is written in that case.
+    """
+    if not allocations:
+        await _clear_anchor(session, anchor.id)
+        return
+
+    # Unlinking above stays open to such a row, so an old link can be undone.
+    if anchor.type not in _DIRECTIONS:
+        raise LinkTypeError("Only a debit or a credit can be linked to a reimbursement")
+    reason = await link_block_reason(session, anchor)
+    if reason:
+        raise ValueError(reason)
+    is_counterpart = await session.scalar(
+        select(ReimbursementAllocation.id)
+        .where(ReimbursementAllocation.counterpart_id == anchor.id)
+        .limit(1)
+    )
+    if is_counterpart is not None:
+        raise ValueError("A reimbursement cannot have reimbursements of its own")
+
+    counterpart_ids = [item.counterpart_id for item in allocations]
+    if len(set(counterpart_ids)) != len(counterpart_ids):
+        raise ValueError("Each reimbursement can appear only once")
+    if anchor.id in counterpart_ids:
+        raise ValueError("A transaction cannot reimburse itself")
+
+    # Locked in id order so two saves for different anchors take the same
+    # counterpart one after the other: the second then reads the committed
+    # total and fails the cap, instead of both passing it on a stale read.
+    result = await session.execute(
+        select(Transaction)
         .where(
+            Transaction.id.in_(counterpart_ids),
+            Transaction.workspace_id == anchor.workspace_id,
+        )
+        .order_by(Transaction.id)
+        .with_for_update()
+        # A counterpart this request already loaded keeps its old amount
+        # otherwise, and the cap below must see the locked row's current one.
+        .execution_options(populate_existing=True)
+    )
+    counterparts = {tx.id: tx for tx in result.scalars().all()}
+    if len(counterparts) != len(counterpart_ids):
+        raise ValueError("Transaction not found")
+    # Before the chain checks, so an old row of another type gets the 422
+    # whatever links it already has.
+    if any(tx.type not in _DIRECTIONS for tx in counterparts.values()):
+        raise LinkTypeError("Only a debit or a credit can be linked to a reimbursement")
+
+    counterpart_anchors = await session.execute(
+        select(ReimbursementAllocation.anchor_id)
+        .where(ReimbursementAllocation.anchor_id.in_(counterpart_ids))
+        .limit(1)
+    )
+    if counterpart_anchors.first() is not None:
+        raise ValueError("A transaction with reimbursements of its own cannot be a reimbursement")
+
+    already = await allocated_from(session, counterpart_ids, excluding_anchor_id=anchor.id)
+    resolved: list[tuple[uuid.UUID, Decimal]] = []
+    for item in allocations:
+        counterpart = counterparts[item.counterpart_id]
+        if counterpart.type == anchor.type:
+            raise ValueError("A reimbursement must go in the opposite direction")
+        reason = await link_block_reason(session, counterpart)
+        if reason:
+            raise ValueError(reason)
+        amount = _quantize(Decimal(str(item.amount)))
+        if amount <= 0:
+            raise ValueError("Each reimbursement amount must be positive")
+        if already.get(counterpart.id, _ZERO) + amount > _magnitude(counterpart):
+            raise ValueError("A reimbursement cannot be allocated beyond its amount")
+        resolved.append((counterpart.id, amount))
+
+    await _clear_anchor(session, anchor.id)
+    for counterpart_id, amount in resolved:
+        session.add(
+            ReimbursementAllocation(
+                workspace_id=anchor.workspace_id,
+                anchor_id=anchor.id,
+                counterpart_id=counterpart_id,
+                amount=amount,
+            )
+        )
+    await session.flush()
+
+
+async def _clear_anchor(session: AsyncSession, anchor_id: uuid.UUID) -> None:
+    await session.execute(
+        delete(ReimbursementAllocation).where(ReimbursementAllocation.anchor_id == anchor_id)
+    )
+    await session.flush()
+
+
+async def check_edit(
+    session: AsyncSession,
+    tx: Transaction,
+    *,
+    new_amount: Optional[Decimal] = None,
+    new_type: Optional[str] = None,
+    adds_splits: bool = False,
+) -> None:
+    """Refuse a manual edit that would break the row's links.
+
+    A sync is not refused (the bank's amount wins); reports scale an
+    over-allocated counterpart down to fit instead.
+    """
+    flips = new_type is not None and new_type != tx.type
+    if (flips or adds_splits) and await is_linked(session, tx.id):
+        if flips:
+            raise ValueError("Unlink the reimbursements before changing the direction")
+        raise ValueError("Unlink the reimbursements before splitting among people")
+    if new_amount is None:
+        return
+    total = (await allocated_from(session, [tx.id])).get(tx.id, _ZERO)
+    if total > abs(Decimal(str(new_amount))):
+        raise ValueError("The amount cannot be less than what is allocated out of it")
+
+
+def _convert(amount: Decimal, source: Transaction, target: Transaction) -> Optional[Decimal]:
+    """`amount`, in `source`'s currency, in `target`'s currency at the rates
+    stored on the two rows, or None without one."""
+    if source.currency.upper() == target.currency.upper():
+        return amount
+    source_full, target_full = _magnitude(source), _magnitude(target)
+    if (
+        source.amount_primary is None
+        or target.amount_primary is None
+        or not source_full
+        or not target_full
+    ):
+        return None
+    primary = amount * abs(Decimal(str(source.amount_primary))) / source_full
+    target_primary = abs(Decimal(str(target.amount_primary)))
+    if not target_primary:
+        return None
+    return primary * target_full / target_primary
+
+
+def _linked(tx: Transaction, unallocated: Decimal) -> ReimbursementLinkedTransaction:
+    return ReimbursementLinkedTransaction(
+        id=tx.id,
+        account_id=tx.account_id,
+        description=tx.description,
+        date=tx.date,
+        amount=tx.amount,
+        currency=tx.currency,
+        type=tx.type,
+        unallocated=unallocated,
+    )
+
+
+async def get_reimbursements(
+    session: AsyncSession, tx: Transaction
+) -> TransactionReimbursementsRead:
+    """`tx`'s links from its own side, with what is left of each row."""
+    result = await session.execute(
+        select(ReimbursementAllocation)
+        .where(
+            ReimbursementAllocation.workspace_id == tx.workspace_id,
             or_(
-                reimbursement.account_id.in_(account_ids),
-                expense.account_id.in_(account_ids),
+                ReimbursementAllocation.anchor_id == tx.id,
+                ReimbursementAllocation.counterpart_id == tx.id,
+            ),
+        )
+        .order_by(ReimbursementAllocation.created_at, ReimbursementAllocation.id)
+    )
+    allocations = list(result.scalars().all())
+    other_ids = {
+        a.counterpart_id if a.anchor_id == tx.id else a.anchor_id for a in allocations
+    }
+    others: dict[uuid.UUID, Transaction] = {}
+    if other_ids:
+        rows = await session.execute(select(Transaction).where(Transaction.id.in_(other_ids)))
+        others = {row.id: row for row in rows.scalars().all()}
+
+    counterpart_ids = [a.counterpart_id for a in allocations if a.anchor_id == tx.id]
+    totals = await allocated_from(session, [*counterpart_ids, tx.id])
+
+    def remaining(row: Transaction) -> Decimal:
+        return _magnitude(row) - totals.get(row.id, _ZERO)
+
+    counterparts: list[ReimbursementAllocationRead] = []
+    anchors: list[ReimbursementAllocationRead] = []
+    paid_back: Optional[Decimal] = _ZERO
+    for allocation in allocations:
+        if allocation.anchor_id == tx.id:
+            other = others[allocation.counterpart_id]
+            counterparts.append(_read(allocation, _linked(other, remaining(other))))
+            if paid_back is not None:
+                converted = _convert(Decimal(str(allocation.amount)), other, tx)
+                paid_back = None if converted is None else paid_back + converted
+        else:
+            other = others[allocation.anchor_id]
+            anchors.append(_read(allocation, _linked(other, remaining(other))))
+
+    own_remaining = remaining(tx)
+    net_amount = None
+    if counterparts and paid_back is not None:
+        net_amount = _quantize(_magnitude(tx) - paid_back)
+    return TransactionReimbursementsRead(
+        transaction_id=tx.id,
+        counterparts=counterparts,
+        anchors=anchors,
+        unallocated=own_remaining if anchors else _magnitude(tx),
+        over_allocated=bool(anchors) and own_remaining < 0,
+        net_amount=net_amount,
+    )
+
+
+def _read(
+    allocation: ReimbursementAllocation, other: ReimbursementLinkedTransaction
+) -> ReimbursementAllocationRead:
+    return ReimbursementAllocationRead(
+        id=allocation.id,
+        anchor_id=allocation.anchor_id,
+        counterpart_id=allocation.counterpart_id,
+        amount=allocation.amount,
+        created_at=allocation.created_at,
+        transaction=other,
+    )
+
+
+async def find_candidates(
+    session: AsyncSession,
+    tx: Transaction,
+    *,
+    looking_for: Literal["counterparts", "anchors"],
+    search: Optional[str] = None,
+    from_date: Optional[date] = None,
+    to_date: Optional[date] = None,
+    limit: int = 20,
+) -> list[ReimbursementLinkedTransaction]:
+    """Rows that could be linked to `tx`, nearest in date first.
+
+    `counterparts` are rows that could pay `tx` back, `anchors` rows `tx`
+    could pay back. Either way they go in the other direction, sit in the
+    same workspace, pass `link_block_reason` and are not already on the side
+    that would make a chain. A counterpart with nothing left to allocate is
+    left out, unless it is already linked to `tx`. Without a search or a
+    date range the window is `SUGGESTION_DAYS` around `tx`.
+    """
+    from app.models.payee import Payee
+
+    if tx.type not in _DIRECTIONS:
+        return []
+    if search is None and from_date is None and to_date is None:
+        from_date = tx.date - timedelta(days=SUGGESTION_DAYS)
+        to_date = tx.date + timedelta(days=SUGGESTION_DAYS)
+
+    is_anchor = exists().where(ReimbursementAllocation.anchor_id == Transaction.id)
+    is_counterpart = exists().where(ReimbursementAllocation.counterpart_id == Transaction.id)
+    stmt = (
+        select(Transaction)
+        .outerjoin(Payee, Transaction.payee_id == Payee.id)
+        .where(
+            Transaction.workspace_id == tx.workspace_id,
+            Transaction.id != tx.id,
+            Transaction.type != tx.type,
+            # An old row stored with another type would be refused on save.
+            Transaction.type.in_(_DIRECTIONS),
+            # A card refund filed under a transfer category still lowers
+            # spending, so it can pay a purchase back.
+            ~is_transfer(Transaction.category_id),
+            Transaction.is_ignored.is_(False),
+            Transaction.exclude_from_pnl.is_(False),
+            Transaction.source.not_in(_UNLINKABLE_SOURCES),
+            Transaction.amount != 0,
+            ~_in_ignored_category(),
+            ~exists().where(TransactionSplit.transaction_id == Transaction.id),
+            ~(is_counterpart if looking_for == "anchors" else is_anchor),
+        )
+    )
+    if from_date is not None:
+        stmt = stmt.where(Transaction.date >= from_date)
+    if to_date is not None:
+        stmt = stmt.where(Transaction.date <= to_date)
+    if search:
+        term = f"%{search}%"
+        stmt = stmt.where(
+            or_(
+                Transaction.description.ilike(term),
+                Transaction.payee.ilike(term),
+                Transaction.notes.ilike(term),
+                Payee.name.ilike(term),
+            )
+        )
+    if looking_for == "counterparts":
+        # A counterpart with nothing left drops out in SQL, before the limit,
+        # unless this anchor already has it. Otherwise the nearest rows could
+        # all be used up and crowd out ones that can still be linked.
+        paid = aliased(Transaction)
+        used_up = (
+            select(ReimbursementAllocation.counterpart_id)
+            .join(paid, paid.id == ReimbursementAllocation.counterpart_id)
+            .group_by(ReimbursementAllocation.counterpart_id, paid.amount)
+            .having(func.sum(ReimbursementAllocation.amount) >= func.abs(paid.amount))
+        )
+        linked_here = select(ReimbursementAllocation.counterpart_id).where(
+            ReimbursementAllocation.anchor_id == tx.id
+        )
+        stmt = stmt.where(or_(Transaction.id.not_in(used_up), Transaction.id.in_(linked_here)))
+
+    # Nearest first without a date-difference expression, which SQLite and
+    # PostgreSQL spell differently: the `limit` nearest on each side of the
+    # row hold the `limit` nearest overall.
+    later = stmt.where(Transaction.date >= tx.date).order_by(Transaction.date, Transaction.id).limit(limit)
+    earlier = stmt.where(Transaction.date < tx.date).order_by(Transaction.date.desc(), Transaction.id).limit(limit)
+    rows = sorted(
+        [*(await session.execute(later)).scalars(), *(await session.execute(earlier)).scalars()],
+        key=lambda row: (abs((row.date - tx.date).days), str(row.id)),
+    )[:limit]
+    totals = await allocated_from(session, [row.id for row in rows])
+    return [
+        _linked(row, _magnitude(row) - totals.get(row.id, _ZERO) if looking_for == "counterparts" else _magnitude(row))
+        for row in rows
+    ]
+
+
+async def annotate(session: AsyncSession, transactions: Iterable[Transaction]) -> None:
+    """Fill each row's `reimbursement_*` fields for a list, in two queries."""
+    rows = {tx.id: tx for tx in transactions}
+    if not rows:
+        return
+    result = await session.execute(
+        select(ReimbursementAllocation).where(
+            or_(
+                ReimbursementAllocation.anchor_id.in_(list(rows)),
+                ReimbursementAllocation.counterpart_id.in_(list(rows)),
             )
         )
     )
-    await session.execute(
-        delete(TransactionReimbursement)
-        .where(TransactionReimbursement.id.in_(touched.where(reimbursement.workspace_id != expense.workspace_id)))
-        .execution_options(synchronize_session="fetch")
-    )
-    await session.execute(
-        update(TransactionReimbursement)
-        .where(TransactionReimbursement.id.in_(touched.where(link.workspace_id != reimbursement.workspace_id)))
-        .values(
-            workspace_id=select(Transaction.workspace_id)
-            .where(Transaction.id == TransactionReimbursement.reimbursement_id)
-            .scalar_subquery()
-        )
-        .execution_options(synchronize_session="fetch")
-    )
+    allocations = list(result.scalars().all())
+    if not allocations:
+        return
+    payers = {a.counterpart_id for a in allocations if a.anchor_id in rows} - set(rows)
+    every = dict(rows)
+    if payers:
+        loaded = await session.execute(select(Transaction).where(Transaction.id.in_(payers)))
+        every.update({tx.id: tx for tx in loaded.scalars().all()})
+
+    paid_back: dict[uuid.UUID, Optional[Decimal]] = {}
+    allocated: dict[uuid.UUID, Decimal] = {}
+    for allocation in allocations:
+        amount = Decimal(str(allocation.amount))
+        if allocation.counterpart_id in rows:
+            allocated[allocation.counterpart_id] = (
+                allocated.get(allocation.counterpart_id, _ZERO) + amount
+            )
+        if allocation.anchor_id in rows:
+            so_far = paid_back.get(allocation.anchor_id, _ZERO)
+            converted = _convert(amount, every[allocation.counterpart_id], rows[allocation.anchor_id])
+            paid_back[allocation.anchor_id] = (
+                None if so_far is None or converted is None else so_far + converted
+            )
+
+    for tx_id, total in paid_back.items():
+        tx = rows[tx_id]
+        tx.reimbursement_role = "anchor"
+        tx.reimbursement_net = None if total is None else _quantize(_magnitude(tx) - total)
+    for tx_id, total in allocated.items():
+        tx = rows[tx_id]
+        tx.reimbursement_role = "counterpart"
+        tx.reimbursement_unallocated = _magnitude(tx) - total

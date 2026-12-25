@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { MobileTransactionRow } from './mobile-transaction-row'
 import type { Account, Category, Transaction } from '@/types'
 
@@ -22,7 +22,6 @@ function makeCategory(overrides: Partial<Category> = {}): Category {
     is_hidden: false,
     treat_as_transfer: false,
     is_ignored: false,
-    is_income: false,
     ...overrides,
   }
 }
@@ -60,8 +59,6 @@ function makeTx(overrides: Partial<Transaction> = {}): Transaction {
     effective_bill_date: null,
     splits: [],
     is_ignored: false,
-    reimbursement_links: [],
-    effective_date: '2026-10-20',
     ...overrides,
     reporting_date_override: overrides.reporting_date_override ?? null,
   }
@@ -136,6 +133,77 @@ describe('MobileTransactionRow transfer indicator', () => {
   })
 })
 
+describe('MobileTransactionRow flag marker (#56)', () => {
+  it('marks a flagged row with a labelled flag', () => {
+    renderRow(makeTx({ is_flagged: true }))
+    expect(screen.getByLabelText('transactions.flagged')).toBeInTheDocument()
+  })
+
+  it('shows no flag on an unflagged row', () => {
+    renderRow(makeTx({ is_flagged: false }))
+    expect(screen.queryByLabelText('transactions.flagged')).not.toBeInTheDocument()
+  })
+})
+
+describe('MobileTransactionRow description line (#433)', () => {
+  it('keeps the badges on their own line, under the description', () => {
+    renderRow(
+      makeTx({
+        description: 'Geladeira Brastemp',
+        installment_number: 5,
+        total_installments: 10,
+        is_paid: false,
+      }),
+    )
+
+    const description = screen.getByText('Geladeira Brastemp')
+    const badges = screen.getByTestId('transaction-badges')
+
+    expect(badges).toContainElement(screen.getByText('5/10'))
+    expect(badges).toContainElement(screen.getByLabelText('transactions.unpaid'))
+    // The description keeps the whole line, so a narrow phone column cannot
+    // squeeze it into a few characters and break words in the middle.
+    expect(description.nextElementSibling).toBe(badges)
+    expect(description.contains(badges)).toBe(false)
+  })
+
+  it('renders no badge line when the row has no badges', () => {
+    renderRow(makeTx({ description: 'Supermercado Pão de Açúcar' }))
+    expect(screen.getByText('Supermercado Pão de Açúcar')).toBeInTheDocument()
+    expect(screen.queryByTestId('transaction-badges')).not.toBeInTheDocument()
+  })
+
+  it('shows the badge line for a row whose only badge is a full reimbursement', () => {
+    renderRow(
+      makeTx({
+        description: 'Transfer from Ana',
+        reimbursement_role: 'counterpart',
+        reimbursement_unallocated: 0,
+      }),
+    )
+    expect(screen.getByTestId('transaction-badges')).toContainElement(
+      screen.getByText('reimbursements.badge'),
+    )
+  })
+})
+
+describe('MobileTransactionRow payback badge', () => {
+  it('marks a credit that pays back a group debt (#424)', () => {
+    renderRow(makeTx({
+      type: 'credit',
+      amount: 30,
+      settled_by: [{ id: 's-1', group_id: 'g-1', from_member_id: 'm-1', amount: 30 }],
+    }))
+    expect(screen.getByText('splitGroups.shareSettlement')).toBeInTheDocument()
+  })
+
+  it('shows no payback badge on a credit that settles nothing', () => {
+    renderRow(makeTx({ type: 'credit', amount: 30, settled_by: [] }))
+    expect(screen.queryByText('splitGroups.shareSettlement')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('transaction-badges')).not.toBeInTheDocument()
+  })
+})
+
 describe('MobileTransactionRow reporting date indicator', () => {
   it('shows reporting and original bank dates for moved rows', () => {
     renderRow(makeTx({ reporting_date_override: '2026-09-30' }))
@@ -146,5 +214,31 @@ describe('MobileTransactionRow reporting date indicator', () => {
   it('does not mark an unchanged date as moved', () => {
     renderRow(makeTx({ reporting_date_override: '2026-10-20' }))
     expect(screen.queryByText(/^transactions.reportingDate:/)).not.toBeInTheDocument()
+  })
+})
+
+describe('MobileTransactionRow shared row', () => {
+  it.each([
+    ['opens a row shared through a group, even without write access', { group_id: 'group-1' }, 1],
+    ['stays put when a shared row names no group', { group_id: null }, 0],
+  ])('%s', (_, group, clicks) => {
+    const onClick = vi.fn()
+    render(
+      <MobileTransactionRow
+        tx={makeTx({ is_shared: true, ...group })}
+        account={makeAccount()}
+        groupName={undefined}
+        selected={false}
+        selectable={false}
+        canWrite={false}
+        highlighted={false}
+        locale="en"
+        userCurrency="USD"
+        onSelect={() => {}}
+        onClick={onClick}
+      />,
+    )
+    fireEvent.click(screen.getByText('STORE PURCHASE'))
+    expect(onClick).toHaveBeenCalledTimes(clicks)
   })
 })

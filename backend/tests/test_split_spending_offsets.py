@@ -12,7 +12,6 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
-from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.account import Account
@@ -175,21 +174,6 @@ async def _budget_row(
 ) -> BudgetVsActual:
     rows = await get_budget_vs_actual(session, workspace_id, user_id, month=month)
     return next(row for row in rows if row.category_id == category.id)
-
-
-async def _register_to_char(session: AsyncSession) -> None:
-    """The monthly trend buckets with Postgres `to_char`; SQLite needs a stand-in."""
-    raw = await session.connection()
-
-    def _install(sync_conn: Connection) -> None:
-        assert sync_conn.connection.dbapi_connection is not None
-        sync_conn.connection.dbapi_connection.create_function(
-            "to_char",
-            2,
-            lambda value, _fmt: None if value is None else str(value)[:7],
-        )
-
-    await raw.run_sync(_install)
 
 
 async def _dining_with_more_back_than_spent_and_a_viewer_share(
@@ -399,7 +383,6 @@ async def test_viewer_share_nets_against_a_month_with_more_back_than_spent(
 
     summary = await get_summary(session, test_workspace.id, test_user.id, month=MONTH)
     assert summary.monthly_expenses == pytest.approx(10.0)
-    await _register_to_char(session)
     trend = await get_monthly_trend(session, test_workspace.id, test_user.id)
     assert {t.month: t.expenses for t in trend} == {"2025-03": pytest.approx(10.0)}
 
@@ -438,7 +421,6 @@ async def test_monthly_trend_keeps_a_month_with_more_back_than_spent_signed(
     dining = await _category(session, test_user.id, "Dining")
     await _txn(session, test_user.id, checking, "50", "debit", dining)
     await _txn(session, test_user.id, checking, "110", "credit", dining)
-    await _register_to_char(session)
 
     trend = await get_monthly_trend(session, test_workspace.id, test_user.id)
 

@@ -5,27 +5,34 @@ These exercise the large uncovered blocks: get_income_expenses_report
 branches, and the net-worth credit-card / asset composition branches.
 
 `get_income_expenses_report` builds its period buckets with PostgreSQL's
-``to_char`` (and ``extract`` for weekly). Tests run on SQLite, so we register
-a ``to_char`` user-defined function on the shared test engine for the
-daily / monthly / yearly intervals (weekly relies on ``extract('isoyear')``
-which SQLite cannot compile and is therefore not exercised here — its label
-helper is covered by the existing pure-function tests).
+``to_char`` (and ``extract`` for weekly). Tests run on SQLite, so
+``tests/conftest.py`` registers a ``to_char`` user-defined function on the
+shared test engine for the daily / monthly / yearly intervals (weekly relies
+on ``extract('isoyear')`` which SQLite cannot compile and is therefore not
+exercised here; its label helper is covered by the existing pure-function
+tests).
 """
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.app_clock import app_today
 from app.models.account import Account
 from app.models.asset import Asset
 from app.models.asset_value import AssetValue
 from app.models.bank_connection import BankConnection
 from app.models.category import Category
+from app.models.group import Group, GroupMember
 from app.models.recurring_transaction import RecurringTransaction
 from app.models.transaction import Transaction
+from app.models.transaction_split import TransactionSplit
+from app.models.user import User
+from app.models.workspace import Workspace
+from app.services import dashboard_service
+from app.services.category_statement_service import get_category_statement
 from app.services.report_service import (
     _get_baseline_projection,
     _net_worth_at,
@@ -33,52 +40,6 @@ from app.services.report_service import (
     get_income_expenses_report,
     get_net_worth_report,
 )
-
-from tests.conftest import engine as _test_engine
-
-
-# ---------------------------------------------------------------------------
-# Register a `to_char` UDF on the SQLite test engine so the income/expenses
-# report (which uses Postgres `to_char`) can run. Idempotent across tests.
-# ---------------------------------------------------------------------------
-
-
-def _py_to_char(value, fmt):
-    """Minimal emulation of PostgreSQL to_char(date, fmt) for the formats
-    the report uses: 'YYYY-MM-DD', 'YYYY-MM', 'YYYY'."""
-    if value is None:
-        return None
-    s = str(value)[:10]  # 'YYYY-MM-DD'
-    y, m, d = s.split("-")
-    if fmt == "YYYY-MM-DD":
-        return f"{y}-{m}-{d}"
-    if fmt == "YYYY-MM":
-        return f"{y}-{m}"
-    if fmt == "YYYY":
-        return y
-    return s
-
-
-@event.listens_for(_test_engine.sync_engine, "connect")
-def _register_to_char(dbapi_connection, _connection_record):
-    dbapi_connection.create_function("to_char", 2, _py_to_char)
-
-
-@pytest.fixture(autouse=True)
-async def _ensure_to_char(session: AsyncSession):
-    """Make sure the UDF is registered on the live connection.
-
-    The `connect` listener covers fresh connections; for the StaticPool's
-    already-open connection we register directly via the raw DBAPI handle.
-    """
-    raw = await session.connection()
-
-    def _do(sync_conn):
-        dbapi = sync_conn.connection.dbapi_connection
-        dbapi.create_function("to_char", 2, _py_to_char)
-
-    await raw.run_sync(_do)
-    yield
 
 
 # ---------------------------------------------------------------------------
@@ -127,7 +88,7 @@ async def _add_txn(
 
 async def _make_category(
     session: AsyncSession, user_id: uuid.UUID, name: str, color: str = "#123456",
-    *, is_income: bool = False,
+    is_income: bool = False,
 ) -> Category:
     cat = Category(
         id=uuid.uuid4(), user_id=user_id, name=name, icon="tag",
@@ -228,6 +189,52 @@ async def test_income_expenses_basic_structure(session, test_user, test_workspac
     assert "income" in groups
     for ct in report.category_trend:
         assert len(ct.series) == len(report.trend)
+
+
+async def test_income_expenses_views_ignore_unknown_transaction_type(
+    session, test_user, test_workspace
+):
+    """A stored type other than debit or credit is not part of the P&L.
+
+    The summary query sums expenses only for `debit` and income only for
+    `credit`. The category trend and the composition used to read every
+    non-credit row as spending, so three uncategorized rows saved with type
+    "expense" added R$ 150.00 to the donut and the sparkline while the
+    summary left them out (issue #345). A row stored as "income" was read as
+    an expense the same way.
+    """
+    acct = await _make_account(session, test_user.id, "Unknown Type Acct")
+    today = date.today()
+    booked = 900.00
+
+    await _add_txn(session, test_user.id, acct.id, booked, "debit", today)
+    for _ in range(3):
+        await _add_txn(session, test_user.id, acct.id, 50, "expense", today)
+    await _add_txn(session, test_user.id, acct.id, 70, "income", today)
+
+    report = await get_income_expenses_report(
+        session, test_workspace.id, test_user.id,
+        start_date=today.replace(day=1), end_date=today,
+    )
+
+    totals = {b.key: b.value for b in report.summary.breakdowns}
+    assert totals["expenses"] == pytest.approx(booked, abs=0.001)
+    assert totals["income"] == pytest.approx(0.0, abs=0.001)
+
+    expense_slices = [c for c in report.composition if c.group == "expenses"]
+    assert sum(c.value for c in expense_slices) == pytest.approx(booked, abs=0.001)
+    assert [c.key for c in expense_slices] == ["uncategorized"]
+    assert not [c for c in report.composition if c.group == "income"]
+
+    expense_trend = [ct for ct in report.category_trend if ct.group == "expenses"]
+    assert sum(ct.total for ct in expense_trend) == pytest.approx(booked, abs=0.001)
+    assert [ct.key for ct in expense_trend] == ["uncategorized"]
+    assert not [ct for ct in report.category_trend if ct.group == "income"]
+
+    point = next(p for p in report.trend if p.date == today.strftime("%Y-%m"))
+    assert point.breakdowns["expenses"] == pytest.approx(booked, abs=0.001)
+    point_slices = [c for c in point.composition if c.group == "expenses"]
+    assert sum(c.value for c in point_slices) == pytest.approx(booked, abs=0.001)
 
 
 async def test_income_expenses_uses_reporting_date_override(session, test_user, test_workspace):
@@ -1250,7 +1257,8 @@ async def test_custom_income_expenses_only_include_in_range_actuals(
     start = end.replace(day=10)
     currency = test_user.primary_currency
     account = await _make_account(session, test_user.id, 'Custom actuals', currency=currency)
-    category = await _make_category(session, test_user.id, 'Actual category', is_income=True)
+    category = await _make_category(session, test_user.id, 'Actual category')
+    earned = await _make_category(session, test_user.id, 'Earned', is_income=True)
     for amount, kind, day, status in [
         (100, 'credit', start, 'posted'),
         (-30, 'debit', end, 'posted'),
@@ -1259,11 +1267,11 @@ async def test_custom_income_expenses_only_include_in_range_actuals(
         (900, 'credit', start, 'pending'),
         (-800, 'debit', end, 'pending'),
     ]:
-        await _add_txn(session, test_user.id, account.id, amount, kind, day,
-                       status=status, category_id=category.id, currency=currency)
+        await _add_txn(session, test_user.id, account.id, amount, kind, day, status=status,
+                       category_id=(earned if kind == 'credit' else category).id, currency=currency)
     recurring = await _make_recurring(
         session, test_user.id, account.id, 600, 'credit',
-        next_occurrence=start, category_id=category.id, currency=currency,
+        next_occurrence=start, category_id=earned.id, currency=currency,
     )
     recurring.start_date = start
     session.add(Invoice(
@@ -1294,3 +1302,194 @@ async def test_custom_income_expenses_only_include_in_range_actuals(
     }
     for item in report.category_trend:
         assert sum(point.value for point in item.series) == item.total
+
+
+async def test_preset_month_window_keeps_projections(
+    session, test_user, test_workspace, monkeypatch,
+):
+    """Issue #1408: "This month" is sent as explicit dates, yet it is a
+    preset, so it projects the same pending and recurring rows as the
+    month does inside the rolling 1Y preset."""
+    from app.services import report_service
+
+    today = date(2026, 11, 8)
+    monkeypatch.setattr(report_service, 'app_today', lambda: today)
+    currency = test_user.primary_currency
+    account = await _make_account(session, test_user.id, 'This month', currency=currency)
+    await _add_txn(session, test_user.id, account.id, 100, 'credit', date(2026, 11, 2),
+                   currency=currency)
+    await _add_txn(session, test_user.id, account.id, 2000, 'credit', date(2026, 11, 13),
+                   status='pending', currency=currency)
+    await _add_txn(session, test_user.id, account.id, 480, 'debit', date(2026, 11, 7),
+                   status='pending', currency=currency)
+    # Pending in the month before: in the 1Y view, but not in this month's window.
+    await _add_txn(session, test_user.id, account.id, 999, 'debit', date(2026, 10, 20),
+                   status='pending', currency=currency)
+    recurring = await _make_recurring(
+        session, test_user.id, account.id, 35, 'debit',
+        next_occurrence=date(2026, 11, 20), currency=currency,
+    )
+    recurring.start_date = date(2026, 1, 1)
+    await session.commit()
+
+    async def totals(**kwargs):
+        report = await get_income_expenses_report(
+            session, test_workspace.id, test_user.id, interval='monthly', **kwargs,
+        )
+        return report, {item.key: item.value for item in report.summary.breakdowns}
+
+    month, month_totals = await totals(
+        months=1, start_date=date(2026, 11, 1), end_date=today, include_forecasts=True,
+    )
+    year, _ = await totals(months=12)
+
+    assert month_totals['income'] == 100
+    assert month_totals['projectedIncome'] == 2000
+    assert month_totals['projectedExpenses'] == 515
+    november = next(point for point in year.trend if point.date == '2026-11')
+    assert month.trend[-1].breakdowns == november.breakdowns
+
+    # A window that ends before today stops projecting at its own end: the
+    # months after it (November here) stay out of its summary.
+    _, october = await totals(
+        months=1, start_date=date(2026, 10, 1), end_date=date(2026, 10, 31),
+        include_forecasts=True,
+    )
+    assert october['projectedExpenses'] == 999
+    assert october['projectedIncome'] == 0
+
+    # Custom ranges stay actual-only.
+    _, custom = await totals(months=1, start_date=date(2026, 11, 1), end_date=today)
+    assert custom['projectedIncome'] == custom['projectedExpenses'] == 0
+
+
+async def _friend_owes(session: AsyncSession, user_id: uuid.UUID, txn: Transaction, share: str) -> None:
+    group = Group(id=uuid.uuid4(), user_id=user_id, name="Trip", default_currency="BRL")
+    session.add(group)
+    await session.flush()
+    friend = GroupMember(id=uuid.uuid4(), group_id=group.id, name="Friend")
+    session.add(friend)
+    await session.flush()
+    session.add(
+        TransactionSplit(
+            id=uuid.uuid4(),
+            transaction_id=txn.id,
+            group_member_id=friend.id,
+            share_amount=Decimal(share),
+            share_type="exact",
+        )
+    )
+    await session.commit()
+
+
+@pytest.mark.parametrize("shared", [False, True], ids=["own", "half-the-friend's"])
+@pytest.mark.parametrize(
+    ("bank_says_refund", "in_transfer_category"),
+    [(False, False), (True, False), (True, True)],
+    ids=["unmarked", "marked-by-the-bank", "filed-as-a-transfer"],
+)
+async def test_a_card_refund_lowers_spending_on_every_screen(
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    *,
+    shared: bool,
+    bank_says_refund: bool,
+    in_transfer_category: bool,
+) -> None:
+    card = await _make_account(session, test_user.id, "Card", "credit_card")
+    transfers = await _make_category(session, test_user.id, "Moves")
+    transfers.treat_as_transfer = True
+    today = app_today()
+    await _add_txn(session, test_user.id, card.id, 200, "debit", today)
+    refund = await _add_txn(
+        session,
+        test_user.id,
+        card.id,
+        80,
+        "credit",
+        today,
+        category_id=transfers.id if in_transfer_category else None,
+    )
+    if bank_says_refund:
+        refund.card_credit_kind = "refund"
+    await session.commit()
+    if shared:
+        await _friend_owes(session, test_user.id, refund, "40")
+    expected = 160.0 if shared else 120.0
+
+    report = await get_income_expenses_report(
+        session, test_workspace.id, test_user.id, months=1, interval="monthly"
+    )
+    totals = {b.key: b.value for b in report.summary.breakdowns}
+    assert (totals["income"], totals["expenses"]) == (0.0, pytest.approx(expected))
+    assert {c.group for c in report.composition} == {"expenses"}
+    summary = await dashboard_service.get_summary(session, test_workspace.id, test_user.id)
+    assert (summary.monthly_income_primary, summary.monthly_expenses_primary) == (0.0, pytest.approx(expected))
+    spending = await dashboard_service.get_spending_by_category(session, test_workspace.id, test_user.id)
+    assert sum(row.total for row in spending) == pytest.approx(expected)
+    statement = await get_category_statement(
+        session, test_workspace.id, test_user.id, today.replace(day=1), months=1, primary_currency="BRL"
+    )
+    # A category's section follows the sign of its all-time net, so a transfer
+    # category holding only the refund sits under income.
+    assert statement.income.totals[0] + statement.expenses.totals[0] == pytest.approx(-expected)
+
+
+@pytest.mark.parametrize(
+    ("account_type", "description", "income", "expenses", "listed"),
+    [
+        ("credit_card", "Store return", 0.0, -30.0, ("expense", False)),
+        # A payment to come is a transfer, as the row it posts is.
+        ("credit_card", "AUTOPAY PAYMENT", 0.0, 0.0, ("income", True)),
+        ("checking", "Store return", 30.0, 0.0, ("income", False)),
+    ],
+    ids=["card-refund", "card-payment", "bank-credit"],
+)
+async def test_a_rule_without_a_category_is_read_like_its_rows(
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    *,
+    account_type: str,
+    description: str,
+    income: float,
+    expenses: float,
+    listed: tuple[str, bool],
+) -> None:
+    account = await _make_account(session, test_user.id, "Rule account", account_type)
+    today = app_today()
+    rule = await _make_recurring(session, test_user.id, account.id, 30, "credit", next_occurrence=today)
+    rule.description = description
+    rule.start_date = today
+    await session.commit()
+
+    summary = await dashboard_service.get_summary(session, test_workspace.id, test_user.id)
+    assert (summary.projected_income_primary, summary.projected_expenses_primary) == (income, expenses)
+    assert (summary.projected_income, summary.projected_expenses) == (income, expenses)
+    report = await get_income_expenses_report(
+        session, test_workspace.id, test_user.id, months=1, interval="monthly"
+    )
+    totals = {b.key: b.value for b in report.summary.breakdowns}
+    assert (totals["projectedIncome"], totals["projectedExpenses"]) == (income, expenses)
+    projected = await dashboard_service.get_projected_transactions(session, test_workspace.id, test_user.id)
+    assert [(row.pnl_direction, row.category_treat_as_transfer) for row in projected] == [listed]
+
+
+@pytest.mark.parametrize("paired", [False, True], ids=["one-sided", "orphan-leg"])
+async def test_a_one_sided_investment_move_shows_in_the_cash_flow(
+    session: AsyncSession, test_user: User, test_workspace: Workspace, *, paired: bool
+) -> None:
+    account = await _make_account(session, test_user.id, "Checking")
+    invest = await _make_category(session, test_user.id, "Invest")
+    invest.treat_as_transfer = True
+    move = await _add_txn(session, test_user.id, account.id, 500, "debit", app_today(), category_id=invest.id)
+    if paired:
+        move.transfer_pair_id = uuid.uuid4()
+    await session.commit()
+
+    report = await get_income_expenses_report(
+        session, test_workspace.id, test_user.id, months=1, interval="monthly"
+    )
+
+    assert [(c.group, c.value) for c in report.composition] == [("investments", 500.0)]

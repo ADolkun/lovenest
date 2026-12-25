@@ -1,3 +1,5 @@
+from typing import Any
+
 from pydantic import BaseModel
 
 
@@ -20,6 +22,9 @@ class ReportSummary(BaseModel):
     change_amount: float
     change_percent: float | None
     breakdowns: list[ReportBreakdown]
+    # True when some amount had no exchange rate to the primary currency and
+    # was counted 1:1, so the totals are an estimate (net worth only).
+    fx_fallback: bool = False
 
 
 class ReportCompositionItem(BaseModel):
@@ -53,6 +58,10 @@ class ReportMeta(BaseModel):
     runway_date: str | None = None
     lowest_balance: float | None = None
     lowest_balance_date: str | None = None
+    # Cash flow only: the card installments still to be billed that the
+    # starting balance leaves out, as a positive amount owed. Each one leaves
+    # on its own date in the projection instead.
+    held_installments: float | None = None
 
 
 class CategoryTrendItem(BaseModel):
@@ -103,3 +112,31 @@ class CategoryStatementResponse(BaseModel):
     months: list[str]
     income: CategoryStatementSection
     expenses: CategoryStatementSection
+
+
+class PluginReportRow(BaseModel):
+    """One group of a plugin's report: a category, a payee, a month..."""
+
+    key: str
+    #: Null for rows the frontend names itself: `none` (no category or payee) and `other`.
+    label: str | None
+    value: float
+    color: str | None = None
+
+
+class PluginReportResponse(BaseModel):
+    """A plugin's report for the period asked (ADR 0028).
+
+    A query report comes back as `rows` Securo added up; a code report as the
+    `view` the plugin computed, already checked.
+    """
+
+    key: str
+    code: bool = False
+    measure: str | None = None
+    group_by: str | None = None
+    chart: str | None = None
+    currency: str
+    rows: list[PluginReportRow] = []
+    total: float = 0
+    view: dict[str, Any] | None = None

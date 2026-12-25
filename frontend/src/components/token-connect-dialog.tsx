@@ -3,10 +3,11 @@ import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
 import axios from 'axios'
 import { useAuth } from '@/contexts/auth-context'
+import { useQuotaNotice } from '@/hooks/use-quota'
 import { connections } from '@/lib/api'
 import { needsAccountReview } from '@/lib/account-allowlist'
 import { isGatewayTimeout, waitForNewConnection } from '@/lib/await-new-connection'
-import { invalidateFinancialQueries } from '@/lib/invalidate-queries'
+import { invalidateSyncedRecords } from '@/lib/invalidate-queries'
 import {
   Dialog,
   DialogContent,
@@ -50,6 +51,7 @@ function TokenConnectSession({
 }: TokenConnectDialogProps) {
   const { t } = useTranslation()
   const { user } = useAuth()
+  const quotaNotice = useQuotaNotice()
   const queryClient = useQueryClient()
   const [token, setToken] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -64,8 +66,7 @@ function TokenConnectSession({
     if (!token.trim()) return
     setSubmitting(true)
     const onConnected = (connection: BankConnection) => {
-      invalidateFinancialQueries(queryClient)
-      queryClient.invalidateQueries({ queryKey: ['connections'] })
+      invalidateSyncedRecords(queryClient)
       toast.success(t(isReconnect ? 'accounts.reconnected' : 'accounts.connected'))
       onClose()
       if (!isReconnect && needsAccountReview(connection)) onReviewAccounts?.(connection)
@@ -102,6 +103,7 @@ function TokenConnectSession({
         onConnected(landed)
         return
       }
+      if (quotaNotice.handle(err)) return
       const detail =
         axios.isAxiosError(err) && err.response?.data?.detail
           ? typeof err.response.data.detail === 'string'

@@ -20,8 +20,8 @@ read it alongside this guide rather than relying on the snippets here.
 
 General plugin docs (publishing to the catalog, the manifest's common fields,
 OAuth sign-in, local testing) are on the docs site:
-[Writing a plugin](https://docs.usesecuro.com/features/plugins/authoring) and
-[Writing a plugin with code](https://docs.usesecuro.com/features/plugins/code).
+[Writing a plugin](https://docs.usesecuro.com/docs/features/plugins/authoring) and
+[Writing a plugin with code](https://docs.usesecuro.com/docs/features/plugins/code).
 
 ## 1. Installing and registering a plugin
 
@@ -72,9 +72,11 @@ repository.
    schedule never syncs a plugin connection: `sync_connection` refuses one
    without a payload.
 
-Removing the connection disconnects it as a native one is, accounts and
-transactions included. Removing the plugin, or installing an update that no
-longer `provides`, keeps the records: the accounts carry on as manual ones.
+Removing the connection keeps the records: the accounts carry on as manual
+ones with their transactions, and the investments are archived. Connecting
+again adds new accounts. Only "Also delete accounts and transactions", when
+disconnecting from the Accounts page, deletes them. Removing the plugin, or
+installing an update that no longer `provides`, always keeps the records.
 
 ## 2. The contract a plugin answers
 
@@ -95,6 +97,17 @@ An integration becomes a bank provider by declaring `provides` in
 `provides` can't be empty or repeat a kind. A payload that carries a kind the
 integration doesn't declare is refused.
 
+`complete_feed: true` (optional, needs `transactions`) says the plugin returns
+every entry of an account from `since` on, pending ones included. Securo then
+treats a pending row the plugin stops returning as cancelled and removes it on
+that sync. (Enable Banking's rows wait out a settle window first, because a
+booked entry there can still claim its hold; a plugin's booked entries never
+do.) A plugin that books an entry under its pending entry's `external_id`
+turns the row `posted` in place instead. Without it, a pending row that leaves the feed stays until
+someone deletes it. Only declare it when every sync really returns the whole
+window: a plugin that pages and stops early must leave `transactions` out for
+that account (`null`), which also skips the clean-up.
+
 ### Manifest: the rest
 
 `securo-plugin.json` is checked whole when the plugin is installed
@@ -108,7 +121,7 @@ not ignored. What a provider plugin sets:
 | `version`, `min_securo_version` | Versions `MAJOR.MINOR.PATCH`, digits only (`1.4.0`); no pre-release or build suffix, no leading zeros |
 | `repository`, `license` | The plugin's GitHub repository (`https://github.com/owner/repo`) and its license |
 | `workspaces` | `personal`, `business` or both; both when left out |
-| `contributes.integrations` | What a person connects: `key`, `name`, optional `description`, `auth`, `fields`, `sync_minutes`, `provides` |
+| `contributes.integrations` | What a person connects: `key`, `name`, optional `description`, `auth`, `fields`, `sync_minutes`, `provides`, `complete_feed` |
 | `runtime` | `entrypoint` (`module:attribute`) and an optional `lockfile`, a requirements file with a hash for every package. Required with an integration |
 | `network` | Each host the plugin may reach, with a `purpose`; at most 100. A plain host name with an optional port, never a wildcard or an IP address |
 | `api_scopes` | Only for a plugin that also calls the Securo API: each scope with a `purpose`. A provider that only returns records needs none |
@@ -143,6 +156,14 @@ See `examples/plugins/demo-bank/securo-plugin.json` for a complete one.
 
 `context.secrets` holds the secret fields (and what the plugin stored as
 `secrets`), `context.config` the others.
+
+`context.securo["timezone"]` is the IANA name of the timezone the workspace
+runs on (`"America/Sao_Paulo"`): its own, else the instance's, else the
+host's, else `UTC`. Use it to turn a provider's UTC timestamps into the
+workspace's calendar days, for example with
+`zoneinfo.ZoneInfo(context.securo.get("timezone", "UTC"))`; Securo versions
+before it don't send the key. A workspace that changes its timezone only
+re-dates the transactions inside the window the plugin reads again.
 
 It returns:
 
@@ -180,6 +201,22 @@ unknown fields are refused. The rules that catch people out:
   refused whole. Reserved balances can't be split across syncs: a reported
   list is the account's whole set, and reserves missing from it are deleted.
 - `masked_number` is the last four characters only.
+- A transaction's `card_masked_number` is the last four letters or digits of
+  the card used for that charge, never the full number. Securo shows it on the
+  transaction and, on a credit-card account, links the card to the account, as
+  it does for a native provider.
+- A transaction's `card_credit_kind` is `refund` or `payment`, on a credit of a
+  credit-card account and only when the bank says which one it is. A refund
+  reduces the bill and is never paired as a transfer; a payment settles the
+  bill and is not a discount on its purchases. Leave it out when the bank
+  doesn't say: Securo then reads the transfer pair and the category
+  ([ADR 0083](../adr/0083-card-credits-by-the-banks-word.md)).
+- A bill's `payments` lists the confirmed payments the bank shows on it, each
+  with `date`, a positive `amount`, `currency` and, when there is one,
+  `external_id`. List them on the bill where the bank does: Securo decides by
+  the date which bill a payment settles, and counts a payment that is also a
+  transaction once ([ADR 0085](../adr/0085-card-bill-settlement.md)). `null`
+  keeps the payments Securo has, `[]` says there are none.
 - An account's logo is either `institution_logo` (a key of the manifest's
   `logos`) or `institution_logo_url` (https, on a host declared in
   `network`), never both.
@@ -248,9 +285,24 @@ shows both named errors: access code `expired` and `busy`.
    `PluginPayloadProvider` (`backend/app/plugins/provider.py`). From there it
    is the same code as a native provider's:
    - accounts are matched by `external_id` and get their balance;
+   - a transaction's `notes` (the bank's full purpose, a reference, an order
+     number) land in the row's notes: not shown in the list, but searched and
+     matched by rules, so `description` can stay what the bank's app shows.
+     A row that already exists (the pending one a booking settles, a manual
+     entry the sync adopts) gets them appended to what it has, cut to the
+     column's 1000 characters; notes the plugin sent never count as the
+     user's when a `complete_feed` hold expires;
+   - a plugin may correct what it sent: a row it sent before takes a new
+     `description`, `payee`, `notes` or amount where the row still holds what
+     the plugin sent last, also when a pending row posts under a new id; text
+     someone edited, cleared (or a rule manages) stays. Notes someone wrote
+     where the plugin sent none get the plugin's beside them. Securo keeps
+     what the plugin sent under `securo_synced` in the row's `raw_data` to
+     tell the two apart, its amount rounded to cents as the row stores it;
    - transactions are deduplicated by `external_id`; a `pending` one becomes
      `posted` in place. The connection's own settings (pending import, payee
-     source) apply;
+     source) apply; with `complete_feed`, a pending row that left the feed
+     expires;
    - rules run on new transactions, and transfer detection looks for pairs
      among them;
    - bills are written for their account;

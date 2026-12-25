@@ -3,17 +3,32 @@ import { readAssetView, transactionsForHoldings } from './asset-view'
 import type { Asset, AssetTransaction } from '@/types'
 
 describe('consolidated asset navigation', () => {
-  it('keeps legacy shared links on their original content', () => {
-    expect(readAssetView(new URLSearchParams('tab=positions'))).toEqual({ tab: 'portfolio', view: 'assets', activity: 'trades' })
-    expect(readAssetView(new URLSearchParams('tab=holdings')).view).toBe('wallets')
-    expect(readAssetView(new URLSearchParams('tab=transactions')).tab).toBe('activity')
-    expect(readAssetView(new URLSearchParams('tab=contributions')).activity).toBe('contributions')
-    expect(readAssetView(new URLSearchParams('wallet=account-wallet')).view).toBe('wallets')
-    expect(readAssetView(new URLSearchParams('tab=activity&activity=wallets&wallet=account-wallet'))).toEqual({ tab: 'activity', view: 'wallets', activity: 'wallets' })
-    expect(readAssetView(new URLSearchParams('tab=activity&activity=transfers&wallet=account-wallet'))).toEqual({ tab: 'activity', view: 'wallets', activity: 'transfers' })
-    expect(readAssetView(new URLSearchParams('tab=activity&activity=recovery&wallet=account-wallet'))).toEqual({ tab: 'activity', view: 'wallets', activity: 'recovery' })
-    expect(readAssetView(new URLSearchParams('tab=activity&activity=timeline&wallet=account-wallet'))).toEqual({ tab: 'activity', view: 'wallets', activity: 'timeline' })
-    expect(readAssetView(new URLSearchParams('tab=unknown&view=unknown&activity=unknown'))).toEqual({ tab: 'portfolio', view: 'assets', activity: 'trades' })
+  const read = (query: string) => readAssetView(new URLSearchParams(query))
+
+  it('opens shared links of the former tabs on the tab that holds their content now', () => {
+    expect(read('tab=positions')).toEqual({ tab: 'holdings', view: 'assets', activity: 'trades' })
+    expect(read('tab=portfolio&view=wallets&wallet=w')).toMatchObject({ tab: 'holdings', view: 'wallets' })
+    expect(read('tab=holdings')).toMatchObject({ tab: 'holdings', view: null })
+    expect(read('tab=transactions').tab).toBe('transactions')
+    expect(read('tab=activity').tab).toBe('transactions')
+    expect(read('tab=contributions')).toMatchObject({ tab: 'transactions', activity: 'contributions' })
+    expect(read('tab=performance').tab).toBe('performance')
+    for (const activity of ['wallets', 'transfers', 'recovery', 'timeline'] as const) {
+      expect(read(`tab=activity&activity=${activity}&wallet=w`)).toMatchObject({ tab: 'transactions', activity })
+    }
+  })
+
+  it('takes the tab and the grouping from what a link without a tab points at', () => {
+    expect(read('wallet=w')).toEqual({ tab: 'holdings', view: 'wallets', activity: 'trades' })
+    expect(read('holding=h')).toMatchObject({ tab: 'holdings', view: 'wallets' })
+    expect(read('allocation=type')).toMatchObject({ tab: 'holdings', view: 'assets' })
+    expect(read('view=assets&wallet=w')).toMatchObject({ tab: 'holdings', view: 'assets' })
+    expect(read('activity=timeline')).toMatchObject({ tab: 'transactions', activity: 'timeline' })
+  })
+
+  it('leaves the choice to what was used last when the link says nothing', () => {
+    expect(read('')).toEqual({ tab: null, view: null, activity: 'trades' })
+    expect(read('tab=unknown&view=unknown&activity=unknown')).toEqual({ tab: null, view: null, activity: 'trades' })
   })
 
   it('never shows trades outside the selected wallet or collection, including an empty slice', () => {

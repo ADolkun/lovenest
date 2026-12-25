@@ -1,9 +1,17 @@
 import uuid
+from datetime import date
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.module_gate import require_module
+from app.services.module_service import ModuleId
+from app.core.app_clock import app_today
+from app.core.config import get_settings
+from app.core.currency import UnsupportedCurrency
 from app.core.database import get_async_session
+from app.core.money import MoneyOutOfRange
 from app.core.workspace_context import (
     WorkspaceContext,
     current_workspace,
@@ -14,13 +22,19 @@ from app.schemas.recurring_price_change import (
     RecurringPriceChangeRead,
 )
 from app.schemas.recurring_transaction import (
+    HolidayCalendarCountry,
+    RecurringMonthSummary,
     RecurringTransactionCreate,
     RecurringTransactionRead,
     RecurringTransactionUpdate,
 )
 from app.services import recurring_price_change_service, recurring_transaction_service
+from app.services.business_days import supported_holiday_calendars
 
-router = APIRouter(prefix="/api/recurring-transactions", tags=["recurring-transactions"])
+router = APIRouter(
+    prefix="/api/recurring-transactions", tags=["recurring-transactions"],
+    dependencies=[Depends(require_module(ModuleId.RECURRING))],
+)
 
 
 @router.get("", response_model=list[RecurringTransactionRead])
@@ -29,6 +43,19 @@ async def list_recurring_transactions(
     session: AsyncSession = Depends(get_async_session),
 ):
     return await recurring_transaction_service.get_recurring_transactions(session, ctx.workspace.id)
+
+
+@router.get("/holiday-calendars", response_model=list[HolidayCalendarCountry])
+async def list_holiday_calendars(
+    ctx: WorkspaceContext = Depends(current_workspace),
+):
+    return [
+        HolidayCalendarCountry(
+            country=country,
+            subdivisions=[{"code": code, "name": name} for code, name in subdivisions.items()],
+        )
+        for country, subdivisions in supported_holiday_calendars().items()
+    ]
 
 
 # Read-only price-change projections. Both routes are registered before
@@ -43,6 +70,34 @@ async def recent_price_changes(
     """Latest qualifying price change per series in the workspace, newest first."""
     return await recurring_price_change_service.get_recent_price_changes(
         session, ctx.workspace.id, limit
+    )
+
+
+@router.get("/summary", response_model=RecurringMonthSummary)
+async def recurring_month_summary(
+    month: Optional[date] = Query(None, description="Any day of the month; defaults to this month"),
+    source: Optional[Literal["detected"]] = Query(
+        None, description="Only the definitions Securo detected (ADR 0077)"
+    ),
+    ctx: WorkspaceContext = Depends(current_workspace),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Income, expenses and net the active definitions expect in one month."""
+    month = month or app_today()
+    # The summary reads up to a few years around the month (two matching
+    # reaches of at most a year on each side, and the schedule scan), so the
+    # first and last years of the calendar have nothing to read into.
+    if not date.min.year + 10 <= month.year <= date.max.year - 10:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Month is out of the supported range",
+        )
+    return await recurring_transaction_service.get_month_summary(
+        session,
+        ctx.workspace.id,
+        month,
+        ctx.user.primary_currency or get_settings().default_currency,
+        source=source,
     )
 
 
@@ -71,6 +126,12 @@ async def create_recurring_transaction(
         return await recurring_transaction_service.create_recurring_transaction(
             session, ctx.workspace.id, ctx.user_id, data
         )
+    except recurring_transaction_service.RecurringConflictError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+    except (
+        MoneyOutOfRange, UnsupportedCurrency, recurring_transaction_service.RecurringDateRangeError
+    ) as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
@@ -86,6 +147,12 @@ async def update_recurring_transaction(
         recurring = await recurring_transaction_service.update_recurring_transaction(
             session, recurring_id, ctx.workspace.id, data
         )
+    except recurring_transaction_service.RecurringConflictError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+    except (
+        MoneyOutOfRange, UnsupportedCurrency, recurring_transaction_service.RecurringDateRangeError
+    ) as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     if not recurring:

@@ -8,7 +8,7 @@ still give the same income and the same expenses:
 - a credit in an income category is income (Lovenest ADR 0011),
 - a credit in a spending category, and an uncategorized card refund, lower
   spending instead (Lovenest ADR 0011),
-- a reimbursement linked to the expense it repays leaves both (Lovenest ADR 0012),
+- a reimbursement linked to the expense it repays leaves both (ADR 0033),
 - a row split across categories counts part by part,
 - a valid transfer pair counts for nothing,
 - a group-split expense counts only its owner's share.
@@ -21,19 +21,19 @@ and every reader must give each of them the same figure.
 import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any
 
 import pytest
-from sqlalchemy.engine.interfaces import DBAPIConnection
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models.account import Account
 from app.models.budget import Budget
 from app.models.category import Category
 from app.models.group import Group, GroupMember
+from app.models.reimbursement_allocation import ReimbursementAllocation
 from app.models.transaction import Transaction
 from app.models.transaction_category_line import TransactionCategoryLine
-from app.models.transaction_reimbursement import TransactionReimbursement
 from app.models.transaction_split import TransactionSplit
 from app.models.user import User
 from app.models.workspace import Workspace, WorkspaceMember
@@ -122,12 +122,7 @@ async def month_of_cases(
     )
     await session.flush()
     session.add(
-        TransactionReimbursement(
-            workspace_id=ws,
-            reimbursement_id=repayment.id,
-            expense_id=flight.id,
-            amount=Decimal("300"),
-        )
+        ReimbursementAllocation(workspace_id=ws, anchor_id=flight.id, counterpart_id=repayment.id, amount=Decimal(300))
     )
     session.add_all(
         [
@@ -176,14 +171,6 @@ async def test_dashboard_card(
 async def test_income_expense_report(
     session: AsyncSession, test_user: User, test_workspace: Workspace, month_of_cases: None
 ) -> None:
-    if session.bind.dialect.name == "sqlite":
-        # The report buckets by `to_char(date, 'YYYY-MM')`; PostgreSQL has it.
-        connection = await session.connection()
-        await connection.run_sync(
-            lambda conn: cast("DBAPIConnection", conn.connection.dbapi_connection).create_function(
-                "to_char", 2, lambda value, _fmt: None if value is None else str(value)[:7]
-            )
-        )
     report = await report_service.get_income_expenses_report(
         session,
         test_workspace.id,
@@ -453,12 +440,6 @@ def _expected(readers: dict[str, Any], expenses: float) -> dict[str, Any]:
 async def test_a_split_reads_the_viewers_part_in_every_reader(
     session: AsyncSession, clean_db: None, seat: str, creator: str
 ) -> None:
-    connection = await session.connection()
-    await connection.run_sync(
-        lambda conn: cast("DBAPIConnection", conn.connection.dbapi_connection).create_function(
-            "to_char", 2, lambda value, _fmt: None if value is None else str(value)[:7]
-        )
-    )
     seats = await _shared_workspace_split(session, creator)
     user_id, workspace_id = seats[seat]
     readers = await _expenses_by_reader(session, user_id, workspace_id, seats["dining"])
@@ -477,3 +458,78 @@ async def test_a_split_reads_the_viewers_part_in_every_reader_on_postgresql(
         async with postgres_sessions() as session:
             readers = await _expenses_by_reader(session, user_id, workspace_id, seats["dining"])
         assert readers == _expected(readers, expenses), seat
+
+
+# The payer is paid 100 of salary, split 60 / 30 / 10 like the dinner.
+SPLIT_INCOME = {"payer": 60.0, "member": 30.0, "bystander": 100.0, "outsider": 10.0}
+
+
+@pytest.mark.parametrize("seat", list(SPLIT_INCOME))
+async def test_a_split_income_reads_the_viewers_part_in_every_reader(
+    session: AsyncSession, clean_db: None, seat: str
+) -> None:
+    seats = await _shared_workspace_split(session)
+    user_id, workspace_id = seats[seat]
+    dinner = (await session.execute(select(Transaction).where(Transaction.type == "debit"))).scalar_one()
+    salary = Category(
+        id=uuid.uuid4(), user_id=dinner.user_id, workspace_id=dinner.workspace_id, name="Salary", is_income=True
+    )
+    pay = Transaction(
+        id=uuid.uuid4(),
+        user_id=dinner.user_id,
+        workspace_id=dinner.workspace_id,
+        account_id=dinner.account_id,
+        category_id=salary.id,
+        description="Pay",
+        amount=Decimal(100),
+        amount_primary=Decimal(100),
+        currency="BRL",
+        date=date(2025, 2, 20),
+        type="credit",
+        source="manual",
+        status="posted",
+        created_at=datetime.now(UTC),
+    )
+    session.add_all([salary, pay])
+    await session.flush()
+    shares = (
+        await session.execute(select(TransactionSplit).where(TransactionSplit.transaction_id == dinner.id))
+    ).scalars()
+    session.add_all(
+        TransactionSplit(
+            transaction_id=pay.id,
+            workspace_id=dinner.workspace_id,
+            group_member_id=split.group_member_id,
+            share_amount={60: Decimal(60), 40: Decimal(30), 20: Decimal(10)}[int(split.share_amount)],
+        )
+        for split in shares
+    )
+    await session.commit()
+
+    summary = await dashboard_service.get_summary(session, workspace_id, user_id, MONTH)
+    report = await report_service.get_income_expenses_report(
+        session, workspace_id, user_id, currency="BRL", start_date=MONTH, end_date=date(2025, 2, 28)
+    )
+    statement = await get_category_statement(session, workspace_id, user_id, MONTH, months=1, primary_currency="BRL")
+    _, _, footer = await get_transactions(
+        session,
+        workspace_id,
+        user_id,
+        from_date=MONTH,
+        to_date=date(2025, 2, 28),
+        include_summary=True,
+        user_pnl_only=True,
+    )
+    assert footer is not None
+    readers = {
+        "dashboard card": summary.monthly_income_primary,
+        "dashboard card (native)": summary.monthly_income,
+        "income/expense report": {b.key: b.value for b in report.summary.breakdowns}["income"],
+        "category statement": statement.income.totals[0],
+        "transactions footer": float(footer["income"]),
+    }
+    expected = {name: pytest.approx(SPLIT_INCOME[seat]) for name in readers}
+    # The statement takes shares from other workspaces as spending only.
+    if seat == "outsider":
+        expected["category statement"] = pytest.approx(0.0)
+    assert readers == expected

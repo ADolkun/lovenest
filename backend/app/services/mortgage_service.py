@@ -12,6 +12,7 @@ from app.models.mortgage_payment_allocation import (
 )
 from app.models.transaction import Transaction
 from app.services.credit_card_service import apply_effective_date
+from app.services.fx_rate_service import stamp_primary_amount
 
 
 async def opening_balance_date(session: AsyncSession, loan: Account) -> Optional[date]:
@@ -62,6 +63,22 @@ def principal_entry(
     return entry
 
 
+async def create_principal_entry(
+    session: AsyncSession,
+    loan: Account,
+    user_id: uuid.UUID,
+    payment: Transaction,
+    principal,
+    *,
+    allow_fetch: bool = True,
+) -> Transaction:
+    entry = principal_entry(loan, user_id, payment, principal)
+    await stamp_primary_amount(session, user_id, entry, allow_fetch=allow_fetch)
+    session.add(entry)
+    await session.flush()
+    return entry
+
+
 async def has_breakdown(
     session: AsyncSession, workspace_id: uuid.UUID, payment_id: uuid.UUID
 ) -> bool:
@@ -74,6 +91,47 @@ async def has_breakdown(
         .limit(1)
     )
     return linked is not None
+
+
+async def resync_principal_entries(session: AsyncSession, loan: Account) -> None:
+    """Re-apply the posting rule to every breakdown on this loan.
+
+    Called when the loan's opening balance moves: a later snapshot already
+    includes repayments made before it, and an earlier one no longer does.
+    Does not commit; the caller owns the transaction boundary.
+    """
+    opening_date = await opening_balance_date(session, loan)
+    rows = await session.execute(
+        select(MortgagePaymentAllocation, Transaction)
+        .join(Transaction, Transaction.id == MortgagePaymentAllocation.payment_transaction_id)
+        .where(MortgagePaymentAllocation.loan_account_id == loan.id)
+    )
+    for allocation, payment in rows.all():
+        wanted = posts_principal(loan, allocation.principal_amount, payment.date, opening_date)
+        if wanted and allocation.loan_transaction_id is None:
+            entry = await create_principal_entry(
+                session,
+                loan,
+                payment.user_id,
+                payment,
+                allocation.principal_amount,
+                allow_fetch=False,
+            )
+            allocation.loan_transaction_id = entry.id
+        elif not wanted and allocation.loan_transaction_id is not None:
+            entry_id = allocation.loan_transaction_id
+            # Detach first: the principal entry's foreign key cascades to the
+            # breakdown row, which has to survive.
+            await session.execute(
+                update(MortgagePaymentAllocation)
+                .where(MortgagePaymentAllocation.id == allocation.id)
+                .values(loan_transaction_id=None)
+            )
+            allocation.loan_transaction_id = None
+            entry = await session.get(Transaction, entry_id)
+            if entry is not None:
+                await session.delete(entry)
+    await session.flush()
 
 
 async def is_mortgage_linked(
@@ -118,39 +176,3 @@ async def delete_breakdown(
         )
     await session.flush()
     return True
-
-
-async def resync_principal_entries(session: AsyncSession, loan: Account) -> None:
-    """Re-apply the posting rule to every breakdown on this loan.
-
-    Called when the loan's opening balance moves: a later snapshot already
-    includes repayments made before it, and an earlier one no longer does.
-    Does not commit; the caller owns the transaction boundary.
-    """
-    opening_date = await opening_balance_date(session, loan)
-    rows = await session.execute(
-        select(MortgagePaymentAllocation, Transaction)
-        .join(Transaction, Transaction.id == MortgagePaymentAllocation.payment_transaction_id)
-        .where(MortgagePaymentAllocation.loan_account_id == loan.id)
-    )
-    for allocation, payment in rows.all():
-        wanted = posts_principal(loan, allocation.principal_amount, payment.date, opening_date)
-        if wanted and allocation.loan_transaction_id is None:
-            entry = principal_entry(loan, payment.user_id, payment, allocation.principal_amount)
-            session.add(entry)
-            await session.flush()
-            allocation.loan_transaction_id = entry.id
-        elif not wanted and allocation.loan_transaction_id is not None:
-            entry_id = allocation.loan_transaction_id
-            # Detach first: the principal entry's foreign key cascades to the
-            # breakdown row, which has to survive.
-            await session.execute(
-                update(MortgagePaymentAllocation)
-                .where(MortgagePaymentAllocation.id == allocation.id)
-                .values(loan_transaction_id=None)
-            )
-            allocation.loan_transaction_id = None
-            entry = await session.get(Transaction, entry_id)
-            if entry is not None:
-                await session.delete(entry)
-    await session.flush()

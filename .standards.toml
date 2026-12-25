@@ -31,11 +31,6 @@ paths = [
 reason = "Migrations up to 140 have run, so they are history and are not edited."
 
 [[off]]
-rules = ["ANN001", "ANN002", "ANN003", "ANN202", "B905", "PERF401", "implicit-any-empty-container", "implicit-any-parameter", "implicit-any-type-argument"]
-paths = ["backend/tests/test_reimbursement_links.py"]
-reason = "Upstream has reimbursements from v0.28, so the update to it rewrites this file: not typed before that."
-
-[[off]]
 rules = ["FAST002"]
 paths = ["**"]
 reason = "Upstream writes `= Depends(...)` in its routes, and two forms in one app help nobody."
@@ -100,9 +95,49 @@ paths = ["backend/tests/**"]
 reason = "`x as x` marks a fixture a test module re-exports for pytest."
 
 [[off]]
-rules = ["B904", "B905", "C416"]
-paths = ["backend/app/api/reimbursements.py", "backend/app/services/reimbursement_service.py"]
-reason = "Upstream has reimbursements from v0.28, so the update to it replaces these files."
+rules = ["INP001"]
+paths = ["backend/alembic/versions/**"]
+reason = "Alembic loads revisions by path."
+
+[[off]]
+rules = ["UP007"]
+paths = [
+  "backend/alembic/versions/14?_*.py",
+  "backend/alembic/versions/15?_*.py",
+  "backend/alembic/versions/16?_*.py",
+  "backend/alembic/versions/17?_*.py",
+  "backend/alembic/versions/18?_*.py",
+  "backend/alembic/versions/190_*.py",
+]
+reason = "Upstream's migrations under the fork's numbers: only the number on the line is ours."
+
+[[off]]
+rules = ["I001"]
+paths = [
+  "backend/app/api/assets.py",
+  "backend/app/api/transactions.py",
+  "backend/app/services/account_service.py",
+  "backend/app/services/asset_service.py",
+  "backend/app/services/backup_service.py",
+  "backend/app/services/cashflow_forecast_service.py",
+  "backend/app/services/category_statement_service.py",
+  "backend/app/services/connection_service.py",
+  "backend/app/services/dashboard_service.py",
+  "backend/app/services/plugin_report_service.py",
+  "backend/app/services/portfolio_performance_service.py",
+  "backend/app/services/price_history_service.py",
+  "backend/app/services/report_service.py",
+  "backend/app/services/transaction_calendar_service.py",
+  "backend/app/services/transaction_service.py",
+  "backend/app/tasks/asset_tasks.py",
+  "backend/mcp_server/tools/transactions.py",
+  "backend/scripts/backfill_transaction_card_numbers.py",
+  "backend/tests/test_account_service.py",
+  "backend/tests/test_connection_service.py",
+  "backend/tests/test_dashboard_service_coverage.py",
+  "backend/tests/test_report_service_coverage.py",
+]
+reason = "Upstream's own import block is unsorted in these files, so placing ours right would mean moving its lines."
 
 # Old lines are judged too, in files upstream does not have. These rules they may still miss; [] is the goal.
 [old_lines]

@@ -1,15 +1,28 @@
 # backend/app/schemas/rule.py
 import datetime
 import uuid
-from typing import Any, Optional, Union
+from typing import Any, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.schemas.transaction_split import TransactionSplitInput
+
 
 class RuleCondition(BaseModel):
-    field: str   # description, payee, notes, amount, type, account_id, payee_id, date, status
-    op: str      # contains, not_contains, equals, not_equals, starts_with, ends_with, regex, gt, gte, lt, lte
-    value: Any   # str or number depending on field
+    field: str = Field(
+        description=(
+            "Transaction field to match: description, payee, notes, amount, type, "
+            "account_id, payee_id, category_id, category_group_id, date, status, "
+            "or provider_category."
+        )
+    )
+    op: str = Field(
+        description=(
+            "Comparison operator: contains, not_contains, equals, not_equals, "
+            "starts_with, ends_with, regex, gt, gte, lt, or lte."
+        )
+    )
+    value: Any = Field(description="Value to compare against (string, number, or UUID).")
 
     @field_validator("value")
     @classmethod
@@ -60,8 +73,17 @@ RuleConditionNode = Union[RuleConditionGroup, RuleCondition]
 
 
 class RuleAction(BaseModel):
-    op: str      # set_category, set_payee, set_description, append_notes, ignore
-    value: Any   # entity UUID or text depending on action
+    op: str      # set_category, set_payee, set_description, append_notes, ignore, add_to_group
+    value: Any   # entity UUID or text depending on action, RuleGroupShare for add_to_group
+
+
+class RuleGroupShare(BaseModel):
+    """An `add_to_group` value: the bulk "Add to group" choices without the
+    transactions. No `member_splits` means every member of the group."""
+
+    group_id: uuid.UUID
+    share_type: Literal["equal", "percent"] = "equal"
+    member_splits: list[TransactionSplitInput] = []
 
 
 class RuleCreate(BaseModel):
@@ -177,11 +199,15 @@ class RulePreviewItem(BaseModel):
     # False when the rule matches but leaves the transaction as it is — most
     # often because it already has a category and the draft does not overwrite.
     will_change: bool
+    # An "Add to group" action would share it: what the action skips (income,
+    # a transfer, a pending, shared or category-split row) stays False.
+    will_share: bool = False
 
 
 class RulePreviewResponse(BaseModel):
     matched: int
     will_change: int
+    will_share: int = 0
     # False when the draft's own flags mean saving it touches nothing now: an
     # inactive rule, or one not being applied to existing transactions. The
     # matches are still reported, so the conditions can be checked either way.

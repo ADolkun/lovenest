@@ -61,11 +61,11 @@ from app.schemas.reconciliation import (
 from app.services import (
     invoice_service,
     mortgage_service,
-    reimbursement_service,
     reconciliation_history_service as history,
     reconciliation_portability as portability,
     reconciliation_rule_service as rules,
     reconciliation_suggestion_service as suggestions,
+    reimbursement_service,
 )
 from app.services.module_service import resolve_modules
 
@@ -549,12 +549,13 @@ async def _settle(
             raise invoice_service.InvoiceError(
                 "already_paired", "One of these is already part of a transfer"
             )
-        if await reimbursement_service.linked_totals(session, [leg.id for leg in legs]):
-            raise invoice_service.InvoiceError(
-                "reimbursement_linked",
-                "One of these is linked as a reimbursement. Remove its reimbursement "
-                "links before marking it as a transfer.",
-            )
+        for leg in legs:
+            if await reimbursement_service.is_linked(session, leg.id):
+                raise invoice_service.InvoiceError(
+                    "reimbursement_linked",
+                    "One of these is linked as a reimbursement. Remove its reimbursement "
+                    "links before marking it as a transfer.",
+                )
         for leg in legs:
             if await mortgage_service.is_mortgage_linked(session, ctx.workspace.id, leg):
                 raise invoice_service.InvoiceError(
@@ -643,29 +644,6 @@ async def decline_suggestion(
     return await _with_label(session, row)
 
 
-async def _invoice_name(session: AsyncSession, invoice: Invoice) -> Optional[str]:
-    """The number as the client would recognise it.
-
-    Mirrors what every invoice screen shows, and for the same reason: the
-    snapshot taken at issue is authoritative: including when it recorded
-    *no* prefix, which is an answer rather than a gap. An invoice issued
-    as "2" must keep reading as "2" after somebody sets a prefix, or the
-    queue would name a document differently from the copy the client is
-    holding. An imported document keeps the name it arrived with; ours
-    would rename a supplier's reference.
-    """
-    if invoice.origin == "imported":
-        return invoice.external_number
-    if invoice.number is None:
-        return None
-    if invoice.snapshot is not None:
-        prefix = invoice.snapshot.get("number_prefix") or ""
-    else:
-        settings = await invoice_service.get_settings(session, invoice.workspace_id)
-        prefix = settings.number_prefix or ""
-    return f"{prefix}{invoice.number}"
-
-
 async def _with_label(session: AsyncSession, row) -> SuggestionRead:
     """Name the promises a suggestion points at.
 
@@ -700,10 +678,10 @@ async def _name_of(session: AsyncSession, row) -> Optional[str]:
         if leg is None:
             return None
         account = await session.get(Account, leg.account_id)
-        return account.name if account else leg.description
+        return account.shown_name if account else leg.description
     if row.expectation_kind == "invoice":
         invoice = await session.get(Invoice, row.expectation_id)
-        return await _invoice_name(session, invoice) if invoice else None
+        return await invoice_service.display_number(session, invoice) if invoice else None
     bill = await session.get(RecurringTransaction, row.expectation_id)
     return bill.description if bill else None
 

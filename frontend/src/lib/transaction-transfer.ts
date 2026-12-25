@@ -3,20 +3,43 @@ import type { Transaction } from '@/types'
 /**
  * Whether a transaction reads as a transfer in row-level indicators.
  *
- * Row indicators must match the totals, so a row the dashboard, the reports
- * and the list summary keep out of income and expense reads as a transfer on
- * every screen that lists it (issue #993), and a row they count never does.
- * The server's `is_transfer` is that rule. A pair id or a category alone
- * cannot tell: a pair whose other leg is gone still counts, and so does a
- * card refund filed under a transfer category.
+ * The server's `is_transfer` decides when the row carries it: it is the rule
+ * the totals use, and a pair id or a category alone cannot tell (a pair whose
+ * other leg is gone still counts, and so does a card refund filed under a
+ * transfer category).
  *
  * Without the flag (rows an endpoint did not classify, projected recurring
- * rows) the row is a transfer when it is part of a linked pair or its
- * category is flagged `treat_as_transfer`.
+ * rows) a transaction is a transfer when one of these holds:
+ * - it is part of a linked transfer pair;
+ * - every part of it that still counts sits in a category flagged
+ *   `treat_as_transfer`: its category on a plain row, every line on a split.
+ *   Lines in ignored categories do not count, as the totals leave them out.
+ *
+ * The backend classifies transfers the same way for profit and loss and for
+ * the calendar badge, so a row the totals keep out reads as a transfer on
+ * every screen that lists it, and a row they count as income or expense never
+ * does (issue #993).
+ *
+ * `source === 'transfer'` alone is not enough. A transfer is always written as
+ * two legs, so a `source` row with no pair is a leg whose pair was unlinked or
+ * whose other side was deleted; the profit and loss figures count it as income
+ * or expense, and the summary of the same screen would then disagree with the
+ * badge.
  */
 export function isTransferTransaction(
-  tx: Pick<Transaction, 'transfer_pair_id' | 'category' | 'is_transfer'>,
+  tx: Pick<
+    Transaction,
+    'transfer_pair_id' | 'category' | 'has_category_lines' | 'category_lines' | 'is_transfer'
+  >,
 ): boolean {
   if (tx.is_transfer != null) return tx.is_transfer
-  return !!tx.transfer_pair_id || !!tx.category?.treat_as_transfer
+  if (tx.transfer_pair_id) return true
+  if (tx.has_category_lines && tx.category_lines?.length) {
+    // The split's own category is null, so its parts are what decide. Same
+    // rule as the calendar's item badge: all of what is left must be a
+    // transfer, and something must be left.
+    const counted = tx.category_lines.filter((line) => !line.category?.is_ignored)
+    return counted.length > 0 && counted.every((line) => !!line.category?.treat_as_transfer)
+  }
+  return !!tx.category?.treat_as_transfer
 }

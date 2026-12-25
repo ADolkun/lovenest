@@ -6,20 +6,26 @@ pending-shares-net aggregation, and the daily-deltas / balance-history
 projection branches that the existing suite doesn't reach.
 """
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
 from unittest.mock import AsyncMock, patch
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.app_clock import app_today
 from app.models.account import Account
+from app.models.asset import Asset
+from app.models.asset_value import AssetValue
+from app.models.bank_connection import BankConnection
 from app.models.category import Category
 from app.models.fx_rate import FxRate
 from app.models.group import Group, GroupMember
 from app.models.recurring_transaction import RecurringTransaction
 from app.models.transaction import Transaction
 from app.models.transaction_split import TransactionSplit
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.services.dashboard_service import (
     _balance_at,
     _compute_pending_shares_net,
@@ -30,6 +36,11 @@ from app.services.dashboard_service import (
     get_spending_by_category,
     get_summary,
 )
+from app.schemas.goal import GoalCreate
+from app.services import goal_service
+from app.services.report_service import _net_worth_at
+
+from tests.conftest import sqlite_to_char
 
 
 # ---------------------------------------------------------------------------
@@ -543,23 +554,16 @@ def test_signed_expr_helpers_smoke():
 
 
 async def _register_sqlite_to_char(session):
-    """Register a SQLite UDF emulating Postgres to_char(date, 'YYYY-MM').
+    """Register a SQLite UDF emulating Postgres to_char(date, fmt).
 
     get_monthly_trend uses func.to_char which only exists on Postgres in
     production. To exercise that code path under the SQLite test backend
-    we install a matching scalar function on the underlying connection.
+    we install the shared conftest emulation on the underlying connection.
     """
-    def _to_char(value, fmt):
-        if value is None:
-            return None
-        # value comes through as an ISO date/datetime string
-        s = str(value)
-        return s[:7]  # 'YYYY-MM'
-
     raw = await session.connection()
 
     def _install(dbapi_conn):
-        dbapi_conn.create_function("to_char", 2, _to_char)
+        dbapi_conn.create_function("to_char", 2, sqlite_to_char)
 
     await raw.run_sync(lambda conn: _install(conn.connection.dbapi_connection))
 
@@ -709,3 +713,102 @@ async def test_balance_at_multi_currency_conversion(session, test_user, test_wor
     total = await _balance_at(session, test_workspace.id, today, primary_currency_hint="BRL")
     # 500 BRL + (100 USD * 5.0 = 500 BRL) = 1000
     assert total == pytest.approx(1000.0, abs=5.0)
+
+
+@pytest.mark.asyncio
+async def test_summary_splits_cash_from_investment_accounts(session, test_user, test_workspace):
+    """Cash (checking/savings/wallet) must not include brokerage investment accounts.
+
+    Net worth (total_balance) still includes investment accounts; they are just
+    labelled separately so the UI never calls them available cash (#959).
+    """
+    today = date.today()
+    checking = await _make_account(
+        session, test_user.id, test_workspace.id, acc_type="checking", name="Checking",
+    )
+    savings = await _make_account(
+        session, test_user.id, test_workspace.id, acc_type="savings", name="Savings",
+    )
+    wallet = await _make_account(
+        session, test_user.id, test_workspace.id, acc_type="cash", name="Cash",
+    )
+    investment = await _make_account(
+        session, test_user.id, test_workspace.id, acc_type="investment", name="Broker",
+    )
+    await _add_txn(
+        session, test_user.id, checking.id, test_workspace.id, 1000, "credit", today,
+        source="opening_balance",
+    )
+    await _add_txn(
+        session, test_user.id, savings.id, test_workspace.id, 500, "credit", today,
+        source="opening_balance",
+    )
+    await _add_txn(
+        session, test_user.id, wallet.id, test_workspace.id, 50, "credit", today,
+        source="opening_balance",
+    )
+    await _add_txn(
+        session, test_user.id, investment.id, test_workspace.id, 8000, "credit", today,
+        source="opening_balance",
+    )
+
+    summary = await get_summary(session, test_workspace.id, test_user.id, month=today.replace(day=1))
+
+    assert summary.cash_balance.get("BRL") == pytest.approx(1550.0)
+    assert summary.cash_balance_primary == pytest.approx(1550.0)
+    assert summary.investment_accounts.get("BRL") == pytest.approx(8000.0)
+    assert summary.investment_accounts_primary == pytest.approx(8000.0)
+    # Net worth still includes investment accounts (no assets in this fixture).
+    assert summary.total_balance.get("BRL") == pytest.approx(9550.0)
+
+
+@pytest.mark.parametrize("closed", [False, True], ids=["open", "closed-since"])
+@pytest.mark.asyncio
+async def test_a_past_net_worth_counts_a_synced_holding_once(
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    test_connection: BankConnection,
+    clean_db: None,
+    *,
+    closed: bool,
+) -> None:
+    """A synced account's balance carries its holdings, on every day the
+    account counts: one closed since still counted on the days before."""
+    account = await _make_account(
+        session, test_user.id, test_workspace.id, acc_type="investment", name="Broker",
+        balance="1000.00", connection_id=test_connection.id,
+    )
+    account.external_id = "broker-1"
+    bought = app_today() - timedelta(days=90)
+    holding = Asset(
+        id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id, name="Fund",
+        type="investment", currency="BRL", valuation_method="manual", purchase_date=bought,
+        connection_id=test_connection.id, account_external_id="broker-1",
+    )
+    session.add(holding)
+    await session.flush()
+    session.add(AssetValue(
+        asset_id=holding.id, workspace_id=test_workspace.id, amount=Decimal("600.00"), date=bought,
+        source="sync",
+    ))
+    if closed:
+        account.is_closed, account.closed_at = True, datetime.now(UTC)
+    await session.commit()
+    past = app_today() - timedelta(days=40)
+
+    summary = await get_summary(session, test_workspace.id, test_user.id, balance_date=past)
+    report = await _net_worth_at(session, test_workspace.id, past, primary_currency="BRL")
+
+    assert summary.total_balance == {"BRL": pytest.approx(1000.0)}
+    assert summary.assets_value == {"BRL": pytest.approx(600.0)}
+    assert report.value == pytest.approx(1000.0)
+    today = await get_summary(session, test_workspace.id, test_user.id)
+    assert today.total_balance["BRL"] == pytest.approx(600.0 if closed else 1000.0)
+    goal = await goal_service.create_goal(
+        session,
+        test_workspace.id,
+        test_user.id,
+        GoalCreate(name="Net worth", target_amount=Decimal(5000), currency="BRL", tracking_type="net_worth"),
+    )
+    assert float(goal.current_amount) == pytest.approx(today.total_balance["BRL"])

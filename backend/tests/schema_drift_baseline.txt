@@ -48,7 +48,6 @@ remove_index transactions ix_transactions_date
 remove_index transactions ix_transactions_is_ignored
 remove_index transactions ix_transactions_payee_id
 remove_index transactions ix_transactions_transfer_match
-remove_index transactions ix_transactions_transfer_pair_id
 remove_index transactions ix_transactions_user_id
 remove_index workspace_members ix_workspace_members_user
 remove_index workspace_members ix_workspace_members_workspace
@@ -71,7 +70,6 @@ add_index agent_knowledge_chunks ix_agent_knowledge_chunks_doc_id
 # (an insert the model allows fails), so each one is a decision: declare it on
 # the model, or drop it in a migration.
 remove_constraint group_members unique(group_id,name)
-remove_constraint groups unique(user_id,name)
 remove_constraint transaction_splits unique(transaction_id,group_member_id)
 
 # Columns NOT NULL in the model but nullable in the database.

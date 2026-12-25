@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.account import Account
 from app.models.asset import Asset
 from app.models.asset_group import AssetGroup
+from app.models.asset_value import AssetValue
 from app.models.bank_connection import BankConnection
 from app.models.credit_card_bill import CreditCardBill
 from app.models.group import Group, GroupMember
@@ -254,7 +255,8 @@ async def test_sync_holdings_creates_asset(session: AsyncSession, test_user):
     mock_provider.get_holdings = AsyncMock(return_value=[
         HoldingData(
             external_id="hold-1", name="VWCE ETF", currency="EUR",
-            current_value=Decimal("1200.00"), quantity=Decimal("10"),
+            current_value=Decimal("1200.00"), gross_value=Decimal("1250.00"),
+            quantity=Decimal("10"),
             purchase_price=Decimal("1000.00"), purchase_date=date(2026, 1, 1),
         ),
     ])
@@ -269,6 +271,17 @@ async def test_sync_holdings_creates_asset(session: AsyncSession, test_user):
     assert asset.type == "investment"
     assert asset.connection_id == conn.id
     assert asset.workspace_id == conn.workspace_id
+    values = list(
+        (
+            await session.execute(
+                select(AssetValue)
+                .where(AssetValue.asset_id == asset.id)
+                .order_by(AssetValue.date)
+            )
+        ).scalars().all()
+    )
+    assert values[0].gross_amount == Decimal("1000.00")
+    assert values[-1].gross_amount == Decimal("1250.00")
 
 
 @pytest.mark.asyncio
@@ -489,7 +502,9 @@ async def test_sync_holdings_archives_disappeared(session: AsyncSession, test_us
 
 @pytest.mark.asyncio
 async def test_sync_trigger_refresh_needs_user_action(session: AsyncSession, test_user, test_workspace):
-    conn = await _make_connection(session, test_user.id, "RefreshBank")
+    conn = await _make_connection(
+        session, test_user.id, "RefreshBank", settings={"payee_source": "auto"}
+    )
     mock_provider = AsyncMock()
     mock_provider.refresh_credentials = AsyncMock(return_value={"token": "t"})
     mock_provider.trigger_refresh = AsyncMock(return_value="needs_user_action")
@@ -506,9 +521,9 @@ async def test_sync_trigger_refresh_needs_user_action(session: AsyncSession, tes
         select(BankConnection).where(BankConnection.id == conn.id)
     )).scalar_one()
     assert refreshed.status == "error"
-    assert refreshed.sync_state_version == 1
-    assert refreshed.settings is not None
-    assert "last_provider_refresh_at" in refreshed.settings
+    # The refresh never ran, so this attempt must not rest the connection:
+    # the beat reads this stamp to decide when to ask again (#1252).
+    assert "last_provider_refresh_at" not in (refreshed.settings or {})
 
 
 @pytest.mark.asyncio
@@ -533,6 +548,41 @@ async def test_sync_trigger_refresh_refreshed_then_reads(session: AsyncSession, 
     assert result.status == "active"
     assert result.settings is not None
     assert "last_provider_refresh_at" in result.settings
+    mock_provider.trigger_refresh.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["failed", "skipped"])
+async def test_sync_trigger_refresh_soft_failure_does_not_stamp_the_refresh(
+    session: AsyncSession, test_user, test_workspace, outcome
+):
+    """A skipped or soft-failed refresh must not rest the connection (#1252).
+
+    `last_provider_refresh_at` is what the background sync reads to decide
+    whether to ask the provider again; recording an attempt the provider
+    never ran keeps the beat quiet for a whole PROVIDER_REFRESH_THRESHOLD.
+    """
+    conn = await _make_connection(
+        session, test_user.id, "RefreshSoftFail", settings={"payee_source": "auto"}
+    )
+    mock_provider = AsyncMock()
+    mock_provider.refresh_credentials = AsyncMock(return_value={"token": "t"})
+    mock_provider.trigger_refresh = AsyncMock(return_value=outcome)
+    mock_provider.get_accounts = AsyncMock(return_value=[])
+    mock_provider.get_transactions = AsyncMock(return_value=[])
+
+    p1, p2, p3 = _patch_helpers()
+    with patch("app.services.connection_service.get_provider", return_value=mock_provider), \
+         p1, p2, p3:
+        result, _, _ = await sync_connection(
+            session, conn.id, test_workspace.id, test_user.id,
+            trigger_provider_refresh=True,
+        )
+
+    # The read still happens on the provider's cached copy: only the stamp
+    # stays off, so the next background sync asks again.
+    assert result.status == "active"
+    assert "last_provider_refresh_at" not in (result.settings or {})
     mock_provider.trigger_refresh.assert_awaited_once()
 
 
