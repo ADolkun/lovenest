@@ -136,6 +136,11 @@ class Transaction(Base):
             "flag_due_date",
             postgresql_where=text("is_flagged"),
         ),
+        Index(
+            "ix_transactions_transfer_pair_id",
+            "transfer_pair_id",
+            postgresql_where=text("transfer_pair_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
