@@ -27,6 +27,8 @@ from app.services.dashboard_service import (
     _get_forecast_transactions,
     _installment_purchase_effects_by_date,
     _is_held_installment,
+    _is_money_back_rule,
+    _money_back_rule_categories,
 )
 from app.services._query_filters import (
     line_cents,
@@ -34,7 +36,6 @@ from app.services._query_filters import (
     load_pnl_facts,
     part_is_transfer,
     part_pnl_direction,
-    pnl_direction,
     reporting_date_col,
     reporting_date_value,
     transfer_ids,
@@ -304,12 +305,12 @@ async def get_transaction_calendar(
         # must not move a projected balance that will not move once it posts.
         if not item.is_ignored:
             # A split template lands part by part, like a split actual.
-            for category, part_delta in parts:
+            for category, part_delta, money_back in parts:
                 if category and category.treat_as_transfer:
                     day.transfer_net += part_delta
                     day.projected_transfer_net += part_delta
                     day.has_transfer = True
-                elif pnl_direction(item.type, category) == "income":
+                elif item.type == "credit" and not money_back:
                     day.income += part_delta
                     day.projected_income += part_delta
                     day.has_income = True
@@ -712,10 +713,10 @@ async def _project_recurring_items(
     end: date,
     account_ids: Optional[list[uuid.UUID]],
 ) -> tuple[
-    list[tuple[TransactionCalendarItem, float, list[tuple[Optional[Category], float]]]], dict[date, float], float
+    list[tuple[TransactionCalendarItem, float, list[tuple[Category | None, float, bool]]]], dict[date, float], float
 ]:
     """Each occurrence with its signed delta and, per part, `(category,
-    signed delta of that part)`."""
+    signed delta of that part, whether it is money back)`."""
     stmt = (
         select(RecurringTransaction)
         .join(Account, RecurringTransaction.account_id == Account.id)
@@ -736,7 +737,9 @@ async def _project_recurring_items(
     result = await session.execute(stmt)
     recurring_rows = list(result.scalars().all())
 
-    items: list[tuple[TransactionCalendarItem, float, list[tuple[Optional[Category], float]]]] = []
+    money_back_categories = await _money_back_rule_categories(session, recurring_rows)
+
+    items: list[tuple[TransactionCalendarItem, float, list[tuple[Category | None, float, bool]]]] = []
     deltas: dict[date, float] = {}
     carried_delta = 0.0
     for rec in recurring_rows:
@@ -760,7 +763,7 @@ async def _project_recurring_items(
         is_transfer = bool(category and category.treat_as_transfer)
         is_ignored = bool(category and category.is_ignored)
         template_total = abs(float(rec.amount or 0))
-        parts: list[tuple[Optional[Category], float]]
+        part_deltas: list[tuple[Category | None, float]]
         if rec.has_category_lines and rec.category_lines and template_total:
             kept = [
                 line for line in rec.category_lines
@@ -772,12 +775,17 @@ async def _project_recurring_items(
                 [(line.category, float(line.amount) / template_total) for line in kept]
             )
             sign = 1.0 if rec.type == "credit" else -1.0
-            parts = [
+            part_deltas = [
                 (line.category, sign * part)
                 for line, part in zip(kept, _split_cents(amount_primary, rec.category_lines))
             ]
         else:
-            parts = [(category, signed_delta)]
+            part_deltas = [(category, signed_delta)]
+        account_type = account.type if account else None
+        parts = [
+            (part, delta, _is_money_back_rule(rec, part.id if part else None, money_back_categories, account_type))
+            for part, delta in part_deltas
+        ]
         if not is_ignored:
             carried_delta += _count_occurrences_before(rec, start) * signed_delta
         for occ_date in occurrences:

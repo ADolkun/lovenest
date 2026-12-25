@@ -123,6 +123,7 @@ def brand_key(description: str) -> str:
     return words[0] if words else description.strip().lower()
 
 
+# pyrefly: ignore[bad-function-definition] -- the default is for a list of amounts, which a generic cannot say
 def amount_bands(items: list[T], amount: Callable[[T], Decimal] = lambda x: x) -> list[list[T]]:
     """Group items whose amounts are within BAND_TOLERANCE of their band's median."""
     bands: list[list[T]] = []

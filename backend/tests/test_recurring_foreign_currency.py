@@ -263,7 +263,10 @@ async def test_import_clears_a_stamp_made_in_the_bills_currency(
     await session.commit()
 
     stamp = AsyncMock()
-    with patch("app.services.import_service.stamp_primary_amount", new=stamp):
+    with (
+        patch("app.services.import_service.stamp_primary_amount", new=stamp),
+        patch("app.services.transaction_match_service.stamp_primary_amount", new=stamp),
+    ):
         await import_transactions(
             session, test_workspace.id, test_user.id, card.id,
             [TransactionImport(

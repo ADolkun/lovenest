@@ -365,7 +365,7 @@ class YFinanceProvider(MarketPriceProvider):
                 chunk_prices, chunk_refused = await asyncio.to_thread(
                     self._download_closes_sync, chunk
                 )
-            except (_rate_limit_exception_types() + (MarketPriceRateLimitedError,)):
+            except (*_rate_limit_exception_types(), MarketPriceRateLimitedError):
                 await market_data_guard.start_cooldown()
                 refused = True
                 break

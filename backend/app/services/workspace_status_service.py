@@ -154,7 +154,7 @@ async def list_workspaces(
     acts with owner rights from outside the roster (ADR 0003), so the list
     names them and the search finds the workspace by their email too.
     """
-    conditions = [Workspace.is_archived.is_(False)]
+    conditions: list[ColumnElement[bool]] = [Workspace.is_archived.is_(False)]
     if search:
         # Two queries, for the same GUID/UUID reason as
         # `workspace_service.list_members`.
@@ -241,7 +241,7 @@ async def _people(session: AsyncSession, workspaces: list[Workspace]) -> dict[uu
     members = rows.all()
     user_ids = {m.user_id for m in members} | {w.managed_by_user_id for w in workspaces if w.managed_by_user_id}
     users = await session.scalars(select(User).where(User.id.in_(user_ids)))  # type: ignore[attr-defined]
-    emails = {u.id: u.email for u in users}
+    emails: dict[uuid.UUID | None, str] = {u.id: u.email for u in users}
     owners: dict[uuid.UUID, list[str]] = {}
     for workspace_id, user_id in members:
         if user_id in emails:

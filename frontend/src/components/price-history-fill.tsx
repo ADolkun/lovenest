@@ -219,6 +219,15 @@ function statusText(t: (key: string, options?: Record<string, unknown>) => strin
 // A fill's answer, with the symbol it was given for.
 type RowResult = (PriceHistoryFillResult & { symbol: string }) | { error: 'request' | 'no_symbol' | 'rate_limited' }
 
+function perHolding<T>(make: (assetId: string) => T): (assetId: string) => T {
+  const made = new Map<string, T>()
+  return (assetId) => {
+    const value = made.get(assetId) ?? make(assetId)
+    made.set(assetId, value)
+    return value
+  }
+}
+
 function PriceHistoryFillDialog({ gaps: currentGaps, open, onOpenChange, dateLocale }: {
   gaps: HoldingGap[]
   open: boolean
@@ -244,6 +253,7 @@ function PriceHistoryFillDialog({ gaps: currentGaps, open, onOpenChange, dateLoc
 
   useEffect(() => {
     if (open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- upstream's effect, kept as written so syncs stay clean
       setGaps(currentGaps)
     } else {
       setResults({})
@@ -257,31 +267,17 @@ function PriceHistoryFillDialog({ gaps: currentGaps, open, onOpenChange, dateLoc
 
   const chosen = (gap: HoldingGap) => gap.symbol ?? symbols[gap.asset_id] ?? ''
   // One stable setter per holding, so a picker reports only real changes.
-  const pickSymbol = useMemo(() => {
-    const setters = new Map<string, (symbol: string) => void>()
-    return (assetId: string) => {
-      let setter = setters.get(assetId)
-      if (!setter) {
-        setter = (symbol: string) => setSymbols((prev) => (prev[assetId] === symbol ? prev : { ...prev, [assetId]: symbol }))
-        setters.set(assetId, setter)
-      }
-      return setter
-    }
-  }, [])
-  const reportSettled = useMemo(() => {
-    const setters = new Map<string, (value: boolean) => void>()
-    return (assetId: string) => {
-      let setter = setters.get(assetId)
-      if (!setter) {
-        setter = (value: boolean) => {
-          setSettled((prev) => (prev[assetId] === value ? prev : { ...prev, [assetId]: value }))
-          if (value) setSearched((prev) => (prev.has(assetId) ? prev : new Set(prev).add(assetId)))
-        }
-        setters.set(assetId, setter)
-      }
-      return setter
-    }
-  }, [])
+  const [pickSymbol] = useState(() =>
+    perHolding((assetId) => (symbol: string) =>
+      setSymbols((prev) => (prev[assetId] === symbol ? prev : { ...prev, [assetId]: symbol })),
+    ),
+  )
+  const [reportSettled] = useState(() =>
+    perHolding((assetId) => (value: boolean) => {
+      setSettled((prev) => (prev[assetId] === value ? prev : { ...prev, [assetId]: value }))
+      if (value) setSearched((prev) => (prev.has(assetId) ? prev : new Set(prev).add(assetId)))
+    }),
+  )
   const toSearch = gaps.filter((g) => !g.symbol)
   const waiting = toSearch.filter((g) => !searched.has(g.asset_id))
   const searchingNow = new Set(waiting.slice(0, SEARCHES_AT_ONCE).map((g) => g.asset_id))

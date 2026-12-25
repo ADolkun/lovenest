@@ -35,7 +35,7 @@ class OnboardingNote(BaseModel):
     answer: str = Field(min_length=1, max_length=onboarding_service.MAX_NOTE_LENGTH)
     #: The amount behind a suggestion the person picked, in the workspace's
     #: currency; none for an answer they wrote.
-    value: Optional[Decimal] = Field(default=None, gt=0, max_digits=15, decimal_places=2)
+    value: Decimal | None = Field(default=None, gt=Decimal(0), max_digits=15, decimal_places=2)
 
 
 class OnboardingAnswers(BaseModel):

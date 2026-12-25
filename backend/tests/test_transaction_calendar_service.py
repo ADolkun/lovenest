@@ -1,10 +1,11 @@
 import uuid
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.app_clock import app_today
 from app.models.account import Account
 from app.models.category import Category
 from app.models.fx_rate import FxRate
@@ -14,6 +15,9 @@ from app.models.recurring_transaction_category_line import (
 )
 from app.models.transaction import Transaction
 from app.models.transaction_category_line import TransactionCategoryLine
+from app.models.user import User
+from app.models.workspace import Workspace
+from app.services.dashboard_service import get_summary
 from app.services.transaction_calendar_service import get_transaction_calendar
 
 
@@ -1367,3 +1371,83 @@ async def test_transaction_calendar_projected_split_with_all_lines_ignored_is_no
     assert july_10.has_transfer is False
     assert july_10.projected_expense == 0.0
     assert july_10.projected_income == 0.0
+
+
+@pytest.mark.parametrize(
+    ("account_type", "kind", "lines", "description", "expected"),
+    [
+        ("credit_card", "credit", [None], "Store refund", (0, -50)),
+        ("checking", "credit", [None], "Store refund", (50, 0)),
+        ("checking", "credit", ["spending"], "Store refund", (0, -50)),
+        ("credit_card", "credit", ["spending"], "Store refund", (0, -50)),
+        ("credit_card", "credit", ["income"], "Store refund", (50, 0)),
+        ("credit_card", "credit", [None], "AUTOPAY PAYMENT", (50, 0)),
+        ("credit_card", "credit", ["spending"], "AUTOPAY PAYMENT", (50, 0)),
+        ("credit_card", "debit", [None], "Subscription", (0, 50)),
+        ("checking", "credit", ["spending", "income"], "Store refund", (25, -25)),
+        ("credit_card", "credit", ["spending", "income"], "AUTOPAY PAYMENT", (50, 0)),
+    ],
+    ids=[
+        "card-uncategorised",
+        "checking-uncategorised",
+        "checking-spending-category",
+        "card-spending-category",
+        "card-income-category",
+        "card-payment-wording",
+        "card-payment-wording-with-category",
+        "card-debit",
+        "split",
+        "split-card-payment-wording",
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_projected_recurring_credit_counts_as_the_dashboard_counts_it(
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    account_type: str,
+    kind: str,
+    lines: list[str | None],
+    description: str,
+    expected: tuple[int, int],
+) -> None:
+    month = (app_today().replace(day=1) + timedelta(days=62)).replace(day=1)
+    account = Account(
+        id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
+        name="Projected", type=account_type, balance=Decimal(0), currency="BRL",
+    )
+    categories = {
+        name: Category(
+            id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id,
+            name=name, icon="tag", color="#6b7280", is_income=name == "income",
+        )
+        for name in ("spending", "income")
+    }
+    session.add_all([account, *categories.values()])
+    await session.flush()
+    split = len(lines) > 1
+    recurring = RecurringTransaction(
+        id=uuid.uuid4(), user_id=test_user.id, workspace_id=test_workspace.id, account_id=account.id,
+        category_id=None if split or lines[0] is None else categories[lines[0]].id,
+        description=description, amount=Decimal(50), currency="BRL", type=kind, frequency="monthly",
+        start_date=month.replace(day=10), next_occurrence=month.replace(day=10), has_category_lines=split,
+    )
+    session.add(recurring)
+    await session.flush()
+    if split:
+        session.add_all(
+            RecurringTransactionCategoryLine(
+                id=uuid.uuid4(), workspace_id=test_workspace.id, recurring_transaction_id=recurring.id,
+                category_id=categories[name].id, amount=Decimal(25), position=position,
+            )
+            for position, name in enumerate(lines)
+            if name is not None
+        )
+    await session.commit()
+
+    calendar = await get_transaction_calendar(session, test_workspace.id, test_user.id, month=month)
+    summary = await get_summary(session, test_workspace.id, test_user.id, month=month)
+
+    day = next(day for day in calendar.days if day.date == month.replace(day=10))
+    assert (day.projected_income, day.projected_expense) == expected
+    assert (summary.projected_income_primary, summary.projected_expenses_primary) == expected

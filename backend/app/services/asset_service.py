@@ -1639,7 +1639,7 @@ async def update_asset(
                 await _warm_purchase_fx_rate(session, user_id, eff_currency, eff_date)
 
     if update_data.keys() & _LOT_AFFECTING_FIELDS:
-        from app.services.owned_transfer_service import guard_asset_mutation
+        from app.services.owned_transfer_service import guard_asset_mutation  # noqa: PLC0415 -- owned_transfer_service imports this module
         # Before the row lock: it takes every connection, wallet and holding first.
         await guard_asset_mutation(session, workspace_id, {asset_id})
     result = await session.execute(
@@ -1813,7 +1813,7 @@ async def delete_asset(
     session: AsyncSession, asset_id: uuid.UUID, workspace_id: uuid.UUID
 ) -> bool:
     """Delete an asset (cascades to values)."""
-    from app.services.owned_transfer_service import guard_asset_mutation
+    from app.services.owned_transfer_service import guard_asset_mutation  # noqa: PLC0415 -- owned_transfer_service imports this module
     await guard_asset_mutation(session, workspace_id, {asset_id})
     # Take the holding's lock before its children: the cascading delete
     # removes today's AssetValue first, and a price refresh holds the Asset
