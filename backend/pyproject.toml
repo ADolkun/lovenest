@@ -33,7 +33,7 @@ dependencies = [
     # PDF to images for a model that reads them. Pure wheels with PDFium
     # bundled, so the image gains no system library. Imported only when a
     # scanned document is read; Pillow scales those pages and photos down.
-    "pypdfium2>=5.16.0",
+    "pypdfium2>=5.15.2",
     "pillow>=13.0.0",
     # Invoice PDF rendering. ReportLab rather than an HTML-to-PDF engine on
     # purpose: WeasyPrint and its peers need pango, cairo and gdk-pixbuf in
@@ -81,6 +81,13 @@ dev = [
 [build-system]
 requires = ["uv_build>=0.14.0,<0.15"]
 build-backend = "uv_build"
+
+[tool.uv]
+# Seven-day cooldown on every resolution, so a compromised release has time to
+# be caught and pulled before it reaches the lock. Renovate's
+# minimumReleaseAge covers its own update PRs, but lock-file maintenance just
+# runs `uv lock` and would pick up anything newer; uv enforces it here.
+exclude-newer = "7 days"
 
 [tool.uv.build-backend]
 module-name = ["app", "mcp_server"]
