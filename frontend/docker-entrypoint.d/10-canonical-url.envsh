@@ -1,7 +1,8 @@
+# shellcheck shell=sh
 url="${FRONTEND_URL:-}"
 
 case "$url" in
-  ""|http://localhost:*|http://127.*|http://0.0.0.0:*)
+  "" | http://localhost:* | http://127.* | http://0.0.0.0:*)
     export FRONTEND_CANONICAL_URL=""
     export FRONTEND_CANONICAL_HOST=""
     ;;

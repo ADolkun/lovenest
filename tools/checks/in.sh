@@ -11,7 +11,9 @@ cd "$(dirname "$0")/../../$tree"
 case $tree in
   backend) installed=.venv/bin/ruff ;;
   frontend) installed=node_modules/.bin/eslint ;;
-  *) echo "in.sh: unknown tree $tree" >&2; exit 2 ;;
+  *)
+    echo "in.sh: unknown tree $tree" >&2; exit 2
+    ;;
 esac
 if [ ! -x "$installed" ]; then
   echo "$tree dependencies are not installed in this checkout. Run: tools/dev/sync-deps.sh" >&2

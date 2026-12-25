@@ -2,7 +2,7 @@
 # Fresh-clone setup for Lovenest's source-built production stack.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
-[[ "$#" -le 1 && ( "$#" == 0 || "$1" == --env-only ) ]] || die 'Usage: tools/deploy/setup.sh [--env-only]'
+[[ "$#" -le 1 && ("$#" == 0 || "$1" == --env-only) ]] || die 'Usage: tools/deploy/setup.sh [--env-only]'
 require_main_checkout
 [[ "${1:-}" == --env-only ]] || require_docker
 
@@ -28,7 +28,7 @@ else
       AGENTS_MCP_JWT_SECRET=*) printf 'AGENTS_MCP_JWT_SECRET=%s\n' "$agent_secret" ;;
       *) printf '%s\n' "$line" ;;
     esac
-  done < "$ROOT/.env.example" > "$temporary"
+  done <"$ROOT/.env.example" >"$temporary"
   # A hard link fails if another process created .env in the meantime.
   ln "$temporary" "$ROOT/.env" || die '.env appeared during setup; it was not overwritten. Rerun setup.'
   rm "$temporary"

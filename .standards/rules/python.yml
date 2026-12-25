@@ -54,12 +54,15 @@ severity: error
 message: 'Section banner. Delete it; if the file needs sections, split the module.'
 rule:
   kind: comment
-  regex: '^#\s*([-=─━═*~_]{3,}|#{4,}|.*[-=─━═*~_]{4,}\s*$)'
-  # An encoding line, and the rule under a plain-text table's header.
+  # A box-drawing line or `--` needs only two signs before a title; other pairs open prose (`# == means equal`).
+  # One space at most before `--`: further in, it marks an item of a list.
+  regex: '^#(\s*([-=─━═*~_]{3,}|#{4,}|[─━═]{2,}(\s|$)|.*[-=─━═*~_]{4,}\s*$)| ?--\s+[^-\s])'
+  # An encoding line, the rule under a plain-text table's header, and a sentence that wraps before `--`.
   not:
     any:
       - regex: '^#\s*-\*-.*-\*-\s*$'
       - regex: '^#\s*[-=]+(\s+[-=]+)+\s*$'
+      - regex: '^# ?--\s.*[.!?]["''`)\]]*\s*$'
 ---
 id: change-marker-py
 language: python

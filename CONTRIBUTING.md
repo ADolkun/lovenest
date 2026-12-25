@@ -132,6 +132,7 @@ error on every pull.
 prek uninstall -t pre-commit -t post-checkout -t post-merge -t post-rewrite  # only if prek's hooks were installed
 tools/dev/sync-deps.sh
 uv run --locked --project tools lefthook install
+# Run it again after `lefthook.yml` gains a hook it did not have, such as commit-msg.
 ```
 
 `uv run --locked --project tools lefthook run check` runs what the push hook and
@@ -144,12 +145,14 @@ in `.standards/`, less what `.standards/rules.toml` and `.standards.toml` leave 
 checks that alone.
 
 Python files only this fork has are also formatted at 120 columns
-((`uv run --locked --project tools ruff format <file>`). Upstream's files keep
+(`uv run --locked --project tools ruff format <file>`). Upstream's files keep
 their layout, and so do migrations up to 193: those up to 140 have run, and 141 to 193
 are upstream's under this repository's numbers. Old lines of files only this fork has,
 those migrations apart, meet the same rules, except the size rules in
 `.standards/rules.toml`. An `[[off]]` in `.standards.toml` names each other exception,
 with its reason.
+
+Shell scripts only this fork has are linted and formatted by `tools/checks/shell.sh`.
 
 `backend/pyrefly-baseline.json` holds the type errors of upstream's own tests that the
 fork has not changed; `tools/checks/pyrefly_baseline.py` refuses any other file there.
@@ -310,6 +313,8 @@ scoped to one change:
 - `refactor: simplify rule engine matching`
 
 PR titles follow the same convention.
+
+Leave co-author and assistant attribution lines out: the `commit-msg` hook refuses them.
 
 ## Pull request guidelines
 

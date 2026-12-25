@@ -33,11 +33,6 @@ check:
       fail_text: "Run `uv run --locked --project tools ruff format <file>` on each file named."
     - name: new-lines
       run: uv run --locked --project tools python .standards/new_lines.py
-      # After an upstream merge git's default diff reports moved upstream lines as ours.
-      env:
-        GIT_CONFIG_COUNT: "1"
-        GIT_CONFIG_KEY_0: diff.algorithm
-        GIT_CONFIG_VALUE_0: histogram
       fail_text: "Fix what it names; a line you keep needs its code and a reason."
     - name: shared-copy
       run: cd .standards && shasum -a 256 -c --quiet SHA256
@@ -48,6 +43,9 @@ check:
     - name: pyrefly-baseline
       run: uv run --locked --project tools python tools/checks/pyrefly_baseline.py
       fail_text: "Fix those errors and drop their entries from backend/pyrefly-baseline.json."
+    - name: commit-messages
+      run: uv run --locked --project tools python tools/checks/commit_msg.py
+      fail_text: "Reword each commit named: drop the line."
     - name: alembic-chain
       run: tools/checks/in.sh backend python scripts/check_migration_chain.py
       fail_text: "Give the new migration the next number, with down_revision set to the current head."
@@ -83,9 +81,15 @@ check:
     - name: actionlint
       run: SHELLCHECK_OPTS=--severity=warning uv run --locked --project tools actionlint -pyflakes= .github/workflows/lovenest-ci.yml .github/workflows/clean-pr-caches.yml .github/workflows/stack-intel.yml
       fail_text: "Fix the workflow error named above."
-    - name: shellcheck
-      run: git ls-files -z --cached --others --exclude-standard -- 'tools/*.sh' scripts/upgrade-postgres.sh | xargs -0 uv run --locked --project tools shellcheck -x -S warning
-      fail_text: "Fix what shellcheck names."
+    - name: shell
+      run: tools/checks/shell.sh
+      fail_text: "Fix what shellcheck names; `uv run --locked --project tools shfmt -w -i 2 -ci <file>` formats."
+
+commit-msg:
+  jobs:
+    - name: commit-message
+      run: uv run --locked --project tools python tools/checks/commit_msg.py {1}
+      fail_text: "Drop the line from the message; this repository takes no attribution or co-author lines."
 
 pre-push:
   # `check` runs doc-check. The generated command repeats it, and lefthook skips it on a branch equal to its upstream.
@@ -95,7 +99,7 @@ pre-push:
   jobs:
     # It checks the working tree, not the pushed commits: CI checks those.
     - name: check
-      script: ../../.standards/pre-push.sh
+      script: standards.sh
       runner: sh
       use_stdin: true
 
@@ -138,6 +142,11 @@ pre-commit:
       glob: "**/*.{py,pyi}"
       run: tools/checks/format.sh {staged_files}
       fail_text: "Run `uv run --locked --project tools ruff format <file>` on each file named."
+    - name: shell
+      skip: [merge, rebase]
+      glob: "**/*.{sh,bash,envsh}"
+      run: tools/checks/shell.sh {staged_files}
+      fail_text: "Fix what shellcheck names; `uv run --locked --project tools shfmt -w -i 2 -ci <file>` formats."
     - name: eslint
       skip: [merge, rebase]
       root: frontend/

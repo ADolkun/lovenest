@@ -1,0 +1,1 @@
+../../.standards/pre-push.sh

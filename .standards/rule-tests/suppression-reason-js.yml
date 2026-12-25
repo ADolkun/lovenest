@@ -74,6 +74,14 @@ valid:
   - "// see https://example.com/docs#section\nx()"
   - "// ## Heading\nx()"
   - "const s = \"// @ts-ignore /* eslint-disable */\""
+  # deno-lint-ignore
+  - "// deno-lint-ignore no-explicit-any -- the payload is untyped\nx()"
+  - "//deno-lint-ignore no-explicit-any -- the payload is untyped\nx()"
+  - "// deno-lint-ignore no-explicit-any no-eval -- the payload is untyped\nx()"
+  - "// deno-lint-ignore no-explicit-any,no-eval -- the payload is untyped\nx()"
+  - "// a note that mentions deno-lint-ignore\nx()"
+  - "/* deno-lint-ignore no-explicit-any */\nx()"
+  - "/// deno-lint-ignore no-explicit-any\nx()"
 invalid:
   - "// eslint-disable-next-line no-console\nconsole.log(1)"
   - "// eslint-disable-next-line -- the CLI prints its result\nconsole.log(1)"
@@ -158,3 +166,9 @@ invalid:
   - "/* text\n // @ts-ignore: upstream types are wrong */\nx()"
   # biome reads every line of a block
   - "/* text\n  biome-ignore lint/suspicious/noAlert\n  text */\nx()"
+  # deno-lint-ignore
+  - "// deno-lint-ignore\nx()"
+  - "//deno-lint-ignore no-explicit-any\nx()"
+  - "// deno-lint-ignore no-explicit-any\nx()"
+  - "// deno-lint-ignore no-explicit-any -- why\nx()"
+  - "// deno-lint-ignore -- the payload is untyped\nx()"

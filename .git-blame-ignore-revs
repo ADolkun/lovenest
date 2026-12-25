@@ -6,3 +6,5 @@ fc93e150ce4c461a1353576052e7e88949851a97
 b6bb059431f09238f5bbcbe6fe9c9f82775a2f9b
 # style: apply the remaining automatic fixes to our own files
 398dd716fbcb9329dece8ae9a8bc79ce1563bb05
+# style: format our shell scripts with shfmt -i 2 -ci
+b3be7c301ce053ca0ac2bc960b04045a0d46ab5b
