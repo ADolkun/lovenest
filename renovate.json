@@ -37,6 +37,12 @@
       "allowedVersions": "<6.1.0"
     },
     {
+      "description": "Renovate also reads `constraints` above as a dependency and would offer npm 12. Drop this rule and the constraint together once a release of npm 12 carries npm/cli#9818.",
+      "matchManagers": ["renovate-config"],
+      "matchDepNames": ["npm"],
+      "allowedVersions": "<12"
+    },
+    {
       "matchManagers": ["github-actions"],
       "matchUpdateTypes": ["minor", "patch"],
       "groupName": "GitHub Actions (non-major)"

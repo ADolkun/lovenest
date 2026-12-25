@@ -42,7 +42,7 @@ gh pr create --repo ADolkun/lovenest --base lovenest --head sync-main-into-loven
 
 Before merging a new Securo release, start with the comparison kit in `~/.ai-plan/lovenest/sync-kit/` (its `README.md` first; it exists on the maintainer's Mac only). It asks every read route of the live version, the merge and upstream's release on a copy of the data and explains each figure that differs. Run the backend tests on PostgreSQL as well, above all `backend/tests/api_contract/`: the default SQLite accepts queries PostgreSQL refuses.
 
-Take upstream's dependency changes in `pyproject.toml` and `package.json`, keep our floors where higher, and rebuild the locks instead of merging them: `backend/scripts/lock.sh`, `uv lock` in `extras/tax/`, and `npm install --package-lock-only` in `frontend/` with the npm of its Docker image.
+Take upstream's dependency changes in `pyproject.toml` and `package.json` as `>=` floors, never lowering ours, and do not merge the locks: start from ours and rebuild them with `backend/scripts/lock.sh`, `uv lock` in `extras/tax/`, and `npm install --package-lock-only` in `frontend/` with the npm of its Docker image.
 
 `renovate.json` is upstream's with a few changes of ours; keep them on a sync (`git diff upstream/main -- renovate.json`). `constraints.npm` holds Renovate on npm 11, the npm of the Node image and CI: npm 12 refuses to lock a package with bundled dependencies until a release carries npm/cli#9800.
 
