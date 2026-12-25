@@ -1406,3 +1406,14 @@ async def test_a_plugin_sync_survives_a_failing_queue(
     bank = await _bank(session, connection)
     (account,) = await _rows(session, Account, connection_id=bank.id)
     assert len(await _rows(session, Transaction, account_id=account.id)) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reported", ["wallet", "cash"])
+async def test_a_wallet_account_is_stored_as_cash(session: AsyncSession, bank_connection, test_user, reported):
+    """Upstream's contract calls the cash account type "wallet"; this fork calls it "cash"."""
+    data = payload_data(holdings=[])
+    data["accounts"][0].update(type=reported, transactions=[])
+    await _pipeline(session, bank_connection, data, test_user)
+    (account,) = await _rows(session, Account, connection_id=bank_connection.id)
+    assert account.type == "cash"

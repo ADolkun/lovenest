@@ -42,8 +42,6 @@ from app.schemas.bank_connection import (
 from app.services import connection_service, quota_service
 from app.services.transfer_detection_service import detect_transfer_pairs, unlink_transfer_pair
 
-logger = logging.getLogger(__name__)
-
 router = APIRouter(prefix="/api/connections", tags=["connections"])
 
 logger = logging.getLogger(__name__)
@@ -215,6 +213,11 @@ async def oauth_callback(
     except HTTPException:
         # A refusal already shaped for the client, such as the quota (ADR 0049).
         raise
+    except connection_service.ConnectionSyncInProgressError as e:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"message": str(e), "code": "sync_in_progress"},
+        )
     except connection_service.WorkspaceSuspendedError as e:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
     except ProviderUserActionRequired as e:
@@ -296,8 +299,6 @@ async def sync_connection(
             "merged_count": merged_count,
             "sync_outcome": sync_outcome,
         }
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except quota_service.SyncPausedError as e:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=e.detail())
     except connection_service.ConnectionDisconnectedError as e:
@@ -470,13 +471,19 @@ async def delete_connection(
     keeps become manual ones.
     """
     plugin_connection = await _plugin_connection(session, connection_id, ctx.workspace.id)
-    if plugin_connection is not None:
-        # The plugin's connection goes with it: nothing would sync into it anymore.
-        await plugin_connections.delete(session, plugin_connection, keep_records=keep_accounts)
-        return
-    deleted = await connection_service.delete_connection(
-        session, connection_id, ctx.workspace.id, keep_accounts=keep_accounts
-    )
+    try:
+        if plugin_connection is not None:
+            # The plugin's connection goes with it: nothing would sync into it anymore.
+            await plugin_connections.delete(session, plugin_connection, keep_records=keep_accounts)
+            return
+        deleted = await connection_service.delete_connection(
+            session, connection_id, ctx.workspace.id, keep_accounts=keep_accounts
+        )
+    except connection_service.ConnectionSyncInProgressError as e:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"message": str(e), "code": "sync_in_progress"},
+        )
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Connection not found")
 
