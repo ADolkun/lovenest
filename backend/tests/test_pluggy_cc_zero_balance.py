@@ -41,6 +41,8 @@ from app.models.bank_connection import BankConnection
 from app.models.category import Category
 from app.models.credit_card_bill import CreditCardBill
 from app.models.transaction import Transaction
+from app.models.user import User
+from app.models.workspace import Workspace
 from app.providers.base import (
     AccountData,
     BillData,
@@ -2323,6 +2325,61 @@ async def test_exact_payment_on_a_foreign_bill_settles_whatever_the_transaction_
     ).scalar_one()
 
     assert await _derive_unpublished_credit_card_balance(session, account) == Decimal(owed)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("closed_bill", [True, False], ids=["closed bill", "no bill"])
+@pytest.mark.parametrize(("both_legs", "owed"), [(True, "300.00"), (False, "100.00")])
+async def test_a_credit_whose_pair_lost_its_other_leg_is_a_refund(
+    session: AsyncSession,
+    test_user: User,
+    test_workspace: Workspace,
+    owed: str,
+    *,
+    closed_bill: bool,
+    both_legs: bool,
+) -> None:
+    """A payment goes to the older bill first; a refund lowers what the open cycle owes."""
+    today = app_today()
+    owner = {"user_id": test_user.id, "workspace_id": test_workspace.id, "currency": "BRL"}
+    card = Account(id=uuid.uuid4(), name="Card", type="credit_card", balance=Decimal(0), **owner)
+    bank = Account(id=uuid.uuid4(), name="Bank", type="checking", balance=Decimal(0), **owner)
+    session.add_all([card, bank])
+    await session.flush()
+    if closed_bill:
+        session.add(
+            CreditCardBill(
+                account_id=card.id,
+                external_id="bill",
+                due_date=today - timedelta(days=5),
+                total_amount=Decimal(1000),
+                raw_data={"billClosingDate": f"{today - timedelta(days=12)}T03:00:00.000Z"},
+                **owner,
+            )
+        )
+    pair = uuid.uuid4()
+    rows = [(card, "debit", 300, 2, "pending", None), (card, "credit", 200, 1, "posted", pair)]
+    if not closed_bill:
+        rows.append((card, "debit", 1000, 20, "posted", None))
+    if both_legs:
+        rows.append((bank, "debit", 200, 1, "posted", pair))
+    for account, type_, amount, days_ago, status, pair_id in rows:
+        session.add(
+            Transaction(
+                account_id=account.id,
+                type=type_,
+                amount=Decimal(amount),
+                date=today - timedelta(days=days_ago),
+                status=status,
+                transfer_pair_id=pair_id,
+                description="ENTRY",
+                source="sync",
+                **owner,
+            )
+        )
+    await session.commit()
+
+    assert await _derive_unpublished_credit_card_balance(session, card) == Decimal(owed)
 
 
 @pytest.mark.asyncio
