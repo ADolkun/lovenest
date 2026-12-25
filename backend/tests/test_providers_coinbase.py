@@ -549,6 +549,23 @@ async def test_every_holding_is_attributable_to_a_listed_account() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_second_portfolio_listed_first_does_not_rename_the_exchange_account() -> None:
+    """The account's external id keys its wallet and the history filed there."""
+    private_pem, _ = _generate_key()
+    newer = {**_account("b1", "AMP", "1"), "portfolio_id": "second-portfolio", "created_at": "2026-11-01T00:00:00Z"}
+    original = {**_account("a1", "XRP", "1"), "created_at": "2021-01-01T00:00:00Z"}
+    undated = {**_account("a2", "USD", "5", fiat=True), "portfolio_id": "second-portfolio"}
+
+    provider = CoinbaseProvider()
+    with _patched_client(_routing_handler([_page([undated, newer, original])])):
+        accounts = await provider.get_accounts(_credentials(private_pem))
+        holdings = await provider.get_holdings(_credentials(private_pem))
+
+    assert [a.external_id for a in accounts if a.type == "investment"] == [PORTFOLIO_ID]
+    assert {(h.external_id, h.account_external_id) for h in holdings} == {("a1", PORTFOLIO_ID), ("b1", PORTFOLIO_ID)}
+
+
+@pytest.mark.asyncio
 async def test_long_asset_code_does_not_leak_into_the_currency_column() -> None:
     private_pem, _ = _generate_key()
     pages = [_page([_account("a1", "CORECHAIN", "3.5")])]

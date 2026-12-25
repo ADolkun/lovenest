@@ -1873,6 +1873,26 @@ async def undo_evidence_import(session: AsyncSession, workspace_id: uuid.UUID, l
     await session.commit()
 
 
+async def _filing_wallet(session: AsyncSession, connection: BankConnection, asset: Asset) -> uuid.UUID | None:
+    """Where this connection files a holding's evidence, wherever the holding now sits.
+
+    A link from one wallet to a leg in another is invisible to both, and only the
+    connection's own wallets can be filed into.
+    """
+    synced = select(AssetGroup.id).where(
+        AssetGroup.workspace_id == connection.workspace_id, AssetGroup.connection_id == connection.id
+    )
+    filed = await session.scalar(
+        select(InvestmentEvent.group_id)
+        .join(InvestmentLeg, InvestmentLeg.event_id == InvestmentEvent.id)
+        .join(AssetTransaction, AssetTransaction.id == InvestmentLeg.asset_transaction_id)
+        .where(AssetTransaction.asset_id == asset.id, InvestmentEvent.group_id.in_(synced))
+        .order_by(InvestmentLeg.applied_at)
+        .limit(1)
+    )
+    return filed or await session.scalar(synced.where(AssetGroup.id == asset.group_id))
+
+
 async def sync_evidence(
     session: AsyncSession,
     connection: BankConnection,
@@ -1892,7 +1912,7 @@ async def sync_evidence(
         if synced_account_ids is not None and observation.account_external_id not in synced_account_ids:
             continue
         asset = holdings.get(cast("str", observation.holding_external_id))
-        group_id = asset.group_id if asset else None
+        group_id = await _filing_wallet(session, connection, asset) if asset else None
         if group_id is None:
             group_id = await session.scalar(
                 select(AssetGroup.id).where(

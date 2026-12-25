@@ -857,3 +857,35 @@ async def test_history_without_any_holding_or_wallet_is_retained_under_current_m
     preview = await _evidence(v)
     assert preview["target"]["workspace_id"] == str(v.workspace.id)
     assert preview["target"]["account_id"] == str(account.id)
+
+
+@pytest.mark.parametrize("source", ["manual", "coinbase"], ids=["own-wallet", "another-synced-wallet"])
+async def test_a_holding_moved_to_another_wallet_keeps_syncing_into_one_history(
+    venue: SimpleNamespace, source: str
+) -> None:
+    await _sync(venue)
+    [asset] = await _rows(venue, Asset)
+    other = AssetGroup(
+        workspace_id=venue.workspace.id,
+        user_id=venue.user.id,
+        name="Synthetic other wallet",
+        source=source,
+        connection_id=None if source == "manual" else venue.connection.id,
+        external_id=None if source == "manual" else f"{venue.connection.external_id}::earlier-portfolio",
+    )
+    venue.session.add(other)
+    await venue.session.flush()
+    asset.group_id = other.id
+    await venue.session.commit()
+    venue.history[WALLET] = [_api_row(), _api_row("api-trade-B", quantity="3", amount="30")]
+
+    # A sync puts a holding back into its synced wallet, so only the trade half runs while it stays moved.
+    if source == "coinbase":
+        await _sync_trades(venue.session, venue.connection, venue.credentials, {PORTFOLIO})
+        await venue.session.commit()
+    else:
+        await _sync(venue)
+        await _sync(venue)
+
+    assert sorted(row.quantity for row in await _rows(venue, AssetTransaction)) == [Decimal(3), Decimal(12)]
+    assert {row.group_id for row in await _rows(venue, InvestmentObservation)} == {venue.group.id}
