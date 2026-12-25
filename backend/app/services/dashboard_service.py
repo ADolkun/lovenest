@@ -31,8 +31,9 @@ from app.services._query_filters import (
     money_back_amount,
     is_money_back,
     load_pnl_facts,
+    moves_between_own_accounts,
+    part_is_transfer,
     pnl_direction,
-    money_back_ids,
     split_by_direction,
     user_pnl_directions,
     with_category_lines,
@@ -43,6 +44,8 @@ from app.services._query_filters import (
     reporting_date_col,
     reporting_date_value,
     resolve_viewer_category_map,
+    rule_part_is_transfer,
+    rule_part_pnl_direction,
     signed_amount_expr,
     viewer_shared_pnl,
     viewer_shared_spending_by_category,
@@ -58,7 +61,6 @@ from app.services.recurring_transaction_service import (
 from app.services.asset_service import get_asset_values_at
 from app.services.fx_rate_service import RateBook, _resolve_rate, convert
 from app.services.loan_schedule import add_months
-from app.services.transaction_semantics import is_credit_card_payment
 from app.services.viewer_currency import viewer_currency
 from app.models.user import User
 
@@ -169,34 +171,6 @@ def _dated_occurrences(
     return [(occ_date, due) for occ_date, due in dated if range_start <= due < range_end]
 
 
-async def _money_back_rule_categories(
-    session: AsyncSession, rules: list[RecurringTransaction]
-) -> set[uuid.UUID]:
-    """The categories of `rules` and their parts a credit in which is money back."""
-    return await money_back_ids(
-        session,
-        {rule.category_id for rule in rules}
-        | {line.category_id for rule in rules for line in rule.category_lines},
-    )
-
-
-def _is_money_back_rule(
-    rule: RecurringTransaction,
-    category_id: uuid.UUID | None,
-    money_back_categories: set[uuid.UUID],
-    account_type: str | None,
-) -> bool:
-    """`is_money_back` for a rule, or one part of a split one, which has no
-    row for the SQL helpers to read: the category decides, and without one
-    only a card credit that is no payment lowers spending (Lovenest ADR 0011).
-    """
-    if rule.type != "credit" or is_credit_card_payment(rule.description, "credit", account_type or ""):
-        return False
-    if category_id is None:
-        return account_type == "credit_card"
-    return category_id in money_back_categories
-
-
 async def _get_recurring_projections(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -233,23 +207,18 @@ async def _get_recurring_projections(
             Category.is_ignored.is_not(True),
         ),
     ]
-    if not include_transfer_like:
-        filters.append(or_(
-            RecurringTransaction.category_id.is_(None),
-            Category.treat_as_transfer.is_not(True),
-        ))
     stmt = (
         select(RecurringTransaction, Account.type)
         .outerjoin(Category, RecurringTransaction.category_id == Category.id)
         .outerjoin(Account, RecurringTransaction.account_id == Account.id)
         .where(*filters)
+        .options(selectinload(RecurringTransaction.category))
     )
     if account_ids:
         stmt = stmt.where(RecurringTransaction.account_id.in_(account_ids))
     result = await session.execute(stmt)
     account_types = {row[0]: row[1] for row in result.all()}
     recurring_list = list(account_types)
-    money_back_categories = await _money_back_rule_categories(session, recurring_list)
     card_cycles = (
         await _card_cycles(
             session, workspace_id, {rec.account_id for rec in recurring_list if rec.account_id}
@@ -280,23 +249,26 @@ async def _get_recurring_projections(
         # A split template projects one row per part, in its own category,
         # so totals by category read the parts; every other total adds the
         # parts back up to the template amount.
-        parts = (
-            [
-                (line.category_id, float(line.amount))
-                for line in rec.category_lines
-                if not (line.category and line.category.is_ignored)
-                and (include_transfer_like or not (line.category and line.category.treat_as_transfer))
-            ]
+        account_type = account_types[rec]
+        lines = (
+            [(line.category_id, line.category, float(line.amount)) for line in rec.category_lines]
             if rec.has_category_lines and rec.category_lines
-            else [(rec.category_id, float(rec.amount))]
+            else [(rec.category_id, rec.category, float(rec.amount))]
         )
+        parts = [
+            (
+                category_id,
+                rec.type == "credit" and rule_part_pnl_direction(rec, category, account_type) == "expense",
+                amount,
+            )
+            for category_id, category, amount in lines
+            if not (category and category.is_ignored)
+            and (include_transfer_like or not rule_part_is_transfer(rec, category, account_type))
+        ]
         for occ_date, report_date in occurrences:
             if (rec.id, occ_date) in materialized_occurrences:
                 continue
-            for part_category_id, part_amount in parts:
-                money_back = _is_money_back_rule(
-                    rec, part_category_id, money_back_categories, account_types[rec]
-                )
+            for part_category_id, money_back, part_amount in parts:
                 projections.append({
                     "money_back": money_back,
                     "account_id": rec.account_id,
@@ -1468,6 +1440,7 @@ async def get_projected_transactions(
                 Category.is_ignored.is_not(True),
             ),
         )
+        .options(selectinload(RecurringTransaction.category))
     )
     if account_id is not None:
         stmt = stmt.where(RecurringTransaction.account_id == account_id)
@@ -1490,34 +1463,15 @@ async def get_projected_transactions(
         range_end,
     )
 
-    # Pre-fetch categories for all recurring templates that have one
-    cat_ids = {r.category_id for r in recurring_list if r.category_id}
-    cat_map: dict[uuid.UUID, tuple[str, str, str, bool]] = {}
-    money_back_categories = await _money_back_rule_categories(session, recurring_list)
-    if cat_ids:
-        cat_result = await session.execute(
-            select(
-                Category.id,
-                Category.name,
-                Category.icon,
-                Category.color,
-                Category.treat_as_transfer,
-            )
-            .where(Category.id.in_(cat_ids))
-        )
-        for row in cat_result.all():
-            cat_map[row[0]] = (row[1], row[2], row[3], bool(row[4]))
-
     projections: list[ProjectedTransaction] = []
     for rec in recurring_list:
         occurrences = _dated_occurrences(
             rec, range_start, range_end, card_cycles.get(rec.account_id)
         )
-        cat_name, cat_icon, cat_color, cat_is_transfer = (
-            cat_map.get(rec.category_id, (None, None, None, False))
-            if rec.category_id
-            else (None, None, None, False)
-        )
+        category = rec.category
+        account_type = account_types[rec]
+        # A transfer counts in neither total; it is listed by its direction.
+        by_type = "expense" if rec.type == "debit" else "income"
 
         # Convert to primary currency at the latest real rate. A missing rate
         # stays unknown; virtual projections must never manufacture a 1:1
@@ -1546,18 +1500,13 @@ async def get_projected_transactions(
                 date=occ_date.isoformat(),
                 reporting_date=report_date.isoformat(),
                 category_id=str(rec.category_id) if rec.category_id else None,
-                category_name=cat_name,
-                category_icon=cat_icon,
-                category_color=cat_color,
-                category_treat_as_transfer=cat_is_transfer,
+                category_name=category.name if category else None,
+                category_icon=category.icon if category else None,
+                category_color=category.color if category else None,
+                category_treat_as_transfer=rule_part_is_transfer(rec, category, account_type),
                 # The total it counts in (#1177): a credit filed in a spending
                 # category takes off expenses instead of adding to income.
-                pnl_direction=(
-                    "expense"
-                    if rec.type == "debit"
-                    or _is_money_back_rule(rec, rec.category_id, money_back_categories, account_types[rec])
-                    else "income"
-                ),
+                pnl_direction=rule_part_pnl_direction(rec, category, account_type) or by_type,
                 has_category_lines=bool(rec.has_category_lines),
                 category_lines=[
                     ProjectedCategoryLine(
@@ -1566,13 +1515,8 @@ async def get_projected_transactions(
                         category_icon=line.category.icon if line.category else None,
                         category_color=line.category.color if line.category else None,
                         amount=float(line.amount),
-                        pnl_direction=(
-                            "expense"
-                            if rec.type == "debit"
-                            or _is_money_back_rule(rec, line.category_id, money_back_categories, account_types[rec])
-                            else "income"
-                        ),
-                        treat_as_transfer=bool(line.category and line.category.treat_as_transfer),
+                        pnl_direction=rule_part_pnl_direction(rec, line.category, account_type) or by_type,
+                        treat_as_transfer=rule_part_is_transfer(rec, line.category, account_type),
                     )
                     for line in (rec.category_lines if rec.has_category_lines else [])
                     # An ignored part never counts anywhere, so it is not
@@ -2411,8 +2355,9 @@ def _balance_history_date_expr(accounting_mode: str):
     """Date column used by Balance Evolution.
 
     In ``accrual`` mode, credit-card spending moves to the bill due date
-    (``reporting_date_col('accrual')``), while paired transfers and
-    ``treat_as_transfer`` CC repayments stay on ``Transaction.date`` so a
+    (``reporting_date_col('accrual')``), while a move between own accounts
+    (a transfer pair or a card payment) and a card credit under a
+    ``treat_as_transfer`` category stay on ``Transaction.date`` so a
     checking-to-card payment never splits across two months (ADR 0018).
     """
     if accounting_mode != "accrual":
@@ -2420,7 +2365,7 @@ def _balance_history_date_expr(accounting_mode: str):
     return case(
         (
             or_(
-                Transaction.transfer_pair_id.is_not(None),
+                moves_between_own_accounts(),
                 and_(
                     Account.type == "credit_card",
                     Category.treat_as_transfer.is_(True),
@@ -2434,10 +2379,12 @@ def _balance_history_date_expr(accounting_mode: str):
 
 
 def _balance_history_tx_date(tx: Transaction, accounting_mode: str) -> date:
-    """Python counterpart to ``_balance_history_date_expr`` for loaded rows."""
+    """Python counterpart to ``_balance_history_date_expr`` for loaded rows,
+    which need their facts (``load_pnl_facts``).
+    """
     if accounting_mode != "accrual":
         return tx.date
-    if tx.transfer_pair_id is not None:
+    if part_is_transfer(tx, None):
         return tx.date
     if (
         tx.account

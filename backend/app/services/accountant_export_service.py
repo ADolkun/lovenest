@@ -12,7 +12,7 @@ Two files are produced:
 - ``profit-and-loss.csv``: income and expenses grouped by category, then the
   period result. It follows the shared definition of what counts as income or
   expense (``counts_as_user_pnl``), so transfers and ignored rows stay out,
-  and a credit filed in a spending category takes off that category's expenses.
+  and a credit that is money back (``is_money_back``) takes off expenses.
   Every amount is in the workspace's own currency, converted line by line from
   the transaction's currency at that line's date, and the file says which
   currency that is in its ``Currency`` column.
@@ -44,6 +44,7 @@ from app.models.transaction import Transaction
 from app.services._query_filters import (
     CATEGORY_LINE,
     counts_as_user_pnl,
+    is_money_back,
     line_amount,
     line_category_id,
     reporting_date_col,
@@ -286,6 +287,7 @@ async def _profit_and_loss_rows(
     # The row's own currency, upper-cased so a row and its rate agree on the
     # code however it was stored (#1474).
     currency = func.upper(Transaction.currency)
+    money_back = is_money_back(category_id)
 
     statement = (
         with_category_lines(
@@ -293,7 +295,7 @@ async def _profit_and_loss_rows(
                 Transaction.type.label("type"),
                 category_id.label("category_id"),
                 report_category.name.label("category_name"),
-                report_category.is_income.label("category_is_income"),
+                money_back.label("money_back"),
                 currency.label("currency"),
                 report_date.label("report_date"),
                 func.sum(line_amount()).label("total"),
@@ -321,7 +323,7 @@ async def _profit_and_loss_rows(
             Transaction.type,
             category_id,
             report_category.name,
-            report_category.is_income,
+            money_back,
             currency,
             report_date,
         )
@@ -337,16 +339,13 @@ async def _profit_and_loss_rows(
     unconverted: dict[tuple[str, str, str], Decimal] = {}
 
     for row in (await session.execute(statement)).all():
-        # A credit filed in a category that is not income is money back, and
-        # takes off that category's expenses (`is_money_back`, #1177).
-        money_back = row.type == "credit" and row.category_is_income is False
-        section = _INCOME if row.type == "credit" and not money_back else _EXPENSE
+        section = _INCOME if row.type == "credit" and not row.money_back else _EXPENSE
         label = row.category_name or _UNCATEGORIZED
         part_currency = (row.currency or workspace_currency).strip().upper()
         part_date = _as_date(row.report_date)
         total = _as_decimal(row.total)
         if section == _EXPENSE:
-            total = -abs(total) if money_back else abs(total)
+            total = -abs(total) if row.money_back else abs(total)
 
         if part_currency == workspace_currency:
             rate = Decimal("1")

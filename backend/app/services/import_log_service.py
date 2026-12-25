@@ -8,6 +8,7 @@ from app.models.import_log import ImportLog
 from app.models.transaction import Transaction
 from app.models.transaction_attachment import TransactionAttachment
 from app.services import recurring_detection_service
+from app.services.transfer_detection_service import release_transfer_partners
 
 
 async def undo_transaction_import(
@@ -32,6 +33,7 @@ async def undo_transaction_import(
         await session.execute(
             delete(TransactionAttachment).where(TransactionAttachment.transaction_id.in_(tx_ids))
         )
+    await release_transfer_partners(session, Transaction.import_id == log_id)
     await session.execute(delete(Transaction).where(Transaction.import_id == log_id))
     # Read once the import's rows are gone: a record is kept when the rest
     # of the transactions still show its pattern.

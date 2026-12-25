@@ -20,7 +20,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from sqlalchemy import ColumnElement, case, func, select
+from sqlalchemy import ColumnElement, case, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
@@ -41,7 +41,7 @@ from app.services._query_filters import (
     counts_on_bill,
     credit_is_money_back,
     forecast_owner_share_fractions,
-    in_user_pnl_group_row,
+    in_total_row,
     income_amount,
     is_card_repayment,
     is_money_back,
@@ -66,6 +66,7 @@ from app.services._query_filters import (
     user_pnl_ratio,
     with_category_lines,
 )
+from app.services.dashboard_service import _balance_history_date_expr, _balance_history_tx_date
 from app.services.reimbursement_netting import reimbursement_share_fractions
 
 DAY = date(2025, 3, 10)
@@ -199,7 +200,7 @@ class Book:
         return Transaction(**(values | extra))
 
 
-async def _book(session: AsyncSession) -> Book:
+async def seed_book(session: AsyncSession) -> Book:
     user = User(
         id=uuid.uuid4(),
         email=f"{uuid.uuid4().hex}@example.com",
@@ -246,7 +247,7 @@ async def _book(session: AsyncSession) -> Book:
     return Book(user, workspace, accounts, {None: None, **categories})
 
 
-async def _seed_kinds(session: AsyncSession, book: Book, kinds: Sequence[Kind]) -> dict[uuid.UUID, Kind]:
+async def seed_kinds(session: AsyncSession, book: Book, kinds: Sequence[Kind]) -> dict[uuid.UUID, Kind]:
     seeded: dict[uuid.UUID, Kind] = {}
     for kind in kinds:
         pair_id = None if kind.pair == "none" else uuid.uuid4()
@@ -270,7 +271,7 @@ async def _seed_kinds(session: AsyncSession, book: Book, kinds: Sequence[Kind]) 
     return seeded
 
 
-async def _loaded(session: AsyncSession, ids: Sequence[uuid.UUID]) -> list[Transaction]:
+async def loaded(session: AsyncSession, ids: Sequence[uuid.UUID]) -> list[Transaction]:
     result = await session.execute(
         select(Transaction)
         .options(selectinload(Transaction.category), selectinload(Transaction.splits))
@@ -339,12 +340,12 @@ def _python_answers(tx: Transaction) -> tuple[bool, set[str | None], bool | None
 
 
 async def _check_every_kind(session: AsyncSession) -> None:
-    book = await _book(session)
-    seeded = await _seed_kinds(session, book, [*GRID, *VARIANTS])
+    book = await seed_book(session)
+    seeded = await seed_kinds(session, book, [*GRID, *VARIANTS])
     ids = list(seeded)
     sql = await _sql_answers(session, ids)
     wrong: list[tuple[object, ...]] = []
-    for tx in await _loaded(session, ids):
+    for tx in await loaded(session, ids):
         kind = seeded[tx.id]
         transfer, direction, back, bill = sql[tx.id]
         if (transfer, direction) != (kind.transfer, kind.direction):
@@ -384,13 +385,52 @@ async def test_every_kind_of_row_has_one_answer_on_postgresql(
 
 @pytest.mark.usefixtures("clean_db")
 async def test_a_twin_asked_about_a_row_without_its_facts_refuses(session: AsyncSession) -> None:
-    book = await _book(session)
+    book = await seed_book(session)
     row = book.row("checking", "debit")
     session.add(row)
     await session.commit()
     await session.refresh(row, ["category"])
     with pytest.raises(LookupError, match="load_pnl_facts"):
         user_pnl_parts(row)
+
+
+async def _check_balance_history_dates(session: AsyncSession) -> None:
+    """In accrual mode a card row moves to its bill; money that only changed
+    account stays on the day it moved."""
+    book = await seed_book(session)
+    seeded = await seed_kinds(session, book, [*GRID, *VARIANTS])
+    due = date(2025, 4, 12)
+    await session.execute(update(Transaction).where(Transaction.id.in_(seeded)).values(effective_date=due))
+    await session.commit()
+    result = await session.execute(
+        select(Transaction.id, _balance_history_date_expr("accrual"))
+        .outerjoin(Account, Transaction.account_id == Account.id)
+        .outerjoin(Category, Transaction.category_id == Category.id)
+        .where(Transaction.id.in_(seeded))
+    )
+    in_sql = dict(result.tuples().all())
+    rows = {tx.id: tx for tx in await loaded(session, list(seeded))}
+    wrong = []
+    for row_id, kind in seeded.items():
+        # A card credit under a transfer category keeps its day, as upstream's.
+        filed_credit = kind.on_card and kind.type == "credit" and kind.category == "transfer"
+        stays = kind.pair == "paired" or kind.payment or filed_credit
+        found = (in_sql[row_id], _balance_history_tx_date(rows[row_id], "accrual"))
+        if found != ((DAY, DAY) if stays else (due, due)):
+            wrong.append((kind, found))
+    assert not wrong, f"{len(wrong)} rows misdated, first: {wrong[:4]}"
+
+
+@pytest.mark.usefixtures("clean_db")
+async def test_the_balance_history_dates_a_move_on_its_own_day(session: AsyncSession) -> None:
+    await _check_balance_history_dates(session)
+
+
+async def test_the_balance_history_dates_a_move_on_its_own_day_on_postgresql(
+    postgres_sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    async with postgres_sessions() as session:
+        await _check_balance_history_dates(session)
 
 
 LINE_SETS = [
@@ -403,11 +443,16 @@ LINE_SETS = [
 ]
 
 
-async def _seed_parts(session: AsyncSession, book: Book) -> list[uuid.UUID]:
+async def seed_parts(
+    session: AsyncSession,
+    book: Book,
+    line_sets: Sequence[tuple[str, str]] = tuple(LINE_SETS),
+    foreign_too: Sequence[bool] = (False, True),
+) -> list[uuid.UUID]:
     """Split rows of every shape, in the workspace's currency and in another."""
     ids = []
     for account, type_, lines, foreign, payment_text in itertools.product(
-        ("checking", "credit_card"), ("debit", "credit"), LINE_SETS, (False, True), (False, True)
+        ("checking", "credit_card"), ("debit", "credit"), line_sets, foreign_too, (False, True)
     ):
         kind = Kind(account, type_, payment_text=payment_text)
         row = book.row(
@@ -461,21 +506,21 @@ def _cents(value: object) -> Decimal:
 
 
 async def _check_parts(session: AsyncSession) -> None:
-    book = await _book(session)
-    ids = await _seed_parts(session, book)
+    book = await seed_book(session)
+    ids = await seed_parts(session, book)
     native = await _sql_line_totals(session, ids, line_amount())
     primary = await _sql_line_totals(session, ids, line_primary_or_amount())
     lists = {
         name: set((await session.scalars(select(Transaction.id).where(Transaction.id.in_(ids), condition))).all())
         for name, condition in (
             ("counted", counts_as_user_pnl_row()),
-            ("income", counts_as_user_pnl_row() & in_user_pnl_group_row("income")),
-            ("expenses", counts_as_user_pnl_row() & in_user_pnl_group_row("expenses")),
+            ("income", counts_as_user_pnl_row() & in_total_row("income")),
+            ("expenses", counts_as_user_pnl_row() & in_total_row("expense")),
             ("any transfer", is_transfer_row()),
         )
     }
     badged = await transfer_ids(session, ids)
-    for tx in await _loaded(session, ids):
+    for tx in await loaded(session, ids):
         income, expense = split_by_direction(tx, tx.amount)
         assert (_cents(income), _cents(expense)) == native.get(tx.id, (0, 0)), tx.description
         assert tx.amount_primary is not None
@@ -517,7 +562,7 @@ async def _totals(session: AsyncSession, book: Book, ids: Sequence[uuid.UUID]) -
 
 
 async def _twin_totals(session: AsyncSession, book: Book, ids: Sequence[uuid.UUID]) -> tuple[Decimal, Decimal]:
-    rows = await _loaded(session, ids)
+    rows = await loaded(session, ids)
     shares = await forecast_owner_share_fractions(session, book.user.id, rows)
     # The forecast's fractions stop at zero; a reimbursement's excess needs
     # the signed one.
@@ -545,7 +590,7 @@ PAYBACKS = [
 async def test_a_reimbursed_row_has_one_answer(
     session: AsyncSession, expense: Side, payback: Side, repaid: str
 ) -> None:
-    book = await _book(session)
+    book = await seed_book(session)
     bought = book.row(*expense, amount="100.00")
     paid = book.row(*payback, amount=repaid)
     session.add_all([bought, paid])
@@ -569,7 +614,7 @@ async def test_a_reimbursed_row_has_one_answer(
 async def test_a_row_paid_back_over_keeps_one_net(session: AsyncSession, expense: Side, payback: Side) -> None:
     """The excess is income in the posted totals and negative spending in the
     forecast's signed share, so only the net is one answer."""
-    book = await _book(session)
+    book = await seed_book(session)
     bought = book.row(*expense, amount="100.00")
     paid = book.row(*payback, amount="130.00")
     session.add_all([bought, paid])
@@ -616,7 +661,7 @@ async def test_a_group_split_row_has_one_answer(
     paid_by_me: bool,
     my_group: bool,
 ) -> None:
-    book = await _book(session)
+    book = await seed_book(session)
     payer = User(id=uuid.uuid4(), email="friend@example.com", hashed_password="x")
     session.add(payer)
     await session.flush()
@@ -668,7 +713,7 @@ async def test_a_group_split_row_has_one_answer(
 async def test_only_an_unsplit_uncategorised_card_refund_is_money_back_without_a_category(
     session: AsyncSession,
 ) -> None:
-    book = await _book(session)
+    book = await seed_book(session)
     refund = book.row("credit_card", "credit")
     rows = [
         refund,
