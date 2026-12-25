@@ -132,3 +132,67 @@ async def test_an_assets_token_neither_sets_nor_reads_a_wallets_tax_treatment(
 
     own = (await client.get("/api/asset-groups", headers=auth_headers, params={"include_empty": True})).json()
     assert {w["name"]: w["tax_treatment"] for w in own} == {"Long term": "roth", "Brokerage": "taxable"}
+
+
+_ORDERS_CSV = b"date,ticker,kind,quantity,price\n2026-01-05,ABC,buy,1,10\n"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["evidence", "opening_lots", "anything"])
+async def test_a_token_previews_no_import_mode_but_orders(
+    client: AsyncClient, auth_headers: dict[str, Any], mode: str
+) -> None:
+    bearer = await _token(client, auth_headers, ["assets:write"])
+    resp = await client.post(
+        "/api/assets/import/preview",
+        headers=bearer,
+        data={"mode": mode, "group_id": str(uuid.uuid4())},
+        files={"file": ("orders.csv", _ORDERS_CSV, "text/csv")},
+    )
+    assert resp.status_code == 403, resp.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["evidence", "opening_lots"])
+async def test_a_token_imports_no_evidence(client: AsyncClient, auth_headers: dict[str, Any], mode: str) -> None:
+    bearer = await _token(client, auth_headers, ["assets:write"])
+    resp = await client.post(
+        "/api/assets/import",
+        headers=bearer,
+        json={"mode": mode, "group_id": str(uuid.uuid4()), "expected_revision": "0" * 64, "observations": []},
+    )
+    assert resp.status_code == 403, resp.text
+
+
+@pytest.mark.asyncio
+async def test_a_token_still_previews_and_imports_orders(client: AsyncClient, auth_headers: dict[str, Any]) -> None:
+    bearer = await _token(client, auth_headers, ["assets:write"])
+    # Unreadable columns, so no quote is looked up.
+    preview = await client.post(
+        "/api/assets/import/preview", headers=bearer, files={"file": ("orders.csv", b"a,b\n1,2\n", "text/csv")}
+    )
+    assert preview.status_code == 200, preview.text
+    wallet = await client.post("/api/asset-groups", headers=auth_headers, json={"name": "Wallet"})
+    assert wallet.status_code == 201, wallet.text
+    imported = await client.post(
+        "/api/assets/import", headers=bearer, json={"orders": [], "group_id": wallet.json()["id"]}
+    )
+    assert imported.status_code == 200, imported.text
+
+
+@pytest.mark.asyncio
+async def test_a_token_lists_an_evidence_import_without_its_record_counts(
+    client: AsyncClient,
+    auth_headers: dict[str, Any],
+    session: AsyncSession,
+    test_workspace: Workspace,
+    test_user: User,
+) -> None:
+    await _log(session, test_workspace, test_user, "asset_evidence")
+    bearer = await _token(client, auth_headers, ["transactions:read"])
+
+    [by_token] = (await client.get("/api/import-logs", headers=bearer)).json()
+    [by_session] = (await client.get("/api/import-logs", headers=auth_headers)).json()
+
+    assert by_token["evidence"] is None
+    assert by_session["evidence"] == {"observations": 0, "applications": 0, "links": 0}
