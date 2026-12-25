@@ -12938,7 +12938,7 @@ async def _sync_connection(
         # than returning the expired ORM instance after session.rollback().
         refreshed = await get_connection(session, connection_id, workspace_id)
         if refreshed is None:
-            raise ConnectionSyncValidationError("Connection not found")
+            raise ConnectionSyncValidationError("Connection not found") from exc
         # Report "rate_limited" so the caller (manual sync endpoint, UI) knows
         # no fresh data was pulled and can say so instead of a success toast.
         return refreshed, 0, "rate_limited"

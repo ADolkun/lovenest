@@ -240,8 +240,8 @@ def compute_risk_metrics(
     if len(returns) >= MIN_RATIO_OBSERVATIONS:
         daily_risk_free = (1 + risk_free_rate) ** (1 / periods_per_year) - 1
         excess_mean = fmean(returns) - daily_risk_free
-        # MIN_RATIO_OBSERVATIONS is above 2, so the block above has bound it.
-        if daily_volatility > ZERO_DEVIATION_EPSILON:  # pyrefly: ignore[unbound-name]
+        # pyrefly: ignore[unbound-name] -- MIN_RATIO_OBSERVATIONS is above 2, so the block above has bound it
+        if daily_volatility > ZERO_DEVIATION_EPSILON:
             sharpe = _finite_statistic(
                 "Sharpe ratio",
                 excess_mean / daily_volatility * scale,
