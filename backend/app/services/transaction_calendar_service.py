@@ -21,12 +21,6 @@ from app.schemas.transaction_calendar import (
     TransactionCalendarItem,
     TransactionCalendarResponse,
 )
-from app.services._query_filters import (
-    is_transfer,
-    line_category_id,
-    transfer_ids,
-    with_category_lines,
-)
 from app.services.dashboard_service import (
     _balance_at,
     _daily_balance_deltas_by_date,
@@ -37,9 +31,13 @@ from app.services.dashboard_service import (
 from app.services._query_filters import (
     line_cents,
     line_cents_after_share,
+    load_pnl_facts,
+    part_is_transfer,
+    part_pnl_direction,
     pnl_direction,
     reporting_date_col,
     reporting_date_value,
+    transfer_ids,
 )
 from app.services.admin_service import get_credit_card_accounting_mode
 from app.services.fx_rate_service import convert as fx_convert
@@ -162,6 +160,8 @@ async def get_transaction_calendar(
         primary_currency_hint=primary_currency, account_ids=requested_account_ids,
     )).items():
         balance_deltas[effect_date] = balance_deltas.get(effect_date, 0.0) + effect
+    await load_pnl_facts(session, actual_rows)
+    actual_transfers = await transfer_ids(session, [tx.id for tx in actual_rows])
     for tx in actual_rows:
         activity_date = _activity_date(tx, date_basis, accounting_mode)
         if activity_date not in days:
@@ -176,7 +176,7 @@ async def get_transaction_calendar(
             # A split row lands part by part: its transfer-like parts in the
             # transfer bucket, the rest in income or expense.
             for (category, ratio), part_amount in zip(parts, _part_amounts(tx, amount_primary)):
-                if _is_transfer_part(tx, category):
+                if part_is_transfer(tx, category):
                     transfer_delta = (
                         await _signed_balance_delta_primary(session, tx, primary_currency)
                     ) * ratio
@@ -184,7 +184,7 @@ async def get_transaction_calendar(
                     day.actual_transfer_net += transfer_delta
                     day.has_transfer = True
                 elif tx.source != "opening_balance":
-                    if pnl_direction(tx.type, category) == "income":
+                    if part_pnl_direction(tx, category) == "income":
                         day.income += part_amount
                         day.actual_income += part_amount
                         day.has_income = True
@@ -238,6 +238,8 @@ async def get_transaction_calendar(
         if nets_reimbursements
         else {}
     )
+    await load_pnl_facts(session, forecast_rows)
+    forecast_transfers = await transfer_ids(session, [tx.id for tx in forecast_rows])
     forecast_deltas: dict[date, float] = {}
     for tx in forecast_rows:
         activity_date = _activity_date(tx, date_basis, accounting_mode)
@@ -247,11 +249,12 @@ async def get_transaction_calendar(
         amount_primary = await _viewer_primary_amount(session, viewer, tx, primary_currency)
         share = reimbursed.get(tx.id, Decimal("1"))
         counted_primary = amount_primary * float(share)
+        is_transfer = tx.id in forecast_transfers
         parts = _category_parts(tx)
         ignored = bool(tx.is_ignored or (tx.category and tx.category.is_ignored))
         if not ignored and not tx.exclude_from_pnl:
             for (category, ratio), counted_part in zip(parts, _part_amounts(tx, amount_primary, share)):
-                if _is_transfer_part(tx, category):
+                if part_is_transfer(tx, category):
                     delta = (
                         await _signed_balance_delta_primary(session, tx, primary_currency)
                     ) * ratio
@@ -260,7 +263,7 @@ async def get_transaction_calendar(
                     day.has_transfer = True
                 elif not counted_primary:
                     continue
-                elif pnl_direction(tx.type, category) == "income":
+                elif part_pnl_direction(tx, category) == "income":
                     day.income += counted_part
                     day.projected_income += counted_part
                     day.has_income = True
@@ -435,8 +438,6 @@ async def _net_reimbursements(
     """
     from app.services.reimbursement_netting import reimbursement_offset_parts
 
-    from app.services._query_filters import money_back_ids
-
     extra_filters = [Transaction.date <= app_today()]
     touched: set[date] = set()
     parts = await reimbursement_offset_parts(
@@ -453,18 +454,16 @@ async def _net_reimbursements(
     # A money-back credit sits in the expense bucket, negated (#1177), so
     # what comes off it comes off there with the sign turned, as on the
     # dashboard (owner_split_offset).
-    money_back = await money_back_ids(
-        session, [part.category_id for part in parts if part.type == part.row_type == "credit"]
-    )
     for part in parts:
-        day = days.get(_as_date(part.label))
+        labelled = _as_date(part.label)
+        day = days.get(labelled) if labelled else None
         if day is None:
             continue
         amount = float(part.amount)
         if part.type != "credit":
             day.expense -= amount
             day.actual_expense -= amount
-        elif part.row_type == "credit" and part.category_id in money_back:
+        elif part.row_type == "credit" and part.money_back:
             day.expense += amount
             day.actual_expense += amount
         else:
@@ -490,12 +489,12 @@ def _category_parts(tx: Transaction) -> list[tuple[Optional[Category], float]]:
     one per category line for a row split across categories."""
     total = abs(float(tx.amount or 0))
     if not tx.has_category_lines or not tx.category_lines or not total:
-        return [(tx.category_id, 1.0)]
+        return [(tx.category, 1.0)]
     # A line cannot be saved in an ignored category, but the category can be
     # ignored while the split is being saved; leave that part out, as the
     # shared P/L filters do.
     return [
-        (line.category_id, float(line.amount) / total)
+        (line.category, float(line.amount) / total)
         for line in tx.category_lines
         if not (line.category and line.category.is_ignored)
     ]
@@ -533,19 +532,6 @@ def _part_amounts(tx: Transaction, amount: float, share: Decimal = Decimal("1"))
     ]
 
 
-def _is_transfer_part(tx: Transaction, category: Optional[Category]) -> bool:
-    """Whether one part of the row moves money between two accounts.
-
-    The same rule as `_query_filters.is_transfer`: a linked pair leg or a
-    transfer category. `source == "transfer"` alone is not one. A transfer is
-    always written as two legs, so a `source` row with no pair is a leg whose
-    pair was unlinked or whose other side was deleted, and the profit and loss
-    figures count it as income or expense. Badging it as a transfer here would
-    make the calendar disagree with the totals of the same screen.
-    """
-    return bool(tx.transfer_pair_id) or bool(category and category.treat_as_transfer)
-
-
 def _all_parts_are_transfers(
     parts: Sequence[tuple[Optional[Category], float]],
 ) -> bool:
@@ -558,19 +544,6 @@ def _all_parts_are_transfers(
     return bool(parts) and all(
         bool(category and category.treat_as_transfer) for category, _ in parts
     )
-    return {(tx_id, category_id) for tx_id, category_id in result.all()}
-
-
-def _is_transfer_item(tx: Transaction, parts: list[tuple[Optional[Category], float]]) -> bool:
-    """Whether the row itself is badged as a transfer.
-
-    A linked pair leg is a transfer on its own, and so is a split whose every
-    counted part sits in a transfer category. A row with a transfer part and
-    an expense part is not a transfer row: it simply lands part by part in the
-    day's buckets. `source == "transfer"` without a pair is not enough, since
-    the totals count that row as income or expense (issue #993).
-    """
-    return bool(tx.transfer_pair_id) or _all_parts_are_transfers(parts)
 
 
 def _activity_date(
