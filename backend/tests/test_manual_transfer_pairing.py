@@ -19,6 +19,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
+from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,6 +27,8 @@ from app.core.app_clock import app_today
 from app.models.account import Account
 from app.models.reconciliation import ReconciliationSuggestion
 from app.models.transaction import Transaction
+from app.models.user import User
+from app.models.workspace import Workspace
 
 #: A pair needs both legs to say it is one transfer (`_has_transfer_evidence`):
 #: the same provider word and the same reference.
@@ -134,8 +137,8 @@ async def test_second_manual_leg_pairs_with_the_first(
     ],
 )
 async def test_hand_typed_legs_pair_only_on_a_shared_reference(
-    client, auth_headers, session: AsyncSession, test_user, test_workspace,
-    debit_text: str, credit_text: str, paired: bool,
+    client: AsyncClient, auth_headers: dict[str, str], session: AsyncSession, test_user: User,
+    test_workspace: Workspace, debit_text: str, credit_text: str, paired: bool,
 ) -> None:
     checking = await _account(session, test_user.id, test_workspace.id, "Checking")
     savings = await _account(session, test_user.id, test_workspace.id, "Savings")
