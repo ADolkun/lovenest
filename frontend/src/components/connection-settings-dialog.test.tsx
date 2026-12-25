@@ -210,6 +210,14 @@ describe('ConnectionSettingsDialog account approval', () => {
     expect(toast.success).not.toHaveBeenCalled()
   })
 
+  it('asks for a reconnect, not a retry, when the sign-in has expired', async () => {
+    api.listProviderAccounts.mockRejectedValue(Object.assign(new Error('expired'), { isAxiosError: true, response: { status: 410 } }))
+    renderDialog()
+
+    expect(await screen.findByText(t('accounts.connectionStatus.error'))).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: t('common.retry') })).not.toBeInTheDocument()
+  })
+
   it('confirms the save when the approval sync refreshed', async () => {
     api.sync.mockResolvedValue({ ...approving(), merged_count: 0, sync_outcome: 'refreshed' })
     const { user } = renderDialog()

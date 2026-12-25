@@ -1161,6 +1161,11 @@ describe('TransactionDialog scroll region gutter (#458)', () => {
     const region = renderWithScrollbar(11)
     expect(region.style.getPropertyValue('--scrollbar-w')).toBe('11px')
   })
+
+  it('reaches only as far as the padding the dialog has at each width', () => {
+    // The dialog pads 16px on a phone and 24px from sm up.
+    expect(renderWithScrollbar(0)).toHaveClass('-me-4', 'sm:-me-6')
+  })
 })
 
 /** Shows the flag state a mounted list query holds, as a page would. */

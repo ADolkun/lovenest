@@ -87,7 +87,7 @@ export function WalletTotal({
   const known = priced > 0 || (!assetsError && assets.length === 0)
 
   return (
-    <div className="flex shrink-0 flex-col items-end">
+    <div className="flex shrink-0 flex-col items-end max-sm:me-auto max-sm:items-start">
       <span className="text-sm font-bold tabular-nums text-foreground">
         {known ? mask(formatCurrency(total, currency, locale)) : '—'}
       </span>
