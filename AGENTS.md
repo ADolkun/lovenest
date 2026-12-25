@@ -127,6 +127,8 @@ A line you add must also pass ruff's `ALL`, pyrefly's `strict` preset and the ru
 
 Python files only this fork has are also formatted at 120 columns (`uv run --locked --project tools ruff format <file>`; `tools/checks/format.sh` checks them). Upstream's files keep their layout, and so do migrations up to 193: those up to 140 have run, and 141 to 193 are upstream's under this repository's numbers. Old lines of files only this fork has, those migrations apart, meet the same rules, except the size rules in `.standards/rules.toml`. An `[[off]]` in `.standards.toml` names each other exception, with its reason.
 
+Shell scripts only this fork has are linted and formatted by `tools/checks/shell.sh`.
+
 Before a PR, run the smallest relevant check and report it clearly:
 
 ```bash
