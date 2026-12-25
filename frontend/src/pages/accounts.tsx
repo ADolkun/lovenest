@@ -4,7 +4,7 @@ import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { formatAccountMask, getAccountLabel, getAccountName } from '@/lib/account-utils'
 import { getConnectionName } from '@/lib/connection-utils'
 import {
-  BUSY_CODES,
+  isSyncBusy,
   isSyncGatewayTimeout,
   SYNC_FAILURE_MESSAGE_KEY,
   syncFailureAction,
@@ -352,7 +352,7 @@ export default function AccountsPage() {
           detail && typeof detail === 'object' && 'code' in detail
             ? (detail as { code?: unknown }).code
             : undefined
-        if (typeof detailCode === 'string' && BUSY_CODES.has(detailCode)) {
+        if (isSyncBusy(err)) {
           toast.warning(t('accounts.connectionBusy'))
           return
         }
