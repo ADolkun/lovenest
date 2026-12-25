@@ -817,7 +817,8 @@ async def get_summary(
         )
     )
     primary_row = primary_result.one()
-    if primary_row[0] is not None or primary_row[1] is not None:
+    any_stamped = primary_row[0] is not None or primary_row[1] is not None
+    if any_stamped:
         monthly_income_primary = float(primary_row[0] or 0)
         monthly_expenses_primary = (
             abs(float(primary_row[1] or 0)) - abs(float(primary_row[2] or 0))
@@ -833,8 +834,9 @@ async def get_summary(
             use_effective_date=accounting_mode == "accrual",
             primary_currency=primary_currency,
             workspace_id=workspace_id,
-            # The sum above leaves out rows with no stamp.
-            stamped_members_only=True,
+            # The sum above leaves out rows with no stamp; the native sums
+            # it falls back to hold every row.
+            stamped_members_only=any_stamped,
         )
         monthly_income_primary -= own_offset_inc_pri
         monthly_expenses_primary -= own_offset_exp_pri
