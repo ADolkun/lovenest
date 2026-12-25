@@ -130,6 +130,8 @@ fail_under = 60
 python-version = "3.14"
 # Without this any `# type: ignore[x]` hides every pyrefly error on its line.
 enabled-ignores = ["pyrefly"]
+# The type errors of upstream's own tests. tools/checks/pyrefly_baseline.py refuses any other file in it.
+baseline = "pyrefly-baseline.json"
 
 [tool.pyrefly.errors]
 unused-ignore = "error"

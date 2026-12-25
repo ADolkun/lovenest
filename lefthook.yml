@@ -40,6 +40,9 @@ check:
     - name: pyrefly
       run: tools/checks/in.sh backend pyrefly check
       fail_text: "Fix the type; an ignore names its code and gives its reason."
+    - name: pyrefly-baseline
+      run: uv run --locked --project tools python tools/checks/pyrefly_baseline.py
+      fail_text: "Fix those errors and drop their entries from backend/pyrefly-baseline.json."
     - name: alembic-chain
       run: tools/checks/in.sh backend python scripts/check_migration_chain.py
       fail_text: "Give the new migration the next number, with down_revision set to the current head."
