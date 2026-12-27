@@ -76,6 +76,9 @@ check:
     - name: doc-check
       run: uvx -p 3.14 'stack-intel[locked]@latest' doc-check
       fail_text: "Update the docs or agent files named above."
+    - name: route-check
+      run: uvx -p 3.14 'stack-intel[locked]@latest' route-check --pushed
+      fail_text: "Restore the route each lost call needs, or list the call under [[route_check.ignore]] with its reason."
     - name: stack-intel-verify
       run: uvx -p 3.14 'stack-intel[locked]@latest' verify
       fail_text: "Fix what it names; `uvx -p 3.14 'stack-intel[locked]@latest' setup` provisions a new machine."
@@ -106,7 +109,7 @@ commit-msg:
       fail_text: "Reword the message as named above, or fix the git config key standards.commit-msg-check."
 
 pre-push:
-  # `check` runs doc-check, and the generated script would run it a second time.
+  # `check` runs doc-check and route-check, and the generated script would run them a second time.
   scripts:
     stack-intel-doc-check:
       skip: true

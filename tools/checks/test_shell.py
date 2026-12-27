@@ -14,7 +14,7 @@ from typing import override
 SCRIPT = Path(__file__).resolve().parent / "shell.sh"
 UPSTREAM = ("install.sh", "docker/theirs.envsh")
 OURS = ("tools/ours.sh", "scripts/a space.sh", "frontend/entry.envsh", "extras/deep/down/ours.bash")
-LEFT_OUT = (".standards/pre-push.sh", ".lefthook/pre-push/standards.sh", "tools/notes.py")
+LEFT_OUT = (".standards/pre-push.sh", ".lefthook/pre-push/standards.sh", ".stack-intel/mcp.sh", "tools/notes.py")
 
 
 class ShellListTests(unittest.TestCase):
@@ -82,7 +82,7 @@ class ShellListTests(unittest.TestCase):
     def test_named_files_are_filtered_the_same_way(self) -> None:
         for name in OURS:
             self.write(self.root / name)
-        result = self.check(*OURS, *UPSTREAM, *LEFT_OUT[:2])
+        result = self.check(*OURS, *UPSTREAM, *LEFT_OUT[:3])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.handed_to("shfmt"), sorted(OURS))
 

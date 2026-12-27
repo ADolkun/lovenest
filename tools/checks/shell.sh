@@ -22,7 +22,8 @@ else
 fi
 grep -vxF -f "$dir/upstream" "$dir/files" >"$dir/new" || [ $? -eq 1 ]
 # .standards/ is a shared copy, checked where it comes from; .lefthook/ links to it.
-grep -E -v -e '^\.standards/' -e '^\.lefthook/' "$dir/new" >"$dir/ours" || [ $? -eq 1 ]
+# `stack-intel init` writes .stack-intel/mcp.sh as one-line commands that neither tool passes.
+grep -E -v -e '^\.standards/' -e '^\.lefthook/' -e '^\.stack-intel/mcp\.sh$' "$dir/new" >"$dir/ours" || [ $? -eq 1 ]
 if [ ! -s "$dir/ours" ]; then
   [ $# -gt 0 ] && exit 0
   echo "shell.sh: found no shell scripts of our own to check" >&2
