@@ -1494,7 +1494,11 @@
     "syncPartial": "Część kont została zaktualizowana, ale dla pozostałych osiągnięto dzienny limit banku. Zostaną ponowione później.",
     "syncTimedOut": "Przekroczono czas oczekiwania na odpowiedź synchronizacji. Może się jeszcze zakończyć w tle; odśwież za chwilę, aby sprawdzić.",
     "syncError": "Synchronizacja nie powiodła się",
+    "notUpdatedSince": "Brak aktualizacji od {{date}}",
+    "namedNotUpdatedSince": "{{name}}: brak aktualizacji od {{date}}",
     "syncFailure": {
+      "reauthorizeNamed": "Zaloguj się ponownie do {{names}} na swoim koncie SimpleFIN Bridge, a następnie zsynchronizuj.",
+      "bridgeSays": "SimpleFIN Bridge informuje: {{message}}",
       "failedAt": "Ostatnia synchronizacja nie powiodła się {{when}}.",
       "psu_present_required": "Bank udostępnia te dane tylko wtedy, gdy korzystasz z Securo.",
       "consent_expired": "Bank wymaga ponownej autoryzacji dostępu.",

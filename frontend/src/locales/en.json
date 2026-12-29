@@ -1444,7 +1444,11 @@
     "syncPartial": "Some accounts were updated, but the bank's daily limit was reached for the others. They will be retried later.",
     "syncTimedOut": "Sync timed out waiting for a response. It may still complete in the background; refresh in a moment to check.",
     "syncError": "Sync failed",
+    "notUpdatedSince": "Not updated since {{date}}",
+    "namedNotUpdatedSince": "{{name}}: not updated since {{date}}",
     "syncFailure": {
+      "reauthorizeNamed": "Sign in to {{names}} again in your SimpleFIN Bridge account, then sync.",
+      "bridgeSays": "SimpleFIN Bridge says: {{message}}",
       "failedAt": "Last sync failed on {{when}}.",
       "psu_present_required": "The bank only shares this data while you are using Securo.",
       "consent_expired": "The bank needs you to authorize access again.",

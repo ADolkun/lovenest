@@ -1451,7 +1451,11 @@
     "syncPartial": "Algumas contas foram atualizadas, mas o limite diário do banco foi atingido para as restantes. Serão tentadas novamente mais tarde.",
     "syncTimedOut": "A sincronização excedeu o tempo limite à espera de resposta. Ainda pode terminar em segundo plano; atualize dentro de momentos para verificar.",
     "syncError": "Erro ao sincronizar",
+    "notUpdatedSince": "Sem atualização desde {{date}}",
+    "namedNotUpdatedSince": "{{name}}: sem atualização desde {{date}}",
     "syncFailure": {
+      "reauthorizeNamed": "Inicie sessão novamente em {{names}} na sua conta SimpleFIN Bridge e sincronize.",
+      "bridgeSays": "O SimpleFIN Bridge indica: {{message}}",
       "failedAt": "A última sincronização falhou em {{when}}.",
       "psu_present_required": "O banco só disponibiliza estes dados enquanto está a usar o Securo.",
       "consent_expired": "O banco precisa que autorize novamente o acesso.",

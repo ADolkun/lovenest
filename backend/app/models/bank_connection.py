@@ -60,6 +60,14 @@ class BankConnection(Base):
     )
 
     @property
+    def last_data_at(self) -> datetime | None:
+        """When a sync last brought data in, although `last_sync_at` waits for one without errors."""
+        try:
+            return datetime.fromisoformat((self.settings or {})[LAST_DATA_AT_KEY])
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    @property
     def last_sync_failure(self) -> Optional[dict]:
         """Why the last sync failed, until a sync succeeds (issue #1405).
 
@@ -84,6 +92,7 @@ class BankConnection(Base):
 
 # Key in BankConnection.settings holding the last sync failure, and its codes.
 LAST_SYNC_FAILURE_KEY = "last_sync_failure"
+LAST_DATA_AT_KEY = "last_data_at"
 SYNC_FAILURE_CODES = (
     "psu_present_required",
     "consent_expired",

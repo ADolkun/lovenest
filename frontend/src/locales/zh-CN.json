@@ -1444,7 +1444,11 @@
     "syncPartial": "部分账户已更新，其余账户已达到银行每日上限，稍后将自动重试。",
     "syncTimedOut": "同步等待响应超时，但可能仍在后台完成，请稍后刷新查看。",
     "syncError": "同步失败",
+    "notUpdatedSince": "自 {{date}} 起未更新",
+    "namedNotUpdatedSince": "{{name}}：自 {{date}} 起未更新",
     "syncFailure": {
+      "reauthorizeNamed": "请在 SimpleFIN Bridge 账户中重新登录 {{names}}，然后同步。",
+      "bridgeSays": "SimpleFIN Bridge 提示：{{message}}",
       "failedAt": "上次同步失败于 {{when}}。",
       "psu_present_required": "该银行仅在您使用 Securo 时才允许获取此数据。",
       "consent_expired": "银行需要您重新授权访问。",

@@ -1445,7 +1445,11 @@
     "syncPartial": "Sommige rekeningen zijn bijgewerkt, maar voor de andere is het dagelijkse banklimiet bereikt. Die worden later opnieuw geprobeerd.",
     "syncTimedOut": "De synchronisatie kreeg geen tijdige reactie. Mogelijk wordt deze op de achtergrond nog afgerond; ververs over een moment om te controleren.",
     "syncError": "Synchronisatie mislukt",
+    "notUpdatedSince": "Niet bijgewerkt sinds {{date}}",
+    "namedNotUpdatedSince": "{{name}}: niet bijgewerkt sinds {{date}}",
     "syncFailure": {
+      "reauthorizeNamed": "Log opnieuw in bij {{names}} in je SimpleFIN Bridge-account en synchroniseer daarna.",
+      "bridgeSays": "SimpleFIN Bridge meldt: {{message}}",
       "failedAt": "Laatste synchronisatie mislukt op {{when}}.",
       "psu_present_required": "De bank deelt deze gegevens alleen terwijl je Securo gebruikt.",
       "consent_expired": "De bank vraagt je de toegang opnieuw te autoriseren.",

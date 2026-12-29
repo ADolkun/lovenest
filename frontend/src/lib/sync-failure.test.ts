@@ -1,6 +1,7 @@
 import { AxiosError, AxiosHeaders } from 'axios'
 import { describe, expect, it } from 'vitest'
-import { isSyncGatewayTimeout, syncFailureCodeFromResponse } from './sync-failure'
+import type { TFunction } from 'i18next'
+import { isSyncGatewayTimeout, syncFailureCodeFromResponse, syncFailureText } from './sync-failure'
 
 function axiosError(status?: number, data: unknown = {}): AxiosError {
   const config = { headers: new AxiosHeaders() }
@@ -50,5 +51,21 @@ describe('syncFailureCodeFromResponse', () => {
     expect(syncFailureCodeFromResponse(409, { code: 'unknown_code' })).toBe('provider_error')
     expect(syncFailureCodeFromResponse(409, 'Connection was disconnected')).toBeNull()
     expect(syncFailureCodeFromResponse(500, 'Sync failed')).toBe('provider_error')
+  })
+})
+
+describe('syncFailureText', () => {
+  const code = 'reauthorize_at_provider'
+  const t = ((key: string, values?: object) => [key, ...Object.values(values ?? {})].join('|')) as unknown as TFunction
+  const named = 'accounts.syncFailure.reauthorizeNamed|Northwind Bank, Holiday card'
+  const said = 'accounts.syncFailure.bridgeSays|Sign in again'
+
+  it('names the banks, adds the words of the provider for the rest, and falls back when it has neither', () => {
+    const names = ['Northwind Bank', 'Holiday card']
+
+    expect(syncFailureText(t, { code, names, message: null })).toBe(named)
+    expect(syncFailureText(t, { code, names: [], message: 'Sign in again' })).toBe(said)
+    expect(syncFailureText(t, { code, names, message: 'Sign in again' })).toBe(`${named} ${said}`)
+    expect(syncFailureText(t, { code })).toBe('accounts.syncFailure.reauthorize_at_provider')
   })
 })

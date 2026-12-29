@@ -1,3 +1,4 @@
+import { syncFailureText } from '@/lib/sync-failure'
 import type { TFunction } from 'i18next'
 import { ArchiveX, CalendarClock, CalendarX, CalendarX2, Flag, Gauge, HandCoins, Link2, PiggyBank, ReceiptText, Repeat, Sparkles, Unplug, Users, type LucideIcon } from 'lucide-react'
 import { forwardArrow } from '@/lib/format'
@@ -53,7 +54,9 @@ export function describeNotification(
         detail:
           item.data.code === 'rate_limited'
             ? t('notifications.connection.rateLimited')
-            : t(`accounts.syncFailure.${item.data.code}`),
+            : item.data.code === 'reauthorize_at_provider'
+              ? syncFailureText(t, item.data)
+              : t(`accounts.syncFailure.${item.data.code}`),
       }
     case 'recurring_failed':
       return {

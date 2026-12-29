@@ -47,7 +47,7 @@ from app.models.asset_contribution import AssetContribution
 from app.models.asset_group import AssetGroup
 from app.models.asset_transaction import AssetTransaction
 from app.models.asset_value import AssetValue, latest_value_first, reported_values
-from app.models.bank_connection import LAST_SYNC_FAILURE_KEY, BankConnection
+from app.models.bank_connection import LAST_DATA_AT_KEY, LAST_SYNC_FAILURE_KEY, BankConnection
 from app.models.account import Account
 from app.models.account_card import AccountCard
 from app.models.account_connection_link import AccountConnectionLink
@@ -124,6 +124,7 @@ from app.providers.market_price import MarketPriceRateLimitedError, get_market_p
 from app.schemas.asset import MarketSymbolQuote
 from app.schemas.bank_connection import ProviderAccountRead
 from app.services.provider_settings import ensure_account_unchanged, resolve_settings
+from app.services.bank_reauth import reauth_notice
 from app.services import asset_service
 from app.services import asset_transaction_service
 from app.services import oauth_state
@@ -12896,7 +12897,10 @@ async def _sync_connection(
         presence_required = getattr(provider, "presence_required_account_ids", None)
         if failure is None and isinstance(presence_required, set) and presence_required:
             failure = _sync_failure("psu_present_required", "partial")
+        if new_tx_ids or complete_feed_account_ids:
+            connection.settings = {**(connection.settings or {}), LAST_DATA_AT_KEY: datetime.now(UTC).isoformat()}
         action_required_warnings = getattr(provider, "action_required_warnings", None)
+        reauth = None
         if isinstance(action_required_warnings, list) and action_required_warnings:
             logger.warning(
                 "Provider %s synced with %d user-action warning(s) for connection %s",
@@ -12904,10 +12908,12 @@ async def _sync_connection(
                 len(action_required_warnings),
                 connection.id,
             )
+            reauth = await reauth_notice(session, connection, provider, provider_accounts, action_required_warnings)
+        if reauth is not None:
             connection.status = "error"
             # The access URL is still good: the bank is reauthorized at the
             # bridge, and a new setup token would only fail as already used.
-            failure = _sync_failure("reauthorize_at_provider", "action_required")
+            failure = {**_sync_failure("reauthorize_at_provider", "action_required"), **reauth}
         elif incomplete_balances:
             connection.status = "sync_error"
         else:

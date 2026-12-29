@@ -2,7 +2,8 @@
 
 A failed sync leaves a stable code (psu_present_required, consent_expired,
 rate_limited, provider_error), the time and a detail with no provider text,
-for every provider and for manual and scheduled syncs alike. The next sync
+for every provider and for manual and scheduled syncs alike; only a bank to
+sign in to again also keeps the names, or the provider's words. The next sync
 that reads data clears it, and so does a reconnect.
 """
 
@@ -241,4 +242,5 @@ async def test_a_bank_to_reauthorize_at_the_bridge_is_not_an_expired_consent(
     failure = BankConnectionRead.model_validate(conn).last_sync_failure
     assert failure is not None
     assert failure.code == "reauthorize_at_provider"
-    assert "Jane" not in str(conn.settings)
+    # The one failure that keeps the provider's words: nothing else here says which bank.
+    assert (failure.names, failure.message) == ([], "Jane Doe's bank")

@@ -150,3 +150,16 @@ describe('account-detail reserved balances (ADR 0022)', () => {
     expect(screen.queryByText(i18n.t('accounts.reservedBalances'))).not.toBeInTheDocument()
   })
 })
+
+describe('account-detail stale data', () => {
+  it('says since when the account has not been updated', async () => {
+    renderPage({
+      ...base,
+      connection_links: [{ status: 'active', last_synced_at: '2026-01-05T12:00:00Z' }],
+    } as ReservedAccountFixture)
+
+    expect(await screen.findByTestId('stale-data')).toHaveTextContent(
+      i18n.t('accounts.notUpdatedSince', { date: 'Jan 5, 2026' }),
+    )
+  })
+})
