@@ -52,7 +52,12 @@ async def reauth_notice(
         if allowed is None or external_id in allowed
     ]
     # A stored bank the listing left out, its only account closed, is not an unknown one.
-    known = {*conn_ids.values(), *bank_names, *(account.conn_id for account in tracked if account.conn_id)}
+    known = {
+        *conn_ids.values(),
+        *bank_names,
+        *getattr(provider, "known_logins", ()),
+        *(account.conn_id for account in tracked if account.conn_id),
+    }
 
     names: list[str] = []
     messages: list[str] = []

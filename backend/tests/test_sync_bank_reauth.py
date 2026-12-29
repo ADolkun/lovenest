@@ -443,7 +443,11 @@ async def test_a_closed_account_at_the_broken_bank_does_not_flag_the_connection(
     await session.commit()
     bridge.unlisted = unlisted
     bridge.errors = [{"code": "con.auth", "conn_id": _told(_BROKEN_BANK), "msg": _BRIDGE_TEXT}]
+    links_before = await _link_times(session)
 
     connection = await _sync(session, bridge, connection)
 
     assert connection.last_sync_failure is None
+    assert (await _link_times(session))["acc-contoso"] != links_before["acc-contoso"]
+    assert connection.settings is not None
+    assert connection.settings["account_balance_observations"]["acc-contoso"]["coverage"] == "complete"
