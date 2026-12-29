@@ -354,6 +354,27 @@ describe('AccountsPage last sync failure', () => {
     expect(api.sync).toHaveBeenCalledWith('conn-psu')
   })
 
+  it('shows when data last came in, with the bank to sign in to beside it', async () => {
+    api.connectionsList.mockResolvedValue([
+      makeConnection({
+        status: 'error',
+        last_sync_at: '2026-10-02T09:00:00Z',
+        last_data_at: '2026-11-18T09:30:00Z',
+        last_sync_failure: {
+          code: 'reauthorize_at_provider', at: '2026-11-18T09:30:00Z', detail: null, names: ['Northwind Bank'],
+        },
+      }),
+    ])
+    renderWithProviders(<AccountsPage />, { route: '/accounts' })
+
+    const line = await screen.findByTestId('sync-failure')
+    expect(line).toHaveTextContent(t('accounts.syncFailure.reauthorizeNamed', { names: 'Northwind Bank' }))
+    expect(line).not.toHaveTextContent(new Date('2026-11-18T09:30:00Z').toLocaleString('en-US'))
+    expect(screen.getByText(new RegExp(t('accounts.lastSync')))).toHaveTextContent(
+      new Date('2026-11-18T09:30:00Z').toLocaleString('en-US'),
+    )
+  })
+
   it('leaves an error to the failure line instead of repeating it in a note', async () => {
     api.connectionsList.mockResolvedValue([
       makeConnection({

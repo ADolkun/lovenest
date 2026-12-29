@@ -1970,3 +1970,30 @@ describe('Dashboard month outflows card', () => {
     expect(within(card).getByText('+$65.14')).not.toHaveClass('text-rose-500')
   })
 })
+
+describe('Dashboard stale accounts', () => {
+  it('names an account whose data is old, with its date, and leaves a current one out', async () => {
+    api.accounts.list.mockResolvedValue([
+      account({
+        id: 'old',
+        name: 'Holiday card',
+        connection_links: [{ status: 'active', last_synced_at: '2026-01-05T12:00:00Z' }] as Account['connection_links'],
+      }),
+      account({
+        id: 'current',
+        name: 'Everyday checking',
+        connection_links: [{ status: 'active', last_synced_at: new Date().toISOString() }] as Account['connection_links'],
+      }),
+    ])
+
+    renderWithProviders(
+      <TooltipProvider delayDuration={0}>
+        <DashboardPage />
+      </TooltipProvider>,
+    )
+
+    const note = await screen.findByTestId('stale-data')
+    expect(note).toHaveTextContent(t('accounts.namedNotUpdatedSince', { name: 'Holiday card', date: 'Jan 5, 2026' }))
+    expect(note).not.toHaveTextContent('Everyday checking')
+  })
+})

@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.app_clock import app_today
 from app.models.account import Account
+from app.models.account_connection_link import AccountConnectionLink
 from app.models.asset import Asset
 from app.models.asset_group import AssetGroup
 from app.models.asset_value import AssetValue, latest_value_first, reported_values
@@ -102,6 +103,33 @@ def _reconcile(detail: BalanceExplanation, *, scope_matches: bool) -> None:
         reasons.append("balance_difference")
 
 
+async def _last_successful_sync(
+    session: AsyncSession,
+    connection: BankConnection,
+    account: Account | None,
+) -> datetime | None:
+    """A SimpleFIN account's own checkpoint, since the connection's also waits for the other banks behind it."""
+    if connection.provider == "simplefin" and account is not None:
+        own = await session.execute(
+            select(AccountConnectionLink.last_synced_at).where(
+                AccountConnectionLink.connection_id == connection.id,
+                AccountConnectionLink.account_id == account.id,
+                AccountConnectionLink.status == "active",
+            ),
+        )
+        if link := own.first():
+            return link[0]
+    return connection.last_sync_at
+
+
+def _refresh_status(connection: BankConnection, account: Account | None) -> str:
+    """One bank's lapsed sign-in is not a failed refresh of the other banks' accounts."""
+    concerned = (connection.last_sync_failure or {}).get("external_ids")
+    if connection.status == "error" and account is not None and concerned is not None:
+        return "error" if account.external_id in concerned else "active"
+    return connection.status or "unknown"
+
+
 async def explain_balance(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -145,8 +173,8 @@ async def explain_balance(
         snapshot = {}
         detail.reason_codes.append("account_observation_changed")
     if connection is not None:
-        detail.refresh_status = connection.status or "unknown"
-        detail.last_successful_sync_at = _timestamp(connection.last_sync_at)
+        detail.refresh_status = _refresh_status(connection, account)
+        detail.last_successful_sync_at = _timestamp(await _last_successful_sync(session, connection, account))
         detail.refresh_observed_at = _timestamp(refresh.get("observed_at"))
         count = refresh.get("unreadable_count")
         detail.unreadable_count = count if type(count) is int and count >= 0 else None

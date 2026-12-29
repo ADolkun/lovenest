@@ -30,3 +30,4 @@ The fork also enforces two things upstream's records call unchecked: ruff refuse
 - [0012 A reimbursement is booked against the expense it repays](0012-a-reimbursement-is-booked-against-the-expense-it-repays.md)
 - [0013 A wallet's balances are read from the chain](0013-a-wallet-is-read-from-the-chain.md)
 - [0014 Trades can be typed on a synced holding](0014-trades-can-be-typed-on-a-synced-holding.md)
+- [0015 A lapsed sign-in is recorded with the provider's words](0015-a-lapsed-sign-in-keeps-the-providers-words.md)

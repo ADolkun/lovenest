@@ -1445,7 +1445,11 @@
     "syncPartial": "Einige Konten wurden aktualisiert, für die übrigen wurde jedoch das tägliche Banklimit erreicht. Sie werden später erneut versucht.",
     "syncTimedOut": "Zeitüberschreitung beim Warten auf die Antwort. Die Synchronisierung wird möglicherweise im Hintergrund abgeschlossen – aktualisieren Sie die Seite gleich noch einmal.",
     "syncError": "Synchronisierung fehlgeschlagen",
+    "notUpdatedSince": "Nicht aktualisiert seit {{date}}",
+    "namedNotUpdatedSince": "{{name}}: nicht aktualisiert seit {{date}}",
     "syncFailure": {
+      "reauthorizeNamed": "Melden Sie sich in Ihrem SimpleFIN-Bridge-Konto erneut bei {{names}} an und synchronisieren Sie dann.",
+      "bridgeSays": "SimpleFIN Bridge meldet: {{message}}",
       "failedAt": "Letzte Synchronisierung am {{when}} fehlgeschlagen.",
       "psu_present_required": "Die Bank gibt diese Daten nur frei, während Sie Securo verwenden.",
       "consent_expired": "Die Bank verlangt, dass Sie den Zugriff erneut autorisieren.",

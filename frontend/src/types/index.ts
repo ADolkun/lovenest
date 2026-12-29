@@ -348,6 +348,7 @@ export interface AccountConnectionLink {
   is_primary_feed: boolean
   status: AccountConnectionLinkStatus
   last_synced_at?: string | null
+  last_data_at?: string | null
   created_at: string
   account_name?: string | null
   account_masked_number?: string | null
@@ -370,6 +371,8 @@ export interface BankConnection {
   settings: ConnectionSettings | null
   pending_account_count: number
   last_sync_at: string | null
+  /** When data last came in, even from a sync where one bank failed. */
+  last_data_at?: string | null
   /** Why the last sync failed, until a sync succeeds. */
   last_sync_failure?: SyncFailure | null
   last_sync_error_account_id: string | null
@@ -395,6 +398,10 @@ export interface SyncFailure {
   code: SyncFailureCode
   at: string
   detail: string | null
+  /** For `reauthorize_at_provider`: the banks or accounts the provider points at. */
+  names?: string[]
+  /** For `reauthorize_at_provider`: the provider's words where it points at none. */
+  message?: string | null
 }
 
 export interface ConnectionSettings {
@@ -3873,6 +3880,8 @@ export type AppNotification = {
         connection_id: string
         plugin_id?: string
         code: 'consent_expired' | 'psu_present_required' | 'reauthorize_at_provider' | 'provider_error' | 'rate_limited'
+        names?: string[]
+        message?: string | null
       }
     }
   | { kind: 'recurring_failed'; data: { recurring_id: string; name: string; date: string } }

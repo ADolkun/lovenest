@@ -33,6 +33,7 @@ import httpx
 from app.agents.services.crypto import decrypt, encrypt
 from app.core.config import Settings
 from app.providers.favicon import favicon_url_for
+from app.providers.simplefin_errors import concerns, spares
 from app.providers.base import (
     AccountData,
     BankProvider,
@@ -343,6 +344,11 @@ class SimpleFinProvider(BankProvider):
         # Missing source freshness withholds coverage without freezing cursors.
         self.incomplete_account_ids: set[str] = set()
         self._transaction_coverage: dict[str, TransactionCoverage] = {}
+        # What the last account listing said: each account's bank login, and that bank's name.
+        self.account_conn_ids: dict[str, str] = {}
+        self.connection_names: dict[str, str] = {}
+        # The listing's `errlist`: a read filtered to one account may leave an entry out.
+        self._listed_errors: list[dict[str, object]] = []
 
     @property
     def transaction_coverage(self) -> dict[str, TransactionCoverage]:
@@ -468,11 +474,13 @@ class SimpleFinProvider(BankProvider):
         # A multi-institution bridge can carry a con.auth warning for one
         # institution while still returning usable accounts from the others;
         # in that case keep the claim moving instead of failing it outright.
-        _surface_errors(
+        warnings = _surface_errors(
             payload.get("errlist") or [],
             context="claim",
             has_usable_data=bool(payload.get("accounts") or []),
         )
+        self.action_required_warnings.extend(warnings)
+        self._note_listing(payload)
         institution_name, accounts = self._parse_accounts(payload)
         return ConnectionData(
             external_id=self._stable_external_id(payload, claim_url),
@@ -608,12 +616,27 @@ class SimpleFinProvider(BankProvider):
                     institution_name=inst_name,
                     institution_logo_url=inst_logo,
                     balance_metadata=_balance_metadata(
-                        raw, has_errors=bool(payload.get("errlist") or payload.get("errors")),
+                        raw, has_errors=not spares(payload, account_id, str(raw.get("conn_id") or "") or None),
                     ),
                     auto_invested_balance=_positions_value(raw),
                 )
             )
         return institution_name or "SimpleFIN Connection", accounts
+
+    def _note_listing(self, payload: dict[str, object]) -> None:
+        accounts = payload.get("accounts")
+        self.account_conn_ids = {
+            str(raw["id"]): str(raw["conn_id"])
+            for raw in (accounts if isinstance(accounts, list) else [])
+            if raw.get("id") and raw.get("conn_id")
+        }
+        self.connection_names = {
+            conn_id: name for conn_id, (name, _) in self._institutions_by_conn_id(payload).items()
+        }
+        errlist = payload.get("errlist")
+        self._listed_errors = [
+            error for error in (errlist if isinstance(errlist, list) else []) if isinstance(error, dict)
+        ]
 
     async def get_accounts(self, credentials: dict) -> list[AccountData]:
         payload = await self._fetch_accounts(credentials, pending=False)
@@ -623,6 +646,7 @@ class SimpleFinProvider(BankProvider):
             has_usable_data=bool(payload.get("accounts") or []),
         )
         self.action_required_warnings.extend(warnings)
+        self._note_listing(payload)
         _, accounts = self._parse_accounts(payload)
         return accounts
 
@@ -689,7 +713,7 @@ class SimpleFinProvider(BankProvider):
                 # the bridge and the next sync picks this account back up
                 # without touching the token.
                 self.action_required_warnings.append(
-                    {"code": exc.code, "msg": str(exc)}
+                    {"code": exc.code, "msg": str(exc), "account_id": account_external_id}
                 )
                 logger.warning(
                     "SimpleFIN get_transactions: bridge refused the request "
@@ -715,7 +739,12 @@ class SimpleFinProvider(BankProvider):
             ]
             if len(matching_accounts) != 1:
                 complete = False
-            for scope in [payload, *matching_accounts]:
+            conn_id = str(matching_accounts[0].get("conn_id") or "") or None if matching_accounts else None
+            conn_id = conn_id or self.account_conn_ids.get(account_external_id)
+            listed = any(concerns(error, account_external_id, conn_id) for error in self._listed_errors)
+            if listed or not spares(payload, account_external_id, conn_id):
+                complete = False
+            for scope in matching_accounts:
                 for field in ("errlist", "errors"):
                     if field in scope and scope[field] != []:
                         complete = False

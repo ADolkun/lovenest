@@ -32,7 +32,9 @@ class ConnectionInstitutionRead(BaseModel):
 class SyncFailureRead(BaseModel):
     """Why the connection's last sync failed (issue #1405). `code` picks the
     message and the action the user is offered; `detail` is the provider's
-    own code or HTTP status, never its free text."""
+    own code or HTTP status, never its free text. A bank to sign in to again
+    also carries `names`, the banks or accounts the provider points at, and
+    `message`, its own words where it points at none."""
 
     code: Literal[
         "psu_present_required",
@@ -43,6 +45,8 @@ class SyncFailureRead(BaseModel):
     ]
     at: datetime
     detail: Optional[str] = None
+    names: list[str] = []
+    message: str | None = None
 
 
 class AccountConnectionLinkRead(BaseModel):
@@ -53,6 +57,7 @@ class AccountConnectionLinkRead(BaseModel):
     is_primary_feed: bool
     status: str
     last_synced_at: Optional[datetime] = None
+    last_data_at: datetime | None = None
     created_at: datetime
     account_name: Optional[str] = None
     account_masked_number: Optional[str] = None
@@ -78,6 +83,7 @@ class BankConnectionRead(BankConnectionBase):
     settings: Optional[dict] = None
     status: str
     last_sync_at: Optional[datetime] = None
+    last_data_at: datetime | None = None
     last_sync_error_account_id: Optional[uuid.UUID] = None
     last_sync_failure: Optional[SyncFailureRead] = None
     created_at: datetime

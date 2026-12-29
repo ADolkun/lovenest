@@ -8,8 +8,10 @@ import {
   isSyncGatewayTimeout,
   SYNC_FAILURE_MESSAGE_KEY,
   syncFailureAction,
+  syncFailureText,
   syncFailureCodeFromResponse,
 } from '@/lib/sync-failure'
+import { lastDataAt } from '@/lib/data-freshness'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useDisplayLocale, useDisplayLocaleSettled, useDateLocale } from '@/hooks/use-display-locale'
@@ -669,6 +671,7 @@ export default function AccountsPage() {
                 // sync button reads as a retry next to the reconnect action.
                 const syncLabel = conn.status === 'error' ? t('accounts.retrySync') : t('accounts.sync')
                 const syncPending = syncMutation.isPending && syncMutation.variables === conn.id
+                const lastSync = lastDataAt(conn)
                 const pendingAccounts = conn.pending_account_count
                 return (
                   <div key={conn.id} id={`connection-${conn.id}`} className="scroll-mt-6 bg-card rounded-xl border border-border shadow-sm">
@@ -704,9 +707,9 @@ export default function AccountsPage() {
                               </Badge>
                             )}
                           </div>
-                          {conn.last_sync_at && (
+                          {lastSync && (
                             <p className="text-[11px] text-muted-foreground mt-0.5">
-                              {t('accounts.lastSync')}: {new Date(conn.last_sync_at).toLocaleString(dateLocale)}
+                              {t('accounts.lastSync')}: {new Date(lastSync).toLocaleString(dateLocale)}
                             </p>
                           )}
                           {conn.last_sync_failure && conn.status !== 'disconnected' && (() => {
@@ -717,11 +720,11 @@ export default function AccountsPage() {
                                 className="text-[11px] text-amber-700 dark:text-amber-300 mt-0.5"
                                 data-testid="sync-failure"
                               >
-                                {t('accounts.syncFailure.failedAt', {
+                                {/* The other banks did sync, so this one is named beside "Last sync". */}
+                                {failure.code !== 'reauthorize_at_provider' && `${t('accounts.syncFailure.failedAt', {
                                   when: new Date(failure.at).toLocaleString(dateLocale),
-                                })}
-                                {' '}
-                                {t(SYNC_FAILURE_MESSAGE_KEY[failure.code])}
+                                })} `}
+                                {syncFailureText(t, failure)}
                                 {canWrite && action !== 'wait' && (
                                   <>
                                     {' '}

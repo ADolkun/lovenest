@@ -1,5 +1,6 @@
 import axios from 'axios'
-import type { SyncFailureCode } from '@/types'
+import type { TFunction } from 'i18next'
+import type { SyncFailure, SyncFailureCode } from '@/types'
 
 /** What the user can do about a failed sync. */
 export type SyncFailureAction = 'sync' | 'reconnect' | 'wait'
@@ -11,6 +12,18 @@ export const SYNC_FAILURE_MESSAGE_KEY: Record<SyncFailureCode, string> = {
   reauthorize_at_provider: 'accounts.syncFailure.reauthorize_at_provider',
   rate_limited: 'accounts.syncRateLimited',
   provider_error: 'accounts.syncFailure.provider_error',
+}
+
+/**
+ * The sentence for a stored failure. A bank to sign in to again is named, and where the provider
+ * named none its own words are shown.
+ */
+export function syncFailureText(t: TFunction, failure: Pick<SyncFailure, 'code' | 'names' | 'message'>): string {
+  const named = failure.names?.length
+    ? t('accounts.syncFailure.reauthorizeNamed', { names: failure.names.join(', ') })
+    : ''
+  const said = failure.message ? t('accounts.syncFailure.bridgeSays', { message: failure.message }) : ''
+  return [named, said].filter(Boolean).join(' ') || t(SYNC_FAILURE_MESSAGE_KEY[failure.code])
 }
 
 const ACTIONS: Record<SyncFailureCode, SyncFailureAction> = {

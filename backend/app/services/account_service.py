@@ -61,6 +61,7 @@ from app.services._query_filters import (
     with_category_lines,
 )
 from app.services import loan_schedule, mortgage_service
+from app.services.account_data_times import account_data_at
 from app.services.asset_service import held_on
 from app.services.transaction_semantics import credit_card_refund_filter
 from app.services.transfer_detection_service import release_transfer_partners
@@ -641,6 +642,7 @@ async def _load_active_connection_links(
                 "is_primary_feed": link.is_primary_feed,
                 "status": link.status,
                 "last_synced_at": link.last_synced_at,
+                "last_data_at": account_data_at(conn, link.external_id),
                 "created_at": link.created_at,
                 "account_name": acc.display_name or acc.name,
                 "account_masked_number": acc.masked_number,

@@ -462,6 +462,8 @@ def _connection_wanted(
     else:
         code = _connection_problem(connection)
         data = {"name": connection.display_name or connection.institution_name}
+        failure = connection.last_sync_failure or {}
+        data |= {key: failure[key] for key in ("names", "message") if failure.get(key)}
     if code is None:
         return []
     data |= {"connection_id": str(connection.id), "code": code}

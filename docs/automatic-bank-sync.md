@@ -49,7 +49,9 @@ using 45-day requests. Older or undated holds require manual review. A hold is
 retired only inside a successfully read date window, after two source observations
 at least two days apart report it absent and its source date is at least seven
 days old. Coverage requires the account and transaction list to be present, every
-row to parse, no provider warnings/errors, and a fresh source balance timestamp.
+row to parse, no provider error that may concern the account, and a fresh source
+balance timestamp. An error naming another account or another bank's login does
+not concern it; one naming neither concerns every account.
 Repeated reads of the same cached observation do not advance this lifecycle.
 A balance timestamp is only a freshness guard, not proof of cancellation.
 Missing/closed/excluded accounts and incomplete reads never establish absence.

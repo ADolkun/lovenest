@@ -93,6 +93,7 @@ import { useLayout } from '@/hooks/use-layout'
 import { usePluginWidgets } from '@/hooks/use-plugin-reports'
 import { useEntryAvailability } from '@/hooks/use-entry-availability'
 import { useLibrary } from '@/contexts/library-context'
+import { StaleDataNote } from '@/components/stale-data-note'
 
 function formatDate(dateStr: string, locale = 'pt-BR') {
   return new Date(dateStr + 'T00:00:00').toLocaleDateString(locale)
@@ -678,6 +679,8 @@ export default function DashboardPage() {
   const projectedBalance = summary?.projected_balance_primary ?? Object.values(summary?.projected_balance ?? {}).reduce((a, b) => a + Number(b), 0)
   const hasProjectedBalance = Math.abs(projectedBalance - totalBalance) >= 0.01
   const assetsValue = summary?.assets_value_primary ?? Object.values(summary?.assets_value ?? {}).reduce((a, b) => a + b, 0)
+  const staleCandidates = (accountsList ?? [])
+    .filter((account) => !activeAccountIds || activeAccountIds.includes(account.id))
   // While the summary is loading or has failed, fall back to the account list
   // so the investment row keeps showing the balance it showed before (#959).
   // The list only holds today's balances, so a past month has nothing to show.
@@ -1029,6 +1032,7 @@ export default function DashboardPage() {
                   })}
                 </div>
               )}
+              <StaleDataNote accounts={staleCandidates} named className="mt-3" />
               {/* Net of pending group shares — show only when meaningfully
                   nonzero so users without groups see the same UI as before. */}
               {summary && Math.abs(summary.pending_shares_net) >= 0.01 && (

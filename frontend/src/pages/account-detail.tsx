@@ -1,6 +1,7 @@
 import { AccountBalanceAmount, AccountBalanceBasis, BalanceDetails } from '@/components/balance-details'
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { getAccountName } from '@/lib/account-utils'
+import { StaleDataNote } from '@/components/stale-data-note'
 import { useParams, useLocation, Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useDisplayLocale, useDisplayLocaleSettled, useDateLocale } from '@/hooks/use-display-locale'
@@ -1317,6 +1318,8 @@ export default function AccountDetailPage() {
           )}
         </div>
       </div>
+
+      <StaleDataNote accounts={[account]} className="mb-4" />
 
       {account.is_closed && (
         <div className="flex items-center justify-between rounded-lg border border-border bg-muted px-4 py-3 mb-6">
