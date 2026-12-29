@@ -3013,7 +3013,10 @@ async def _apply_update_to_row(
         "is_ignored", "status", "amount", "currency", "date", "type", "account_id",
         "amount_primary", "fx_rate_used", "effective_bill_date", "exclude_from_pnl",
     }
-    if pending_financial_fields & update_data.keys() or splits_payload is not None:
+    # The edit dialog sends the whole form, so only a value that differs makes the row the person's.
+    if splits_payload is not None or any(
+        update_data[key] != getattr(tx, key) for key in pending_financial_fields & update_data.keys()
+    ):
         preserve_pending_override(tx, becoming_pending=update_data.get("status") == "pending")
     fx_keys = {"amount_primary", "fx_rate_used"}
     for key, value in update_data.items():

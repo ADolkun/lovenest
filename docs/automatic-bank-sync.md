@@ -66,7 +66,8 @@ posted return or a newer complete feed containing the hold restores only an
 ignore owned by sync. A manual financial edit (status, type, currency,
 account, FX override, bill cycle, P&L exclusion or splits; amounts and dates are
 provider-owned, see below), ignore toggle or ignore rule takes ownership away from automatic
-reconciliation. Legacy rows whose bank evidence
+reconciliation. A value sent back unchanged, as the edit dialog does on every save,
+is not an edit. Legacy rows whose bank evidence
 disagrees with their stored financial fields are left for review. Downgrading
 restores sync-owned ignores before removing audit storage; user ignores remain.
 Legitimate long holds that remain in the feed are never retired merely because of age.
