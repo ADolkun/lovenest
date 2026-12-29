@@ -23,6 +23,7 @@ import base64
 import binascii
 import logging
 import re
+from collections.abc import Collection
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Optional
@@ -33,7 +34,7 @@ import httpx
 from app.agents.services.crypto import decrypt, encrypt
 from app.core.config import Settings
 from app.providers.favicon import favicon_url_for
-from app.providers.simplefin_errors import concerns, spares
+from app.providers.simplefin_errors import concerns, logins, spares
 from app.providers.base import (
     AccountData,
     BankProvider,
@@ -347,8 +348,15 @@ class SimpleFinProvider(BankProvider):
         # What the last account listing said: each account's bank login, and that bank's name.
         self.account_conn_ids: dict[str, str] = {}
         self.connection_names: dict[str, str] = {}
+        self._listed_logins: set[str] = set()
+        # Logins the connection has stored, which a listing may leave out.
+        self.stored_conn_ids: set[str] = set()
         # The listing's `errlist`: a read filtered to one account may leave an entry out.
         self._listed_errors: list[dict[str, object]] = []
+
+    @property
+    def known_logins(self) -> set[str]:
+        return self._listed_logins | self.stored_conn_ids
 
     @property
     def transaction_coverage(self) -> dict[str, TransactionCoverage]:
@@ -586,7 +594,7 @@ class SimpleFinProvider(BankProvider):
         )
 
     @staticmethod
-    def _parse_accounts(payload: dict) -> tuple[str, list[AccountData]]:
+    def _parse_accounts(payload: dict[str, Any], known: Collection[str] = ()) -> tuple[str, list[AccountData]]:
         connections = payload.get("connections") or []
         institution_name = (
             connections[0].get("name") if connections else "SimpleFIN Connection"
@@ -616,7 +624,7 @@ class SimpleFinProvider(BankProvider):
                     institution_name=inst_name,
                     institution_logo_url=inst_logo,
                     balance_metadata=_balance_metadata(
-                        raw, has_errors=not spares(payload, account_id, str(raw.get("conn_id") or "") or None),
+                        raw, has_errors=not spares(payload, account_id, str(raw.get("conn_id") or "") or None, known),
                     ),
                     auto_invested_balance=_positions_value(raw),
                 )
@@ -633,6 +641,7 @@ class SimpleFinProvider(BankProvider):
         self.connection_names = {
             conn_id: name for conn_id, (name, _) in self._institutions_by_conn_id(payload).items()
         }
+        self._listed_logins = logins(payload)
         errlist = payload.get("errlist")
         self._listed_errors = [
             error for error in (errlist if isinstance(errlist, list) else []) if isinstance(error, dict)
@@ -647,7 +656,7 @@ class SimpleFinProvider(BankProvider):
         )
         self.action_required_warnings.extend(warnings)
         self._note_listing(payload)
-        _, accounts = self._parse_accounts(payload)
+        _, accounts = self._parse_accounts(payload, self.stored_conn_ids)
         return accounts
 
     async def get_transactions(
@@ -741,8 +750,9 @@ class SimpleFinProvider(BankProvider):
                 complete = False
             conn_id = str(matching_accounts[0].get("conn_id") or "") or None if matching_accounts else None
             conn_id = conn_id or self.account_conn_ids.get(account_external_id)
-            listed = any(concerns(error, account_external_id, conn_id) for error in self._listed_errors)
-            if listed or not spares(payload, account_external_id, conn_id):
+            known = self.known_logins
+            listed = any(concerns(error, account_external_id, conn_id, known) for error in self._listed_errors)
+            if listed or not spares(payload, account_external_id, conn_id, known):
                 complete = False
             for scope in matching_accounts:
                 for field in ("errlist", "errors"):
