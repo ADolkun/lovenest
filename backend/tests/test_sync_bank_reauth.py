@@ -82,6 +82,7 @@ class _Bridge:
         self.second_login = False
         # What a read filtered to one account repeats: its own login's errors as the real bridge does, or "all", "none".
         self.filtered_reads = "own"
+        self.listing_lines: list[str] = []
         self.rows: dict[str, list[dict[str, Any]]] = {
             "acc-contoso": [_row("hold-contoso", "-20.00", 10, pending=True)],
             "acc-northwind": [_row("hold-northwind", "-30.00", 10, pending=True)],
@@ -121,7 +122,10 @@ class _Bridge:
             own = {account[key] for account in accounts for key in ("id", "conn_id")}
             named = [(error, {error.get("conn_id"), error.get("account_id")} - {None}) for error in errors]
             errors = [error for error, names in named if self.filtered_reads == "own" and (not names or names & own)]
-        return httpx.Response(200, json={"errlist": errors, "connections": connections, "accounts": accounts})
+        reply = {"errlist": errors, "connections": connections, "accounts": accounts}
+        if not wanted and self.listing_lines:
+            reply["errors"] = self.listing_lines
+        return httpx.Response(200, json=reply)
 
 
 async def _sync(session: AsyncSession, bridge: _Bridge, connection: BankConnection) -> BankConnection:
@@ -284,6 +288,21 @@ async def test_one_broken_bank_leaves_the_other_alone(
     assert healthy > broken
     [wanted] = _connection_wanted(connection, [connection.user_id])
     assert wanted.data["names"] == ["Northwind Bank"]
+
+
+async def test_a_bare_line_only_the_listing_carries_does_not_hold_a_clean_read(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+) -> None:
+    bridge = _Bridge()
+    connection = await _connected(session, bridge, test_user, test_workspace)
+    await _break_a_bank(session, bridge, {"code": "con.auth", "conn_id": _BROKEN_BANK, "msg": _BRIDGE_TEXT})
+    bridge.listing_lines = ["Something the list does not repeat"]
+
+    await _sync(session, bridge, connection)
+
+    rows = await _rows(session)
+    assert rows["hold-contoso"].is_ignored
+    assert not rows["hold-northwind"].is_ignored
 
 
 async def test_two_logins_at_one_bank_are_each_named_and_the_rest_carry_on(
