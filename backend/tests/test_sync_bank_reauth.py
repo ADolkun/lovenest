@@ -19,6 +19,7 @@ from app.providers.simplefin import SimpleFinProvider
 from app.providers.simplefin_errors import spares
 from app.schemas.bank_connection import BankConnectionRead
 from app.services.account_service import get_accounts
+from app.services.balance_explanation_service import explain_balance
 from app.services.connection_service import handle_oauth_callback, sync_connection
 from app.services.notification_service import _connection_wanted
 from tests.test_providers_simplefin import _patched_client
@@ -253,6 +254,14 @@ async def test_one_broken_bank_leaves_the_other_alone(
     links = await _link_times(session)
     assert links["acc-northwind"] == links_before["acc-northwind"]
     assert links["acc-contoso"] != links_before["acc-contoso"]
+    synced = {}
+    for account in await session.scalars(select(Account)):
+        detail = await explain_balance(session, account.workspace_id, account=account, connection=connection)
+        synced[account.external_id] = detail.last_successful_sync_at
+    healthy, broken = synced["acc-contoso"], synced["acc-northwind"]
+    assert healthy is not None
+    assert broken is not None
+    assert healthy > broken
     [wanted] = _connection_wanted(connection, [connection.user_id])
     assert wanted.data["names"] == ["Northwind Bank"]
 
