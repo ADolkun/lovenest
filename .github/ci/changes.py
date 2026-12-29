@@ -40,6 +40,8 @@ def changed_jobs():
                 backend = True
             elif path.startswith(b"frontend/"):
                 frontend = True
+                # Some backend tests read these fixtures.
+                backend |= path.startswith(b"frontend/src/test/fixtures/")
             elif path.startswith(b"charts/securo/"):
                 helm = True
             elif path in PROSE or (path.startswith(b"docs/") and path.endswith(b".md")):

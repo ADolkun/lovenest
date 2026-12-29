@@ -146,7 +146,7 @@ from app.services._query_filters import (
     with_category_lines,
     member_shares,
 )
-from app.services.pending_transaction_service import preserve_pending_override
+from app.services.pending_transaction_service import changes_splits, preserve_pending_override
 from app.services.recurring_transaction_service import _advance_date
 from app.services.transfer_detection_service import _has_transfer_evidence
 
@@ -3013,7 +3013,10 @@ async def _apply_update_to_row(
         "is_ignored", "status", "amount", "currency", "date", "type", "account_id",
         "amount_primary", "fx_rate_used", "effective_bill_date", "exclude_from_pnl",
     }
-    if pending_financial_fields & update_data.keys() or splits_payload is not None:
+    # The edit dialog sends the whole form, so only a value that differs makes the row the person's.
+    if any(update_data[key] != getattr(tx, key) for key in pending_financial_fields & update_data.keys()) or (
+        splits_payload is not None and await changes_splits(session, tx.id, splits_payload)
+    ):
         preserve_pending_override(tx, becoming_pending=update_data.get("status") == "pending")
     fx_keys = {"amount_primary", "fx_rate_used"}
     for key, value in update_data.items():
@@ -3432,6 +3435,9 @@ async def update_transaction(
     update_data.pop("category_lines", None)
     payback_payload = data.payback if "payback" in update_data else None
     update_data.pop("payback", None)
+    # The dialog sends category parts and a payback only when they were edited.
+    if lines_payload is not None or payback_payload is not None:
+        preserve_pending_override(transaction)
     _normalize_flag_update(transaction, update_data)
     _check_category_lines_update(transaction, update_data, lines_payload)
 

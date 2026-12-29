@@ -1404,7 +1404,7 @@ function TransactionForm({
               category_id: categoryId || null,
               payee_id: payeeId || null,
               notes: notes.trim() || null,
-              is_ignored: isIgnored,
+              // The ignore button saves itself: a dialog opened before a sync must not undo what the sync did.
               ...pnlExclusionPayload,
               ...overridePayload,
               ...splitsPayload,
