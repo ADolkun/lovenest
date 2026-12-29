@@ -27,6 +27,7 @@ from tests.test_sync_rate_limit import _sync_patches
 
 _HEALTHY_BANK = "CON-contoso"
 _BROKEN_BANK = "CON-northwind"
+_SECOND_LOGIN = "CON-northwind-sam"
 _SETUP_TOKEN = base64.b64encode(b"https://bridge.example/claim").decode()
 _BRIDGE_TEXT = "Connection to Northwind Bank may need attention. Auth required"
 
@@ -78,6 +79,7 @@ class _Bridge:
         self.errors: list[dict[str, str]] = []
         self.balance_age = {"acc-contoso": 0, "acc-northwind": 0}
         self.unlisted: set[str] = set()
+        self.second_login = False
         self.rows: dict[str, list[dict[str, Any]]] = {
             "acc-contoso": [_row("hold-contoso", "-20.00", 10, pending=True)],
             "acc-northwind": [_row("hold-northwind", "-30.00", 10, pending=True)],
@@ -94,12 +96,13 @@ class _Bridge:
                 "conn_id": bank,
                 "currency": "USD",
                 "balance": "100.00",
-                "balance-date": _stamp(self.balance_age[account_id]),
-                "transactions": self.rows[account_id],
+                "balance-date": _stamp(self.balance_age.get(account_id, 0)),
+                "transactions": self.rows.get(account_id, []),
             }
             for account_id, name, bank in (
                 ("acc-contoso", "Everyday Checking", _HEALTHY_BANK),
                 ("acc-northwind", "Travel Card", _BROKEN_BANK),
+                *((("acc-sam", "Holiday Card", _SECOND_LOGIN),) if self.second_login else ()),
             )
             if account_id not in self.unlisted and (not wanted or account_id in wanted)
         ]
@@ -109,6 +112,8 @@ class _Bridge:
         ]
         if "acc-northwind" in self.unlisted:
             connections.pop()
+        if self.second_login:
+            connections.append({"conn_id": _SECOND_LOGIN, "name": "Northwind Bank  Sam"})
         errors = self.errors
         if wanted:
             # As the real bridge does: a read filtered to one account leaves out the other logins' errors.
@@ -275,6 +280,25 @@ async def test_one_broken_bank_leaves_the_other_alone(
     assert healthy > broken
     [wanted] = _connection_wanted(connection, [connection.user_id])
     assert wanted.data["names"] == ["Northwind Bank"]
+
+
+async def test_two_logins_at_one_bank_are_each_named_and_the_rest_carry_on(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+) -> None:
+    bridge = _Bridge()
+    bridge.second_login = True
+    connection = await _connected(session, bridge, test_user, test_workspace)
+    await _break_a_bank(session, bridge, {"code": "con.auth", "conn_id": _BROKEN_BANK, "msg": _BRIDGE_TEXT})
+    bridge.errors.append({"code": "con.auth", "conn_id": _SECOND_LOGIN, "msg": _BRIDGE_TEXT})
+
+    connection = await _sync(session, bridge, connection)
+
+    failure = BankConnectionRead.model_validate(connection).last_sync_failure
+    assert failure is not None
+    assert failure.names == ["Northwind Bank", "Northwind Bank  Sam"]
+    rows = await _rows(session)
+    assert rows["hold-contoso"].is_ignored
+    assert not rows["hold-northwind"].is_ignored
 
 
 async def test_an_error_that_names_nothing_is_shown_and_holds_everything(
