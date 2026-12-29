@@ -125,7 +125,7 @@ from app.schemas.asset import MarketSymbolQuote
 from app.schemas.bank_connection import ProviderAccountRead
 from app.services.provider_settings import ensure_account_unchanged, resolve_settings
 from app.services.account_data_times import record_data_times
-from app.services.bank_reauth import reauth_notice
+from app.services.bank_reauth import note_stored_logins, reauth_notice
 from app.services import asset_service
 from app.services import asset_transaction_service
 from app.services import oauth_state
@@ -11282,6 +11282,7 @@ async def _sync_connection(
             and _pending_catch_up_due(conn_settings, datetime.now(timezone.utc))
         )
         pending_catch_up_failed = False
+        await note_stored_logins(session, connection, provider)
         provider_accounts = await provider.get_accounts(credentials)
         # A provider may note what it learned about the accounts in the
         # credentials (Enable Banking caches account details for background

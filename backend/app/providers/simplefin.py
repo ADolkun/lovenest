@@ -33,7 +33,7 @@ import httpx
 from app.agents.services.crypto import decrypt, encrypt
 from app.core.config import Settings
 from app.providers.favicon import favicon_url_for
-from app.providers.simplefin_errors import concerns, spares
+from app.providers.simplefin_errors import concerns, logins, spares
 from app.providers.base import (
     AccountData,
     BankProvider,
@@ -347,6 +347,9 @@ class SimpleFinProvider(BankProvider):
         # What the last account listing said: each account's bank login, and that bank's name.
         self.account_conn_ids: dict[str, str] = {}
         self.connection_names: dict[str, str] = {}
+        self._listed_logins: set[str] = set()
+        # Logins the connection has stored, which a listing may leave out.
+        self.stored_conn_ids: set[str] = set()
         # The listing's `errlist`: a read filtered to one account may leave an entry out.
         self._listed_errors: list[dict[str, object]] = []
 
@@ -633,6 +636,7 @@ class SimpleFinProvider(BankProvider):
         self.connection_names = {
             conn_id: name for conn_id, (name, _) in self._institutions_by_conn_id(payload).items()
         }
+        self._listed_logins = logins(payload)
         errlist = payload.get("errlist")
         self._listed_errors = [
             error for error in (errlist if isinstance(errlist, list) else []) if isinstance(error, dict)
@@ -741,8 +745,9 @@ class SimpleFinProvider(BankProvider):
                 complete = False
             conn_id = str(matching_accounts[0].get("conn_id") or "") or None if matching_accounts else None
             conn_id = conn_id or self.account_conn_ids.get(account_external_id)
-            listed = any(concerns(error, account_external_id, conn_id) for error in self._listed_errors)
-            if listed or not spares(payload, account_external_id, conn_id):
+            known = self._listed_logins | self.stored_conn_ids
+            listed = any(concerns(error, account_external_id, conn_id, known) for error in self._listed_errors)
+            if listed or not spares(payload, account_external_id, conn_id, known):
                 complete = False
             for scope in matching_accounts:
                 for field in ("errlist", "errors"):

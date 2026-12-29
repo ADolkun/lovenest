@@ -50,8 +50,10 @@ retired only inside a successfully read date window, after two source observatio
 at least two days apart report it absent and its source date is at least seven
 days old. Coverage requires the account and transaction list to be present, every
 row to parse, no provider error that may concern the account, and a fresh source
-balance timestamp. An error naming another account or another bank's login does
-not concern it; one naming neither concerns every account.
+balance timestamp. An error naming another account or another known bank login
+does not concern it; one naming neither, or a login the listing and the connection
+do not know, concerns every account. The bridge prefixes a login with its data
+provider in `accounts` and not in `errlist`, so the two spellings are one login.
 Repeated reads of the same cached observation do not advance this lifecycle.
 A balance timestamp is only a freshness guard, not proof of cancellation.
 Missing/closed/excluded accounts and incomplete reads never establish absence.
