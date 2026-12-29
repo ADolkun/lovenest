@@ -66,7 +66,7 @@ manual claims merge the latest retirement audit at flush time. The row remains
 available in ledger views and no longer counts in monetary totals. An exact-ID
 posted return or a newer complete feed containing the hold restores only an
 ignore owned by sync. A manual financial edit (status, type, currency,
-account, FX override, bill cycle, P&L exclusion or splits; amounts and dates are
+account, FX override, bill cycle, P&L exclusion, payback or splits among people or categories; amounts and dates are
 provider-owned, see below), ignore toggle or ignore rule takes ownership away from automatic
 reconciliation. A value sent back unchanged, as the edit dialog does on every save,
 is not an edit. Legacy rows whose bank evidence
