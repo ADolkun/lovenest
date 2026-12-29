@@ -1,7 +1,8 @@
 """What a connection records when a bank behind it wants a new sign-in.
 
 One SimpleFIN connection reads many banks, so an error is recorded only on the connections that track an
-account it may be about, with the banks or accounts it names.
+account it may be about, with the banks or accounts it names. An error at a login nothing lists or stored
+is recorded even on a connection that tracks no account yet.
 """
 
 from collections.abc import Mapping, Sequence
@@ -76,7 +77,9 @@ async def reauth_notice(
         if account_id:
             named = next((a.name for a in hit if a.external_id == account_id), listed_names.get(account_id))
         else:
-            named = next((name for login, name in bank_names.items() if conn_id and same_login(login, conn_id)), None)
+            named = bank_names.get(conn_id) or next(
+                (name for login, name in bank_names.items() if conn_id and same_login(login, conn_id)), None
+            )
         if named:
             names.append(named)
         else:

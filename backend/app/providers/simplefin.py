@@ -489,7 +489,7 @@ class SimpleFinProvider(BankProvider):
         )
         self.action_required_warnings.extend(warnings)
         self._note_listing(payload)
-        institution_name, accounts = self._parse_accounts(payload, self.stored_conn_ids)
+        institution_name, accounts = self._parse_accounts(payload)
         return ConnectionData(
             external_id=self._stable_external_id(payload, claim_url),
             institution_name=institution_name,

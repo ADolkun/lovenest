@@ -69,7 +69,13 @@ def test_an_error_concerns_only_what_it_names(error: dict[str, str], expected: b
 @pytest.mark.parametrize("told", ["MX-MBR-1", "MBR-1"])
 def test_either_spelling_of_a_login_reaches_an_account_stored_under_the_other(told: str) -> None:
     for held in ("MX-MBR-1", "MBR-1"):
-        assert concerns({"conn_id": told}, "mine", held, {held})
+        assert concerns({"conn_id": told}, "mine", held, {"MX-MBR-1", "MBR-1"})
+
+
+@pytest.mark.parametrize("key", ["connections", "accounts"])
+def test_a_login_only_the_response_lists_is_known(key: str) -> None:
+    error = {"code": "con.auth", "conn_id": _told(_BROKEN_BANK)}
+    assert spares({"errlist": [error], key: [{"conn_id": _BROKEN_BANK}]}, "mine", _HEALTHY_BANK)
 
 
 def test_a_bank_error_concerns_an_account_whose_bank_is_unknown() -> None:
@@ -108,6 +114,7 @@ class _Bridge:
         self.second_login = False
         # What a read filtered to one account repeats: its own login's errors as the real bridge does, or "all", "none".
         self.filtered_reads = "own"
+        self.filtered_only: list[dict[str, str]] = []
         self.listing_lines: list[str] = []
         self.rows: dict[str, list[dict[str, Any]]] = {
             "acc-contoso": [_row("hold-contoso", "-20.00", 10, pending=True)],
@@ -149,6 +156,8 @@ class _Bridge:
             own |= {_told(account["conn_id"]) for account in accounts}
             named = [(error, {error.get("conn_id"), error.get("account_id")} - {None}) for error in errors]
             errors = [error for error, names in named if self.filtered_reads == "own" and (not names or names & own)]
+        if wanted:
+            errors = [*errors, *self.filtered_only]
         reply: dict[str, object] = {"errlist": errors, "connections": connections, "accounts": accounts}
         if not wanted and self.listing_lines:
             reply["errors"] = self.listing_lines
@@ -360,7 +369,11 @@ async def test_two_logins_at_one_bank_are_each_named_and_only_their_accounts_wai
     assert not rows["hold-northwind"].is_ignored
 
 
-@pytest.mark.parametrize("settings", [{}, {"account_allowlist": ["acc-contoso"]}], ids=["all", "some"])
+@pytest.mark.parametrize(
+    "settings",
+    [{}, {"account_allowlist": ["acc-contoso"]}, {"account_allowlist": []}],
+    ids=["all", "some", "nothing-yet"],
+)
 async def test_a_login_nothing_knows_concerns_every_account_and_shows_the_message(
     session: AsyncSession, test_user: User, test_workspace: Workspace, settings: dict[str, Any]
 ) -> None:
@@ -375,6 +388,20 @@ async def test_a_login_nothing_knows_concerns_every_account_and_shows_the_messag
     failure = BankConnectionRead.model_validate(connection).last_sync_failure
     assert failure is not None
     assert (failure.names, failure.message) == ([], _BRIDGE_TEXT)
+    assert await _link_times(session) == links_before
+
+
+async def test_a_login_nothing_knows_told_only_by_a_filtered_read_holds_that_account(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+) -> None:
+    bridge = _Bridge()
+    connection = await _connected(session, bridge, test_user, test_workspace)
+    links_before = await _link_times(session)
+    bridge.filtered_only = [{"code": "con.auth", "conn_id": "MBR-9999", "msg": _BRIDGE_TEXT}]
+
+    connection = await _sync(session, bridge, connection)
+
+    assert connection.status == "error"
     assert await _link_times(session) == links_before
 
 
@@ -424,11 +451,15 @@ async def test_a_connection_that_does_not_track_the_broken_bank_is_not_flagged(
     settings = {"account_allowlist": ["acc-contoso"]}
     connection = await _connected(session, bridge, test_user, test_workspace, settings)
     bridge.errors = [{"code": "con.auth", "conn_id": _told(_BROKEN_BANK), "msg": _BRIDGE_TEXT}]
+    links_before = await _link_times(session)
 
     connection = await _sync(session, bridge, connection)
 
     assert connection.status == "active"
     assert connection.last_sync_failure is None
+    assert (await _link_times(session))["acc-contoso"] != links_before["acc-contoso"]
+    assert connection.settings is not None
+    assert connection.settings["account_balance_observations"]["acc-contoso"]["coverage"] == "complete"
 
 
 @pytest.mark.parametrize("unlisted", [set(), {"acc-northwind"}], ids=["still-listed", "left-out"])
