@@ -347,6 +347,8 @@ class SimpleFinProvider(BankProvider):
         # What the last account listing said: each account's bank login, and that bank's name.
         self.account_conn_ids: dict[str, str] = {}
         self.connection_names: dict[str, str] = {}
+        # The listing's errors, kept because a read filtered to one account may not repeat them.
+        self._listing: dict[str, object] = {}
 
     @property
     def transaction_coverage(self) -> dict[str, TransactionCoverage]:
@@ -472,11 +474,13 @@ class SimpleFinProvider(BankProvider):
         # A multi-institution bridge can carry a con.auth warning for one
         # institution while still returning usable accounts from the others;
         # in that case keep the claim moving instead of failing it outright.
-        _surface_errors(
+        warnings = _surface_errors(
             payload.get("errlist") or [],
             context="claim",
             has_usable_data=bool(payload.get("accounts") or []),
         )
+        self.action_required_warnings.extend(warnings)
+        self._note_listing(payload)
         institution_name, accounts = self._parse_accounts(payload)
         return ConnectionData(
             external_id=self._stable_external_id(payload, claim_url),
@@ -619,6 +623,18 @@ class SimpleFinProvider(BankProvider):
             )
         return institution_name or "SimpleFIN Connection", accounts
 
+    def _note_listing(self, payload: dict[str, object]) -> None:
+        accounts = payload.get("accounts")
+        self.account_conn_ids = {
+            str(raw["id"]): str(raw["conn_id"])
+            for raw in (accounts if isinstance(accounts, list) else [])
+            if raw.get("id") and raw.get("conn_id")
+        }
+        self.connection_names = {
+            conn_id: name for conn_id, (name, _) in self._institutions_by_conn_id(payload).items()
+        }
+        self._listing = {key: payload[key] for key in ("errlist", "errors") if key in payload}
+
     async def get_accounts(self, credentials: dict) -> list[AccountData]:
         payload = await self._fetch_accounts(credentials, pending=False)
         warnings = _surface_errors(
@@ -627,14 +643,7 @@ class SimpleFinProvider(BankProvider):
             has_usable_data=bool(payload.get("accounts") or []),
         )
         self.action_required_warnings.extend(warnings)
-        self.account_conn_ids = {
-            str(raw["id"]): str(raw["conn_id"])
-            for raw in payload.get("accounts") or []
-            if raw.get("id") and raw.get("conn_id")
-        }
-        self.connection_names = {
-            conn_id: name for conn_id, (name, _) in self._institutions_by_conn_id(payload).items()
-        }
+        self._note_listing(payload)
         _, accounts = self._parse_accounts(payload)
         return accounts
 
@@ -728,7 +737,8 @@ class SimpleFinProvider(BankProvider):
             if len(matching_accounts) != 1:
                 complete = False
             conn_id = str(matching_accounts[0].get("conn_id") or "") or None if matching_accounts else None
-            if not spares(payload, account_external_id, conn_id):
+            conn_id = conn_id or self.account_conn_ids.get(account_external_id)
+            if not all(spares(told, account_external_id, conn_id) for told in (payload, self._listing)):
                 complete = False
             for scope in matching_accounts:
                 for field in ("errlist", "errors"):

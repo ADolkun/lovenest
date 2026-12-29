@@ -1,5 +1,6 @@
 """One bank behind a SimpleFIN connection wants a new sign-in; the others carry on."""
 
+import base64
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -17,13 +18,15 @@ from app.models.workspace import Workspace
 from app.providers.simplefin import SimpleFinProvider
 from app.providers.simplefin_errors import spares
 from app.schemas.bank_connection import BankConnectionRead
-from app.services.connection_service import sync_connection
+from app.services.account_service import get_accounts
+from app.services.connection_service import handle_oauth_callback, sync_connection
 from app.services.notification_service import _connection_wanted
 from tests.test_providers_simplefin import _patched_client
 from tests.test_sync_rate_limit import _sync_patches
 
 _HEALTHY_BANK = "CON-contoso"
 _BROKEN_BANK = "CON-northwind"
+_SETUP_TOKEN = base64.b64encode(b"https://bridge.example/claim").decode()
 _BRIDGE_TEXT = "Connection to Northwind Bank may need attention. Auth required"
 
 
@@ -72,12 +75,15 @@ def _row(external_id: str, amount: str, days_ago: int, *, pending: bool = False)
 class _Bridge:
     def __init__(self) -> None:
         self.errors: list[dict[str, str]] = []
+        self.balance_age = {"acc-contoso": 0, "acc-northwind": 0}
         self.rows: dict[str, list[dict[str, Any]]] = {
             "acc-contoso": [_row("hold-contoso", "-20.00", 10, pending=True)],
             "acc-northwind": [_row("hold-northwind", "-30.00", 10, pending=True)],
         }
 
     def respond(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/claim":
+            return httpx.Response(200, text="https://u:p@bridge.example/simplefin")
         wanted = request.url.params.get_list("account")
         accounts = [
             {
@@ -86,7 +92,7 @@ class _Bridge:
                 "conn_id": bank,
                 "currency": "USD",
                 "balance": "100.00",
-                "balance-date": _stamp(0),
+                "balance-date": _stamp(self.balance_age[account_id]),
                 "transactions": self.rows[account_id],
             }
             for account_id, name, bank in (
@@ -150,6 +156,7 @@ async def _break_a_bank(session: AsyncSession, bridge: _Bridge, error: dict[str,
         }
     await session.commit()
     bridge.errors = [error]
+    bridge.balance_age["acc-northwind"] = 20
     bridge.rows = {
         "acc-contoso": [_row("posted-contoso", "-23.00", 9)],
         "acc-northwind": [_row("posted-northwind", "-33.00", 9)],
@@ -163,6 +170,49 @@ async def _link_times(session: AsyncSession) -> dict[str, datetime | None]:
         await session.refresh(account, ["connection_links"])
         links[account.external_id or ""] = account.connection_links[0].last_synced_at
     return links
+
+
+async def _data_ages(session: AsyncSession, connection: BankConnection) -> dict[str, int]:
+    found = await get_accounts(session, connection.workspace_id, include_closed=False)
+    return {
+        link["external_id"]: (datetime.now(UTC) - link["last_data_at"]).days
+        for account in found
+        for link in account["connection_links"]
+    }
+
+
+async def test_data_that_stopped_arriving_keeps_its_own_time(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+) -> None:
+    bridge = _Bridge()
+    bridge.balance_age["acc-northwind"] = 20
+    bridge.errors = [{"code": "con.auth", "conn_id": _BROKEN_BANK, "msg": _BRIDGE_TEXT}]
+
+    connection = await _connected(session, bridge, test_user, test_workspace)
+
+    assert await _data_ages(session, connection) == {"acc-contoso": 0, "acc-northwind": 20}
+    assert connection.last_data_at is not None
+
+
+async def test_connecting_while_a_bank_is_broken_already_names_it(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+) -> None:
+    bridge = _Bridge()
+    bridge.errors = [{"code": "con.auth", "conn_id": _BROKEN_BANK, "msg": _BRIDGE_TEXT}]
+    with _patched_client(bridge.respond), _sync_patches(SimpleFinProvider()):
+        connection = await handle_oauth_callback(
+            session,
+            test_workspace.id,
+            test_user.id,
+            _SETUP_TOKEN,
+            provider_name="simplefin",
+        )
+
+    read = BankConnectionRead.model_validate(connection)
+    assert read.status == "error"
+    assert read.last_sync_failure is not None
+    assert read.last_sync_failure.names == ["Northwind Bank"]
+    assert read.last_data_at is not None
 
 
 async def test_one_broken_bank_leaves_the_other_alone(
@@ -211,6 +261,8 @@ async def test_an_error_that_names_nothing_is_shown_and_holds_everything(
     rows = await _rows(session)
     assert not rows["hold-contoso"].is_ignored
     assert not rows["hold-northwind"].is_ignored
+    ages = await _data_ages(session, connection)
+    assert ages["acc-contoso"] == 0
 
 
 async def test_an_account_error_names_the_account(

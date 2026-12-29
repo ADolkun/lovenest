@@ -679,11 +679,11 @@ export default function DashboardPage() {
   const projectedBalance = summary?.projected_balance_primary ?? Object.values(summary?.projected_balance ?? {}).reduce((a, b) => a + Number(b), 0)
   const hasProjectedBalance = Math.abs(projectedBalance - totalBalance) >= 0.01
   const assetsValue = summary?.assets_value_primary ?? Object.values(summary?.assets_value ?? {}).reduce((a, b) => a + b, 0)
+  const staleCandidates = (accountsList ?? [])
+    .filter((account) => !activeAccountIds || activeAccountIds.includes(account.id))
   // While the summary is loading or has failed, fall back to the account list
   // so the investment row keeps showing the balance it showed before (#959).
   // The list only holds today's balances, so a past month has nothing to show.
-  const staleCandidates = (accountsList ?? [])
-    .filter((account) => !activeAccountIds || activeAccountIds.includes(account.id))
   const investmentAccountsFromList = useMemo(() => (accountsList ?? [])
     .filter((a) => (activeAccountIds ? activeAccountIds.includes(a.id) : true) && a.type === 'investment')
     .reduce((sum, a) => sum + Number(a.balance_primary ?? a.current_balance), 0),

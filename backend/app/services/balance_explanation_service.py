@@ -15,6 +15,7 @@ from app.models.asset_group import AssetGroup
 from app.models.asset_value import AssetValue, latest_value_first, reported_values
 from app.models.bank_connection import BankConnection
 from app.schemas.balance_explanation import BalanceExplanation, BalanceHolding
+from app.services.account_data_times import account_data_at
 from app.services.account_service import LIABILITY_ACCOUNT_TYPES
 from app.services.asset_service import _LIST_ORDER, held_on
 from app.services.asset_valuation import current_value_amount
@@ -146,7 +147,8 @@ async def explain_balance(
         detail.reason_codes.append("account_observation_changed")
     if connection is not None:
         detail.refresh_status = connection.status or "unknown"
-        detail.last_successful_sync_at = _timestamp(connection.last_sync_at)
+        data_at = account_data_at(connection, account.external_id) if account and account.external_id else None
+        detail.last_successful_sync_at = _timestamp(data_at or connection.last_sync_at)
         detail.refresh_observed_at = _timestamp(refresh.get("observed_at"))
         count = refresh.get("unreadable_count")
         detail.unreadable_count = count if type(count) is int and count >= 0 else None

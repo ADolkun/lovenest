@@ -57,6 +57,7 @@ class AccountConnectionLinkRead(BaseModel):
     is_primary_feed: bool
     status: str
     last_synced_at: Optional[datetime] = None
+    last_data_at: datetime | None = None
     created_at: datetime
     account_name: Optional[str] = None
     account_masked_number: Optional[str] = None

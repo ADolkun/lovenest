@@ -348,6 +348,7 @@ export interface AccountConnectionLink {
   is_primary_feed: boolean
   status: AccountConnectionLinkStatus
   last_synced_at?: string | null
+  last_data_at?: string | null
   created_at: string
   account_name?: string | null
   account_masked_number?: string | null

@@ -93,6 +93,7 @@ class BankConnection(Base):
 # Key in BankConnection.settings holding the last sync failure, and its codes.
 LAST_SYNC_FAILURE_KEY = "last_sync_failure"
 LAST_DATA_AT_KEY = "last_data_at"
+ACCOUNT_DATA_AT_KEY = "account_data_at"
 SYNC_FAILURE_CODES = (
     "psu_present_required",
     "consent_expired",
