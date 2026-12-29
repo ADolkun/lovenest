@@ -13,11 +13,13 @@ message is the one SimpleFIN marks as meant for the user, it is cut to a few
 lines, and it is read only inside the workspace that owns the connection.
 
 `services/bank_reauth.py` decides what an error is about, and
-`providers/simplefin_errors.py` decides which accounts it may concern. An error
-that names no account and no bank concerns every account, so their pending holds
-and checkpoints wait. What the person sees as the age of an account's data does
-not wait with them: it is the newer of the checkpoint and the source's balance
-time (`services/account_data_times.py`). A quiet account whose balance time does
-not move still waits with them.
+`providers/simplefin_errors.py` decides which accounts it may concern. The latter
+treats `MX-MBR-1` in an account and `MBR-1` in an error as one login. An error
+that names no account and no bank, or a login nobody knows, concerns every
+account, so their pending holds and checkpoints wait. An unknown login is shown
+even on a connection that tracks no account yet. What the person sees as the age
+of an account's data does not wait with them: it is the newer of the checkpoint
+and the source's balance time (`services/account_data_times.py`). A quiet account
+whose balance time does not move still waits with them.
 
 Tests: `backend/tests/test_sync_bank_reauth.py`.
