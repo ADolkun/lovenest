@@ -2,7 +2,7 @@ import { TriangleAlert } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { useDateLocale } from '@/hooks/use-display-locale'
-import { getAccountName } from '@/lib/account-utils'
+import { getAccountLabel } from '@/lib/account-utils'
 import { staleSince } from '@/lib/data-freshness'
 import { cn } from '@/lib/utils'
 import type { Account } from '@/types'
@@ -34,7 +34,7 @@ export function StaleDataNote({ accounts, named = false, className }: {
             <TriangleAlert size={14} className="mt-0.5 shrink-0" aria-hidden />
             <span>
               {named
-                ? t('accounts.namedNotUpdatedSince', { name: getAccountName(account), date })
+                ? t('accounts.namedNotUpdatedSince', { name: getAccountLabel(account), date })
                 : t('accounts.notUpdatedSince', { date })}
             </span>
           </li>

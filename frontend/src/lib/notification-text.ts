@@ -54,9 +54,7 @@ export function describeNotification(
         detail:
           item.data.code === 'rate_limited'
             ? t('notifications.connection.rateLimited')
-            : item.data.code === 'reauthorize_at_provider'
-              ? syncFailureText(t, item.data)
-              : t(`accounts.syncFailure.${item.data.code}`),
+            : syncFailureText(t, item.data),
       }
     case 'recurring_failed':
       return {

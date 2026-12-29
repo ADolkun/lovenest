@@ -26,6 +26,18 @@ it('sends a kind this bundle does not know to the page with all of them', () => 
   expect(notificationTarget({ kind: 'from_a_newer_server', data: {} } as unknown as AppNotification)).toBe('/notifications')
 })
 
+it.each([
+  [['Northwind Bank'], 'accounts.syncFailure.reauthorizeNamed Northwind Bank'],
+  [[], 'accounts.syncFailure.reauthorize_at_provider'],
+])('names the bank to sign in to again where the notification has one (%j)', (names, detail) => {
+  const item = {
+    kind: 'connection_error',
+    data: { name: 'All banks', code: 'reauthorize_at_provider', names },
+  } as unknown as AppNotification
+  const t = ((key: string, values?: Record<string, string>) => `${key}${values?.names ? ` ${values.names}` : ''}`) as TFunction
+  expect(describeNotification(item, { t, date: (iso) => iso, money: (a) => a }).detail).toBe(detail)
+})
+
 it("tells a routine's report in the agent's words and opens it in the agent's routines", () => {
   const item = {
     id: 'n',

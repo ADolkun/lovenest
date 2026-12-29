@@ -110,16 +110,24 @@ async def _last_successful_sync(
 ) -> datetime | None:
     """A SimpleFIN account's own checkpoint, since the connection's also waits for the other banks behind it."""
     if connection.provider == "simplefin" and account is not None:
-        own = await session.scalar(
+        own = await session.execute(
             select(AccountConnectionLink.last_synced_at).where(
                 AccountConnectionLink.connection_id == connection.id,
                 AccountConnectionLink.account_id == account.id,
                 AccountConnectionLink.status == "active",
             ),
         )
-        if own:
-            return own
+        if link := own.first():
+            return link[0]
     return connection.last_sync_at
+
+
+def _refresh_status(connection: BankConnection, account: Account | None) -> str:
+    """One bank's lapsed sign-in is not a failed refresh of the other banks' accounts."""
+    concerned = (connection.last_sync_failure or {}).get("external_ids")
+    if connection.status == "error" and account is not None and concerned is not None:
+        return "error" if account.external_id in concerned else "active"
+    return connection.status or "unknown"
 
 
 async def explain_balance(
@@ -165,7 +173,7 @@ async def explain_balance(
         snapshot = {}
         detail.reason_codes.append("account_observation_changed")
     if connection is not None:
-        detail.refresh_status = connection.status or "unknown"
+        detail.refresh_status = _refresh_status(connection, account)
         detail.last_successful_sync_at = _timestamp(await _last_successful_sync(session, connection, account))
         detail.refresh_observed_at = _timestamp(refresh.get("observed_at"))
         count = refresh.get("unreadable_count")

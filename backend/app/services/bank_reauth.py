@@ -37,13 +37,17 @@ async def reauth_notice(
     listed: Sequence[AccountData],
     errors: Sequence[Mapping[str, Any]],
 ) -> dict[str, Any] | None:
-    """The banks or accounts `errors` name, else the provider's message; None if none is this connection's."""
+    """The banks or accounts `errors` name, else the provider's message; None if none is this connection's.
+
+    `external_ids` are the tracked accounts an error may concern.
+    """
     conn_ids = _text_map(getattr(provider, "account_conn_ids", None))
-    bank_names = {
+    stored_banks = {
         bank.external_id: bank.name
         for bank in await session.scalars(select(Institution).where(Institution.connection_id == connection.id))
         if bank.external_id
-    } | _text_map(getattr(provider, "connection_names", None))
+    }
+    bank_names = stored_banks | _text_map(getattr(provider, "connection_names", None))
     listed_names = {account.external_id: account.name for account in listed}
     allowed = allowlist_ids(connection.settings)
     tracked = [
@@ -51,10 +55,12 @@ async def reauth_notice(
         for external_id, name, bank_id in await _open_accounts(session, connection)
         if allowed is None or external_id in allowed
     ]
-    known_banks = set(conn_ids.values()) | {account.conn_id for account in tracked}
+    # A stored bank the listing left out, its only account closed, is not a new one.
+    known_banks = set(conn_ids.values()) | set(stored_banks) | {account.conn_id for account in tracked}
 
     names: list[str] = []
     messages: list[str] = []
+    concerned: set[str] = set()
     relevant = False
     for error in errors:
         account_id = str(error.get("account_id") or "")
@@ -65,6 +71,7 @@ async def reauth_notice(
         if not hit and not unseen_bank and (tracked or allowed is not None):
             continue
         relevant = True
+        concerned.update(account.external_id for account in hit)
         if account_id:
             named = next((a.name for a in hit if a.external_id == account_id), listed_names.get(account_id))
         else:
@@ -76,7 +83,7 @@ async def reauth_notice(
     if not relevant:
         return None
     message = " ".join(dict.fromkeys(filter(None, messages)))[:_MESSAGE_LIMIT]
-    return {"names": list(dict.fromkeys(names)), "message": message or None}
+    return {"names": list(dict.fromkeys(names)), "message": message or None, "external_ids": sorted(concerned)}
 
 
 def _text_map(value: object) -> dict[str, str]:

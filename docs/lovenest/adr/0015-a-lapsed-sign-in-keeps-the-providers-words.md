@@ -17,6 +17,7 @@ lines, and it is read only inside the workspace that owns the connection.
 that names no account and no bank concerns every account, so their pending holds
 and checkpoints wait. What the person sees as the age of an account's data does
 not wait with them: it is the newer of the checkpoint and the source's balance
-time (`services/account_data_times.py`).
+time (`services/account_data_times.py`). A quiet account whose balance time does
+not move still waits with them.
 
 Tests: `backend/tests/test_sync_bank_reauth.py`.

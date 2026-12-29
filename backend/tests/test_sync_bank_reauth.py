@@ -77,6 +77,7 @@ class _Bridge:
     def __init__(self) -> None:
         self.errors: list[dict[str, str]] = []
         self.balance_age = {"acc-contoso": 0, "acc-northwind": 0}
+        self.unlisted: set[str] = set()
         self.rows: dict[str, list[dict[str, Any]]] = {
             "acc-contoso": [_row("hold-contoso", "-20.00", 10, pending=True)],
             "acc-northwind": [_row("hold-northwind", "-30.00", 10, pending=True)],
@@ -100,12 +101,14 @@ class _Bridge:
                 ("acc-contoso", "Everyday Checking", _HEALTHY_BANK),
                 ("acc-northwind", "Travel Card", _BROKEN_BANK),
             )
-            if not wanted or account_id in wanted
+            if account_id not in self.unlisted and (not wanted or account_id in wanted)
         ]
         connections = [
             {"conn_id": _HEALTHY_BANK, "name": "Contoso Credit Union"},
             {"conn_id": _BROKEN_BANK, "name": "Northwind Bank"},
         ]
+        if "acc-northwind" in self.unlisted:
+            connections.pop()
         return httpx.Response(200, json={"errlist": self.errors, "connections": connections, "accounts": accounts})
 
 
@@ -254,10 +257,13 @@ async def test_one_broken_bank_leaves_the_other_alone(
     links = await _link_times(session)
     assert links["acc-northwind"] == links_before["acc-northwind"]
     assert links["acc-contoso"] != links_before["acc-contoso"]
-    synced = {}
+    synced: dict[str | None, datetime | None] = {}
+    refresh: dict[str | None, str] = {}
     for account in await session.scalars(select(Account)):
         detail = await explain_balance(session, account.workspace_id, account=account, connection=connection)
         synced[account.external_id] = detail.last_successful_sync_at
+        refresh[account.external_id] = detail.refresh_status
+    assert refresh == {"acc-contoso": "active", "acc-northwind": "error"}
     healthy, broken = synced["acc-contoso"], synced["acc-northwind"]
     assert healthy is not None
     assert broken is not None
@@ -317,8 +323,9 @@ async def test_a_connection_that_does_not_track_the_broken_bank_is_not_flagged(
     assert connection.last_sync_failure is None
 
 
+@pytest.mark.parametrize("unlisted", [set(), {"acc-northwind"}], ids=["still-listed", "left-out"])
 async def test_a_closed_account_at_the_broken_bank_does_not_flag_the_connection(
-    session: AsyncSession, test_user: User, test_workspace: Workspace
+    session: AsyncSession, test_user: User, test_workspace: Workspace, unlisted: set[str]
 ) -> None:
     bridge = _Bridge()
     connection = await _connected(session, bridge, test_user, test_workspace)
@@ -326,6 +333,7 @@ async def test_a_closed_account_at_the_broken_bank_does_not_flag_the_connection(
     assert closed is not None
     closed.is_closed = True
     await session.commit()
+    bridge.unlisted = unlisted
     bridge.errors = [{"code": "con.auth", "conn_id": _BROKEN_BANK, "msg": _BRIDGE_TEXT}]
 
     connection = await _sync(session, bridge, connection)

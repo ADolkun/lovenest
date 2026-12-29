@@ -1448,7 +1448,7 @@
     "notUpdatedSince": "Nicht aktualisiert seit {{date}}",
     "namedNotUpdatedSince": "{{name}}: nicht aktualisiert seit {{date}}",
     "syncFailure": {
-      "reauthorizeNamed": "Melde dich in deinem SimpleFIN-Bridge-Konto erneut bei {{names}} an und synchronisiere dann.",
+      "reauthorizeNamed": "Melden Sie sich in Ihrem SimpleFIN-Bridge-Konto erneut bei {{names}} an und synchronisieren Sie dann.",
       "bridgeSays": "SimpleFIN Bridge meldet: {{message}}",
       "failedAt": "Letzte Synchronisierung am {{when}} fehlgeschlagen.",
       "psu_present_required": "Die Bank gibt diese Daten nur frei, während Sie Securo verwenden.",
