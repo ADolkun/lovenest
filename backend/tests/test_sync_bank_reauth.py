@@ -16,7 +16,7 @@ from app.models.transaction import Transaction
 from app.models.user import User
 from app.models.workspace import Workspace
 from app.providers.simplefin import SimpleFinProvider
-from app.providers.simplefin_errors import spares
+from app.providers.simplefin_errors import concerns, spares
 from app.schemas.bank_connection import BankConnectionRead
 from app.services.account_service import get_accounts
 from app.services.balance_explanation_service import explain_balance
@@ -109,7 +109,12 @@ class _Bridge:
         ]
         if "acc-northwind" in self.unlisted:
             connections.pop()
-        return httpx.Response(200, json={"errlist": self.errors, "connections": connections, "accounts": accounts})
+        errors = self.errors
+        if wanted:
+            # As the real bridge does: a read filtered to one account leaves out the other logins' errors.
+            banks = {account["id"]: account["conn_id"] for account in accounts}
+            errors = [error for error in errors if any(concerns(error, key, bank) for key, bank in banks.items())]
+        return httpx.Response(200, json={"errlist": errors, "connections": connections, "accounts": accounts})
 
 
 async def _sync(session: AsyncSession, bridge: _Bridge, connection: BankConnection) -> BankConnection:
