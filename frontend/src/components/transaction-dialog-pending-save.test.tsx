@@ -33,7 +33,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
 }))
 
 // The backend posts the same file, to show that this save leaves a pending charge to the bank.
-it('sends this payload when a pending synced card charge is saved with a new category', async () => {
+it('sends the whole form, unchanged values included, for a pending synced card charge', async () => {
   const onSave = vi.fn()
   const { user } = renderWithProviders(
     <TransactionDialog

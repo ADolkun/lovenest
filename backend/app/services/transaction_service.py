@@ -3435,6 +3435,9 @@ async def update_transaction(
     update_data.pop("category_lines", None)
     payback_payload = data.payback if "payback" in update_data else None
     update_data.pop("payback", None)
+    # The dialog sends category parts and a payback only when they were edited.
+    if lines_payload is not None or payback_payload is not None:
+        preserve_pending_override(transaction)
     _normalize_flag_update(transaction, update_data)
     _check_category_lines_update(transaction, update_data, lines_payload)
 

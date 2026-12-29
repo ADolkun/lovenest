@@ -160,19 +160,19 @@ async def test_splitting_the_charge_claims_it(session: AsyncSession, pending_cas
     assert _claimed(saved)
 
 
-async def test_resending_an_absent_conversion_or_a_float_rate_does_not_claim_the_charge(
-    session: AsyncSession, pending_case: Case
+@pytest.mark.parametrize(
+    ("stored", "sent"),
+    [(None, None), (Decimal("0.1234567891"), 0.1234567891)],
+    ids=["no-conversion", "ten-decimal-rate"],
+)
+async def test_resending_a_stored_rate_does_not_claim_the_charge(
+    session: AsyncSession, pending_case: Case, stored: Decimal | None, sent: float | None
 ) -> None:
     row = pending_case[2]
-    row.amount_primary, row.fx_rate_used = None, None
+    row.amount_primary, row.fx_rate_used = None, stored
     await session.commit()
 
-    assert not _claimed(await _save(session, row, {"amount_primary": None, "fx_rate_used": None}))
-
-    row.fx_rate_used = Decimal("0.1234567891")
-    await session.commit()
-
-    assert not _claimed(await _save(session, row, {"fx_rate_used": 0.1234567891}))
+    assert not _claimed(await _save(session, row, {"fx_rate_used": sent}))
 
 
 _SPLITS: dict[str, list[dict[str, str]]] = {
@@ -182,17 +182,20 @@ _SPLITS: dict[str, list[dict[str, str]]] = {
 }
 
 
-async def _split_charge(session: AsyncSession, row: Transaction, share_type: str) -> list[dict[str, str]]:
-    """Split the charge between two people, then forget that splitting claimed it."""
+async def _split_charge(
+    session: AsyncSession, row: Transaction, share_type: str, typed: list[dict[str, str]] | None = None
+) -> list[dict[str, str]]:
+    """Split the charge between people, then forget that splitting claimed it."""
+    typed = typed or _SPLITS[share_type]
     group = Group(id=uuid.uuid4(), user_id=row.user_id, workspace_id=row.workspace_id, name="Flat")
     session.add(group)
     members = [
         GroupMember(id=uuid.uuid4(), group_id=group.id, workspace_id=row.workspace_id, name=name)
-        for name in ("Alex", "Sam")
+        for name in ("Alex", "Sam", "Kim")[: len(typed)]
     ]
     session.add_all(members)
     await session.commit()
-    shares = [{"group_member_id": str(m.id)} | share for m, share in zip(members, _SPLITS[share_type], strict=True)]
+    shares = [{"group_member_id": str(m.id)} | share for m, share in zip(members, typed, strict=True)]
     await _save(session, row, {"splits": {"share_type": share_type, "splits": shares}})
     row.sync_metadata = {k: v for k, v in (row.sync_metadata or {}).items() if k != "pending_manual_override"}
     await session.commit()
@@ -211,6 +214,16 @@ async def test_resending_the_stored_splits_in_any_order_does_not_claim_the_charg
     assert not _claimed(saved)
 
 
+async def test_resending_percentages_finer_than_the_column_does_not_claim_the_charge(
+    session: AsyncSession, pending_case: Case
+) -> None:
+    row = pending_case[2]
+    thirds = [{"share_pct": "33.333"}, {"share_pct": "33.333"}, {"share_pct": "33.334"}]
+    shares = await _split_charge(session, row, "percent", thirds)
+
+    assert not _claimed(await _save(session, row, {"splits": {"share_type": "percent", "splits": shares}}))
+
+
 @pytest.mark.parametrize(
     ("share_type", "sent_type", "sent"),
     [
@@ -219,8 +232,14 @@ async def test_resending_the_stored_splits_in_any_order_does_not_claim_the_charg
         ("equal", "percent", lambda shares: [s | {"share_pct": "50"} for s in shares]),
         ("exact", "exact", lambda shares: [s | {"share_amount": "50.00"} for s in shares]),
         ("percent", "percent", lambda shares: [s | {"share_pct": "50"} for s in shares]),
+        # The same figures, as percentages of the 100.00 charge instead of amounts.
+        (
+            "exact",
+            "percent",
+            lambda shares: [{"group_member_id": s["group_member_id"], "share_pct": s["share_amount"]} for s in shares],
+        ),
     ],
-    ids=["a-member-left", "removed", "another-rule", "other-amounts", "other-percentages"],
+    ids=["a-member-left", "removed", "another-rule", "other-amounts", "other-percentages", "same-figures"],
 )
 async def test_changing_the_splits_claims_the_charge(
     session: AsyncSession,
@@ -235,3 +254,45 @@ async def test_changing_the_splits_claims_the_charge(
     saved = await _save(session, row, {"splits": {"share_type": sent_type, "splits": sent(shares)}})
 
     assert _claimed(saved)
+
+
+async def test_splitting_the_charge_across_categories_claims_it(session: AsyncSession, pending_case: Case) -> None:
+    row = pending_case[2]
+    categories = [
+        Category(
+            id=uuid.uuid4(),
+            user_id=row.user_id,
+            workspace_id=row.workspace_id,
+            name=name,
+            icon="tag",
+            color="#000000",
+        )
+        for name in ("Dining", "Travel")
+    ]
+    session.add_all(categories)
+    await session.commit()
+    lines = [{"category_id": str(c.id), "amount": "50.00"} for c in categories]
+
+    saved = await _save(session, row, {"category_lines": {"share_type": "exact", "lines": lines}})
+
+    assert _claimed(saved)
+
+
+async def test_recording_a_payback_on_an_incoming_charge_claims_it(session: AsyncSession, pending_case: Case) -> None:
+    row = pending_case[2]
+    row.type = "credit"
+    group = Group(id=uuid.uuid4(), user_id=row.user_id, workspace_id=row.workspace_id, name="Flat")
+    session.add(group)
+    me, payer = (
+        GroupMember(id=uuid.uuid4(), group_id=group.id, workspace_id=row.workspace_id, name=name, is_self=is_self)
+        for name, is_self in (("Alex", True), ("Sam", False))
+    )
+    session.add_all([me, payer])
+    await session.commit()
+    payback = {
+        "group_id": str(group.id),
+        "to_member_id": str(me.id),
+        "payers": [{"member_id": str(payer.id), "amount": "100.00"}],
+    }
+
+    assert _claimed(await _save(session, row, {"payback": payback}))
