@@ -16,7 +16,7 @@ from app.models.transaction import Transaction
 from app.models.user import User
 from app.models.workspace import Workspace
 from app.providers.simplefin import SimpleFinProvider
-from app.providers.simplefin_errors import concerns, spares
+from app.providers.simplefin_errors import spares
 from app.schemas.bank_connection import BankConnectionRead
 from app.services.account_service import get_accounts
 from app.services.balance_explanation_service import explain_balance
@@ -80,6 +80,8 @@ class _Bridge:
         self.balance_age = {"acc-contoso": 0, "acc-northwind": 0}
         self.unlisted: set[str] = set()
         self.second_login = False
+        # What a read filtered to one account repeats: its own login's errors as the real bridge does, or "all", "none".
+        self.filtered_reads = "own"
         self.rows: dict[str, list[dict[str, Any]]] = {
             "acc-contoso": [_row("hold-contoso", "-20.00", 10, pending=True)],
             "acc-northwind": [_row("hold-northwind", "-30.00", 10, pending=True)],
@@ -115,10 +117,10 @@ class _Bridge:
         if self.second_login:
             connections.append({"conn_id": _SECOND_LOGIN, "name": "Northwind Bank  Sam"})
         errors = self.errors
-        if wanted:
-            # As the real bridge does: a read filtered to one account leaves out the other logins' errors.
-            banks = {account["id"]: account["conn_id"] for account in accounts}
-            errors = [error for error in errors if any(concerns(error, key, bank) for key, bank in banks.items())]
+        if wanted and self.filtered_reads != "all":
+            own = {account[key] for account in accounts for key in ("id", "conn_id")}
+            named = [(error, {error.get("conn_id"), error.get("account_id")} - {None}) for error in errors]
+            errors = [error for error, names in named if self.filtered_reads == "own" and (not names or names & own)]
         return httpx.Response(200, json={"errlist": errors, "connections": connections, "accounts": accounts})
 
 
@@ -240,10 +242,12 @@ async def test_a_connection_set_to_sync_nothing_is_not_flagged(
     assert connection.last_sync_failure is None
 
 
+@pytest.mark.parametrize("filtered_reads", ["own", "all", "none"])
 async def test_one_broken_bank_leaves_the_other_alone(
-    session: AsyncSession, test_user: User, test_workspace: Workspace
+    session: AsyncSession, test_user: User, test_workspace: Workspace, filtered_reads: str
 ) -> None:
     bridge = _Bridge()
+    bridge.filtered_reads = filtered_reads
     connection = await _connected(session, bridge, test_user, test_workspace)
     assert connection.status == "active"
     checkpoint, links_before = connection.last_sync_at, await _link_times(session)
@@ -301,10 +305,12 @@ async def test_two_logins_at_one_bank_are_each_named_and_the_rest_carry_on(
     assert not rows["hold-northwind"].is_ignored
 
 
+@pytest.mark.parametrize("filtered_reads", ["own", "all", "none"])
 async def test_an_error_that_names_nothing_is_shown_and_holds_everything(
-    session: AsyncSession, test_user: User, test_workspace: Workspace
+    session: AsyncSession, test_user: User, test_workspace: Workspace, filtered_reads: str
 ) -> None:
     bridge = _Bridge()
+    bridge.filtered_reads = filtered_reads
     connection = await _connected(session, bridge, test_user, test_workspace)
     await _break_a_bank(session, bridge, {"code": "con.auth", "msg": _BRIDGE_TEXT})
 
