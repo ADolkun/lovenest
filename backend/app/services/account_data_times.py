@@ -19,9 +19,11 @@ def record_data_times(connection: BankConnection, listed: Sequence[AccountData],
     times: dict[str, str] = dict(settings.get(ACCOUNT_DATA_AT_KEY) or {})
     allowed = allowlist_ids(settings)
     for account in listed:
-        if allowed is not None and account.external_id not in allowed:
+        metadata = account.balance_metadata or {}
+        unread = account.balance is None or metadata.get("value_available") is False
+        if unread or (allowed is not None and account.external_id not in allowed):
             continue
-        observed = _parsed((account.balance_metadata or {}).get("observed_at")) or now
+        observed = _parsed(metadata.get("observed_at")) or now
         previous = _parsed(times.get(account.external_id))
         times[account.external_id] = max(min(observed, now), previous or min(observed, now)).isoformat()
     newest = [_parsed(settings.get(LAST_DATA_AT_KEY)), *map(_parsed, times.values()), now if new_rows else None]

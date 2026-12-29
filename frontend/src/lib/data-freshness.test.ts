@@ -35,7 +35,7 @@ describe('staleSince', () => {
     ['never updated', linked(['active', null]), null],
     ['a manual account', { is_closed: false }, null],
     ['data newer than the held checkpoint', feed({ last_synced_at: '2026-11-01T00:00:00Z', last_data_at: '2026-11-19T00:00:00Z' }), null],
-    ['data older than the checkpoint', feed({ last_synced_at: '2026-11-19T00:00:00Z', last_data_at: '2026-11-01T00:00:00Z' }), '2026-11-01T00:00:00Z'],
+    ['a quiet balance read today', feed({ last_synced_at: '2026-11-19T00:00:00Z', last_data_at: '2026-11-01T00:00:00Z' }), null],
     ['a disconnected connection', feed({ last_synced_at: '2026-11-01T00:00:00Z', connection_status: 'disconnected' }), null],
     ['a closed account', { ...linked(['active', '2026-11-01T00:00:00Z']), is_closed: true }, null],
   ])('%s', (_case, account, expected) => {

@@ -215,6 +215,17 @@ async def test_connecting_while_a_bank_is_broken_already_names_it(
     assert read.last_data_at is not None
 
 
+async def test_a_connection_set_to_sync_nothing_is_not_flagged(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+) -> None:
+    bridge = _Bridge()
+    bridge.errors = [{"code": "con.auth", "conn_id": _BROKEN_BANK, "msg": _BRIDGE_TEXT}]
+
+    connection = await _connected(session, bridge, test_user, test_workspace, {"account_allowlist": []})
+
+    assert connection.last_sync_failure is None
+
+
 async def test_one_broken_bank_leaves_the_other_alone(
     session: AsyncSession, test_user: User, test_workspace: Workspace
 ) -> None:

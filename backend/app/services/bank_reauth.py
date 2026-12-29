@@ -62,7 +62,7 @@ async def reauth_notice(
         hit = [account for account in tracked if concerns(error, account.external_id, account.conn_id)]
         # A bank no account here or in the listing belongs to may be one not added yet.
         unseen_bank = allowed is None and not account_id and bool(conn_id) and conn_id not in known_banks
-        if tracked and not hit and not unseen_bank:
+        if not hit and not unseen_bank and (tracked or allowed is not None):
             continue
         relevant = True
         if account_id:

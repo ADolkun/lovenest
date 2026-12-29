@@ -16,7 +16,7 @@ lines, and it is read only inside the workspace that owns the connection.
 `providers/simplefin_errors.py` decides which accounts it may concern. An error
 that names no account and no bank concerns every account, so their pending holds
 and checkpoints wait. What the person sees as the age of an account's data does
-not wait with them: it is the source's balance time
-(`services/account_data_times.py`).
+not wait with them: it is the newer of the checkpoint and the source's balance
+time (`services/account_data_times.py`).
 
 Tests: `backend/tests/test_sync_bank_reauth.py`.
