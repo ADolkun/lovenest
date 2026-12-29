@@ -122,7 +122,7 @@ class _Bridge:
             own = {account[key] for account in accounts for key in ("id", "conn_id")}
             named = [(error, {error.get("conn_id"), error.get("account_id")} - {None}) for error in errors]
             errors = [error for error, names in named if self.filtered_reads == "own" and (not names or names & own)]
-        reply = {"errlist": errors, "connections": connections, "accounts": accounts}
+        reply: dict[str, object] = {"errlist": errors, "connections": connections, "accounts": accounts}
         if not wanted and self.listing_lines:
             reply["errors"] = self.listing_lines
         return httpx.Response(200, json=reply)
