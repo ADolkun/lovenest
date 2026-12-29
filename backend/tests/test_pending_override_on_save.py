@@ -2,6 +2,7 @@
 
 import json
 import uuid
+from collections.abc import Callable
 from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -85,6 +86,7 @@ async def test_the_dialogs_category_save_leaves_the_charge_to_be_retired(
         {"date": DAY.isoformat(), "type": "debit", "currency": "brl", "status": "pending"},
         _STORED,
         {"amount_primary": 20.0, "fx_rate_used": "0.2"},
+        {"splits": {"share_type": "equal", "splits": []}},
     ],
 )
 async def test_a_value_sent_back_unchanged_does_not_claim_the_charge(
@@ -154,5 +156,82 @@ async def test_splitting_the_charge_claims_it(session: AsyncSession, pending_cas
         row,
         {"splits": {"share_type": "equal", "splits": [{"group_member_id": str(member.id)}]}},
     )
+
+    assert _claimed(saved)
+
+
+async def test_resending_an_absent_conversion_or_a_float_rate_does_not_claim_the_charge(
+    session: AsyncSession, pending_case: Case
+) -> None:
+    row = pending_case[2]
+    row.amount_primary, row.fx_rate_used = None, None
+    await session.commit()
+
+    assert not _claimed(await _save(session, row, {"amount_primary": None, "fx_rate_used": None}))
+
+    row.fx_rate_used = Decimal("0.1234567891")
+    await session.commit()
+
+    assert not _claimed(await _save(session, row, {"fx_rate_used": 0.1234567891}))
+
+
+_SPLITS: dict[str, list[dict[str, str]]] = {
+    "equal": [{}, {}],
+    "exact": [{"share_amount": "60.00"}, {"share_amount": "40.00"}],
+    "percent": [{"share_pct": "60"}, {"share_pct": "40"}],
+}
+
+
+async def _split_charge(session: AsyncSession, row: Transaction, share_type: str) -> list[dict[str, str]]:
+    """Split the charge between two people, then forget that splitting claimed it."""
+    group = Group(id=uuid.uuid4(), user_id=row.user_id, workspace_id=row.workspace_id, name="Flat")
+    session.add(group)
+    members = [
+        GroupMember(id=uuid.uuid4(), group_id=group.id, workspace_id=row.workspace_id, name=name)
+        for name in ("Alex", "Sam")
+    ]
+    session.add_all(members)
+    await session.commit()
+    shares = [{"group_member_id": str(m.id)} | share for m, share in zip(members, _SPLITS[share_type], strict=True)]
+    await _save(session, row, {"splits": {"share_type": share_type, "splits": shares}})
+    row.sync_metadata = {k: v for k, v in (row.sync_metadata or {}).items() if k != "pending_manual_override"}
+    await session.commit()
+    return shares
+
+
+@pytest.mark.parametrize("share_type", list(_SPLITS))
+async def test_resending_the_stored_splits_in_any_order_does_not_claim_the_charge(
+    session: AsyncSession, pending_case: Case, share_type: str
+) -> None:
+    row = pending_case[2]
+    shares = await _split_charge(session, row, share_type)
+
+    saved = await _save(session, row, {"notes": "Shared", "splits": {"share_type": share_type, "splits": shares[::-1]}})
+
+    assert not _claimed(saved)
+
+
+@pytest.mark.parametrize(
+    ("share_type", "sent_type", "sent"),
+    [
+        ("equal", "equal", lambda shares: shares[:1]),
+        ("equal", "equal", lambda _: []),
+        ("equal", "percent", lambda shares: [s | {"share_pct": "50"} for s in shares]),
+        ("exact", "exact", lambda shares: [s | {"share_amount": "50.00"} for s in shares]),
+        ("percent", "percent", lambda shares: [s | {"share_pct": "50"} for s in shares]),
+    ],
+    ids=["a-member-left", "removed", "another-rule", "other-amounts", "other-percentages"],
+)
+async def test_changing_the_splits_claims_the_charge(
+    session: AsyncSession,
+    pending_case: Case,
+    share_type: str,
+    sent_type: str,
+    sent: Callable[[list[dict[str, str]]], list[dict[str, str]]],
+) -> None:
+    row = pending_case[2]
+    shares = await _split_charge(session, row, share_type)
+
+    saved = await _save(session, row, {"splits": {"share_type": sent_type, "splits": sent(shares)}})
 
     assert _claimed(saved)

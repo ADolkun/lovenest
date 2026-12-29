@@ -146,7 +146,7 @@ from app.services._query_filters import (
     with_category_lines,
     member_shares,
 )
-from app.services.pending_transaction_service import preserve_pending_override
+from app.services.pending_transaction_service import changes_splits, preserve_pending_override
 from app.services.recurring_transaction_service import _advance_date
 from app.services.transfer_detection_service import _has_transfer_evidence
 
@@ -3014,8 +3014,8 @@ async def _apply_update_to_row(
         "amount_primary", "fx_rate_used", "effective_bill_date", "exclude_from_pnl",
     }
     # The edit dialog sends the whole form, so only a value that differs makes the row the person's.
-    if splits_payload is not None or any(
-        update_data[key] != getattr(tx, key) for key in pending_financial_fields & update_data.keys()
+    if any(update_data[key] != getattr(tx, key) for key in pending_financial_fields & update_data.keys()) or (
+        splits_payload is not None and await changes_splits(session, tx.id, splits_payload)
     ):
         preserve_pending_override(tx, becoming_pending=update_data.get("status") == "pending")
     fx_keys = {"amount_primary", "fx_rate_used"}

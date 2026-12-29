@@ -2,7 +2,6 @@
   "category_id": "00000000-0000-4000-8000-000000000001",
   "payee_id": null,
   "notes": "Keep this annotation",
-  "is_ignored": false,
   "exclude_from_pnl": false,
   "effective_bill_date": null
 }

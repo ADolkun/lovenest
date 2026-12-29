@@ -40,6 +40,8 @@ def changed_jobs():
                 backend = True
             elif path.startswith(b"frontend/"):
                 frontend = True
+                # Backend tests read the dialog payloads kept here.
+                backend |= path.startswith(b"frontend/src/test/fixtures/")
             elif path.startswith(b"charts/securo/"):
                 helm = True
             elif path in PROSE or (path.startswith(b"docs/") and path.endswith(b".md")):

@@ -75,6 +75,7 @@ class CIChangesTest(unittest.TestCase):
             ({"frontend/new.ts": "code"}, ("false", "true", "false")),
             ({"backend/new.py": "code"}, ("true", "false", "false")),
             ({"backend/README.md": "fixture"}, ("true", "false", "false")),
+            ({"frontend/src/test/fixtures/new.json": "{}"}, ("true", "true", "false")),
             ({"backend/new.py": "code", "frontend/new.ts": "code"}, ("true", "true", "false")),
             ({"charts/securo/new.yaml": "chart"}, ("false", "false", "true")),
             ({"charts/securo/README.md": "docs"}, ("false", "false", "true")),

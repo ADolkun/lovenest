@@ -7,13 +7,16 @@ ignore it only after repeated complete, fresh observations of its date window.
 
 import uuid
 from datetime import UTC, date, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from sqlalchemy import String, cast, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.transaction import Transaction
+from app.models.transaction_split import TransactionSplit
 from app.providers.base import TransactionCoverage, TransactionData, to_decimal
+from app.schemas.transaction_split import TransactionSplitsInput
 
 PENDING_MISSING_GRACE = timedelta(days=2)
 PENDING_MIN_AGE = timedelta(days=7)
@@ -38,6 +41,19 @@ def preserve_pending_override(transaction: Transaction, *, becoming_pending: boo
             "pending_manual_override": True,
             "pending_ignore_owned": False,
         }
+
+
+def _share(share_type: str, amount: Decimal | None, pct: Decimal | None) -> tuple[str, Decimal | None]:
+    # An equal share's amount is worked out here, not typed: its leftover cent follows the order sent.
+    typed = {"exact": amount, "percent": pct}.get(share_type)
+    return share_type, None if typed is None else typed.quantize(Decimal("0.01"), ROUND_HALF_UP)
+
+
+async def changes_splits(session: AsyncSession, transaction_id: uuid.UUID, payload: TransactionSplitsInput) -> bool:
+    """Whether `payload` differs from the stored people splits, which the edit dialog resends on every save."""
+    stored = await session.scalars(select(TransactionSplit).where(TransactionSplit.transaction_id == transaction_id))
+    kept = {s.group_member_id: _share(s.share_type, s.share_amount, s.share_pct) for s in stored}
+    return kept != {s.group_member_id: _share(payload.share_type, s.share_amount, s.share_pct) for s in payload.splits}
 
 
 def retired_by_lifecycle(transaction: Transaction) -> bool:
