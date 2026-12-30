@@ -66,11 +66,18 @@ NEW = {
     "balances": {CHECKING: 80.0, CARD: 100.0},
     "rows": {CHECKING: ["Bookshop", "Corner Cafe"], CARD: ["Corner Cafe"]},
 }
-SIGN_IN = {"sync": 200, "card": "error", "reason": "reauthorize_at_provider", "names": [NORTHWIND], **NEW}
+SIGN_IN = {
+    "sync": 200,
+    "card": "error",
+    "reason": "reauthorize_at_provider",
+    "detail": "action_required",
+    "names": [NORTHWIND],
+    **NEW,
+}
 SITUATIONS = {
     "fine": Situation(
         "both banks answer",
-        {"sync": 200, "card": "active", "reason": None, "names": [], **NEW},
+        {"sync": 200, "card": "active", "reason": None, "detail": None, "names": [], **NEW},
     ),
     "sign-in": Situation(
         f"{NORTHWIND} wants a new sign-in",
@@ -88,7 +95,14 @@ SITUATIONS = {
         {"sync": 200, "card": "sync_error", "names": [CARD], **NEW},
         failing=("acc-northwind",),
         issue="issue 287",
-        fault={"sync": 500, "card": "sync_error", "reason": "provider_error", "names": [], **OLD},
+        fault={
+            "sync": 500,
+            "card": "sync_error",
+            "reason": "provider_error",
+            "detail": "HTTP 500",
+            "names": [],
+            **OLD,
+        },
     ),
 }
 
@@ -275,6 +289,7 @@ def attempt(app: App, bridge: Bridge, name: str, situation: Situation) -> dict[s
         "sync": status,
         "card": card["status"],
         "reason": failure.get("code"),
+        "detail": failure.get("detail"),
         "names": failure.get("names", []),
         "balances": {item["name"]: item["current_balance"] for item in accounts.values()},
         "rows": {name: sorted(found) for name, found in rows.items()},
