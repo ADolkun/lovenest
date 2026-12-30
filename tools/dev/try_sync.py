@@ -4,10 +4,11 @@
 
 Starts its own PostgreSQL and Redis containers and the API on free ports, connects the bridge's two banks in a new
 workspace per situation, changes what the bridge answers, syncs and prints what the app then says. Everything it
-started is stopped at the end. `--checkout` runs the backend of another worktree, such as the commit before a fix.
+started ends with it. `--checkout` runs the backend of another worktree, such as the commit before a fix.
 To try a change, add its situation to SITUATIONS. The scheduler, the worker and the frontend are not started.
 
-Exit 0: every answer as expected, or wrong in the way its `known` issue says. 1: another answer. 2: the app did not run.
+Exit 0: every answer as expected, or exactly the fault of an open issue. 1: another answer. 2: no answer, because the
+app did not start or a step before the sync failed.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ import argparse
 import base64
 import json
 import os
-import signal
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -27,7 +28,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, NoReturn, cast, override
@@ -38,7 +39,8 @@ CHECKING, CARD = "Everyday Checking", "Travel Card"
 LOGINS = {CONTOSO: "MBR-1", NORTHWIND: "MBR-2"}
 ACCOUNTS = {"acc-contoso": (CHECKING, CONTOSO), "acc-northwind": (CARD, NORTHWIND)}
 START_SECONDS = 60
-ENDINGS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+BRIDGE_LOGIN = "made-up:login"
+DAY = 86400
 
 
 @dataclass(frozen=True)
@@ -50,22 +52,25 @@ class Situation:
     wants_sign_in: tuple[str, ...] = ()
     failing: tuple[str, ...] = ()
     allowlist: bool = False
-    known: str = ""
+    # An open issue, and the whole wrong answer it is about: any other wrong answer is a new fault.
+    issue: str = ""
+    fault: Mapping[str, object] = field(default_factory=dict)
 
 
-# Contoso's balance rises from 100 to 120 after the connect, so 120 means that the sync kept the new data.
-FRESH = {CHECKING: 120.0, CARD: 100.0}
-SIGN_IN = {
-    "sync": 200,
-    "card": "error",
-    "reason": "reauthorize_at_provider",
-    "names": [NORTHWIND],
-    "balances": FRESH,
+# Contoso reports a new purchase after the connect, so the old balance and rows mean that the sync kept nothing new.
+OLD = {
+    "balances": {CHECKING: 100.0, CARD: 100.0},
+    "rows": {CHECKING: ["Corner Cafe"], CARD: ["Corner Cafe"]},
 }
+NEW = {
+    "balances": {CHECKING: 80.0, CARD: 100.0},
+    "rows": {CHECKING: ["Bookshop", "Corner Cafe"], CARD: ["Corner Cafe"]},
+}
+SIGN_IN = {"sync": 200, "card": "error", "reason": "reauthorize_at_provider", "names": [NORTHWIND], **NEW}
 SITUATIONS = {
     "fine": Situation(
         "both banks answer",
-        {"sync": 200, "card": "active", "reason": None, "names": [], "balances": FRESH},
+        {"sync": 200, "card": "active", "reason": None, "names": [], **NEW},
     ),
     "sign-in": Situation(
         f"{NORTHWIND} wants a new sign-in",
@@ -80,9 +85,10 @@ SITUATIONS = {
     ),
     "read-fails": Situation(
         f"the read of {NORTHWIND}'s account answers 500",
-        {"sync": 200, "balances": FRESH},
+        {"sync": 200, "card": "sync_error", "names": [CARD], **NEW},
         failing=("acc-northwind",),
-        known="issue 287",
+        issue="issue 287",
+        fault={"sync": 500, "card": "sync_error", "reason": "provider_error", "names": [], **OLD},
     ),
 }
 
@@ -98,16 +104,41 @@ class Bridge(ThreadingHTTPServer):
 
     def __init__(self) -> None:
         super().__init__(("127.0.0.1", 0), BridgeRequest)
-        self.situation = Situation("", {})
-        self.contoso_balance = "100.00"
+        self.claimed: set[str] = set()
+        self.begin(None)
 
     @property
     def url(self) -> str:
         return f"http://127.0.0.1:{self.server_port}"
 
-    def listing(self, wanted: list[str]) -> dict[str, object]:
+    def begin(self, situation: Situation | None) -> None:
+        """None is the time before it: both banks answer, and Contoso has no new purchase yet."""
+        self.wants_sign_in = situation.wants_sign_in if situation else ()
+        self.failing = situation.failing if situation else ()
+        self.new_purchase = situation is not None
+
+    def rows(self, account: str, since: int, until: int) -> list[dict[str, object]]:
         now = int(time.time())
-        three_days_ago = now - 3 * 86400
+        rows = [("1", "Corner Cafe", now - 3 * DAY)]
+        if self.new_purchase and ACCOUNTS[account][1] == CONTOSO:
+            rows.append(("2", "Bookshop", now - DAY))
+        return [
+            {
+                "id": f"t-{account}-{number}",
+                "amount": "-20.00",
+                "description": description,
+                "transacted_at": posted,
+                "posted": posted,
+                "pending": False,
+            }
+            for number, description, posted in rows
+            if since <= posted < until
+        ]
+
+    def listing(self, query: Mapping[str, list[str]]) -> dict[str, object]:
+        now = int(time.time())
+        wanted = query.get("account", [])
+        since, until = int(query.get("start-date", ["0"])[0]), int(query.get("end-date", [str(now + DAY)])[0])
         shown = {key: value for key, value in ACCOUNTS.items() if not wanted or key in wanted}
         return {
             "errlist": [
@@ -116,7 +147,7 @@ class Bridge(ThreadingHTTPServer):
                     "conn_id": LOGINS[bank],
                     "msg": f"Connection to {bank} may need attention. Auth required",
                 }
-                for bank in self.situation.wants_sign_in
+                for bank in self.wants_sign_in
                 if any(bank == of for _, of in shown.values())
             ],
             "connections": [{"conn_id": f"MX-{login}", "name": bank} for bank, login in LOGINS.items()],
@@ -126,18 +157,9 @@ class Bridge(ThreadingHTTPServer):
                     "name": name,
                     "conn_id": f"MX-{LOGINS[bank]}",
                     "currency": "USD",
-                    "balance": self.contoso_balance if bank == CONTOSO else "100.00",
-                    "balance-date": now,
-                    "transactions": [
-                        {
-                            "id": f"t-{key}",
-                            "amount": "-20.00",
-                            "description": "Corner Cafe",
-                            "transacted_at": three_days_ago,
-                            "posted": three_days_ago,
-                            "pending": False,
-                        },
-                    ],
+                    "balance": "80.00" if self.new_purchase and bank == CONTOSO else "100.00",
+                    "balance-date": now - 20 * DAY if bank in self.wants_sign_in else now,
+                    "transactions": self.rows(key, since, until),
                 }
                 for key, (name, bank) in shown.items()
             ],
@@ -157,14 +179,23 @@ class BridgeRequest(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_POST(self) -> None:
-        self.answer(200, self.bridge.url.replace("://", "://u:p@") + "/simplefin")
+        if self.path in self.bridge.claimed:
+            self.answer(403)
+            return
+        self.bridge.claimed.add(self.path)
+        self.answer(200, self.bridge.url.replace("://", f"://{BRIDGE_LOGIN}@") + "/simplefin")
 
     def do_GET(self) -> None:
-        wanted = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("account", [])
-        if set(wanted) & set(self.bridge.situation.failing):
+        asked = urllib.parse.urlsplit(self.path)
+        query = urllib.parse.parse_qs(asked.query)
+        if self.headers["Authorization"] != "Basic " + base64.b64encode(BRIDGE_LOGIN.encode()).decode():
+            self.answer(403)
+        elif asked.path != "/simplefin/accounts":
+            self.answer(404)
+        elif set(query.get("account", [])) & set(self.bridge.failing):
             self.answer(500)
         else:
-            self.answer(200, json.dumps(self.bridge.listing(wanted)))
+            self.answer(200, json.dumps(self.bridge.listing(query)))
 
     @override
     def log_message(self, format: str, *args: object) -> None:
@@ -192,6 +223,8 @@ class App:
                 return reply.status, json.loads(reply.read() or b"null")
         except urllib.error.HTTPError as error:
             return error.code, error.read().decode(errors="replace")
+        except OSError as error:
+            stop(f"{method} {path} got no answer: {error}")
 
     def must(self, method: str, path: str, body: object = None, *, form: bool = False) -> Any:  # noqa: ANN401 -- JSON, as the route gives it
         status, answer = self.ask(method, path, body, form=form)
@@ -211,13 +244,6 @@ class App:
         self.headers["X-Workspace-Id"] = workspace["id"]
 
 
-def end(number: int, _frame: object) -> NoReturn:
-    """Leave as an exit, so that what was started is stopped. `uv run` passes a signal on, so it can come twice."""
-    for each in ENDINGS:
-        signal.signal(each, signal.SIG_IGN)
-    sys.exit(128 + number)
-
-
 def stop(why: str) -> NoReturn:
     print(why, file=sys.stderr)
     sys.exit(2)
@@ -225,29 +251,42 @@ def stop(why: str) -> NoReturn:
 
 def attempt(app: App, bridge: Bridge, name: str, situation: Situation) -> dict[str, object]:
     """Connect while all is well, let the situation begin, sync once."""
-    bridge.situation, bridge.contoso_balance = Situation("", {}), "100.00"
+    bridge.begin(None)
     app.enter_new_workspace(name)
     connect: dict[str, object] = {
         "provider": "simplefin",
-        "code": base64.b64encode(f"{bridge.url}/claim".encode()).decode(),
+        "code": base64.b64encode(f"{bridge.url}/claim/{secrets.token_hex(8)}".encode()).decode(),
     }
     if situation.allowlist:
         connect["account_allowlist"] = list(ACCOUNTS)
     connection = app.must("POST", "/api/connections/oauth/callback", connect)
 
-    bridge.situation, bridge.contoso_balance = situation, "120.00"
+    bridge.begin(situation)
     status, answer = app.ask("POST", f"/api/connections/{connection['id']}/sync")
     if status >= 400:
         print(f"  sync answered {status}: {answer}")
     card = next(item for item in app.must("GET", "/api/connections") if item["id"] == connection["id"])
     failure = card["last_sync_failure"] or {}
+    accounts = {item["id"]: item for item in app.must("GET", "/api/accounts")}
+    rows: dict[str, list[str]] = {item["name"]: [] for item in accounts.values()}
+    for row in app.must("GET", "/api/transactions?limit=500")["items"]:
+        rows[accounts[row["account_id"]]["name"]].append(row["description"])
     return {
         "sync": status,
         "card": card["status"],
         "reason": failure.get("code"),
         "names": failure.get("names", []),
-        "balances": {item["name"]: item["current_balance"] for item in app.must("GET", "/api/accounts")},
+        "balances": {item["name"]: item["current_balance"] for item in accounts.values()},
+        "rows": {name: sorted(found) for name, found in rows.items()},
     }
+
+
+def judge(situation: Situation, answer: Mapping[str, object]) -> tuple[bool, str]:
+    if all(answer[key] == right for key, right in situation.expect.items()):
+        return True, "as expected" + (f"; {situation.issue} looks fixed, so drop it here" if situation.issue else "")
+    if situation.issue and answer == situation.fault:
+        return True, f"KNOWN FAULT, {situation.issue}"
+    return False, "NOT AS EXPECTED"
 
 
 def run(app: App, bridge: Bridge, name: str, situation: Situation) -> bool:
@@ -258,84 +297,87 @@ def run(app: App, bridge: Bridge, name: str, situation: Situation) -> bool:
     for key, value in answer.items():
         right = situation.expect.get(key, value)
         print(f"  {key:9}{json.dumps(value)}" + ("" if value == right else f"   expected {json.dumps(right)}"))
-    wrong = any(answer[key] != right for key, right in situation.expect.items())
-    if not wrong:
-        verdict = (
-            f"as expected; {situation.known} looks fixed, so drop its `known`" if situation.known else "as expected"
-        )
-    else:
-        verdict = f"KNOWN FAULT, {situation.known}" if situation.known else "NOT AS EXPECTED"
-    print(f"  {verdict} ({took:.1f} s)")
-    return not wrong or bool(situation.known)
-
-
-def wait_until(ready: Callable[[], bool], what: str) -> None:
-    deadline = time.monotonic() + START_SECONDS
-    while not ready():
-        if time.monotonic() > deadline:
-            stop(f"{what} did not start within {START_SECONDS} s")
-        time.sleep(0.1)
-
-
-def docker(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["docker", *args], capture_output=True, text=True, check=False)  # noqa: S607 -- docker from PATH
+    good, verdict = judge(situation, answer)
+    print(f"  {verdict} ({took:.1f} s)", flush=True)
+    return good
 
 
 @contextmanager
-def container(name: str, port: int, *args: str) -> Generator[str]:
+def child(
+    *command: str, log: Path, cwd: Path = ROOT, env: Mapping[str, str] | None = None
+) -> Generator[subprocess.Popen[bytes]]:
+    """Run a command that ends at the end of its input: when this program is done with it, or dies in any way at all."""
+    with (
+        log.open("a", encoding="utf-8") as out,
+        # A session of its own, so that a Ctrl-C reaches this program alone, and the child only through the pipe.
+        subprocess.Popen(
+            command, stdin=subprocess.PIPE, stdout=out, stderr=out, cwd=cwd, env=env, start_new_session=True
+        ) as process,
+    ):
+        yield process
+
+
+def wait_until(ready: Callable[[], str], process: subprocess.Popen[bytes], what: str, log: Path) -> str:
+    deadline = time.monotonic() + START_SECONDS
+    while not (found := ready()):
+        if process.poll() is not None or time.monotonic() > deadline:
+            stop(f"{what} did not start; see {log}")
+        time.sleep(0.1)
+    return found
+
+
+def docker(*args: str) -> str:
+    """What the command says, or nothing when it fails."""
+    done = subprocess.run(["docker", *args], capture_output=True, text=True, check=False)  # noqa: S607 -- docker from PATH
+    return "" if done.returncode else done.stdout.strip()
+
+
+@contextmanager
+def container(name: str, port: int, server: str, *args: str, ready: tuple[str, ...], log: Path) -> Generator[str]:
     """A container of our own, gone with its data at the end; yields the address of its port on this machine."""
-    try:
-        started = docker("run", "-d", "--rm", "--name", name, "-p", f"127.0.0.1::{port}", *args)
-        if started.returncode:
-            stop(f"docker could not start {name}: {started.stderr.strip()}")
-        yield docker("port", name, str(port)).stdout.strip()
-    finally:
-        docker("rm", "-f", "-v", name)
+    inside = ("sh", "-c", 'docker-entrypoint.sh "$0" & cat', server)
+    command = ("docker", "run", "-i", "--rm", "--name", name, "-p", f"127.0.0.1::{port}", *args, *inside)
+    with child(*command, log=log) as process:
+        wait_until(lambda: docker("exec", name, *ready), process, name, log)
+        yield docker("port", name, str(port))
 
 
 @contextmanager
 def api(backend: Path, env: dict[str, str], log: Path) -> Generator[App]:
     """The checkout's API on a free port, its database migrated first."""
-    python = backend / ".venv/bin/python"
-    with log.open("w", encoding="utf-8") as out:
-        for step in (["uv", "sync", "--locked"], [str(python), "-m", "alembic", "upgrade", "head"]):
-            if subprocess.run(step, cwd=backend, env=env, stdout=out, stderr=out, check=False).returncode:
-                stop(f"`{' '.join(step)}` failed in {backend}; see {log}")
-        # Port 0 lets the system pick; uvicorn then says which one it got.
-        server = subprocess.Popen(
-            [str(python), "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "0"],
-            cwd=backend,
-            env=env,
-            stdout=out,
-            stderr=out,
-        )
-        try:
-            told = "Uvicorn running on "
+    python = str(backend / ".venv/bin/python")
+    for step in (["uv", "sync", "--locked"], [python, "-m", "alembic", "upgrade", "head"]):
+        with log.open("a", encoding="utf-8") as out:
+            done = subprocess.run(step, cwd=backend, env=env, stdout=out, stderr=out, check=False)
+        if done.returncode:
+            stop(f"`{' '.join(step)}` failed in {backend}; see {log}")
+    # The API takes the shell's place, and what waits for the end of the input ends it.
+    until_input_ends = 'exec 3<&0; (cat <&3; kill -9 $$) & exec "$0" "$@" </dev/null'
+    # Port 0 lets the system pick; uvicorn then says which one it got.
+    serve = (python, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "0")
+    with child("/bin/sh", "-c", until_input_ends, *serve, log=log, cwd=backend, env=env) as process:
+        told = "Uvicorn running on "
 
-            def listening() -> bool:
-                if server.poll() is not None:
-                    stop(f"the API ended while starting; see {log}")
-                return told in log.read_text(encoding="utf-8")
+        def address() -> str:
+            _, _, after = log.read_text(encoding="utf-8").partition(told)
+            return after.split()[0] if after else ""
 
-            wait_until(listening, f"the API (see {log})")
-            yield App(log.read_text(encoding="utf-8").split(told, 1)[1].split()[0])
-        finally:
-            server.kill()
-            server.wait()
+        yield App(wait_until(address, process, "the API", log))
 
 
 @contextmanager
 def running(checkout: Path, log: Path) -> Generator[App]:
     ours = f"try-sync-{os.getpid()}"
     password = "made-up"  # noqa: S105 -- the throwaway database's
-    postgres = ("--tmpfs", "/var/lib/postgresql", "-e", f"POSTGRES_PASSWORD={password}", "pgvector/pgvector:pg18")
+    settings = ("--tmpfs", "/var/lib/postgresql", "-e", f"POSTGRES_PASSWORD={password}", "pgvector/pgvector:pg18")
+    # Over TCP: the image first runs a passing server that answers on the socket only.
+    ready = ("pg_isready", "-h", "127.0.0.1")
     with (
-        container(f"{ours}-db", 5432, *postgres) as database,
-        container(f"{ours}-redis", 6379, "redis:8-alpine") as redis,
+        container(f"{ours}-db", 5432, "postgres", *settings, ready=ready, log=log) as database,
+        container(
+            f"{ours}-redis", 6379, "redis-server", "redis:8-alpine", ready=("redis-cli", "ping"), log=log
+        ) as redis,
     ):
-        # Over TCP: the image first runs a passing server that answers on the socket only.
-        ready = ("exec", f"{ours}-db", "pg_isready", "-q", "-h", "127.0.0.1")
-        wait_until(lambda: docker(*ready).returncode == 0, "PostgreSQL")
         # Nothing else of this shell's reaches the app: a DATABASE_URL or a real provider's key may be among it.
         env = {key: value for key, value in os.environ.items() if key in {"PATH", "HOME", "UV_CACHE_DIR"}}
         env |= {
@@ -363,15 +405,13 @@ def main() -> int:
     if real := [path for path in (checkout / ".env", checkout / "backend/.env") if path.exists()]:
         stop(f"{real[0]} would reach the app; run this in a worktree without one")
 
-    for number in ENDINGS:
-        signal.signal(number, end)
     log = Path(tempfile.mkdtemp(prefix="try-sync-")) / "app.log"
     bridge = Bridge()
     threading.Thread(target=bridge.serve_forever, daemon=True).start()
     began = time.monotonic()
     with running(checkout, log) as app:
         app.sign_up()
-        print(f"The app runs {checkout} after {time.monotonic() - began:.1f} s; its log: {log}")
+        print(f"The app runs {checkout} after {time.monotonic() - began:.1f} s; its log: {log}", flush=True)
         names = args.situations or list(SITUATIONS)
         good = [run(app, bridge, name, SITUATIONS[name]) for name in names]
     print(f"\nStopped after {time.monotonic() - began:.1f} s.")
