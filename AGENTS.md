@@ -139,6 +139,9 @@ Python files only this fork has are also formatted at 120 columns (`uv run --loc
 
 Shell scripts only this fork has are linted and formatted by `tools/checks/shell.sh`.
 
+A change to bank connections or syncing is tried in the running app before review: add its own situation to `SITUATIONS` in `tools/dev/try_sync.py`, run `uv run --locked --project tools python tools/dev/try_sync.py <situation>` and show the answer in the hand-back.
+It starts an empty app with a made-up SimpleFIN bridge, apart from the live one, and stops it again; `--checkout <worktree>` gives the answer from before the change.
+
 Before a PR, run the smallest relevant check and report it clearly:
 
 ```bash

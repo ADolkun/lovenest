@@ -47,7 +47,7 @@ reason = "An exception's name says what happened."
 
 [[off]]
 rules = ["T201"]
-paths = ["extras/tax/**", "tools/dev/test_sync_deps.py"]
+paths = ["extras/tax/**", "tools/dev/test_sync_deps.py", "tools/dev/try_sync.py"]
 reason = "Scripts that print for the person who runs them."
 
 [[off]]
