@@ -5,7 +5,8 @@
 Starts its own PostgreSQL and Redis containers and the API on free ports, connects the bridge's two banks in a new
 workspace per situation, changes what the bridge answers, syncs and prints what the app then says. Everything it
 started ends with it. `--checkout` runs the backend of another worktree, such as the commit before a fix.
-To try a change, add its situation to SITUATIONS. The scheduler, the worker and the frontend are not started.
+To try a change, add its situation to SITUATIONS; a new kind of fault is a new field of Situation that the bridge acts on.
+The scheduler, the worker and the frontend are not started.
 
 Exit 0: every answer as expected, or exactly the fault of an open issue. 1: another answer. 2: no answer, because the
 app did not start or a step before the sync failed.
@@ -18,6 +19,7 @@ import base64
 import json
 import os
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -27,8 +29,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Generator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, NoReturn, cast, override
@@ -39,6 +42,7 @@ CHECKING, CARD = "Everyday Checking", "Travel Card"
 LOGINS = {CONTOSO: "MBR-1", NORTHWIND: "MBR-2"}
 ACCOUNTS = {"acc-contoso": (CHECKING, CONTOSO), "acc-northwind": (CARD, NORTHWIND)}
 START_SECONDS = 60
+DOCKER_SECONDS = 15
 BRIDGE_LOGIN = "made-up:login"
 DAY = 86400
 
@@ -49,6 +53,7 @@ class Situation:
 
     about: str
     expect: Mapping[str, object]
+    # Both name banks of LOGINS: the sign-in it wants, and the reads of its accounts that answer 500.
     wants_sign_in: tuple[str, ...] = ()
     failing: tuple[str, ...] = ()
     allowlist: bool = False
@@ -56,28 +61,44 @@ class Situation:
     issue: str = ""
     fault: Mapping[str, object] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        if unknown := {*self.wants_sign_in, *self.failing} - set(LOGINS):
+            raise ValueError(f"no bank {', '.join(sorted(unknown))}; there are {', '.join(LOGINS)}")
 
-# Contoso reports a new purchase after the connect, so the old balance and rows mean that the sync kept nothing new.
+
+NOTHING_YET = Situation("both banks answer, and Contoso has no new purchase", {})
+# Contoso reports a purchase after the connect, so the old balance and rows mean that the sync kept nothing new.
+# `read` lists the accounts this sync counts as read in full: the next one starts from there.
+CAFE, BOOKSHOP = "-20.00 Corner Cafe, 3 d ago", "-20.00 Bookshop, 1 d ago"
 OLD = {
     "balances": {CHECKING: 100.0, CARD: 100.0},
-    "rows": {CHECKING: ["Corner Cafe"], CARD: ["Corner Cafe"]},
+    "rows": {CHECKING: [CAFE], CARD: [CAFE]},
 }
 NEW = {
     "balances": {CHECKING: 80.0, CARD: 100.0},
-    "rows": {CHECKING: ["Bookshop", "Corner Cafe"], CARD: ["Corner Cafe"]},
+    "rows": {CHECKING: [BOOKSHOP, CAFE], CARD: [CAFE]},
 }
 SIGN_IN = {
     "sync": 200,
-    "card": "error",
+    "status": "error",
     "reason": "reauthorize_at_provider",
     "detail": "action_required",
     "names": [NORTHWIND],
+    "read": [CHECKING],
     **NEW,
 }
 SITUATIONS = {
     "fine": Situation(
         "both banks answer",
-        {"sync": 200, "card": "active", "reason": None, "detail": None, "names": [], **NEW},
+        {
+            "sync": 200,
+            "status": "active",
+            "reason": None,
+            "detail": None,
+            "names": [],
+            "read": [CHECKING, CARD],
+            **NEW,
+        },
     ),
     "sign-in": Situation(
         f"{NORTHWIND} wants a new sign-in",
@@ -92,15 +113,17 @@ SITUATIONS = {
     ),
     "read-fails": Situation(
         f"the read of {NORTHWIND}'s account answers 500",
-        {"sync": 200, "card": "sync_error", "names": [CARD], **NEW},
-        failing=("acc-northwind",),
+        # The issue leaves open which `reason` and `detail` are right, so its fix adds them here.
+        {"sync": 200, "status": "sync_error", "names": [CARD], "read": [CHECKING], **NEW},
+        failing=(NORTHWIND,),
         issue="issue 287",
         fault={
             "sync": 500,
-            "card": "sync_error",
+            "status": "sync_error",
             "reason": "provider_error",
             "detail": "HTTP 500",
             "names": [],
+            "read": [],
             **OLD,
         },
     ),
@@ -114,27 +137,19 @@ class Bridge(ThreadingHTTPServer):
     own login's error. Both are the real bridge's ways: the first hid a fault once, so keep them.
     """
 
-    daemon_threads = True
-
     def __init__(self) -> None:
         super().__init__(("127.0.0.1", 0), BridgeRequest)
         self.claimed: set[str] = set()
-        self.begin(None)
+        self.situation = NOTHING_YET
 
     @property
     def url(self) -> str:
         return f"http://127.0.0.1:{self.server_port}"
 
-    def begin(self, situation: Situation | None) -> None:
-        """None is the time before it: both banks answer, and Contoso has no new purchase yet."""
-        self.wants_sign_in = situation.wants_sign_in if situation else ()
-        self.failing = situation.failing if situation else ()
-        self.new_purchase = situation is not None
-
     def rows(self, account: str, since: int, until: int) -> list[dict[str, object]]:
         now = int(time.time())
         rows = [("1", "Corner Cafe", now - 3 * DAY)]
-        if self.new_purchase and ACCOUNTS[account][1] == CONTOSO:
+        if self.situation is not NOTHING_YET and ACCOUNTS[account][1] == CONTOSO:
             rows.append(("2", "Bookshop", now - DAY))
         return [
             {
@@ -161,7 +176,7 @@ class Bridge(ThreadingHTTPServer):
                     "conn_id": LOGINS[bank],
                     "msg": f"Connection to {bank} may need attention. Auth required",
                 }
-                for bank in self.wants_sign_in
+                for bank in self.situation.wants_sign_in
                 if any(bank == of for _, of in shown.values())
             ],
             "connections": [{"conn_id": f"MX-{login}", "name": bank} for bank, login in LOGINS.items()],
@@ -171,8 +186,8 @@ class Bridge(ThreadingHTTPServer):
                     "name": name,
                     "conn_id": f"MX-{LOGINS[bank]}",
                     "currency": "USD",
-                    "balance": "80.00" if self.new_purchase and bank == CONTOSO else "100.00",
-                    "balance-date": now - 20 * DAY if bank in self.wants_sign_in else now,
+                    "balance": "80.00" if self.situation is not NOTHING_YET and bank == CONTOSO else "100.00",
+                    "balance-date": now - 20 * DAY if bank in self.situation.wants_sign_in else now,
                     "transactions": self.rows(key, since, until),
                 }
                 for key, (name, bank) in shown.items()
@@ -206,7 +221,7 @@ class BridgeRequest(BaseHTTPRequestHandler):
             self.answer(403)
         elif asked.path != "/simplefin/accounts":
             self.answer(404)
-        elif set(query.get("account", [])) & set(self.bridge.failing):
+        elif any(ACCOUNTS[key][1] in self.bridge.situation.failing for key in query.get("account", [])):
             self.answer(500)
         else:
             self.answer(200, json.dumps(self.bridge.listing(query)))
@@ -265,7 +280,7 @@ def stop(why: str) -> NoReturn:
 
 def attempt(app: App, bridge: Bridge, name: str, situation: Situation) -> dict[str, object]:
     """Connect while all is well, let the situation begin, sync once."""
-    bridge.begin(None)
+    bridge.situation = NOTHING_YET
     app.enter_new_workspace(name)
     connect: dict[str, object] = {
         "provider": "simplefin",
@@ -273,27 +288,46 @@ def attempt(app: App, bridge: Bridge, name: str, situation: Situation) -> dict[s
     }
     if situation.allowlist:
         connect["account_allowlist"] = list(ACCOUNTS)
-    connection = app.must("POST", "/api/connections/oauth/callback", connect)
+    connection_id = app.must("POST", "/api/connections/oauth/callback", connect)["id"]
+    before = read_until(app, connection_id)
 
-    bridge.begin(situation)
-    status, answer = app.ask("POST", f"/api/connections/{connection['id']}/sync")
+    bridge.situation = situation
+    status, answer = app.ask("POST", f"/api/connections/{connection_id}/sync")
     if status >= 400:
         print(f"  sync answered {status}: {answer}")
-    card = next(item for item in app.must("GET", "/api/connections") if item["id"] == connection["id"])
-    failure = card["last_sync_failure"] or {}
+    connection = the_connection(app, connection_id)
+    failure = connection["last_sync_failure"] or {}
     accounts = {item["id"]: item for item in app.must("GET", "/api/accounts")}
     rows: dict[str, list[str]] = {item["name"]: [] for item in accounts.values()}
     for row in app.must("GET", "/api/transactions?limit=500")["items"]:
-        rows[accounts[row["account_id"]]["name"]].append(row["description"])
+        rows[accounts[row["account_id"]]["name"]].append(told(row))
     return {
         "sync": status,
-        "card": card["status"],
+        "status": connection["status"],
         "reason": failure.get("code"),
         "detail": failure.get("detail"),
         "names": failure.get("names", []),
+        "read": sorted(
+            accounts[key]["name"] for key, at in read_until(app, connection_id).items() if at != before[key]
+        ),
         "balances": {item["name"]: item["current_balance"] for item in accounts.values()},
         "rows": {name: sorted(found) for name, found in rows.items()},
     }
+
+
+def the_connection(app: App, connection_id: str) -> dict[str, Any]:
+    return next(item for item in app.must("GET", "/api/connections") if item["id"] == connection_id)
+
+
+def read_until(app: App, connection_id: str) -> dict[str, str | None]:
+    """The checkpoint of each account: up to when the app takes its bank data as complete."""
+    return {link["account_id"]: link["last_synced_at"] for link in the_connection(app, connection_id)["account_links"]}
+
+
+def told(row: Mapping[str, Any]) -> str:
+    sign = "-" if row["type"] == "debit" else "+"
+    days = (datetime.now(UTC).date() - date.fromisoformat(row["date"])).days
+    return f"{sign}{row['amount']} {row['description']}, {days} d ago"
 
 
 def judge(situation: Situation, answer: Mapping[str, object]) -> tuple[bool, str]:
@@ -329,7 +363,12 @@ def child(
             command, stdin=subprocess.PIPE, stdout=out, stderr=out, cwd=cwd, env=env, start_new_session=True
         ) as process,
     ):
-        yield process
+        try:
+            yield process
+        finally:
+            with suppress(subprocess.TimeoutExpired):
+                process.communicate(timeout=DOCKER_SECONDS)
+            process.kill()
 
 
 def wait_until(ready: Callable[[], str], process: subprocess.Popen[bytes], what: str, log: Path) -> str:
@@ -342,8 +381,11 @@ def wait_until(ready: Callable[[], str], process: subprocess.Popen[bytes], what:
 
 
 def docker(*args: str) -> str:
-    """What the command says, or nothing when it fails."""
-    done = subprocess.run(["docker", *args], capture_output=True, text=True, check=False)  # noqa: S607 -- docker from PATH
+    """What the command says, or nothing when it fails or a stuck Docker leaves it without an answer."""
+    try:
+        done = subprocess.run(["docker", *args], capture_output=True, text=True, check=False, timeout=DOCKER_SECONDS)  # noqa: S607 -- docker from PATH
+    except subprocess.TimeoutExpired:
+        return ""
     return "" if done.returncode else done.stdout.strip()
 
 
@@ -371,10 +413,10 @@ def api(backend: Path, env: dict[str, str], log: Path) -> Generator[App]:
     # Port 0 lets the system pick; uvicorn then says which one it got.
     serve = (python, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "0")
     with child("/bin/sh", "-c", until_input_ends, *serve, log=log, cwd=backend, env=env) as process:
-        told = "Uvicorn running on "
+        before_it = "Uvicorn running on "
 
         def address() -> str:
-            _, _, after = log.read_text(encoding="utf-8").partition(told)
+            _, _, after = log.read_text(encoding="utf-8").partition(before_it)
             return after.split()[0] if after else ""
 
         yield App(wait_until(address, process, "the API", log))
@@ -416,9 +458,13 @@ def main() -> int:
     if unknown := set(args.situations) - set(SITUATIONS):
         parser.error(f"no situation {', '.join(sorted(unknown))}; there are {', '.join(SITUATIONS)}")
     checkout: Path = args.checkout.resolve()
-    # The app reads a .env by itself, and the checkout that deploys holds the live one, with real keys.
-    if real := [path for path in (checkout / ".env", checkout / "backend/.env") if path.exists()]:
-        stop(f"{real[0]} would reach the app; run this in a worktree without one")
+    if not shutil.which("docker"):
+        stop("docker is not on PATH")
+    if not (checkout / "backend").is_dir():
+        stop(f"{checkout} has no backend/")
+    # The app reads this file by itself, and it may hold a real provider's key.
+    if (checkout / "backend/.env").exists():
+        stop(f"{checkout}/backend/.env would reach the app; run this in a worktree without one")
 
     log = Path(tempfile.mkdtemp(prefix="try-sync-")) / "app.log"
     bridge = Bridge()
