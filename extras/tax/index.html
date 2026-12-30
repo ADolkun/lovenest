@@ -1342,6 +1342,9 @@ function taxApp() {
         if (typeof d.interest_income === "number" && d.interest_income > 0) {
           this.est.interest_income = Math.round(d.interest_income);
         }
+        if (d.interest_without_wallet) {
+          hints.push(`${this.usd(d.interest_without_wallet)} of the interest is from accounts in your investment workspace with no wallet — take out any part earned in an IRA or HSA.`);
+        }
         // Reportable Gain arrives as one total: nothing tracks holding period
         // yet, so the short/long split is the user's to make. Filling either
         // field with the total would guess at the rate.

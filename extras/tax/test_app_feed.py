@@ -15,7 +15,7 @@ import app
 from fastapi import HTTPException
 
 AUTH = {"Authorization": "Bearer t"}
-SCHEMAS = pathlib.Path(__file__).resolve().parents[2] / "backend/app/schemas/asset_group.py"
+ASSET_GROUP_SCHEMA = pathlib.Path(__file__).resolve().parents[2] / "backend/app/schemas/asset_group.py"
 
 
 def _urlopen_returning(payload: object) -> Mock:
@@ -250,8 +250,8 @@ class WorkspaceGateTest(unittest.TestCase):
 
 class WorkspaceClauseTest(unittest.TestCase):
     def test_scopes_to_the_caller_workspace_not_the_configured_one(self) -> None:
-        """Membership was only verified for the workspace in the request, so
-        the ledger queries must not read from any other.
+        """The caller of this function verified membership of the id it
+        passes, so the clause must not swap in a configured one.
         """
         with (
             mock.patch.object(app, "HUB_WORKSPACE_ID", "ws-hub"),
@@ -277,14 +277,18 @@ class _Backend:
     answers name the workspace they were read from.
     """
 
-    def __init__(self, *member_of: str, down: tuple[str, ...] = ()) -> None:
+    def __init__(self, *member_of: str, down: tuple[str, ...] = (), status: int = 0) -> None:
         self.member_of = member_of
         self.down = down
+        self.status = status
 
     def __call__(self, request: urllib.request.Request, **_: object) -> io.BytesIO:
-        workspace = request.get_header("X-workspace-id") or ""
+        # As the backend does, no header means the caller's default workspace.
+        workspace = request.get_header("X-workspace-id") or self.member_of[0]
         if request.full_url.endswith("/api/workspaces/current"):
             if workspace in self.down:
+                if self.status:
+                    raise urllib.error.HTTPError(request.full_url, self.status, "", email.message.Message(), None)
                 raise TimeoutError
             if workspace not in self.member_of:
                 raise urllib.error.HTTPError(request.full_url, 404, "Not Found", email.message.Message(), None)
@@ -306,9 +310,9 @@ class TwoWorkspacesTest(unittest.TestCase):
     def _call(
         self, endpoint: str, selected: str, backend: _Backend, configured: tuple[str, str] = (HUB, INVEST)
     ) -> dict[str, Any]:
-        def ledger(_cur: object, workspace_id: str, _extra_sql: str = "true") -> tuple[float, float]:
+        def ledger(_cur: object, workspace_id: str, extra_sql: str = "true", _hub_id: str = "") -> tuple[float, float]:
             self.assertIn(workspace_id, backend.member_of)
-            return LEDGERS[workspace_id]
+            return (0.0, 2.0) if extra_sql.endswith("IS NULL") else LEDGERS[workspace_id]
 
         self.connect = mock.MagicMock()
         with (
@@ -320,7 +324,7 @@ class TwoWorkspacesTest(unittest.TestCase):
             mock.patch("urllib.request.urlopen", backend),
         ):
             auth = app.require_auth(authorization="Bearer t", workspace_id=selected)
-            return getattr(app, endpoint)(app._sources(auth))
+            return getattr(app, endpoint)(auth)
 
     def _writeoffs_read_from(self) -> str:
         cursor = self.connect.return_value.__enter__.return_value.cursor.return_value.__enter__.return_value
@@ -333,7 +337,7 @@ class TwoWorkspacesTest(unittest.TestCase):
                 result = self._call("prefill", selected, both)
                 self.assertNotIn("error", result)
                 self.assertEqual(result["total_income"], 1000)
-                self.assertEqual(result["interest_income"], 12)
+                self.assertEqual((result["interest_income"], result["interest_without_wallet"]), (14, 2))
                 self.assertEqual(result["reportable_gain"], 2)
                 self.assertEqual(result["ordinary_dividends"], 4)
                 self.assertEqual(self._call("projection_prefill", selected, both)["from"], INVEST)
@@ -353,7 +357,11 @@ class TwoWorkspacesTest(unittest.TestCase):
                 self.assertEqual(self._writeoffs_read_from(), own)
 
     def test_an_unreadable_investment_side_is_reported_and_adds_nothing(self) -> None:
-        backend = _Backend(HUB, INVEST, down=(INVEST,))
+        for status in (0, 500):
+            with self.subTest(status=status):
+                self._assert_investments_withheld(_Backend(HUB, INVEST, down=(INVEST,), status=status))
+
+    def _assert_investments_withheld(self, backend: _Backend) -> None:
         result = self._call("prefill", HUB, backend)
         self.assertEqual(result["error"], app._UNREADABLE)
         self.assertEqual((result["total_income"], result["interest_income"]), (0, 0))
@@ -378,7 +386,7 @@ class TwoWorkspacesTest(unittest.TestCase):
 
     def test_one_configured_id_reads_only_the_selected_workspace(self) -> None:
         both = _Backend(HUB, INVEST)
-        for configured, selected in (((HUB, ""), HUB), (("", INVEST), INVEST)):
+        for configured, selected in (((HUB, ""), HUB), (("", INVEST), INVEST), ((HUB, HUB), HUB)):
             with self.subTest(configured=configured):
                 result = self._call("prefill", selected, both, configured)
                 self.assertEqual((result["total_income"], result["interest_income"]), LEDGERS[selected])
@@ -386,10 +394,10 @@ class TwoWorkspacesTest(unittest.TestCase):
 
 
 class ReportableAccountsTest(unittest.TestCase):
-    @unittest.skipUnless(SCHEMAS.exists(), "backend source not checked out")
+    @unittest.skipUnless(ASSET_GROUP_SCHEMA.exists(), "backend source not checked out")
     def test_the_interest_filter_counts_what_the_backend_reports(self) -> None:
-        self.assertIn('REPORTABLE_TAX_TREATMENTS = frozenset({"taxable"})', SCHEMAS.read_text())
-        self.assertIn("w.tax_treatment = 'taxable'", app._INVESTMENT_INTEREST_SQL)
+        self.assertIn('REPORTABLE_TAX_TREATMENTS = frozenset({"taxable"})', ASSET_GROUP_SCHEMA.read_text())
+        self.assertIn("w.tax_treatment = 'taxable'", app._ACCOUNT_TAXABLE_SQL)
 
 
 if __name__ == "__main__":

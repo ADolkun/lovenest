@@ -245,11 +245,19 @@ _PNL_AMOUNT_SQL = f"""(
     * COALESCE(l.amount / NULLIF(ABS(t.amount), 0), 1)
 )"""
 
-# What of the investment workspace's ledger is interest to report; the backend has
-# no per-account feed to ask. Leaves out a payout the backend reads as a dividend,
-# and an account that has wallets, none of them one it would report (a bank has no
-# wallet and counts). A holding is tied to its account as holding_account_join does.
-_INVESTMENT_INTEREST_SQL = """t.description NOT ILIKE '%%dividend%%' AND COALESCE((
+# For the interest on the investment workspace's ledger, which the backend has no
+# per-account feed for. Leaves out a payout the backend reads as a dividend, and a
+# credit the hub holds too because one bank account is synced into both.
+_INVESTMENT_ROWS_SQL = r"""NOT (t.description ILIKE '%%dividend%%' AND t.description ~ '\([A-Za-z0-9.-]{1,32}\)')
+    AND NOT EXISTS (
+        SELECT 1 FROM transactions o JOIN accounts oa ON oa.id = o.account_id
+        WHERE o.workspace_id = %(hub)s AND o.external_id = t.external_id AND oa.external_id = a.external_id
+    )"""
+
+# Whether any wallet tied to the account is one the backend would report; NULL
+# where none is tied to it, as for a bank. A holding is tied to its account as
+# holding_account_join does.
+_ACCOUNT_TAXABLE_SQL = """(
     SELECT bool_or(w.tax_treatment = 'taxable') FROM asset_groups w
     WHERE w.workspace_id = t.workspace_id AND (
         w.account_id = a.id
@@ -258,7 +266,7 @@ _INVESTMENT_INTEREST_SQL = """t.description NOT ILIKE '%%dividend%%' AND COALESC
                 AND h.connection_id = a.connection_id AND h.account_external_id = a.external_id
         )
     )
-), true)"""
+)"""
 
 # Says nothing of a second workspace: it also shows to someone who has only one.
 _UNREADABLE = "some of your data could not be read; try again"
@@ -375,7 +383,7 @@ class Sources:
     combined: bool = False
 
 
-def _sources(auth: Annotated[dict[str, str], Depends(require_auth)]) -> Sources:
+def _sources(auth: dict[str, str]) -> Sources:
     """With both workspaces configured and the caller a member of both, pay and
     write-offs come from the hub and everything invested from the investment
     workspace, whichever of the two is selected. Otherwise the selected one
@@ -450,7 +458,7 @@ def _net_groups(rows: Iterable[tuple[str, float, dict[str, str]]], key_name: str
 
 
 @app.get("/api/writeoffs", response_model=None)
-def writeoffs(sources: Annotated[Sources, Depends(_sources)]) -> dict[str, Any]:
+def writeoffs(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[str, Any]:
     """YTD-2026 deductible totals from the Lovenest ledger (read-only).
 
     (a) debits in any category under the "Business / Schedule C" group,
@@ -478,6 +486,7 @@ def writeoffs(sources: Annotated[Sources, Depends(_sources)]) -> dict[str, Any]:
     if not _allowed_workspace_ids():
         empty["error"] = "no workspace configured — set HUB_WORKSPACE_ID or INVESTMENT_WORKSPACE_ID"
         return empty
+    sources = _sources(auth)
     if sources.pay is None:
         empty["error"] = _UNREADABLE
         return empty
@@ -614,11 +623,8 @@ def _reportable_income(auth: dict[str, str]) -> dict[str, Any]:
 
     ``interest_income`` is deliberately *not* taken from this call. The
     backend figure covers income a description attributed to a Holding, while
-    the estimator's own interest query covers every account including the
-    banks — and where a broker writes "interest" next to a ticker the two
-    would overlap. Dividends and rewards cannot overlap it: a "DIVIDEND
-    RECEIVED" line does not say interest, and a staking payout is not in the
-    transaction feed at all.
+    the estimator's own interest query also covers the banks — and where a
+    broker writes "interest" next to a ticker the two would overlap.
     """
     url = f"{BACKEND_URL}/api/assets/reportable-income?start={YTD_START}&end={_ytd_end()}"
     try:
@@ -659,18 +665,19 @@ def _projection_feed(auth: dict[str, str]) -> dict[str, Any]:
 
 
 @app.get("/api/projection-prefill", response_model=None)
-def projection_prefill(sources: Annotated[Sources, Depends(_sources)]) -> dict[str, Any]:
+def projection_prefill(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[str, Any]:
     """Live figures for the projection form. Ages, rates, spend, conversions
     and banked HSA receipts are never in here — nothing in Lovenest knows
     them, so they stay the user's assumptions.
     """
+    sources = _sources(auth)
     if sources.investments is None:
         return {"projection_error": "live balances unavailable"}
     return _projection_feed(sources.investments)
 
 
 def _ledger_income(
-    cur: psycopg.Cursor[tuple[Any, ...]], workspace_id: str, extra_sql: str = "true"
+    cur: psycopg.Cursor[tuple[Any, ...]], workspace_id: str, extra_sql: str = "true", hub_id: str = ""
 ) -> tuple[float, float]:
     """(all income, the interest in it) on one workspace's ledger since YTD_START:
     counts_as_user_pnl for credits and for debits paid back more than in full,
@@ -699,7 +706,7 @@ def _ledger_income(
     cur.execute(
         # pyrefly: ignore[bad-argument-type] -- assembled from this module's literals only
         income_sql,
-        {"start": YTD_START, "end": _ytd_end(), **ws_params, **_LEDGER_PARAMS},
+        {"start": YTD_START, "end": _ytd_end(), "hub": hub_id or None, **ws_params, **_LEDGER_PARAMS},
     )
     # pyrefly: ignore[not-iterable] -- an aggregate without GROUP BY returns one row
     total, interest = cur.fetchone()
@@ -707,7 +714,7 @@ def _ledger_income(
 
 
 @app.get("/api/prefill", response_model=None)
-def prefill(sources: Annotated[Sources, Depends(_sources)]) -> dict[str, Any]:
+def prefill(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[str, Any]:
     """Best-effort 2026 YTD figures to seed the estimator form.
 
     total_income: user P&L income — credits filed under an income category, or
@@ -718,15 +725,17 @@ def prefill(sources: Annotated[Sources, Depends(_sources)]) -> dict[str, Any]:
     transfers are matched within a workspace, so pay moved on to a broker would
     count again there, and payouts there have their own figures below.
     interest_income: income whose description mentions 'interest' — heuristic,
-    surfaced as a suggestion only. With two workspaces both ledgers add up, as a
-    credit sits on one of them only; _INVESTMENT_INTEREST_SQL says what the
-    investment side leaves out.
+    surfaced as a suggestion only. With two workspaces both ledgers add up: the
+    investment side leaves out what _INVESTMENT_ROWS_SQL does and accounts whose
+    wallets are all untaxed. interest_without_wallet is the part of it from
+    accounts no wallet is tied to, which may be a cash-only IRA or HSA.
     reportable_gain: Realised Gain arising in Taxable Wallets only.
     ordinary_dividends / other_ordinary_income: investment income arising in
     Taxable Wallets only. Qualified dividends are not derived — the holding
     period they turn on is not in any description — so the user's own figure
     stands.
     """
+    sources = _sources(auth)
     investments = sources.investments
     result: dict[str, Any] = {
         "year": 2026,
@@ -748,9 +757,19 @@ def prefill(sources: Annotated[Sources, Depends(_sources)]) -> dict[str, Any]:
 
     try:
         with db_conn() as conn, conn.cursor() as cur:
-            total, interest = _ledger_income(cur, sources.pay.get("X-Workspace-Id", ""))
+            hub_id = sources.pay.get("X-Workspace-Id", "")
+            total, interest = _ledger_income(cur, hub_id)
             if sources.combined:
-                interest += _ledger_income(cur, investments.get("X-Workspace-Id", ""), _INVESTMENT_INTEREST_SQL)[1]
+                invest_id = investments.get("X-Workspace-Id", "")
+                taxable, unknown = (
+                    _ledger_income(
+                        cur, invest_id, f"{_INVESTMENT_ROWS_SQL} AND {_ACCOUNT_TAXABLE_SQL} IS {state}", hub_id
+                    )[1]
+                    for state in ("TRUE", "NULL")
+                )
+                interest += taxable + unknown
+                if unknown:
+                    result["interest_without_wallet"] = round(unknown, 2)
         result["total_income"] = round(total, 2)
         result["interest_income"] = round(interest, 2)
     except Exception:

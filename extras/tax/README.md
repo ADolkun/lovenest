@@ -9,10 +9,15 @@ belongs to both gets one picture whichever is selected:
 |---|---|
 | Total income (the hint for pay), write-offs | hub |
 | Capital gains, dividends and other investment income, balances, contributions | investment |
-| Interest | both; the investment side leaves out dividend lines and retirement or HSA accounts |
+| Interest | both; see below |
+
+On the investment side interest leaves out dividend lines that name a ticker,
+credits the hub holds too, and accounts whose wallets are all untaxed. An
+account with no wallet counts, and the page names that amount: it may be a bank
+or a cash-only IRA or HSA.
 
 Someone who belongs to one of them gets that one. With one id or none, the
-selected workspace answers for everything. `_sources` in `app.py` decides.
+selected workspace answers for everything. `_sources` in `app.py` decides which workspace.
 
 ## Running it
 

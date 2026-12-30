@@ -67,6 +67,7 @@ CREATE TEMP TABLE transactions (
     date date NOT NULL,
     description text NOT NULL,
     notes text,
+    external_id text,
     status text NOT NULL DEFAULT 'posted',
     source text NOT NULL DEFAULT 'manual',
     is_ignored boolean NOT NULL DEFAULT false,
@@ -206,20 +207,19 @@ class LedgerQueryTest(unittest.TestCase):
     def _db(self) -> Generator[psycopg.Connection[tuple[Any, ...]]]:
         yield self.conn
 
-    def _call(
-        self, endpoint: Callable[[app.Sources], dict[str, Any]], investments: str | None = None
-    ) -> dict[str, Any]:
+    def _call(self, endpoint: Callable[[dict[str, str]], dict[str, Any]], investments: str = "") -> dict[str, Any]:
+        """`investments` is a second workspace the caller belongs to."""
         with (
             mock.patch.object(app, "DATABASE_URL", "postgresql://test"),
             mock.patch.object(app, "HUB_WORKSPACE_ID", WS),
+            mock.patch.object(app, "INVESTMENT_WORKSPACE_ID", investments),
+            mock.patch.object(app, "_confirm_membership"),
             mock.patch.object(app, "db_conn", self._db),
             mock.patch.object(app, "_ytd_end", return_value="2027-01-01"),
             mock.patch.object(app, "_reportable_gain", return_value={}),
             mock.patch.object(app, "_reportable_income", return_value={}),
         ):
-            headers = {"X-Workspace-Id": WS}
-            invested = {"X-Workspace-Id": investments} if investments else headers
-            result = endpoint(app.Sources(headers, invested, combined=investments is not None))
+            result = endpoint({"X-Workspace-Id": WS})
         self.assertNotIn("error", result)
         return result
 
@@ -427,12 +427,23 @@ class LedgerQueryTest(unittest.TestCase):
         for amount, account in ((10, bank), (20, broker), (40, ira), (80, hsa), (160, mixed), (320, namesake)):
             self._txn("credit", amount, account=account, workspace_id=invest, description="INTEREST EARNED")
         self._txn("credit", 5000, account=broker, workspace_id=invest, description="DEPOSIT FROM CHECKING")
-        fund = "DIVIDEND RECEIVED SHORT INTEREST FUND"
+        fund = "DIVIDEND RECEIVED SHORT INTEREST FUND (SIFX)"
         self._txn("credit", 640, account=broker, workspace_id=invest, description=fund)
+        self._txn("credit", 1280, account=bank, workspace_id=invest, description="INTEREST/DIVIDEND PAID")
+        # One savings account synced into both: its credit is the same money.
+        for workspace in (WS, invest):
+            shared = self._row("accounts", type="savings", external_id="both")
+            self._txn(
+                "credit", 30, account=shared, workspace_id=workspace, external_id="t1", description="INTEREST PAID"
+            )
 
         result = self._call(app.prefill, invest)
 
-        self.assertEqual((result["total_income"], result["interest_income"]), (5003, 3 + 10 + 20 + 160 + 320))
+        without_wallet = 10 + 320 + 1280
+        self.assertEqual(
+            (result["total_income"], result["interest_income"], result["interest_without_wallet"]),
+            (5033, 3 + 30 + 20 + 160 + without_wallet, without_wallet),
+        )
 
     def test_interest_is_income_that_says_so(self) -> None:
         moves = self._row("categories", name="Moves", treat_as_transfer=True)
