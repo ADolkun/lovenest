@@ -246,8 +246,8 @@ _PNL_AMOUNT_SQL = f"""(
 )"""
 
 # Interest paid into a retirement or HSA account is not income this year, and the
-# backend has no per-account feed to ask. Leaves out an account only when every
-# wallet tied to it is one the backend would not report.
+# backend has no per-account feed to ask. Leaves out an account that has wallets,
+# none of them one the backend would report; a bank has no wallet and counts.
 _REPORTABLE_ACCOUNT_SQL = """COALESCE((
     SELECT bool_or(w.tax_treatment = 'taxable') FROM asset_groups w
     WHERE w.workspace_id = t.workspace_id AND (

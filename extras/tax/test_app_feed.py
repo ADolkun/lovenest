@@ -310,12 +310,12 @@ class TwoWorkspacesTest(unittest.TestCase):
             self.assertIn(workspace_id, backend.member_of)
             return LEDGERS[workspace_id]
 
-        self.db = mock.MagicMock()
+        self.connect = mock.MagicMock()
         with (
             mock.patch.object(app, "HUB_WORKSPACE_ID", configured[0]),
             mock.patch.object(app, "INVESTMENT_WORKSPACE_ID", configured[1]),
             mock.patch.object(app, "DATABASE_URL", "postgresql://test"),
-            mock.patch.object(app, "db_conn", self.db),
+            mock.patch.object(app, "db_conn", self.connect),
             mock.patch.object(app, "_ledger_income", ledger),
             mock.patch("urllib.request.urlopen", backend),
         ):
@@ -323,7 +323,7 @@ class TwoWorkspacesTest(unittest.TestCase):
             return getattr(app, endpoint)(app._sources(auth))
 
     def _writeoffs_read_from(self) -> str:
-        cursor = self.db.return_value.__enter__.return_value.cursor.return_value.__enter__.return_value
+        cursor = self.connect.return_value.__enter__.return_value.cursor.return_value.__enter__.return_value
         return cursor.execute.call_args.args[1]["ws"]
 
     def test_member_of_both_sees_the_same_picture_from_either(self) -> None:
@@ -374,7 +374,7 @@ class TwoWorkspacesTest(unittest.TestCase):
         self.assertEqual(result["reportable_gain"], 2)
         self.assertEqual(self._call("projection_prefill", INVEST, backend)["from"], INVEST)
         self.assertEqual(self._call("writeoffs", INVEST, backend)["error"], app._UNREADABLE)
-        self.db.assert_not_called()
+        self.connect.assert_not_called()
 
     def test_one_configured_id_reads_only_the_selected_workspace(self) -> None:
         both = _Backend(HUB, INVEST)
