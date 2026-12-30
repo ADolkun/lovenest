@@ -59,6 +59,6 @@ describe('Markdown pictures', () => {
   it('shows only the words of a picture without a usable address', () => {
     renderWithProviders(<Markdown>{'![A cat](data:image/png;base64,AAAA)'}</Markdown>)
     expect(screen.getByText('A cat')).toBeInTheDocument()
-    expect(screen.queryByRole('link')).toBeNull()
+    expect(document.querySelector('a')).toBeNull()
   })
 })
