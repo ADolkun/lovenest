@@ -310,9 +310,11 @@ class TwoWorkspacesTest(unittest.TestCase):
     def _call(
         self, endpoint: str, selected: str, backend: _Backend, configured: tuple[str, str] = (HUB, INVEST)
     ) -> dict[str, Any]:
-        def ledger(_cur: object, workspace_id: str, extra_sql: str = "true", _hub_id: str = "") -> tuple[float, float]:
+        def ledger(
+            _cur: object, workspace_id: str, extra_sql: str = "true", _hub_counted: object = ()
+        ) -> tuple[float, float, list[str]]:
             self.assertIn(workspace_id, backend.member_of)
-            return (0.0, 2.0) if extra_sql.endswith("IS NULL") else LEDGERS[workspace_id]
+            return (*((0.0, 2.0) if extra_sql.endswith("IS NULL") else LEDGERS[workspace_id]), [])
 
         self.connect = mock.MagicMock()
         with (

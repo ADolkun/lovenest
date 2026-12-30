@@ -45,7 +45,8 @@ CREATE TEMP TABLE assets (
     workspace_id uuid NOT NULL,
     group_id uuid,
     connection_id uuid,
-    account_external_id text
+    account_external_id text,
+    ticker text
 );
 CREATE TEMP TABLE category_groups (id uuid PRIMARY KEY, name text NOT NULL);
 CREATE TEMP TABLE categories (
@@ -427,9 +428,11 @@ class LedgerQueryTest(unittest.TestCase):
         for amount, account in ((10, bank), (20, broker), (40, ira), (80, hsa), (160, mixed), (320, namesake)):
             self._txn("credit", amount, account=account, workspace_id=invest, description="INTEREST EARNED")
         self._txn("credit", 5000, account=broker, workspace_id=invest, description="DEPOSIT FROM CHECKING")
+        payer = synced("synced-payer", link)
+        self._row("assets", workspace_id=invest, account_external_id="synced-payer", ticker="SIFX")
         fund = "DIVIDEND RECEIVED SHORT INTEREST FUND (SIFX)"
-        self._txn("credit", 640, account=broker, workspace_id=invest, description=fund)
-        self._txn("credit", 1280, account=bank, workspace_id=invest, description="INTEREST/DIVIDEND PAID")
+        self._txn("credit", 640, account=payer, workspace_id=invest, description=fund)
+        self._txn("credit", 1280, account=payer, workspace_id=invest, description="DIVIDEND & INTEREST (Cash)")
         # One savings account synced into both: its credit is the same money.
         for workspace in (WS, invest):
             shared = self._row("accounts", type="savings", external_id="both")
@@ -444,6 +447,25 @@ class LedgerQueryTest(unittest.TestCase):
             (result["total_income"], result["interest_income"], result["interest_without_wallet"]),
             (5033, 3 + 30 + 20 + 160 + without_wallet, without_wallet),
         )
+
+    def test_a_shared_credit_the_hub_leaves_out_still_counts(self) -> None:
+        invest = str(uuid.uuid4())
+        moves = self._row("categories", name="Moves", treat_as_transfer=True)
+        hub_copies: list[tuple[object, dict[str, object]]] = [
+            (None, {}),
+            (None, {"is_ignored": True}),
+            (None, {"exclude_from_pnl": True}),
+            (None, {"status": "pending"}),
+            (moves, {}),
+            (self.dining, {}),
+        ]
+        for number, (category, state) in enumerate(hub_copies):
+            account = self._row("accounts", type="savings", external_id=f"both-{number}")
+            shared = {"account": account, "external_id": "t1", "description": "INTEREST PAID"}
+            self._txn("credit", 10, category, **shared, **state)
+            self._txn("credit", 10, workspace_id=invest, **shared)
+
+        self.assertEqual(self._call(app.prefill, invest)["interest_income"], 10 * len(hub_copies))
 
     def test_interest_is_income_that_says_so(self) -> None:
         moves = self._row("categories", name="Moves", treat_as_transfer=True)

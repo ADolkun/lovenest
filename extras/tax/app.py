@@ -245,14 +245,18 @@ _PNL_AMOUNT_SQL = f"""(
     * COALESCE(l.amount / NULLIF(ABS(t.amount), 0), 1)
 )"""
 
+# A provider's own name for one credit: the same in both workspaces when one bank
+# account is synced into both.
+_CREDIT_KEY_SQL = "a.external_id || chr(31) || t.external_id"
+
 # For the interest on the investment workspace's ledger, which the backend has no
 # per-account feed for. Leaves out a payout the backend reads as a dividend, and a
-# credit the hub holds too because one bank account is synced into both.
-_INVESTMENT_ROWS_SQL = r"""NOT (t.description ILIKE '%%dividend%%' AND t.description ~ '\([A-Za-z0-9.-]{1,32}\)')
-    AND NOT EXISTS (
-        SELECT 1 FROM transactions o JOIN accounts oa ON oa.id = o.account_id
-        WHERE o.workspace_id = %(hub)s AND o.external_id = t.external_id AND oa.external_id = a.external_id
-    )"""
+# credit the hub's interest already counts.
+_INVESTMENT_ROWS_SQL = f"""NOT (t.description ILIKE '%%dividend%%' AND EXISTS (
+        SELECT 1 FROM assets p WHERE p.workspace_id = t.workspace_id AND p.account_external_id = a.external_id
+            AND strpos(upper(t.description), '(' || upper(trim(p.ticker)) || ')') > 0
+    ))
+    AND NOT COALESCE({_CREDIT_KEY_SQL} = ANY(%(hub_counted)s::text[]), false)"""  # noqa: S608 -- this module's SQL only
 
 # Whether any wallet tied to the account is one the backend would report; NULL
 # where none is tied to it, as for a bank. A holding is tied to its account as
@@ -677,19 +681,23 @@ def projection_prefill(auth: Annotated[dict[str, str], Depends(require_auth)]) -
 
 
 def _ledger_income(
-    cur: psycopg.Cursor[tuple[Any, ...]], workspace_id: str, extra_sql: str = "true", hub_id: str = ""
-) -> tuple[float, float]:
-    """(all income, the interest in it) on one workspace's ledger since YTD_START:
+    cur: psycopg.Cursor[tuple[Any, ...]],
+    workspace_id: str,
+    extra_sql: str = "true",
+    hub_counted: Iterable[str | None] = (),
+) -> tuple[float, float, list[str | None]]:
+    """(all income, the interest in it, the keys of the credits making up that
+    interest) on one workspace's ledger since YTD_START:
     counts_as_user_pnl for credits and for debits paid back more than in full,
     plus the posted / not-opening-balance filters every user P&L figure adds.
     """
     ws_sql, ws_params = _workspace_clause("t", workspace_id)
     counted = f"GREATEST(CASE WHEN t.type = 'credit' THEN 1 ELSE -1 END * {_PNL_AMOUNT_SQL}, 0)"
+    interest_row = "t.type = 'credit' AND t.description ILIKE '%%interest%%'"
     income_sql = f"""
         SELECT COALESCE(SUM({counted}), 0)::float8,
-            COALESCE(SUM({counted}) FILTER (
-                WHERE t.type = 'credit' AND t.description ILIKE '%%interest%%'
-            ), 0)::float8
+            COALESCE(SUM({counted}) FILTER (WHERE {interest_row}), 0)::float8,
+            array_agg({_CREDIT_KEY_SQL}) FILTER (WHERE {interest_row})
         FROM transactions t
         JOIN accounts a ON a.id = t.account_id
         {_PARTS_JOIN}
@@ -706,11 +714,11 @@ def _ledger_income(
     cur.execute(
         # pyrefly: ignore[bad-argument-type] -- assembled from this module's literals only
         income_sql,
-        {"start": YTD_START, "end": _ytd_end(), "hub": hub_id or None, **ws_params, **_LEDGER_PARAMS},
+        {"start": YTD_START, "end": _ytd_end(), "hub_counted": list(hub_counted), **ws_params, **_LEDGER_PARAMS},
     )
     # pyrefly: ignore[not-iterable] -- an aggregate without GROUP BY returns one row
-    total, interest = cur.fetchone()
-    return total, interest
+    total, interest, keys = cur.fetchone()
+    return total, interest, keys or []
 
 
 @app.get("/api/prefill", response_model=None)
@@ -757,13 +765,12 @@ def prefill(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[str,
 
     try:
         with db_conn() as conn, conn.cursor() as cur:
-            hub_id = sources.pay.get("X-Workspace-Id", "")
-            total, interest = _ledger_income(cur, hub_id)
+            total, interest, hub_counted = _ledger_income(cur, sources.pay.get("X-Workspace-Id", ""))
             if sources.combined:
                 invest_id = investments.get("X-Workspace-Id", "")
                 taxable, unknown = (
                     _ledger_income(
-                        cur, invest_id, f"{_INVESTMENT_ROWS_SQL} AND {_ACCOUNT_TAXABLE_SQL} IS {state}", hub_id
+                        cur, invest_id, f"{_INVESTMENT_ROWS_SQL} AND {_ACCOUNT_TAXABLE_SQL} IS {state}", hub_counted
                     )[1]
                     for state in ("TRUE", "NULL")
                 )
