@@ -306,7 +306,7 @@ class TwoWorkspacesTest(unittest.TestCase):
     def _call(
         self, endpoint: str, selected: str, backend: _Backend, configured: tuple[str, str] = (HUB, INVEST)
     ) -> dict[str, Any]:
-        def ledger(_cur: object, workspace_id: str, _account_sql: str = "true") -> tuple[float, float]:
+        def ledger(_cur: object, workspace_id: str, _extra_sql: str = "true") -> tuple[float, float]:
             self.assertIn(workspace_id, backend.member_of)
             return LEDGERS[workspace_id]
 
@@ -389,7 +389,7 @@ class ReportableAccountsTest(unittest.TestCase):
     @unittest.skipUnless(SCHEMAS.exists(), "backend source not checked out")
     def test_the_interest_filter_counts_what_the_backend_reports(self) -> None:
         self.assertIn('REPORTABLE_TAX_TREATMENTS = frozenset({"taxable"})', SCHEMAS.read_text())
-        self.assertIn("w.tax_treatment = 'taxable'", app._REPORTABLE_ACCOUNT_SQL)
+        self.assertIn("w.tax_treatment = 'taxable'", app._INVESTMENT_INTEREST_SQL)
 
 
 if __name__ == "__main__":

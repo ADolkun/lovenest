@@ -31,6 +31,7 @@ CREATE TEMP TABLE accounts (
     id uuid PRIMARY KEY,
     type text NOT NULL,
     external_id text,
+    connection_id uuid,
     is_closed boolean NOT NULL DEFAULT false
 );
 CREATE TEMP TABLE asset_groups (
@@ -41,7 +42,9 @@ CREATE TEMP TABLE asset_groups (
 );
 CREATE TEMP TABLE assets (
     id uuid PRIMARY KEY,
+    workspace_id uuid NOT NULL,
     group_id uuid,
+    connection_id uuid,
     account_external_id text
 );
 CREATE TEMP TABLE category_groups (id uuid PRIMARY KEY, name text NOT NULL);
@@ -398,20 +401,38 @@ class LedgerQueryTest(unittest.TestCase):
         bank = self._row("accounts", type="savings")
         broker = self._row("accounts", type="investment")
         ira = self._row("accounts", type="investment")
-        hsa = self._row("accounts", type="investment", external_id="synced-hsa")
-        mixed = self._row("accounts", type="investment", external_id="synced-mixed")
+        link, other_link = uuid.uuid4(), uuid.uuid4()
+
+        def synced(external_id: str, connection: object) -> object:
+            return self._row("accounts", type="investment", external_id=external_id, connection_id=connection)
+
+        def holding(treatment: str, external_id: str) -> None:
+            self._row(
+                "assets",
+                workspace_id=invest,
+                group_id=wallet(treatment),
+                connection_id=link,
+                account_external_id=external_id,
+            )
+
+        hsa = synced("synced-hsa", link)
+        mixed = synced("synced-mixed", link)
+        # The same provider id under another connection is another account.
+        namesake = synced("synced-hsa", other_link)
         wallet("taxable", broker)
         wallet("roth", ira)
-        self._row("assets", group_id=wallet("hsa"), account_external_id="synced-hsa")
-        for treatment in ("taxable", "other"):
-            self._row("assets", group_id=wallet(treatment), account_external_id="synced-mixed")
-        for amount, account in ((10, bank), (20, broker), (40, ira), (80, hsa), (160, mixed)):
+        holding("hsa", "synced-hsa")
+        holding("taxable", "synced-mixed")
+        holding("other", "synced-mixed")
+        for amount, account in ((10, bank), (20, broker), (40, ira), (80, hsa), (160, mixed), (320, namesake)):
             self._txn("credit", amount, account=account, workspace_id=invest, description="INTEREST EARNED")
         self._txn("credit", 5000, account=broker, workspace_id=invest, description="DEPOSIT FROM CHECKING")
+        fund = "DIVIDEND RECEIVED SHORT INTEREST FUND"
+        self._txn("credit", 640, account=broker, workspace_id=invest, description=fund)
 
         result = self._call(app.prefill, invest)
 
-        self.assertEqual((result["total_income"], result["interest_income"]), (5003, 3 + 10 + 20 + 160))
+        self.assertEqual((result["total_income"], result["interest_income"]), (5003, 3 + 10 + 20 + 160 + 320))
 
     def test_interest_is_income_that_says_so(self) -> None:
         moves = self._row("categories", name="Moves", treat_as_transfer=True)

@@ -9,7 +9,7 @@ belongs to both gets one picture whichever is selected:
 |---|---|
 | Total income (the hint for pay), write-offs | hub |
 | Capital gains, dividends and other investment income, balances, contributions | investment |
-| Interest | both, leaving out retirement and HSA accounts on the investment side |
+| Interest | both; the investment side leaves out dividend lines and retirement or HSA accounts |
 
 Someone who belongs to one of them gets that one. With one id or none, the
 selected workspace answers for everything. `_sources` in `app.py` decides.

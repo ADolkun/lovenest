@@ -245,14 +245,18 @@ _PNL_AMOUNT_SQL = f"""(
     * COALESCE(l.amount / NULLIF(ABS(t.amount), 0), 1)
 )"""
 
-# Interest paid into a retirement or HSA account is not income this year, and the
-# backend has no per-account feed to ask. Leaves out an account that has wallets,
-# none of them one the backend would report; a bank has no wallet and counts.
-_REPORTABLE_ACCOUNT_SQL = """COALESCE((
+# What of the investment workspace's ledger is interest to report; the backend has
+# no per-account feed to ask. Leaves out a payout the backend reads as a dividend,
+# and an account that has wallets, none of them one it would report (a bank has no
+# wallet and counts). A holding is tied to its account as holding_account_join does.
+_INVESTMENT_INTEREST_SQL = """t.description NOT ILIKE '%%dividend%%' AND COALESCE((
     SELECT bool_or(w.tax_treatment = 'taxable') FROM asset_groups w
     WHERE w.workspace_id = t.workspace_id AND (
         w.account_id = a.id
-        OR EXISTS (SELECT 1 FROM assets h WHERE h.group_id = w.id AND h.account_external_id = a.external_id)
+        OR EXISTS (
+            SELECT 1 FROM assets h WHERE h.group_id = w.id AND h.workspace_id = w.workspace_id
+                AND h.connection_id = a.connection_id AND h.account_external_id = a.external_id
+        )
     )
 ), true)"""
 
@@ -666,7 +670,7 @@ def projection_prefill(sources: Annotated[Sources, Depends(_sources)]) -> dict[s
 
 
 def _ledger_income(
-    cur: psycopg.Cursor[tuple[Any, ...]], workspace_id: str, account_sql: str = "true"
+    cur: psycopg.Cursor[tuple[Any, ...]], workspace_id: str, extra_sql: str = "true"
 ) -> tuple[float, float]:
     """(all income, the interest in it) on one workspace's ledger since YTD_START:
     counts_as_user_pnl for credits and for debits paid back more than in full,
@@ -689,7 +693,7 @@ def _ledger_income(
           AND {_counts_as_user_pnl_sql("t", "a", "c")}
           AND t.date >= %(start)s
           AND t.date < %(end)s
-          AND {account_sql}
+          AND {extra_sql}
           {ws_sql}
     """  # noqa: S608 -- this module's SQL only; values are bound
     cur.execute(
@@ -715,8 +719,8 @@ def prefill(sources: Annotated[Sources, Depends(_sources)]) -> dict[str, Any]:
     count again there, and payouts there have their own figures below.
     interest_income: income whose description mentions 'interest' — heuristic,
     surfaced as a suggestion only. With two workspaces both ledgers add up, as a
-    credit sits on one of them only; the investment side leaves out retirement
-    and HSA accounts.
+    credit sits on one of them only; _INVESTMENT_INTEREST_SQL says what the
+    investment side leaves out.
     reportable_gain: Realised Gain arising in Taxable Wallets only.
     ordinary_dividends / other_ordinary_income: investment income arising in
     Taxable Wallets only. Qualified dividends are not derived — the holding
@@ -746,7 +750,7 @@ def prefill(sources: Annotated[Sources, Depends(_sources)]) -> dict[str, Any]:
         with db_conn() as conn, conn.cursor() as cur:
             total, interest = _ledger_income(cur, sources.pay.get("X-Workspace-Id", ""))
             if sources.combined:
-                interest += _ledger_income(cur, investments.get("X-Workspace-Id", ""), _REPORTABLE_ACCOUNT_SQL)[1]
+                interest += _ledger_income(cur, investments.get("X-Workspace-Id", ""), _INVESTMENT_INTEREST_SQL)[1]
         result["total_income"] = round(total, 2)
         result["interest_income"] = round(interest, 2)
     except Exception:
