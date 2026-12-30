@@ -1,5 +1,26 @@
 # Tax planner development
 
+## Which workspace the figures come from
+
+With `HUB_WORKSPACE_ID` and `INVESTMENT_WORKSPACE_ID` both set, someone who
+belongs to both gets one picture whichever is selected:
+
+| Figure | Read from |
+|---|---|
+| Total income (the hint for pay), write-offs | hub |
+| Capital gains, dividends and other investment income, balances, contributions | investment |
+| Interest | both; see below |
+
+On the investment side interest leaves out dividend lines that name a held ticker,
+credits the hub already counts, and accounts whose wallets are all untaxed. An
+account with no wallet counts, and the page names that amount: it may be a bank
+or a cash-only IRA or HSA.
+
+Someone who belongs to one of them gets that one. With one id or none, the
+selected workspace answers for everything. `_sources` in `app.py` decides which workspace.
+
+## Running it
+
 Use uv with the Python version in `.python-version`:
 
 ```bash

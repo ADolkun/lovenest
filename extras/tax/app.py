@@ -13,6 +13,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
@@ -244,6 +245,36 @@ _PNL_AMOUNT_SQL = f"""(
     * COALESCE(l.amount / NULLIF(ABS(t.amount), 0), 1)
 )"""
 
+# A provider's own name for one credit: the same in both workspaces when one bank
+# account is synced into both.
+_CREDIT_KEY_SQL = "a.external_id || chr(31) || t.external_id"
+
+# For the interest on the investment workspace's ledger, which the backend has no
+# per-account feed for. Leaves out a payout the backend reads as a dividend, and a
+# credit the hub's interest already counts.
+_INVESTMENT_ROWS_SQL = f"""NOT (t.description ILIKE '%%dividend%%' AND EXISTS (
+        SELECT 1 FROM assets p WHERE p.workspace_id = t.workspace_id AND p.account_external_id = a.external_id
+            AND strpos(upper(t.description), '(' || upper(trim(p.ticker)) || ')') > 0
+    ))
+    AND NOT COALESCE({_CREDIT_KEY_SQL} = ANY(%(hub_counted)s::text[]), false)"""  # noqa: S608 -- this module's SQL only
+
+# Whether any wallet tied to the account is one the backend would report; NULL
+# where none is tied to it, as for a bank. A holding is tied to its account as
+# holding_account_join does.
+_ACCOUNT_TAXABLE_SQL = """(
+    SELECT bool_or(w.tax_treatment = 'taxable') FROM asset_groups w
+    WHERE w.workspace_id = t.workspace_id AND (
+        w.account_id = a.id
+        OR EXISTS (
+            SELECT 1 FROM assets h WHERE h.group_id = w.id AND h.workspace_id = w.workspace_id
+                AND h.connection_id = a.connection_id AND h.account_external_id = a.external_id
+        )
+    )
+)"""
+
+# Says nothing of a second workspace: it also shows to someone who has only one.
+_UNREADABLE = "some of your data could not be read; try again"
+
 app = FastAPI(title="Lovenest — Tax & Planning")
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
@@ -280,13 +311,11 @@ def _allowed_workspace_ids() -> set[str]:
 
 
 def _workspace_clause(table_alias: str, workspace_id: str) -> tuple[str, dict[str, str]]:
-    """SQL fragment + params restricting rows to the workspace the caller
-    selected — never to a configured constant.
-
-    More than one workspace is accepted now, and require_auth only verifies
-    membership of the one in the request. Pinning to a constant would serve the
-    hub's ledger to someone signed in to another accepted workspace. An empty
-    id matches no row, so a missing header fails closed.
+    """SQL fragment + params restricting rows to one workspace, which must be
+    one the backend has confirmed the caller belongs to: the selected one
+    (require_auth) or one out of _sources. Passing a configured constant would
+    serve its ledger to a non-member. An empty id matches no row, so a missing
+    header fails closed.
     """
     return f" AND {table_alias}.workspace_id = %(ws)s", {"ws": workspace_id}
 
@@ -328,6 +357,14 @@ def require_auth(
     }
     # The ledger queries trust X-Workspace-Id, so the backend must confirm the
     # caller belongs to it whether or not an allowlist is configured.
+    _confirm_membership(headers)
+    return headers
+
+
+def _confirm_membership(headers: dict[str, str]) -> None:
+    """403 where the backend says the caller does not belong to the workspace
+    named in `headers`; 401 or 503 where it could not say.
+    """
     request = urllib.request.Request(f"{BACKEND_URL}/api/workspaces/current", headers=headers)  # noqa: S310 -- the URL starts with the operator's BACKEND_URL
     try:
         with urllib.request.urlopen(request, timeout=5) as response:  # noqa: S310 -- the URL starts with the operator's BACKEND_URL
@@ -337,9 +374,40 @@ def require_auth(
         if exc.code in (400, 403, 404):
             raise HTTPException(status_code=403, detail="Select a workspace you belong to") from exc
         raise HTTPException(status_code=401, detail="Invalid Lovenest session") from exc
-    except urllib.error.URLError as exc:
+    except OSError as exc:
         raise HTTPException(status_code=503, detail="Lovenest authentication unavailable") from exc
-    return headers
+
+
+@dataclass(frozen=True)
+class Sources:
+    """The headers to read each kind of figure with, None where unreadable."""
+
+    pay: dict[str, str] | None
+    investments: dict[str, str] | None
+    combined: bool = False
+
+
+def _sources(auth: dict[str, str]) -> Sources:
+    """With both workspaces configured and the caller a member of both, pay and
+    write-offs come from the hub and everything invested from the investment
+    workspace, whichever of the two is selected. Otherwise the selected one
+    answers for both.
+    """
+    selected = auth.get("X-Workspace-Id", "")
+    if not HUB_WORKSPACE_ID or not INVESTMENT_WORKSPACE_ID or HUB_WORKSPACE_ID == INVESTMENT_WORKSPACE_ID:
+        return Sources(auth, auth)
+    selected_is_hub = selected == HUB_WORKSPACE_ID
+    headers = {**auth, "X-Workspace-Id": INVESTMENT_WORKSPACE_ID if selected_is_hub else HUB_WORKSPACE_ID}
+    other: dict[str, str] | None = headers
+    try:
+        _confirm_membership(headers)
+    except HTTPException as exc:
+        if exc.status_code == 403:
+            return Sources(auth, auth)
+        other = None
+    if selected_is_hub:
+        return Sources(auth, other, combined=True)
+    return Sources(other, auth, combined=True)
 
 
 @app.post("/api/tax/estimate", response_model=None)
@@ -422,8 +490,12 @@ def writeoffs(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[st
     if not _allowed_workspace_ids():
         empty["error"] = "no workspace configured — set HUB_WORKSPACE_ID or INVESTMENT_WORKSPACE_ID"
         return empty
+    sources = _sources(auth)
+    if sources.pay is None:
+        empty["error"] = _UNREADABLE
+        return empty
 
-    ws_sql, ws_params = _workspace_clause("t", auth.get("X-Workspace-Id", ""))
+    ws_sql, ws_params = _workspace_clause("t", sources.pay.get("X-Workspace-Id", ""))
     params = {"start": YTD_START, "end": _ytd_end(), **ws_params, **_LEDGER_PARAMS}
     signed_amount = f"(CASE WHEN t.type = 'debit' THEN 1 ELSE -1 END * {_PNL_AMOUNT_SQL})::float8"
 
@@ -555,11 +627,8 @@ def _reportable_income(auth: dict[str, str]) -> dict[str, Any]:
 
     ``interest_income`` is deliberately *not* taken from this call. The
     backend figure covers income a description attributed to a Holding, while
-    the estimator's own interest query covers every account including the
-    banks — and where a broker writes "interest" next to a ticker the two
-    would overlap. Dividends and rewards cannot overlap it: a "DIVIDEND
-    RECEIVED" line does not say interest, and a staking payout is not in the
-    transaction feed at all.
+    the estimator's own interest query also covers the banks — and where a
+    broker writes "interest" next to a ticker the two would overlap.
     """
     url = f"{BACKEND_URL}/api/assets/reportable-income?start={YTD_START}&end={_ytd_end()}"
     try:
@@ -605,7 +674,51 @@ def projection_prefill(auth: Annotated[dict[str, str], Depends(require_auth)]) -
     and banked HSA receipts are never in here — nothing in Lovenest knows
     them, so they stay the user's assumptions.
     """
-    return _projection_feed(auth)
+    sources = _sources(auth)
+    if sources.investments is None:
+        return {"projection_error": "live balances unavailable"}
+    return _projection_feed(sources.investments)
+
+
+def _ledger_income(
+    cur: psycopg.Cursor[tuple[Any, ...]],
+    workspace_id: str,
+    extra_sql: str = "true",
+    hub_counted: Iterable[str | None] = (),
+) -> tuple[float, float, list[str | None]]:
+    """(all income, the interest in it, the keys of the credits making up that
+    interest) on one workspace's ledger since YTD_START:
+    counts_as_user_pnl for credits and for debits paid back more than in full,
+    plus the posted / not-opening-balance filters every user P&L figure adds.
+    """
+    ws_sql, ws_params = _workspace_clause("t", workspace_id)
+    counted = f"GREATEST(CASE WHEN t.type = 'credit' THEN 1 ELSE -1 END * {_PNL_AMOUNT_SQL}, 0)"
+    interest_row = "t.type = 'credit' AND t.description ILIKE '%%interest%%'"
+    income_sql = f"""
+        SELECT COALESCE(SUM({counted}), 0)::float8,
+            COALESCE(SUM({counted}) FILTER (WHERE {interest_row}), 0)::float8,
+            array_agg({_CREDIT_KEY_SQL}) FILTER (WHERE {interest_row})
+        FROM transactions t
+        JOIN accounts a ON a.id = t.account_id
+        {_PARTS_JOIN}
+        {_ALLOCATED_JOIN}
+        WHERE (t.type = 'debit' OR NOT {_SPENDING_OFFSET_SQL})
+          AND t.status = 'posted'
+          AND t.source <> 'opening_balance'
+          AND {_counts_as_user_pnl_sql("t", "a", "c")}
+          AND t.date >= %(start)s
+          AND t.date < %(end)s
+          AND {extra_sql}
+          {ws_sql}
+    """  # noqa: S608 -- this module's SQL only; values are bound
+    cur.execute(
+        # pyrefly: ignore[bad-argument-type] -- assembled from this module's literals only
+        income_sql,
+        {"start": YTD_START, "end": _ytd_end(), "hub_counted": list(hub_counted), **ws_params, **_LEDGER_PARAMS},
+    )
+    # pyrefly: ignore[not-iterable] -- an aggregate without GROUP BY returns one row
+    total, interest, keys = cur.fetchone()
+    return total, interest, keys or []
 
 
 @app.get("/api/prefill", response_model=None)
@@ -616,20 +729,28 @@ def prefill(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[str,
     uncategorized and not a card refund. Refunds and reimbursements filed
     under a spending category are money back, not income, and a credit linked
     to the expense it repaid counts only for the part the link leaves over.
-    interest_income: the part of that whose description mentions 'interest' —
-    heuristic, surfaced as a suggestion only.
+    It is the hint for pay, so with two workspaces it is the hub's alone:
+    transfers are matched within a workspace, so pay moved on to a broker would
+    count again there, and payouts there have their own figures below.
+    interest_income: income whose description mentions 'interest' — heuristic,
+    surfaced as a suggestion only. With two workspaces both ledgers add up: the
+    investment side leaves out what _INVESTMENT_ROWS_SQL does and accounts whose
+    wallets are all untaxed. interest_without_wallet is the part of it from
+    accounts no wallet is tied to, which may be a cash-only IRA or HSA.
     reportable_gain: Realised Gain arising in Taxable Wallets only.
     ordinary_dividends / other_ordinary_income: investment income arising in
     Taxable Wallets only. Qualified dividends are not derived — the holding
     period they turn on is not in any description — so the user's own figure
     stands.
     """
+    sources = _sources(auth)
+    investments = sources.investments
     result: dict[str, Any] = {
         "year": 2026,
         "total_income": 0.0,
         "interest_income": 0.0,
-        **_reportable_gain(auth),
-        **_reportable_income(auth),
+        **(_reportable_gain(investments) if investments else {"gain_error": "capital gains unavailable"}),
+        **(_reportable_income(investments) if investments else {"income_error": "investment income unavailable"}),
     }
 
     if not DATABASE_URL:
@@ -638,42 +759,26 @@ def prefill(auth: Annotated[dict[str, str], Depends(require_auth)]) -> dict[str,
     if not _allowed_workspace_ids():
         result["error"] = "no workspace configured — set HUB_WORKSPACE_ID or INVESTMENT_WORKSPACE_ID"
         return result
-
-    ws_sql, ws_params = _workspace_clause("t", auth.get("X-Workspace-Id", ""))
+    if sources.pay is None or investments is None:
+        result["error"] = _UNREADABLE
+        return result
 
     try:
         with db_conn() as conn, conn.cursor() as cur:
-            # counts_as_user_pnl for credits and for debits paid back more than in
-            # full, plus the posted / not-opening-balance filters every user P&L
-            # figure adds.
-            counted = f"GREATEST(CASE WHEN t.type = 'credit' THEN 1 ELSE -1 END * {_PNL_AMOUNT_SQL}, 0)"
-            income_sql = f"""
-                SELECT COALESCE(SUM({counted}), 0)::float8,
-                    COALESCE(SUM({counted}) FILTER (
-                        WHERE t.type = 'credit' AND t.description ILIKE '%%interest%%'
-                    ), 0)::float8
-                FROM transactions t
-                JOIN accounts a ON a.id = t.account_id
-                {_PARTS_JOIN}
-                {_ALLOCATED_JOIN}
-                WHERE (t.type = 'debit' OR NOT {_SPENDING_OFFSET_SQL})
-                  AND t.status = 'posted'
-                  AND t.source <> 'opening_balance'
-                  AND {_counts_as_user_pnl_sql("t", "a", "c")}
-                  AND t.date >= %(start)s
-                  AND t.date < %(end)s
-                  {ws_sql}
-            """  # noqa: S608 -- this module's SQL only; values are bound
-            cur.execute(
-                # pyrefly: ignore[bad-argument-type] -- assembled from this module's literals only
-                income_sql,
-                {"start": YTD_START, "end": _ytd_end(), **ws_params, **_LEDGER_PARAMS},
-            )
-            # pyrefly: ignore[not-iterable] -- an aggregate without GROUP BY returns one row
-            total, interest = cur.fetchone()
-            result["total_income"] = round(total, 2)
-            result["interest_income"] = round(interest, 2)
-
+            total, interest, hub_counted = _ledger_income(cur, sources.pay.get("X-Workspace-Id", ""))
+            if sources.combined:
+                invest_id = investments.get("X-Workspace-Id", "")
+                taxable, unknown = (
+                    _ledger_income(
+                        cur, invest_id, f"{_INVESTMENT_ROWS_SQL} AND {_ACCOUNT_TAXABLE_SQL} IS {state}", hub_counted
+                    )[1]
+                    for state in ("TRUE", "NULL")
+                )
+                interest += taxable + unknown
+                if unknown:
+                    result["interest_without_wallet"] = round(unknown, 2)
+        result["total_income"] = round(total, 2)
+        result["interest_income"] = round(interest, 2)
     except Exception:
         logger.exception("Projection feed query failed")
         result["error"] = "database unavailable"

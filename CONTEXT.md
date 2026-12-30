@@ -256,12 +256,16 @@ Workspace, and membership is what grants visibility: a Workspace you are not a
 member of is not merely filtered out of your reports, it is absent from the
 application entirely.
 
-The boundary is absolute for *records* and has exactly one exception for *totals*
-— the Split Projection. No other view, report, search result, or figure may span
-Workspaces, and a total that does so without being a Split Projection is a bug.
+The boundary is absolute for *records* and has exactly two exceptions for *totals*
+— the Split Projection and the Combined Tax Picture. No other view, report, search
+result, or figure may span Workspaces, and a total that does so without being one
+of these two is a bug.
 
 **Split Projection** — your share of a Transaction that lives in someone else's
 Workspace, appearing in your own totals because you share a Group with its owner.
-It is the sole legitimate crossing of the Workspace boundary, and it carries a
-share of an amount, never the record: the underlying Transaction stays where it
-is, and its Workspace is not thereby made visible to you.
+It carries a share of an amount, never the record: the underlying Transaction
+stays where it is, and its Workspace is not thereby made visible to you.
+
+**Combined Tax Picture** — the tax planner's figures drawn from a pay Workspace
+and an investment Workspace at once. It exists only for a person the backend
+confirms as a member of both; anyone else sees the selected Workspace alone.

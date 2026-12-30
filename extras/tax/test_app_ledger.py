@@ -30,7 +30,23 @@ SCHEMA = """
 CREATE TEMP TABLE accounts (
     id uuid PRIMARY KEY,
     type text NOT NULL,
+    external_id text,
+    connection_id uuid,
     is_closed boolean NOT NULL DEFAULT false
+);
+CREATE TEMP TABLE asset_groups (
+    id uuid PRIMARY KEY,
+    workspace_id uuid NOT NULL,
+    account_id uuid,
+    tax_treatment text NOT NULL
+);
+CREATE TEMP TABLE assets (
+    id uuid PRIMARY KEY,
+    workspace_id uuid NOT NULL,
+    group_id uuid,
+    connection_id uuid,
+    account_external_id text,
+    ticker text
 );
 CREATE TEMP TABLE category_groups (id uuid PRIMARY KEY, name text NOT NULL);
 CREATE TEMP TABLE categories (
@@ -52,6 +68,7 @@ CREATE TEMP TABLE transactions (
     date date NOT NULL,
     description text NOT NULL,
     notes text,
+    external_id text,
     status text NOT NULL DEFAULT 'posted',
     source text NOT NULL DEFAULT 'manual',
     is_ignored boolean NOT NULL DEFAULT false,
@@ -168,9 +185,9 @@ class LedgerQueryTest(unittest.TestCase):
     ) -> object:
         extra.setdefault("date", "2026-03-01")
         extra.setdefault("description", "TEST")
+        extra.setdefault("workspace_id", WS)
         return self._row(
             "transactions",
-            workspace_id=WS,
             account_id=account or self.checking,
             category_id=category,
             type=type_,
@@ -191,10 +208,13 @@ class LedgerQueryTest(unittest.TestCase):
     def _db(self) -> Generator[psycopg.Connection[tuple[Any, ...]]]:
         yield self.conn
 
-    def _call(self, endpoint: Callable[[dict[str, str]], dict[str, Any]]) -> dict[str, Any]:
+    def _call(self, endpoint: Callable[[dict[str, str]], dict[str, Any]], investments: str = "") -> dict[str, Any]:
+        """`investments` is a second workspace the caller belongs to."""
         with (
             mock.patch.object(app, "DATABASE_URL", "postgresql://test"),
             mock.patch.object(app, "HUB_WORKSPACE_ID", WS),
+            mock.patch.object(app, "INVESTMENT_WORKSPACE_ID", investments),
+            mock.patch.object(app, "_confirm_membership"),
             mock.patch.object(app, "db_conn", self._db),
             mock.patch.object(app, "_ytd_end", return_value="2027-01-01"),
             mock.patch.object(app, "_reportable_gain", return_value={}),
@@ -367,6 +387,85 @@ class LedgerQueryTest(unittest.TestCase):
 
         self.assertEqual(self._call(app.prefill)["total_income"], 25 + 35)
         self.assertEqual({c["category"]: c["total"] for c in writeoffs["schedule_c"]}, {"Software": 25, "Travel": 15})
+
+    def test_a_second_workspace_adds_its_taxable_interest_and_nothing_else(self) -> None:
+        """Pay moved on to a broker is no second income there, and interest in a
+        retirement or HSA account is none this year.
+        """
+        invest = str(uuid.uuid4())
+        self._txn("credit", 5000, self.salary)
+        self._txn("credit", 3, description="INTEREST PAID")
+
+        def wallet(treatment: str, account: object = None) -> object:
+            return self._row("asset_groups", workspace_id=invest, account_id=account, tax_treatment=treatment)
+
+        bank = self._row("accounts", type="savings")
+        broker = self._row("accounts", type="investment")
+        ira = self._row("accounts", type="investment")
+        link, other_link = uuid.uuid4(), uuid.uuid4()
+
+        def synced(external_id: str, connection: object) -> object:
+            return self._row("accounts", type="investment", external_id=external_id, connection_id=connection)
+
+        def holding(treatment: str, external_id: str) -> None:
+            self._row(
+                "assets",
+                workspace_id=invest,
+                group_id=wallet(treatment),
+                connection_id=link,
+                account_external_id=external_id,
+            )
+
+        hsa = synced("synced-hsa", link)
+        mixed = synced("synced-mixed", link)
+        # The same provider id under another connection is another account.
+        namesake = synced("synced-hsa", other_link)
+        wallet("taxable", broker)
+        wallet("roth", ira)
+        holding("hsa", "synced-hsa")
+        holding("taxable", "synced-mixed")
+        holding("other", "synced-mixed")
+        for amount, account in ((10, bank), (20, broker), (40, ira), (80, hsa), (160, mixed), (320, namesake)):
+            self._txn("credit", amount, account=account, workspace_id=invest, description="INTEREST EARNED")
+        self._txn("credit", 5000, account=broker, workspace_id=invest, description="DEPOSIT FROM CHECKING")
+        payer = synced("synced-payer", link)
+        self._row("assets", workspace_id=invest, account_external_id="synced-payer", ticker="SIFX")
+        fund = "DIVIDEND RECEIVED SHORT INTEREST FUND (SIFX)"
+        self._txn("credit", 640, account=payer, workspace_id=invest, description=fund)
+        self._txn("credit", 1280, account=payer, workspace_id=invest, description="DIVIDEND & INTEREST (Cash)")
+        # One savings account synced into both: its credit is the same money.
+        for workspace in (WS, invest):
+            shared = self._row("accounts", type="savings", external_id="both")
+            self._txn(
+                "credit", 30, account=shared, workspace_id=workspace, external_id="t1", description="INTEREST PAID"
+            )
+
+        result = self._call(app.prefill, invest)
+
+        without_wallet = 10 + 320 + 1280
+        self.assertEqual(
+            (result["total_income"], result["interest_income"], result["interest_without_wallet"]),
+            (5033, 3 + 30 + 20 + 160 + without_wallet, without_wallet),
+        )
+
+    def test_a_shared_credit_the_hub_leaves_out_still_counts(self) -> None:
+        invest = str(uuid.uuid4())
+        moves = self._row("categories", name="Moves", treat_as_transfer=True)
+        hub_copies: list[tuple[object, dict[str, object]]] = [
+            (None, {}),
+            (None, {"is_ignored": True}),
+            (None, {"exclude_from_pnl": True}),
+            (None, {"status": "pending"}),
+            (moves, {}),
+            (self.dining, {}),
+        ]
+        for number, (category, state) in enumerate(hub_copies):
+            account = self._row("accounts", type="savings", external_id=f"both-{number}")
+            shared = {"account": account, "external_id": "t1", "description": "INTEREST PAID"}
+            self._txn("credit", 10, category, **shared, **state)
+            self._txn("credit", 10, workspace_id=invest, **shared)
+
+        self.assertEqual(self._call(app.prefill, invest)["interest_income"], 10 * len(hub_copies))
 
     def test_interest_is_income_that_says_so(self) -> None:
         moves = self._row("categories", name="Moves", treat_as_transfer=True)
