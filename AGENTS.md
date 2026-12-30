@@ -139,6 +139,9 @@ Python files only this fork has are also formatted at 120 columns (`uv run --loc
 
 Shell scripts only this fork has are linted and formatted by `tools/checks/shell.sh`.
 
+A change to SimpleFIN, or to the connecting and syncing all providers share (`backend/app/services/connection_service.py`), is tried in the running app before review: add its own situation to `SITUATIONS` in `tools/dev/try_sync.py`, run `uv run --locked --project tools python tools/dev/try_sync.py` and show the answer in the hand-back.
+It runs every situation in an empty app with a made-up SimpleFIN bridge, apart from the live one; `--checkout <worktree at the commit before>` gives the answer from before the change.
+
 Before a PR, run the smallest relevant check and report it clearly:
 
 ```bash
