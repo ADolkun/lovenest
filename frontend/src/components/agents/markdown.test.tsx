@@ -46,4 +46,19 @@ describe('Markdown pictures', () => {
     renderWithProviders(<Markdown>{'![](https://example.com/p.png)'}</Markdown>)
     expect(screen.getByRole('link', { name: 'https://example.com/p.png' })).toBeInTheDocument()
   })
+
+  it.each([
+    ['another site', 'https://example.com/page'],
+    ['a page in the app', '/budgets'],
+  ])('keeps the link around a picture to %s', (_target, href) => {
+    renderWithProviders(<Markdown>{`[![A cat](https://example.com/p.png)](${href})`}</Markdown>)
+    expect(screen.getAllByRole('link')).toHaveLength(1)
+    expect(screen.getByRole('link', { name: 'A cat' })).toHaveAttribute('href', href)
+  })
+
+  it('shows only the words of a picture without a usable address', () => {
+    renderWithProviders(<Markdown>{'![A cat](data:image/png;base64,AAAA)'}</Markdown>)
+    expect(screen.getByText('A cat')).toBeInTheDocument()
+    expect(screen.queryByRole('link')).toBeNull()
+  })
 })
