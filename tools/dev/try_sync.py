@@ -9,7 +9,7 @@ To try a change, add its situation to SITUATIONS; a new kind of fault is a new f
 The scheduler, the worker and the frontend are not started.
 
 Exit 0: every answer as expected, or exactly the fault of an open issue. 1: another answer. 2: no answer, because the
-app did not start or a step before the sync failed.
+app did not start or a step other than the sync failed.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Generator, Mapping
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -41,8 +41,8 @@ CONTOSO, NORTHWIND = "Contoso Credit Union", "Northwind Bank"
 CHECKING, CARD = "Everyday Checking", "Travel Card"
 LOGINS = {CONTOSO: "MBR-1", NORTHWIND: "MBR-2"}
 ACCOUNTS = {"acc-contoso": (CHECKING, CONTOSO), "acc-northwind": (CARD, NORTHWIND)}
-START_SECONDS = 60
-DOCKER_SECONDS = 15
+# How long an install or migration, a start, and a Docker command or an ending may take before the run gives up.
+STEP_SECONDS, START_SECONDS, ANSWER_SECONDS = 300, 60, 15
 BRIDGE_LOGIN = "made-up:login"
 DAY = 86400
 
@@ -308,7 +308,7 @@ def attempt(app: App, bridge: Bridge, name: str, situation: Situation) -> dict[s
         "detail": failure.get("detail"),
         "names": failure.get("names", []),
         "read": sorted(
-            accounts[key]["name"] for key, at in read_until(app, connection_id).items() if at != before[key]
+            accounts[key]["name"] for key, at in read_until(app, connection_id).items() if at and at != before.get(key)
         ),
         "balances": {item["name"]: item["current_balance"] for item in accounts.values()},
         "rows": {name: sorted(found) for name, found in rows.items()},
@@ -366,9 +366,11 @@ def child(
         try:
             yield process
         finally:
-            with suppress(subprocess.TimeoutExpired):
-                process.communicate(timeout=DOCKER_SECONDS)
-            process.kill()
+            try:
+                process.communicate(timeout=ANSWER_SECONDS)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                print(f"`{' '.join(command[:6])}` did not end by itself; look for what it left", file=sys.stderr)
 
 
 def wait_until(ready: Callable[[], str], process: subprocess.Popen[bytes], what: str, log: Path) -> str:
@@ -383,7 +385,7 @@ def wait_until(ready: Callable[[], str], process: subprocess.Popen[bytes], what:
 def docker(*args: str) -> str:
     """What the command says, or nothing when it fails or a stuck Docker leaves it without an answer."""
     try:
-        done = subprocess.run(["docker", *args], capture_output=True, text=True, check=False, timeout=DOCKER_SECONDS)  # noqa: S607 -- docker from PATH
+        done = subprocess.run(["docker", *args], capture_output=True, text=True, check=False, timeout=ANSWER_SECONDS)  # noqa: S607 -- docker from PATH
     except subprocess.TimeoutExpired:
         return ""
     return "" if done.returncode else done.stdout.strip()
@@ -396,7 +398,7 @@ def container(name: str, port: int, server: str, *args: str, ready: tuple[str, .
     command = ("docker", "run", "-i", "--rm", "--name", name, "-p", f"127.0.0.1::{port}", *args, *inside)
     with child(*command, log=log) as process:
         wait_until(lambda: docker("exec", name, *ready), process, name, log)
-        yield docker("port", name, str(port))
+        yield wait_until(lambda: docker("port", name, str(port)), process, name, log)
 
 
 @contextmanager
@@ -404,10 +406,11 @@ def api(backend: Path, env: dict[str, str], log: Path) -> Generator[App]:
     """The checkout's API on a free port, its database migrated first."""
     python = str(backend / ".venv/bin/python")
     for step in (["uv", "sync", "--locked"], [python, "-m", "alembic", "upgrade", "head"]):
-        with log.open("a", encoding="utf-8") as out:
-            done = subprocess.run(step, cwd=backend, env=env, stdout=out, stderr=out, check=False)
-        if done.returncode:
-            stop(f"`{' '.join(step)}` failed in {backend}; see {log}")
+        try:
+            with log.open("a", encoding="utf-8") as out:
+                subprocess.run(step, cwd=backend, env=env, stdout=out, stderr=out, check=True, timeout=STEP_SECONDS)
+        except subprocess.SubprocessError as error:
+            stop(f"{error}; see {log}")
     # The API takes the shell's place, and what waits for the end of the input ends it.
     until_input_ends = 'exec 3<&0; (cat <&3; kill -9 $$) & exec "$0" "$@" </dev/null'
     # Port 0 lets the system pick; uvicorn then says which one it got.
