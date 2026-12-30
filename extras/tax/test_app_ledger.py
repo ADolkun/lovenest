@@ -30,7 +30,19 @@ SCHEMA = """
 CREATE TEMP TABLE accounts (
     id uuid PRIMARY KEY,
     type text NOT NULL,
+    external_id text,
     is_closed boolean NOT NULL DEFAULT false
+);
+CREATE TEMP TABLE asset_groups (
+    id uuid PRIMARY KEY,
+    workspace_id uuid NOT NULL,
+    account_id uuid,
+    tax_treatment text NOT NULL
+);
+CREATE TEMP TABLE assets (
+    id uuid PRIMARY KEY,
+    group_id uuid,
+    account_external_id text
 );
 CREATE TEMP TABLE category_groups (id uuid PRIMARY KEY, name text NOT NULL);
 CREATE TEMP TABLE categories (
@@ -168,9 +180,9 @@ class LedgerQueryTest(unittest.TestCase):
     ) -> object:
         extra.setdefault("date", "2026-03-01")
         extra.setdefault("description", "TEST")
+        extra.setdefault("workspace_id", WS)
         return self._row(
             "transactions",
-            workspace_id=WS,
             account_id=account or self.checking,
             category_id=category,
             type=type_,
@@ -191,7 +203,9 @@ class LedgerQueryTest(unittest.TestCase):
     def _db(self) -> Generator[psycopg.Connection[tuple[Any, ...]]]:
         yield self.conn
 
-    def _call(self, endpoint: Callable[[dict[str, str]], dict[str, Any]]) -> dict[str, Any]:
+    def _call(
+        self, endpoint: Callable[[app.Sources], dict[str, Any]], investments: str | None = None
+    ) -> dict[str, Any]:
         with (
             mock.patch.object(app, "DATABASE_URL", "postgresql://test"),
             mock.patch.object(app, "HUB_WORKSPACE_ID", WS),
@@ -200,7 +214,9 @@ class LedgerQueryTest(unittest.TestCase):
             mock.patch.object(app, "_reportable_gain", return_value={}),
             mock.patch.object(app, "_reportable_income", return_value={}),
         ):
-            result = endpoint({"X-Workspace-Id": WS})
+            headers = {"X-Workspace-Id": WS}
+            invested = {"X-Workspace-Id": investments} if investments else headers
+            result = endpoint(app.Sources(headers, invested, combined=investments is not None))
         self.assertNotIn("error", result)
         return result
 
@@ -367,6 +383,35 @@ class LedgerQueryTest(unittest.TestCase):
 
         self.assertEqual(self._call(app.prefill)["total_income"], 25 + 35)
         self.assertEqual({c["category"]: c["total"] for c in writeoffs["schedule_c"]}, {"Software": 25, "Travel": 15})
+
+    def test_a_second_workspace_adds_its_taxable_interest_and_nothing_else(self) -> None:
+        """Pay moved on to a broker is no second income there, and interest in a
+        retirement or HSA account is none this year.
+        """
+        invest = str(uuid.uuid4())
+        self._txn("credit", 5000, self.salary)
+        self._txn("credit", 3, description="INTEREST PAID")
+
+        def wallet(treatment: str, account: object = None) -> object:
+            return self._row("asset_groups", workspace_id=invest, account_id=account, tax_treatment=treatment)
+
+        bank = self._row("accounts", type="savings")
+        broker = self._row("accounts", type="investment")
+        ira = self._row("accounts", type="investment")
+        hsa = self._row("accounts", type="investment", external_id="synced-hsa")
+        mixed = self._row("accounts", type="investment", external_id="synced-mixed")
+        wallet("taxable", broker)
+        wallet("roth", ira)
+        self._row("assets", group_id=wallet("hsa"), account_external_id="synced-hsa")
+        for treatment in ("taxable", "other"):
+            self._row("assets", group_id=wallet(treatment), account_external_id="synced-mixed")
+        for amount, account in ((10, bank), (20, broker), (40, ira), (80, hsa), (160, mixed)):
+            self._txn("credit", amount, account=account, workspace_id=invest, description="INTEREST EARNED")
+        self._txn("credit", 5000, account=broker, workspace_id=invest, description="DEPOSIT FROM CHECKING")
+
+        result = self._call(app.prefill, invest)
+
+        self.assertEqual((result["total_income"], result["interest_income"]), (5003, 3 + 10 + 20 + 160))
 
     def test_interest_is_income_that_says_so(self) -> None:
         moves = self._row("categories", name="Moves", treat_as_transfer=True)

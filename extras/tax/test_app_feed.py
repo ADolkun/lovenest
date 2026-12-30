@@ -3,8 +3,11 @@
 import email.message
 import io
 import json
+import pathlib
 import unittest
 import urllib.error
+import urllib.request
+from typing import Any
 from unittest import mock
 from unittest.mock import Mock
 
@@ -12,6 +15,7 @@ import app
 from fastapi import HTTPException
 
 AUTH = {"Authorization": "Bearer t"}
+SCHEMAS = pathlib.Path(__file__).resolve().parents[2] / "backend/app/schemas/asset_group.py"
 
 
 def _urlopen_returning(payload: object) -> Mock:
@@ -261,6 +265,131 @@ class WorkspaceClauseTest(unittest.TestCase):
         sql, params = app._workspace_clause("t", "")
         self.assertIn("t.workspace_id = %(ws)s", sql)
         self.assertEqual(params, {"ws": ""})
+
+
+HUB, INVEST = "ws-hub", "ws-invest"
+#: (all income, interest in it) per ledger.
+LEDGERS = {HUB: (1000.0, 5.0), INVEST: (300.0, 7.0)}
+
+
+class _Backend:
+    """urlopen for a backend where the caller belongs to `member_of`. Feed
+    answers name the workspace they were read from.
+    """
+
+    def __init__(self, *member_of: str, down: tuple[str, ...] = ()) -> None:
+        self.member_of = member_of
+        self.down = down
+
+    def __call__(self, request: urllib.request.Request, **_: object) -> io.BytesIO:
+        workspace = request.get_header("X-workspace-id") or ""
+        if request.full_url.endswith("/api/workspaces/current"):
+            if workspace in self.down:
+                raise TimeoutError
+            if workspace not in self.member_of:
+                raise urllib.error.HTTPError(request.full_url, 404, "Not Found", email.message.Message(), None)
+            response = io.BytesIO()
+            response.status = 200  # pyrefly: ignore[missing-attribute] -- what urlopen's response carries
+            return response
+        if workspace not in self.member_of:
+            raise AssertionError("read a workspace the caller does not belong to")
+        payload = {
+            "from": workspace,
+            "reportable_gain": {HUB: 1, INVEST: 2}[workspace],
+            "non_reportable_gain": 0,
+            "ordinary_dividends": {HUB: 3, INVEST: 4}[workspace],
+        }
+        return io.BytesIO(json.dumps(payload).encode())
+
+
+class TwoWorkspacesTest(unittest.TestCase):
+    def _call(
+        self, endpoint: str, selected: str, backend: _Backend, configured: tuple[str, str] = (HUB, INVEST)
+    ) -> dict[str, Any]:
+        def ledger(_cur: object, workspace_id: str, _account_sql: str = "true") -> tuple[float, float]:
+            self.assertIn(workspace_id, backend.member_of)
+            return LEDGERS[workspace_id]
+
+        self.db = mock.MagicMock()
+        with (
+            mock.patch.object(app, "HUB_WORKSPACE_ID", configured[0]),
+            mock.patch.object(app, "INVESTMENT_WORKSPACE_ID", configured[1]),
+            mock.patch.object(app, "DATABASE_URL", "postgresql://test"),
+            mock.patch.object(app, "db_conn", self.db),
+            mock.patch.object(app, "_ledger_income", ledger),
+            mock.patch("urllib.request.urlopen", backend),
+        ):
+            auth = app.require_auth(authorization="Bearer t", workspace_id=selected)
+            return getattr(app, endpoint)(app._sources(auth))
+
+    def _writeoffs_read_from(self) -> str:
+        cursor = self.db.return_value.__enter__.return_value.cursor.return_value.__enter__.return_value
+        return cursor.execute.call_args.args[1]["ws"]
+
+    def test_member_of_both_sees_the_same_picture_from_either(self) -> None:
+        both = _Backend(HUB, INVEST)
+        for selected in (HUB, INVEST):
+            with self.subTest(selected):
+                result = self._call("prefill", selected, both)
+                self.assertNotIn("error", result)
+                self.assertEqual(result["total_income"], 1000)
+                self.assertEqual(result["interest_income"], 12)
+                self.assertEqual(result["reportable_gain"], 2)
+                self.assertEqual(result["ordinary_dividends"], 4)
+                self.assertEqual(self._call("projection_prefill", selected, both)["from"], INVEST)
+                self.assertNotIn("error", self._call("writeoffs", selected, both))
+                self.assertEqual(self._writeoffs_read_from(), HUB)
+
+    def test_member_of_one_gets_that_one_without_a_word_of_the_other(self) -> None:
+        for own in (HUB, INVEST):
+            with self.subTest(own):
+                only = _Backend(own)
+                result = self._call("prefill", own, only)
+                self.assertEqual([key for key in result if "error" in key], [])
+                self.assertEqual((result["total_income"], result["interest_income"]), LEDGERS[own])
+                self.assertEqual(result["reportable_gain"], {HUB: 1, INVEST: 2}[own])
+                self.assertEqual(self._call("projection_prefill", own, only)["from"], own)
+                self.assertNotIn("error", self._call("writeoffs", own, only))
+                self.assertEqual(self._writeoffs_read_from(), own)
+
+    def test_an_unreadable_investment_side_is_reported_and_adds_nothing(self) -> None:
+        backend = _Backend(HUB, INVEST, down=(INVEST,))
+        result = self._call("prefill", HUB, backend)
+        self.assertEqual(result["error"], app._UNREADABLE)
+        self.assertEqual((result["total_income"], result["interest_income"]), (0, 0))
+        self.assertNotIn("reportable_gain", result)
+        self.assertNotIn("ordinary_dividends", result)
+        self.assertIn("gain_error", result)
+        self.assertIn("income_error", result)
+        self.assertEqual(
+            self._call("projection_prefill", HUB, backend), {"projection_error": "live balances unavailable"}
+        )
+        self.assertNotIn("error", self._call("writeoffs", HUB, backend))
+
+    def test_an_unreadable_hub_is_reported_and_keeps_the_investments(self) -> None:
+        backend = _Backend(HUB, INVEST, down=(HUB,))
+        result = self._call("prefill", INVEST, backend)
+        self.assertEqual(result["error"], app._UNREADABLE)
+        self.assertEqual((result["total_income"], result["interest_income"]), (0, 0))
+        self.assertEqual(result["reportable_gain"], 2)
+        self.assertEqual(self._call("projection_prefill", INVEST, backend)["from"], INVEST)
+        self.assertEqual(self._call("writeoffs", INVEST, backend)["error"], app._UNREADABLE)
+        self.db.assert_not_called()
+
+    def test_one_configured_id_reads_only_the_selected_workspace(self) -> None:
+        both = _Backend(HUB, INVEST)
+        for configured, selected in (((HUB, ""), HUB), (("", INVEST), INVEST)):
+            with self.subTest(configured=configured):
+                result = self._call("prefill", selected, both, configured)
+                self.assertEqual((result["total_income"], result["interest_income"]), LEDGERS[selected])
+                self.assertEqual(self._call("projection_prefill", selected, both, configured)["from"], selected)
+
+
+class ReportableAccountsTest(unittest.TestCase):
+    @unittest.skipUnless(SCHEMAS.exists(), "backend source not checked out")
+    def test_the_interest_filter_counts_what_the_backend_reports(self) -> None:
+        self.assertIn('REPORTABLE_TAX_TREATMENTS = frozenset({"taxable"})', SCHEMAS.read_text())
+        self.assertIn("w.tax_treatment = 'taxable'", app._REPORTABLE_ACCOUNT_SQL)
 
 
 if __name__ == "__main__":
