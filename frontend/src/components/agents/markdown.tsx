@@ -65,6 +65,7 @@ function _Markdown({ children, className }: Props) {
             </blockquote>
           ),
           a: ChatLink,
+          img: ({ src, alt }: { src?: string; alt?: string }) => <ChatLink href={src}>{alt || src}</ChatLink>,
           hr: () => <hr className="my-3 border-border" />,
           table: ({ children }: NodeProps) => (
             <div className="my-2 overflow-x-auto">

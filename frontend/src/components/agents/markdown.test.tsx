@@ -29,3 +29,21 @@ describe('Markdown securo-chart blocks', () => {
     expect(screen.getByText('{ not json').closest('pre')).not.toBeNull()
   })
 })
+
+describe('Markdown pictures', () => {
+  it.each([
+    ['inline', '![A cat](https://example.com/p.png)'],
+    ['by reference', '![A cat][r]\n\n[r]: https://example.com/p.png'],
+  ])('shows a picture given %s as a link', (_form, body) => {
+    renderWithProviders(<Markdown>{body}</Markdown>)
+    expect(document.querySelector('img')).toBeNull()
+    const link = screen.getByRole('link', { name: 'A cat' })
+    expect(link).toHaveAttribute('href', 'https://example.com/p.png')
+    expect(link).toHaveAttribute('target', '_blank')
+  })
+
+  it('names a picture without alt text by its address', () => {
+    renderWithProviders(<Markdown>{'![](https://example.com/p.png)'}</Markdown>)
+    expect(screen.getByRole('link', { name: 'https://example.com/p.png' })).toBeInTheDocument()
+  })
+})
