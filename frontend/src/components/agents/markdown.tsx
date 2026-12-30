@@ -3,7 +3,7 @@ import remarkGfm from 'remark-gfm'
 import { cn } from '@/lib/utils'
 import { Component, isValidElement, memo, type ReactNode } from 'react'
 import { AgentChart, type ChartSpec } from '@/components/agents/agent-chart'
-import { ChatLink } from '@/components/agents/app-link'
+import { MessageLink, PictureLink } from '@/components/agents/picture-link'
 
 type NodeProps = { children?: ReactNode }
 
@@ -64,7 +64,8 @@ function _Markdown({ children, className }: Props) {
               {children}
             </blockquote>
           ),
-          a: ChatLink,
+          a: MessageLink,
+          img: PictureLink,
           hr: () => <hr className="my-3 border-border" />,
           table: ({ children }: NodeProps) => (
             <div className="my-2 overflow-x-auto">

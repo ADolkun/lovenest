@@ -29,3 +29,36 @@ describe('Markdown securo-chart blocks', () => {
     expect(screen.getByText('{ not json').closest('pre')).not.toBeNull()
   })
 })
+
+describe('Markdown pictures', () => {
+  it.each([
+    ['inline', '![A cat](https://example.com/p.png)'],
+    ['by reference', '![A cat][r]\n\n[r]: https://example.com/p.png'],
+  ])('shows a picture given %s as a link', (_form, body) => {
+    renderWithProviders(<Markdown>{body}</Markdown>)
+    expect(document.querySelector('img')).toBeNull()
+    const link = screen.getByRole('link', { name: 'A cat' })
+    expect(link).toHaveAttribute('href', 'https://example.com/p.png')
+    expect(link).toHaveAttribute('target', '_blank')
+  })
+
+  it('names a picture without alt text by its address', () => {
+    renderWithProviders(<Markdown>{'![](https://example.com/p.png)'}</Markdown>)
+    expect(screen.getByRole('link', { name: 'https://example.com/p.png' })).toBeInTheDocument()
+  })
+
+  it.each([
+    ['another site', 'https://example.com/page'],
+    ['a page in the app', '/budgets'],
+  ])('keeps the link around a picture to %s', (_target, href) => {
+    renderWithProviders(<Markdown>{`[![A cat](https://example.com/p.png)](${href})`}</Markdown>)
+    expect(screen.getAllByRole('link')).toHaveLength(1)
+    expect(screen.getByRole('link', { name: 'A cat' })).toHaveAttribute('href', href)
+  })
+
+  it('shows only the words of a picture without a usable address', () => {
+    renderWithProviders(<Markdown>{'![A cat](data:image/png;base64,AAAA)'}</Markdown>)
+    expect(screen.getByText('A cat')).toBeInTheDocument()
+    expect(document.querySelector('a')).toBeNull()
+  })
+})
