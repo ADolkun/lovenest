@@ -112,6 +112,7 @@ from app.providers.base import (
     PartialHoldings,
     ProviderNotConfiguredError,
     ProviderRateLimited,
+    ProviderUnavailableError,
     ProviderUserActionRequired,
     ReservedBalanceData,
     SessionExpiredError,
@@ -11031,6 +11032,8 @@ def _sync_failure_for(exc: BaseException) -> dict:
         return _sync_failure("provider_error", exc.code)
     if isinstance(exc, ProviderRateLimited):
         return _sync_failure("rate_limited")
+    if isinstance(exc, ProviderUnavailableError):
+        return _sync_failure("provider_unavailable", exc.detail)
     status_code = getattr(getattr(exc, "response", None), "status_code", None)
     if status_code == 429:
         # A provider that does not raise ProviderRateLimited itself.

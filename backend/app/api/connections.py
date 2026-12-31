@@ -19,6 +19,7 @@ from app.plugins.provider import is_plugin_provider
 from app.providers import all_known_providers
 from app.providers.base import (
     ProviderNotConfiguredError,
+    ProviderUnavailableError,
     ProviderUserActionRequired,
     SessionExpiredError,
 )
@@ -328,6 +329,10 @@ async def sync_connection(
         raise HTTPException(status_code=status.HTTP_410_GONE, detail=str(e))
     except ProviderNotConfiguredError as e:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(e))
+    except ProviderUnavailableError as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY, detail={"message": str(e), "code": "provider_unavailable"}
+        ) from e
     except HTTPException:
         # Already shaped for the client, such as another writer holding the investment rows.
         raise

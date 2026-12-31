@@ -52,6 +52,11 @@ describe('syncFailureCodeFromResponse', () => {
     expect(syncFailureCodeFromResponse(409, 'Connection was disconnected')).toBeNull()
     expect(syncFailureCodeFromResponse(500, 'Sync failed')).toBe('provider_error')
   })
+
+  it('tells an unavailable provider from the 502 of a proxy', () => {
+    expect(syncFailureCodeFromResponse(502, { code: 'provider_unavailable' })).toBe('provider_unavailable')
+    expect(syncFailureCodeFromResponse(502, undefined)).toBe('provider_error')
+  })
 })
 
 describe('syncFailureText', () => {

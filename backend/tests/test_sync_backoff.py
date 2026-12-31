@@ -1,6 +1,6 @@
 """Scheduled-sync backoff for connections whose scheduled syncs keep failing."""
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
@@ -13,7 +13,13 @@ from app.core.config import Settings
 from app.models.bank_connection import BankConnection
 from app.models.user import User
 from app.models.workspace import Workspace
-from app.providers.base import AccountData, ConnectionData, ProviderNotConfiguredError, ProviderRateLimited
+from app.providers.base import (
+    AccountData,
+    ConnectionData,
+    ProviderNotConfiguredError,
+    ProviderRateLimited,
+    ProviderUnavailableError,
+)
 from app.services.connection_service import handle_oauth_callback, sync_connection
 from app.tasks.sync_tasks import (
     SYNC_BACKOFF_KEY,
@@ -181,6 +187,36 @@ async def test_scheduler_records_consecutive_failures(
     retry_at = _sync_backoff_until(conn.settings, 4 * H)
     assert retry_at is not None
     assert retry_at - datetime.now(timezone.utc) > 7 * H
+
+
+async def test_an_unavailable_provider_is_tried_again_at_the_normal_interval(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+) -> None:
+    """The failures count on, but only those since the provider was last unavailable double the wait."""
+    conn = _connection(test_user.id, test_workspace.id, backoff=_backoff(3, 20 * H))
+    session.add(conn)
+    await session.commit()
+    outage = ProviderUnavailableError("down", detail="not_ready")
+
+    for error, failures, hours in (
+        (outage, 4, 4),
+        (outage, 5, 4),
+        (RuntimeError("ASPSP_ERROR"), 6, 4),
+        (RuntimeError("ASPSP_ERROR"), 7, 8),
+        (outage, 8, 4),
+    ):
+        assert await _run_sync_all(session, AsyncMock(side_effect=error)) == 0
+        conn = await _reload(session, conn.id)
+        assert conn.settings is not None
+        state = conn.settings[SYNC_BACKOFF_KEY]
+        assert state["failures"] == failures
+        retry_at = _sync_backoff_until(conn.settings, 4 * H)
+        assert retry_at == datetime.fromisoformat(state["last_attempt_at"]) + hours * H
+        conn.settings = {
+            **conn.settings,
+            SYNC_BACKOFF_KEY: {**state, "last_attempt_at": (datetime.now(UTC) - 25 * H).isoformat()},
+        }
+        await session.commit()
 
 
 @pytest.mark.asyncio

@@ -405,6 +405,20 @@ describe('AccountsPage last sync failure', () => {
     expect(screen.queryByRole('button', { name: t('accounts.reconnect') })).not.toBeInTheDocument()
   })
 
+  it('says that the bridge is unavailable, without asking for another sync', async () => {
+    api.connectionsList.mockResolvedValue([
+      makeConnection({
+        status: 'sync_error',
+        last_sync_failure: { code: 'provider_unavailable', at: '2026-11-18T09:30:00Z', detail: 'not_ready' },
+      }),
+    ])
+    renderWithProviders(<AccountsPage />, { route: '/accounts' })
+
+    const line = await screen.findByTestId('sync-failure')
+    expect(line).toHaveTextContent(t('accounts.syncFailure.provider_unavailable'))
+    expect(within(line).queryByRole('button')).not.toBeInTheDocument()
+  })
+
   it('reconnects that connection when the consent expired', async () => {
     api.connectionsList.mockResolvedValue([
       makeConnection({

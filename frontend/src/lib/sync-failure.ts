@@ -11,6 +11,7 @@ export const SYNC_FAILURE_MESSAGE_KEY: Record<SyncFailureCode, string> = {
   consent_expired: 'accounts.syncFailure.consent_expired',
   reauthorize_at_provider: 'accounts.syncFailure.reauthorize_at_provider',
   rate_limited: 'accounts.syncRateLimited',
+  provider_unavailable: 'accounts.syncFailure.provider_unavailable',
   provider_error: 'accounts.syncFailure.provider_error',
 }
 
@@ -35,6 +36,8 @@ const ACTIONS: Record<SyncFailureCode, SyncFailureAction> = {
   reauthorize_at_provider: 'sync',
   // The bank's quota resets by itself; the scheduler retries.
   rate_limited: 'wait',
+  // Down for everyone, and each try may count against the bridge's daily limit.
+  provider_unavailable: 'wait',
   provider_error: 'sync',
 }
 
@@ -79,6 +82,10 @@ export function syncFailureCodeFromResponse(
 ): SyncFailureCode | null {
   if (status === undefined || status === 503 || status === 504) return null
   if (status === 410) return 'consent_expired'
+  // Only with the code: a proxy answers 502 too, without one.
+  if (status === 502 && (detail as { code?: unknown } | null | undefined)?.code === 'provider_unavailable') {
+    return 'provider_unavailable'
+  }
   if (status === 409) {
     const code =
       detail && typeof detail === 'object' && 'code' in detail

@@ -28,10 +28,24 @@ rate-limited runs do not advance `last_sync_at`. The scheduler then backs off a
 connection whose scheduled syncs keep failing, doubling the wait per failure up
 to a day, never earlier than a provider's `Retry-After`, and six hours after a
 rate limit that names none (`app/tasks/sync_tasks.py`); any successful sync
-clears the backoff. Plugin connections follow their plugin's schedule. Manual syncs, multiple connections to the same bank and paginated
+clears the backoff. A provider that is unavailable (`ProviderUnavailableError`)
+is tried again at the normal interval, without doubling. Plugin connections follow their plugin's schedule. Manual syncs, multiple connections to the same bank and paginated
 or retried provider requests may also consume access. A six-hour interval alone
 does not guarantee compliance with every bank's per-resource accounting policy.
 There is no change to provider refresh strategy or transaction fetch windows.
+
+## When the SimpleFIN Bridge is not ready
+
+The bridge holds a request for up to 80 seconds and then redirects to the same
+address: asked again, it goes on with the job it already started. A sync repeats
+its own request after a pause, with a few repeats and a total time for the whole
+sync (`SIMPLEFIN_REPEAT_PAUSES` and `SIMPLEFIN_REPEAT_LIMIT` in
+`app/providers/simplefin.py`), because each repeat may count against the 24
+listings a day the bridge allows and because the sync holds its connection's row
+lock while it waits. It never sends a request to an address the bridge redirects
+to. After the last repeat, and at once for a redirect to `/maintenance`, a
+502, 503 or 504, or no answer at all, the sync ends as `provider_unavailable`
+and keeps every checkpoint.
 
 ## SimpleFIN pending authorizations
 

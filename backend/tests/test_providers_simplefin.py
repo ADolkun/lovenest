@@ -15,7 +15,12 @@ from unittest.mock import patch
 import httpx
 import pytest
 
-from app.providers.base import BankProvider, ProviderUserActionRequired, SessionExpiredError
+from app.providers.base import (
+    BankProvider,
+    ProviderUnavailableError,
+    ProviderUserActionRequired,
+    SessionExpiredError,
+)
 from app.providers.simplefin import (
     SimpleFinProvider,
     _accounts_url_and_auth,
@@ -182,7 +187,7 @@ async def test_transaction_coverage_requires_every_chunk(second_chunk):
             "coverage-account", since=since,
         )
         if second_chunk in ("server", "timeout"):
-            with pytest.raises(httpx.HTTPError):
+            with pytest.raises(ProviderUnavailableError):
                 await request
         else:
             assert len(await request) == 1  # retained and deduplicated across chunks
@@ -235,7 +240,7 @@ async def test_reused_provider_clears_coverage_before_failed_retry(status):
             {"access_url": "https://u:p@bridge.example/simplefin"}, "coverage-account",
         )
         if status == 503:
-            with pytest.raises(httpx.HTTPStatusError):
+            with pytest.raises(ProviderUnavailableError):
                 await request
         else:
             assert await request == []
