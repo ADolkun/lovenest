@@ -17,7 +17,7 @@ from app.core.config import get_settings
 from app.core.row_security import maker_for_row, workspace_makers
 from app.models.bank_connection import BankConnection
 from app.plugins.provider import PLUGIN_PROVIDER_PREFIX
-from app.providers.base import ProviderNotConfiguredError
+from app.providers.base import ProviderNotConfiguredError, ProviderUnavailableError
 from app.services import connection_service, quota_service
 from app.services.connection_service import SyncOutcome
 from app.services.workspace_status_service import in_active_workspace, is_suspended
@@ -39,6 +39,9 @@ PLUGGY_WEBHOOK_REFRESH_THRESHOLD = timedelta(hours=24)
 # SYNC_BACKOFF_KEY; any successful sync, manual or scheduled, clears it.
 SYNC_BACKOFF_KEY = connection_service.SYNC_BACKOFF_KEY
 RETRY_NOT_BEFORE_KEY = connection_service.RETRY_NOT_BEFORE_KEY
+# Inside that state: how many of the `failures` do not lengthen the wait, because the provider was unavailable at the
+# last of them. They still count as failures, so the user is told of a long outage.
+NOT_DOUBLED_KEY = "not_doubled"
 SYNC_BACKOFF_MAX = timedelta(hours=24)
 # Enable Banking advises resuming no earlier than 6 hours after a 429.
 SYNC_BACKOFF_RATE_LIMITED_MIN = connection_service.RATE_LIMITED_RETRY_DEFAULT
@@ -75,6 +78,9 @@ def _sync_backoff_until(settings: dict | None, base: timedelta) -> datetime | No
         return None
     if last_attempt_at.tzinfo is None:
         return None
+    not_doubled = state.get(NOT_DOUBLED_KEY)
+    if isinstance(not_doubled, int):
+        failures -= not_doubled
     retry_at = last_attempt_at + _sync_backoff_delay(
         failures, bool(state.get("rate_limited")), base
     )
@@ -103,6 +109,7 @@ async def _record_sync_failure(
     rate_limited: bool,
     attempt_started_at: datetime,
     now: datetime,
+    unavailable: bool = False,
 ) -> None:
     """Count one more consecutive failed scheduled sync for the connection.
 
@@ -137,6 +144,11 @@ async def _record_sync_failure(
         not_before = previous.get(RETRY_NOT_BEFORE_KEY) if isinstance(previous, dict) else None
         if isinstance(not_before, str):
             state[RETRY_NOT_BEFORE_KEY] = not_before
+        not_doubled = previous.get(NOT_DOUBLED_KEY) if isinstance(previous, dict) else None
+        if unavailable:
+            not_doubled = failures + 1
+        if isinstance(not_doubled, int):
+            state[NOT_DOUBLED_KEY] = not_doubled
         current[SYNC_BACKOFF_KEY] = state
         conn.settings = current
         await session.commit()
@@ -148,6 +160,7 @@ async def _record_sync_failure_safely(
     *,
     rate_limited: bool,
     attempt_started_at: datetime,
+    unavailable: bool = False,
 ) -> None:
     # Bookkeeping must never stop the loop from reaching the next connection.
     try:
@@ -157,6 +170,7 @@ async def _record_sync_failure_safely(
             rate_limited=rate_limited,
             attempt_started_at=attempt_started_at,
             now=datetime.now(timezone.utc),
+            unavailable=unavailable,
         )
     except Exception:
         logger.exception("Could not record sync backoff for connection %s", connection_id)
@@ -282,6 +296,16 @@ async def _sync_stale(session_maker) -> dict:
                 # means THIS process is missing the provider's configuration.
                 # Not the connection's fault, so it does not count as a failure.
                 logger.error("Skipping connection %s: %s", conn_id, exc)
+                continue
+            except ProviderUnavailableError as exc:
+                logger.warning("Background sync for connection %s ended early: %s", conn_id, exc)
+                await _record_sync_failure_safely(
+                    session_maker,
+                    conn_id,
+                    rate_limited=False,
+                    attempt_started_at=attempt_started_at,
+                    unavailable=True,
+                )
                 continue
             except Exception:
                 logger.exception("Background sync failed for connection %s", conn_id)

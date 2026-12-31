@@ -1461,6 +1461,7 @@
       "psu_present_required": "El banco solo comparte estos datos mientras usas Securo.",
       "consent_expired": "El banco necesita que vuelvas a autorizar el acceso.",
       "reauthorize_at_provider": "Vuelve a autorizar este banco en tu cuenta de SimpleFIN Bridge y sincroniza de nuevo.",
+      "provider_unavailable": "SimpleFIN Bridge no está disponible en este momento. La próxima sincronización automática lo intentará de nuevo.",
       "provider_error": "El banco devolvió un error.",
       "syncNow": "Sincronizar ahora"
     },

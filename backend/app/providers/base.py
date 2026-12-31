@@ -880,6 +880,18 @@ class ProviderRateLimited(Exception):
         self.retry_after = retry_after
 
 
+class ProviderUnavailableError(Exception):
+    """Raised when the provider itself has no data to give for now: an outage, maintenance, no answer.
+
+    ``detail`` says which, in a word that names no account and is safe to store. The connection is healthy, so the
+    scheduler tries again at the normal interval.
+    """
+
+    def __init__(self, message: str, *, detail: str) -> None:
+        super().__init__(message)
+        self.detail = detail
+
+
 class ProviderNotConfiguredError(Exception):
     """Raised when a connection references a provider missing from the registry.
 
@@ -917,6 +929,9 @@ class BankProvider(ABC):
     Implement this for each provider (Pluggy, Belvo, etc.)
     to enable bank account syncing via OAuth or widget flow.
     """
+
+    # Whether a read waits and asks again when the answer is not ready. Off where the person can ask again.
+    asks_again = True
 
     def __init__(self, settings: Settings | None = None):
         self._configured_settings = settings

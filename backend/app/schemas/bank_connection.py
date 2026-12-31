@@ -41,6 +41,7 @@ class SyncFailureRead(BaseModel):
         "consent_expired",
         "reauthorize_at_provider",
         "rate_limited",
+        "provider_unavailable",
         "provider_error",
     ]
     at: datetime

@@ -101,5 +101,7 @@ SYNC_FAILURE_CODES = (
     # Bridge) needs reauthorizing there; the connection itself stays valid.
     "reauthorize_at_provider",
     "rate_limited",
+    # The provider itself is down or in maintenance; the scheduler tries again.
+    "provider_unavailable",
     "provider_error",
 )

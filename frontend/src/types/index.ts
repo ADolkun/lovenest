@@ -392,6 +392,7 @@ export type SyncFailureCode =
   | 'consent_expired'
   | 'reauthorize_at_provider'
   | 'rate_limited'
+  | 'provider_unavailable'
   | 'provider_error'
 
 export interface SyncFailure {
@@ -3879,7 +3880,7 @@ export type AppNotification = {
         name: string
         connection_id: string
         plugin_id?: string
-        code: 'consent_expired' | 'psu_present_required' | 'reauthorize_at_provider' | 'provider_error' | 'rate_limited'
+        code: SyncFailureCode
         names?: string[]
         message?: string | null
       }

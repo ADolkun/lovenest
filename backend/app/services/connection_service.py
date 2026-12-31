@@ -112,6 +112,7 @@ from app.providers.base import (
     PartialHoldings,
     ProviderNotConfiguredError,
     ProviderRateLimited,
+    ProviderUnavailableError,
     ProviderUserActionRequired,
     ReservedBalanceData,
     SessionExpiredError,
@@ -4853,6 +4854,8 @@ async def list_provider_accounts(
         raise ProviderNotConfiguredError(
             f"Provider '{connection.provider}' is not configured in this process."
         ) from exc
+    # The dialog that shows this list has a retry of its own.
+    provider.asks_again = False
 
     # A validation gate here, not a rotation point — unlike sync, this read
     # persists nothing, so a provider that ever starts rotating credentials
@@ -11031,6 +11034,8 @@ def _sync_failure_for(exc: BaseException) -> dict:
         return _sync_failure("provider_error", exc.code)
     if isinstance(exc, ProviderRateLimited):
         return _sync_failure("rate_limited")
+    if isinstance(exc, ProviderUnavailableError):
+        return _sync_failure("provider_unavailable", exc.detail)
     status_code = getattr(getattr(exc, "response", None), "status_code", None)
     if status_code == 429:
         # A provider that does not raise ProviderRateLimited itself.
@@ -13188,15 +13193,19 @@ async def _mark_initial_import_failed(
     the import began, so nothing about the bank authorization is lost: the
     retry the accounts page offers syncs the stored credentials instead of
     sending the user back to the bank's login. The provider's own reason is
-    logged here and not stored yet; that is where it will be recorded.
+    logged here and not stored yet; that is where it will be recorded. Only an
+    unavailable provider is: without it the card asks for a new authorization,
+    which cannot help.
     """
     logger.warning(
         "First import failed for connection %s; keeping it for a retry",
         connection_id,
         exc_info=error,
     )
+    unavailable = isinstance(error, ProviderUnavailableError)
     await _mark_failed_sync(
-        session, connection_id, "error", starting_version=starting_version
+        session, connection_id, "sync_error" if unavailable else "error", starting_version=starting_version,
+        failure=_sync_failure_for(error) if unavailable else None,
     )
 
 

@@ -56,6 +56,9 @@ class Situation:
     # Both name banks of LOGINS: the sign-in it wants, and the reads of its accounts that answer 500.
     wants_sign_in: tuple[str, ...] = ()
     failing: tuple[str, ...] = ()
+    # How many requests the bridge first answers with "not ready yet", and whether it is in maintenance.
+    not_ready: int = 0
+    maintenance: bool = False
     allowlist: bool = False
     # An open issue, and the whole wrong answer it is about: any other wrong answer is a new fault.
     issue: str = ""
@@ -87,18 +90,29 @@ SIGN_IN = {
     "read": [CHECKING],
     **NEW,
 }
+FINE: Mapping[str, object] = {
+    "sync": 200,
+    "status": "active",
+    "reason": None,
+    "detail": None,
+    "names": [],
+    "read": [CHECKING, CARD],
+    **NEW,
+}
+UNAVAILABLE: Mapping[str, object] = {
+    "sync": 502,
+    "status": "sync_error",
+    "reason": "provider_unavailable",
+    "names": [],
+    "read": [],
+    **OLD,
+}
 SITUATIONS = {
-    "fine": Situation(
-        "both banks answer",
-        {
-            "sync": 200,
-            "status": "active",
-            "reason": None,
-            "detail": None,
-            "names": [],
-            "read": [CHECKING, CARD],
-            **NEW,
-        },
+    "fine": Situation("both banks answer", FINE),
+    "not-ready": Situation("the bridge is not ready twice, then answers", FINE, not_ready=2),
+    "outage": Situation("the bridge stays not ready", {**UNAVAILABLE, "detail": "not_ready"}, not_ready=1000),
+    "maintenance": Situation(
+        "the bridge is in maintenance", {**UNAVAILABLE, "detail": "maintenance"}, maintenance=True
     ),
     "sign-in": Situation(
         f"{NORTHWIND} wants a new sign-in",
@@ -141,6 +155,11 @@ class Bridge(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), BridgeRequest)
         self.claimed: set[str] = set()
         self.situation = NOTHING_YET
+        # The requests for data since the situation began.
+        self.asked = 0
+
+    def begin(self, situation: Situation) -> None:
+        self.situation, self.asked = situation, 0
 
     @property
     def url(self) -> str:
@@ -200,12 +219,18 @@ class BridgeRequest(BaseHTTPRequestHandler):
     def bridge(self) -> Bridge:
         return cast("Bridge", self.server)
 
-    def answer(self, status: int, body: str = "") -> None:
+    def answer(self, status: int, body: str = "", location: str = "") -> None:
         data = body.encode()
         self.send_response(status)
+        if location:
+            self.send_header("Location", location)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+
+    def too_early(self) -> bool:
+        self.bridge.asked += 1
+        return self.bridge.asked <= self.bridge.situation.not_ready
 
     def do_POST(self) -> None:
         if self.path in self.bridge.claimed:
@@ -221,6 +246,10 @@ class BridgeRequest(BaseHTTPRequestHandler):
             self.answer(403)
         elif asked.path != "/simplefin/accounts":
             self.answer(404)
+        elif self.bridge.situation.maintenance:
+            self.answer(303, location=f"{self.bridge.url}/maintenance")
+        elif self.too_early():
+            self.answer(307, json.dumps({"x-api-message": ["Response not ready yet."]}), location=self.path)
         elif any(ACCOUNTS[key][1] in self.bridge.situation.failing for key in query.get("account", [])):
             self.answer(500)
         else:
@@ -280,7 +309,7 @@ def stop(why: str) -> NoReturn:
 
 def attempt(app: App, bridge: Bridge, name: str, situation: Situation) -> dict[str, object]:
     """Connect while all is well, let the situation begin, sync once."""
-    bridge.situation = NOTHING_YET
+    bridge.begin(NOTHING_YET)
     app.enter_new_workspace(name)
     connect: dict[str, object] = {
         "provider": "simplefin",
@@ -291,7 +320,7 @@ def attempt(app: App, bridge: Bridge, name: str, situation: Situation) -> dict[s
     connection_id = app.must("POST", "/api/connections/oauth/callback", connect)["id"]
     before = read_until(app, connection_id)
 
-    bridge.situation = situation
+    bridge.begin(situation)
     status, answer = app.ask("POST", f"/api/connections/{connection_id}/sync")
     if status >= 400:
         print(f"  sync answered {status}: {answer}")

@@ -1480,6 +1480,7 @@
       "psu_present_required": "Банк передає ці дані лише поки ви користуєтеся Securo.",
       "consent_expired": "Банк вимагає знову надати доступ.",
       "reauthorize_at_provider": "Знову авторизуйте цей банк в обліковому записі SimpleFIN Bridge, потім синхронізуйте.",
+      "provider_unavailable": "SimpleFIN Bridge зараз недоступний. Наступна автоматична синхронізація спробує ще раз.",
       "provider_error": "Банк повернув помилку.",
       "syncNow": "Синхронізувати зараз"
     },

@@ -1453,6 +1453,7 @@
       "psu_present_required": "該銀行僅在您使用 Securo 時才允許取得此數據。",
       "consent_expired": "銀行需要您重新授權訪問。",
       "reauthorize_at_provider": "請在您的 SimpleFIN Bridge 帳戶中重新授權此銀行，然後再進行同步。",
+      "provider_unavailable": "SimpleFIN Bridge 目前無法使用。下次自動同步時會重試。",
       "provider_error": "銀行返回了錯誤。",
       "syncNow": "立即同步"
     },
