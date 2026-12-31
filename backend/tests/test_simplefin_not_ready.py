@@ -22,7 +22,7 @@ from app.models.workspace import Workspace
 from app.providers.base import ProviderUnavailableError
 from app.providers.simplefin import SimpleFinProvider
 from app.schemas.bank_connection import BankConnectionRead
-from app.services.connection_service import handle_oauth_callback, sync_connection
+from app.services.connection_service import handle_oauth_callback, list_provider_accounts, sync_connection
 from app.services.notification_service import _connection_wanted
 from tests.test_providers_simplefin import _patched_client
 from tests.test_sync_rate_limit import _sync_patches
@@ -295,6 +295,21 @@ async def test_a_first_import_that_finds_the_bridge_unavailable_says_so(
     assert connection.last_sync_at is None
     assert connection.last_sync_failure is not None
     assert connection.last_sync_failure["code"] == "provider_unavailable"
+
+
+async def test_the_account_list_in_the_settings_asks_once(
+    session: AsyncSession, test_user: User, test_workspace: Workspace, opened: _Open
+) -> None:
+    connection = await _connection(session, test_user, test_workspace)
+    bridge = opened(_Bridge(_not_ready()))
+
+    with (
+        patch("app.services.connection_service.get_provider", return_value=SimpleFinProvider()),
+        pytest.raises(ProviderUnavailableError),
+    ):
+        await list_provider_accounts(connection)
+
+    assert len(bridge.asked) == 1
 
 
 async def test_sync_now_answers_that_the_provider_is_unavailable(

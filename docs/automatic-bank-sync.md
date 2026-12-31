@@ -42,7 +42,8 @@ its own request after a pause (`SIMPLEFIN_REPEAT_PAUSES` in
 `app/providers/simplefin.py`). The listings of one sync share their few repeats,
 and each account has its own, because the bridge counts requests per day in the
 same way and may count a repeat. `SIMPLEFIN_REPEAT_LIMIT` is how far into a sync
-a repeat may still start. The sync never sends a request to an address the
+a repeat may still start. The account list in a connection's settings asks once:
+the dialog offers a retry. The sync never sends a request to an address the
 bridge redirects to. After the last repeat, and at once for a redirect to
 `/maintenance`, a 502, 503 or 504, or no answer at all, the sync ends as
 `provider_unavailable` and keeps every checkpoint.

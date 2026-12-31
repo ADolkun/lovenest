@@ -930,6 +930,9 @@ class BankProvider(ABC):
     to enable bank account syncing via OAuth or widget flow.
     """
 
+    # Whether a read waits and asks again when the answer is not ready. Off where the person can ask again.
+    asks_again = True
+
     def __init__(self, settings: Settings | None = None):
         self._configured_settings = settings
 

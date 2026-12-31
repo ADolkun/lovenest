@@ -4854,6 +4854,8 @@ async def list_provider_accounts(
         raise ProviderNotConfiguredError(
             f"Provider '{connection.provider}' is not configured in this process."
         ) from exc
+    # The dialog that shows this list has a retry of its own.
+    provider.asks_again = False
 
     # A validation gate here, not a rotation point — unlike sync, this read
     # persists nothing, so a provider that ever starts rotating credentials

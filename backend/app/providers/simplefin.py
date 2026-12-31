@@ -436,7 +436,7 @@ class SimpleFinProvider(BankProvider):
             reason = _why_unavailable(resp)
             if reason is None:
                 return resp
-            pause = next(pauses, None) if reason == _NOT_READY else None
+            pause = next(pauses, None) if reason == _NOT_READY and self.asks_again else None
             if pause is None or monotonic() - self._began + pause > SIMPLEFIN_REPEAT_LIMIT:
                 raise ProviderUnavailableError(f"SimpleFIN Bridge is not available ({reason})", detail=reason)
             logger.info("SimpleFIN Bridge has no answer ready; asking again in %.0f s", pause)
