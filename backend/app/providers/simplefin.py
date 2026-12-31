@@ -24,7 +24,7 @@ import binascii
 import logging
 import re
 from asyncio import sleep
-from collections.abc import Collection
+from collections.abc import Collection, Iterator
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from time import monotonic
@@ -62,11 +62,11 @@ SIMPLEFIN_INITIAL_HISTORY_DAYS = 365  # ~1 year backfill on first connect
 # The bridge holds a request for up to 80 s, then redirects to the same address: asked again, it goes on with the job
 # it already started.
 SIMPLEFIN_HTTP_TIMEOUT = 100.0
-# The pauses before asking again, for all requests of one sync together. The bridge allows 24 listings a day and may
-# count each repeat: about 5 scheduled syncs, each with 2 listings and these 2 repeats, leave room for a manual one.
+# The pauses before asking again. The bridge allows 24 listings a day, and as many reads of each account, and may count
+# each repeat: about 5 scheduled syncs, each with 2 listings and these 2 repeats, leave room for a manual one.
 SIMPLEFIN_REPEAT_PAUSES = (10.0, 30.0)
-# No repeat starts once a sync has lost this long, so that a last slow answer still comes within the 300 s that
-# the proxy (frontend/default.conf.template) gives "Sync now".
+# No repeat starts later than this into a sync, so that its answer, however slow, still comes within the 300 s that the
+# proxy (frontend/default.conf.template) gives "Sync now".
 SIMPLEFIN_REPEAT_LIMIT = 180.0
 _NOT_READY = "not_ready"
 
@@ -378,9 +378,9 @@ class SimpleFinProvider(BankProvider):
         self.stored_conn_ids: set[str] = set()
         # The listing's `errlist`: a read filtered to one account may leave an entry out.
         self._listed_errors: list[dict[str, object]] = []
-        # An instance serves one sync, whose requests share the repeats and the time lost on them.
-        self._pauses = iter(SIMPLEFIN_REPEAT_PAUSES)
-        self._lost = 0.0
+        # An instance serves one sync. Its listings share their repeats, and each account has its own, as in the quota.
+        self._began = monotonic()
+        self._pauses: dict[str | None, Iterator[float]] = {}
 
     @property
     def known_logins(self) -> set[str]:
@@ -427,8 +427,8 @@ class SimpleFinProvider(BankProvider):
         A repeat is our own request once more, never the address in the redirect: the credentials go nowhere else,
         and the answer is for the dates and the account that were asked for.
         """
+        pauses = self._pauses.setdefault(params.get("account"), iter(SIMPLEFIN_REPEAT_PAUSES))
         while True:
-            began = monotonic()
             try:
                 resp = await client.get(url, params=params, auth=auth)
             except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError) as exc:
@@ -436,13 +436,11 @@ class SimpleFinProvider(BankProvider):
             reason = _why_unavailable(resp)
             if reason is None:
                 return resp
-            self._lost += monotonic() - began
-            pause = next(self._pauses, None) if reason == _NOT_READY else None
-            if pause is None or self._lost + pause > SIMPLEFIN_REPEAT_LIMIT:
+            pause = next(pauses, None) if reason == _NOT_READY else None
+            if pause is None or monotonic() - self._began + pause > SIMPLEFIN_REPEAT_LIMIT:
                 raise ProviderUnavailableError(f"SimpleFIN Bridge is not available ({reason})", detail=reason)
             logger.info("SimpleFIN Bridge has no answer ready; asking again in %.0f s", pause)
             await sleep(pause)
-            self._lost += pause
 
     async def _fetch_accounts(
         self,

@@ -38,14 +38,20 @@ There is no change to provider refresh strategy or transaction fetch windows.
 
 The bridge holds a request for up to 80 seconds and then redirects to the same
 address: asked again, it goes on with the job it already started. A sync repeats
-its own request after a pause, with a few repeats and a total time for the whole
-sync (`SIMPLEFIN_REPEAT_PAUSES` and `SIMPLEFIN_REPEAT_LIMIT` in
-`app/providers/simplefin.py`), because each repeat may count against the 24
-listings a day the bridge allows and because the sync holds its connection's row
-lock while it waits. It never sends a request to an address the bridge redirects
-to. After the last repeat, and at once for a redirect to `/maintenance`, a
-502, 503 or 504, or no answer at all, the sync ends as `provider_unavailable`
-and keeps every checkpoint.
+its own request after a pause (`SIMPLEFIN_REPEAT_PAUSES` in
+`app/providers/simplefin.py`). The listings of one sync share their few repeats,
+and each account has its own, because the bridge counts requests per day in the
+same way and may count a repeat. `SIMPLEFIN_REPEAT_LIMIT` is how far into a sync
+a repeat may still start. The sync never sends a request to an address the
+bridge redirects to. After the last repeat, and at once for a redirect to
+`/maintenance`, a 502, 503 or 504, or no answer at all, the sync ends as
+`provider_unavailable` and keeps every checkpoint.
+
+A sync holds its connection's row lock while it waits. Until it ends, a save of
+that connection's settings waits, disconnecting it answers `sync_in_progress`,
+and whatever writes investments in the workspace, another connection's sync
+included, answers `investment_busy` (`lock_workspace` in
+`app/services/owned_transfer_service.py`).
 
 ## SimpleFIN pending authorizations
 

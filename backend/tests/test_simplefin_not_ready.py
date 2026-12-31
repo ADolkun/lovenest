@@ -1,5 +1,6 @@
 """The SimpleFIN Bridge has no answer yet, or none for now: the sync asks again within limits, then says so."""
 
+import base64
 import uuid
 from collections.abc import Callable, Generator, Sequence
 from contextlib import ExitStack
@@ -21,7 +22,7 @@ from app.models.workspace import Workspace
 from app.providers.base import ProviderUnavailableError
 from app.providers.simplefin import SimpleFinProvider
 from app.schemas.bank_connection import BankConnectionRead
-from app.services.connection_service import sync_connection
+from app.services.connection_service import handle_oauth_callback, sync_connection
 from app.services.notification_service import _connection_wanted
 from tests.test_providers_simplefin import _patched_client
 from tests.test_sync_rate_limit import _sync_patches
@@ -88,9 +89,12 @@ def opened(monkeypatch: pytest.MonkeyPatch) -> Generator[_Open]:
         yield open_bridge
 
 
+@pytest.mark.parametrize("host", ["", "https://bridge.example", "https://bridge.example:443"])
 @pytest.mark.parametrize(("times", "pauses"), [(1, [10.0]), (2, [10.0, 30.0])])
-async def test_an_answer_that_is_not_ready_is_asked_for_again(opened: _Open, times: int, pauses: list[float]) -> None:
-    bridge = opened(_Bridge(*[_not_ready()] * times, _listing()))
+async def test_an_answer_that_is_not_ready_is_asked_for_again(
+    opened: _Open, times: int, pauses: list[float], host: str
+) -> None:
+    bridge = opened(_Bridge(*[_not_ready(f"{host}/simplefin/accounts?version=2")] * times, _listing()))
 
     [account] = await SimpleFinProvider().get_accounts(_CREDENTIALS)
 
@@ -111,7 +115,7 @@ async def test_a_repeat_keeps_the_dates_and_the_account_whatever_the_redirect_sa
     assert first.url == second.url
 
 
-async def test_a_bridge_that_stays_not_ready_is_asked_a_few_times_per_sync(opened: _Open) -> None:
+async def test_a_bridge_that_stays_not_ready_is_asked_a_few_times(opened: _Open) -> None:
     bridge = opened(_Bridge(_not_ready()))
     provider = SimpleFinProvider()
 
@@ -120,9 +124,40 @@ async def test_a_bridge_that_stays_not_ready_is_asked_a_few_times_per_sync(opene
     assert error.value.detail == "not_ready"
     assert len(bridge.asked) == 3
 
+    # The same listing again, for the holdings: the day's quota is the same too.
     with pytest.raises(ProviderUnavailableError):
         await provider.get_holdings(_CREDENTIALS)
     assert len(bridge.asked) == 4
+
+
+async def test_each_account_has_repeats_of_its_own(opened: _Open) -> None:
+    bridge = opened(_Bridge(*[_not_ready(), _not_ready(), _listing()] * 3))
+    provider = SimpleFinProvider()
+    today = datetime.now(UTC).date()
+
+    await provider.get_accounts(_CREDENTIALS)
+    for account in ("made-up-account", "another-account"):
+        await provider.get_transactions(_CREDENTIALS, account, today)
+
+    assert [request.url.params.get("account") for request in bridge.asked] == [
+        *[None] * 3,
+        *["made-up-account"] * 3,
+        *["another-account"] * 3,
+    ]
+
+
+async def test_time_spent_on_answers_and_on_silence_counts_towards_the_limit(opened: _Open) -> None:
+    bridge = opened(_Bridge(_listing(), httpx.ReadTimeout("no answer"), _not_ready(), hold=80))
+    provider = SimpleFinProvider()
+    await provider.get_accounts(_CREDENTIALS)
+    with pytest.raises(ProviderUnavailableError):
+        await provider.get_holdings(_CREDENTIALS)
+
+    with pytest.raises(ProviderUnavailableError):
+        await provider.get_transactions(_CREDENTIALS, "made-up-account", datetime.now(UTC).date())
+
+    assert bridge.pauses == []
+    assert len(bridge.asked) == 3
 
 
 async def test_a_slow_job_is_joined_until_the_time_is_up(opened: _Open) -> None:
@@ -147,11 +182,13 @@ async def test_a_request_may_outlast_the_hold_of_the_bridge() -> None:
     ("answer", "detail"),
     [
         (httpx.Response(303, headers={"Location": "https://bridge.example/maintenance"}), "maintenance"),
+        (httpx.Response(502), "HTTP 502"),
         (httpx.Response(503, text="<html>Down for maintenance</html>"), "HTTP 503"),
+        (httpx.Response(504), "HTTP 504"),
         (httpx.ReadTimeout("no answer"), "ReadTimeout"),
         (httpx.ConnectError("no route"), "ConnectError"),
     ],
-    ids=["maintenance", "503", "timeout", "no-connection"],
+    ids=["maintenance", "502", "503", "504", "timeout", "no-connection"],
 )
 async def test_a_bridge_that_is_down_is_not_asked_again(opened: _Open, answer: _Answer, detail: str) -> None:
     bridge = opened(_Bridge(answer))
@@ -240,6 +277,24 @@ async def test_a_sync_that_finds_the_bridge_unavailable_keeps_its_read_point(
     assert (outcome, connection.status, connection.last_sync_failure) == ("refreshed", "active", None)
     imported = select(Transaction.external_id).where(Transaction.workspace_id == workspace_id)
     assert "made-up-row" in set(await session.scalars(imported))
+
+
+async def test_a_first_import_that_finds_the_bridge_unavailable_says_so(
+    session: AsyncSession, test_user: User, test_workspace: Workspace, opened: _Open
+) -> None:
+    """The connection stays, and its card does not ask for a new setup token."""
+    claim = base64.b64encode(b"https://bridge.example/claim").decode()
+    opened(_Bridge(httpx.Response(200, text=_CREDENTIALS["access_url"]), _listing(), _not_ready()))
+
+    with patch("app.services.connection_service.get_provider", return_value=SimpleFinProvider()):
+        connection = await handle_oauth_callback(
+            session, test_workspace.id, test_user.id, claim, provider_name="simplefin"
+        )
+
+    assert connection.status == "sync_error"
+    assert connection.last_sync_at is None
+    assert connection.last_sync_failure is not None
+    assert connection.last_sync_failure["code"] == "provider_unavailable"
 
 
 async def test_sync_now_answers_that_the_provider_is_unavailable(
