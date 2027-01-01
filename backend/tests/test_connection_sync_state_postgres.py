@@ -86,13 +86,15 @@ def _provider() -> AsyncMock:
 def _lock_wait_without_limit(waiting: AsyncSession) -> Generator[asyncio.Future[int]]:
     """Let `waiting` queue for a connection's lock as long as the sync takes, and give its server process.
 
-    The app gives up after a second, and a slow runner's sync can need longer to finish. The limit has its own tests.
+    The app gives up after a second, and a slow runner's sync can need longer to finish. What happens then has its own
+    tests, but they don't time it: that the limit is a second is checked here.
     """
     read = connection_service.get_connection
     process: asyncio.Future[int] = asyncio.get_running_loop().create_future()
 
     async def read_without_limit(session: AsyncSession, *args: Any, **kwargs: Any) -> BankConnection | None:
         if session is waiting and not process.done():
+            assert await session.scalar(text("SHOW lock_timeout")) == "1s"
             await session.execute(text("SET LOCAL lock_timeout = 0"))
             process.set_result(await session.scalar(text("SELECT pg_backend_pid()")) or 0)
         return await read(session, *args, **kwargs)
@@ -1151,7 +1153,7 @@ async def test_parallel_imports_with_opposite_fx_dates_both_complete(
                 ]
             results = await asyncio.wait_for(
                 asyncio.gather(*imports, return_exceptions=True),
-                timeout=10,
+                timeout=_HUNG,
             )
             assert fetch_rates.await_count == 2
     assert not [result for result in results if isinstance(result, BaseException)], results
@@ -1198,6 +1200,6 @@ async def test_two_imports_storing_one_day_lock_its_currencies_in_the_same_order
             await importing.commit()
 
     with patch.object(fx_rate_service, "_held_or_fetched", new=AsyncMock(side_effect=responses)):
-        results = await asyncio.wait_for(asyncio.gather(store(0), store(1), return_exceptions=True), timeout=20)
+        results = await asyncio.wait_for(asyncio.gather(store(0), store(1), return_exceptions=True), timeout=_HUNG)
 
     assert results == [None, None]
