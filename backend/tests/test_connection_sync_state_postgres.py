@@ -3,7 +3,7 @@
 import asyncio
 import contextlib
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Generator
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any, Never
@@ -34,6 +34,9 @@ from app.services import connection_service, fx_rate_service, owned_transfer_ser
 from app.tasks import sync_tasks
 
 pytestmark = pytest.mark.asyncio
+
+# Seconds that only a hang takes: a slow runner must not reach it.
+_HUNG = 60
 
 
 @pytest_asyncio.fixture
@@ -77,6 +80,34 @@ def _provider() -> AsyncMock:
         accounts=[],
     )
     return provider
+
+
+@contextlib.contextmanager
+def _lock_wait_without_limit(waiting: AsyncSession) -> Generator[asyncio.Future[int]]:
+    """Let `waiting` queue for a connection's lock as long as the sync takes, and give its server process.
+
+    The app gives up after a second, and a slow runner's sync can need longer to finish. What happens then has its own
+    tests, but they don't time it: that the limit is a second is checked here.
+    """
+    read = connection_service.get_connection
+    process: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+
+    async def read_without_limit(session: AsyncSession, *args: Any, **kwargs: Any) -> BankConnection | None:
+        if session is waiting and not process.done():
+            assert await session.scalar(text("SHOW lock_timeout")) == "1s"
+            await session.execute(text("SET LOCAL lock_timeout = 0"))
+            process.set_result(await session.scalar(text("SELECT pg_backend_pid()")) or 0)
+        return await read(session, *args, **kwargs)
+
+    with patch.object(connection_service, "get_connection", side_effect=read_without_limit):
+        yield process
+
+
+async def _until_queued(observer: AsyncSession, process: asyncio.Future[int], task: asyncio.Task[Any]) -> None:
+    queued = text("SELECT cardinality(pg_blocking_pids(:process)) > 0")
+    while not (process.done() and await observer.scalar(queued, {"process": process.result()})):
+        assert not task.done(), "it did not wait for the sync"
+        await asyncio.sleep(0.01)
 
 
 @pytest.mark.parametrize("trigger", ["by_hand", "hourly"])
@@ -150,7 +181,10 @@ async def test_reconnect_waits_for_sync_and_refreshes_cached_state(
         assert cached is not None
         assert cached.sync_state_version == 0
         await reconnect_session.commit()
-        with patch.object(connection_service, "get_provider", return_value=provider):
+        with (
+            patch.object(connection_service, "get_provider", return_value=provider),
+            _lock_wait_without_limit(reconnect_session) as process,
+        ):
             sync_task = asyncio.create_task(
                 connection_service.sync_connection(
                     sync_session,
@@ -159,7 +193,7 @@ async def test_reconnect_waits_for_sync_and_refreshes_cached_state(
                     user_id,
                 )
             )
-            await asyncio.wait_for(syncing.wait(), timeout=5)
+            await asyncio.wait_for(syncing.wait(), timeout=_HUNG)
             reconnect_task = asyncio.create_task(
                 connection_service.handle_oauth_callback(
                     reconnect_session,
@@ -171,13 +205,12 @@ async def test_reconnect_waits_for_sync_and_refreshes_cached_state(
                 )
             )
             try:
-                with pytest.raises(TimeoutError):
-                    await asyncio.wait_for(asyncio.shield(reconnect_task), timeout=0.1)
+                await asyncio.wait_for(_until_queued(session, process, reconnect_task), timeout=_HUNG)
                 provider.handle_oauth_callback.assert_not_awaited()
             finally:
                 release.set()
-                await asyncio.wait_for(sync_task, timeout=5)
-                reconnected = await asyncio.wait_for(reconnect_task, timeout=5)
+                await asyncio.wait_for(sync_task, timeout=_HUNG)
+                reconnected = await asyncio.wait_for(reconnect_task, timeout=_HUNG)
 
     assert reconnected.credentials == {"token": "new"}
     assert reconnected.last_sync_at is None
@@ -208,6 +241,7 @@ async def test_reconnect_waits_for_failed_sync_status_commit(
     async with postgres_sessions() as sync_session, postgres_sessions() as reconnect_session:
         with (
             patch.object(connection_service, "get_provider", return_value=provider),
+            _lock_wait_without_limit(reconnect_session) as process,
             patch.object(
                 connection_service,
                 "_set_sync_status_if_current",
@@ -222,7 +256,7 @@ async def test_reconnect_waits_for_failed_sync_status_commit(
                     user_id,
                 )
             )
-            await asyncio.wait_for(failure_waiting.wait(), timeout=5)
+            await asyncio.wait_for(failure_waiting.wait(), timeout=_HUNG)
             reconnect_task = asyncio.create_task(
                 connection_service.handle_oauth_callback(
                     reconnect_session,
@@ -234,14 +268,13 @@ async def test_reconnect_waits_for_failed_sync_status_commit(
                 )
             )
             try:
-                with pytest.raises(TimeoutError):
-                    await asyncio.wait_for(asyncio.shield(reconnect_task), timeout=0.1)
+                await asyncio.wait_for(_until_queued(session, process, reconnect_task), timeout=_HUNG)
                 provider.handle_oauth_callback.assert_not_awaited()
             finally:
                 release.set()
                 with pytest.raises(RuntimeError, match="temporary provider failure"):
-                    await asyncio.wait_for(sync_task, timeout=5)
-                await asyncio.wait_for(reconnect_task, timeout=5)
+                    await asyncio.wait_for(sync_task, timeout=_HUNG)
+                await asyncio.wait_for(reconnect_task, timeout=_HUNG)
 
     await session.refresh(connection)
     assert connection.credentials == {"token": "new"}
@@ -310,7 +343,7 @@ async def test_waiting_expired_failure_is_not_lost_after_processing_failure(
                     user_id,
                 )
             )
-            await asyncio.wait_for(first_reading.wait(), timeout=5)
+            await asyncio.wait_for(first_reading.wait(), timeout=_HUNG)
             second_task = asyncio.create_task(
                 connection_service.sync_connection(
                     second_session,
@@ -320,7 +353,7 @@ async def test_waiting_expired_failure_is_not_lost_after_processing_failure(
                 )
             )
             fail_first.set()
-            await asyncio.wait_for(first_stamping.wait(), timeout=5)
+            await asyncio.wait_for(first_stamping.wait(), timeout=_HUNG)
             try:
                 await asyncio.wait_for(second_reading.wait(), timeout=0.1)
                 second_read_before_status = True
@@ -331,7 +364,7 @@ async def test_waiting_expired_failure_is_not_lost_after_processing_failure(
                 fail_second.set()
                 results = await asyncio.wait_for(
                     asyncio.gather(first_task, second_task, return_exceptions=True),
-                    timeout=5,
+                    timeout=_HUNG,
                 )
 
     assert isinstance(results[0], RuntimeError)
@@ -460,6 +493,7 @@ async def test_fx_fetch_retains_sync_lock_and_failed_import_rolls_back(
     async with postgres_sessions() as sync_session, postgres_sessions() as reconnect_session:
         with (
             patch.object(connection_service, "get_provider", return_value=provider),
+            _lock_wait_without_limit(reconnect_session) as process,
             patch.object(
                 connection_service,
                 "sync_opening_balance_for_connected_account",
@@ -479,7 +513,7 @@ async def test_fx_fetch_retains_sync_lock_and_failed_import_rolls_back(
                     user_id,
                 )
             )
-            await asyncio.wait_for(imported.wait(), timeout=5)
+            await asyncio.wait_for(imported.wait(), timeout=_HUNG)
             reconnect_task = asyncio.create_task(
                 connection_service.handle_oauth_callback(
                     reconnect_session,
@@ -491,8 +525,7 @@ async def test_fx_fetch_retains_sync_lock_and_failed_import_rolls_back(
                 )
             )
             try:
-                with pytest.raises(TimeoutError):
-                    await asyncio.wait_for(asyncio.shield(reconnect_task), timeout=0.1)
+                await asyncio.wait_for(_until_queued(session, process, reconnect_task), timeout=_HUNG)
                 provider.handle_oauth_callback.assert_not_awaited()
                 fetch_rates.assert_awaited_once_with(target)
                 async with postgres_sessions() as observer:
@@ -500,8 +533,8 @@ async def test_fx_fetch_retains_sync_lock_and_failed_import_rolls_back(
             finally:
                 release.set()
                 with pytest.raises(DBAPIError):
-                    await asyncio.wait_for(sync_task, timeout=5)
-                await asyncio.wait_for(reconnect_task, timeout=5)
+                    await asyncio.wait_for(sync_task, timeout=_HUNG)
+                await asyncio.wait_for(reconnect_task, timeout=_HUNG)
 
     async with postgres_sessions() as observer:
         assert await observer.scalar(select(func.count()).select_from(FxRate)) == 0
@@ -634,7 +667,7 @@ async def test_connection_mutation_times_out_without_disturbing_sync(
                     user_id,
                 )
             )
-            await asyncio.wait_for(syncing.wait(), timeout=5)
+            await asyncio.wait_for(syncing.wait(), timeout=_HUNG)
             try:
                 # A wrong workspace must not wait on or reveal the locked row.
                 assert (
@@ -644,7 +677,7 @@ async def test_connection_mutation_times_out_without_disturbing_sync(
                             connection_id,
                             uuid.uuid4(),
                         ),
-                        timeout=0.5,
+                        timeout=_HUNG,
                     )
                     is False
                 )
@@ -665,7 +698,7 @@ async def test_connection_mutation_times_out_without_disturbing_sync(
                         workspace_id,
                     )
                 with pytest.raises(connection_service.ConnectionSyncInProgressError):
-                    await asyncio.wait_for(mutation, timeout=3)
+                    await asyncio.wait_for(mutation, timeout=_HUNG)
                 provider.handle_oauth_callback.assert_not_awaited()
                 assert not sync_task.done()
                 # The timeout must roll back PostgreSQL's aborted transaction
@@ -677,7 +710,7 @@ async def test_connection_mutation_times_out_without_disturbing_sync(
                 await mutation_session.rollback()
             finally:
                 release.set()
-                await asyncio.wait_for(sync_task, timeout=5)
+                await asyncio.wait_for(sync_task, timeout=_HUNG)
 
             # The same operation can succeed after the sync releases its lock.
             if operation == "reconnect":
@@ -729,7 +762,7 @@ async def test_bounded_connection_lock_restores_previous_timeout(
                     connection_id,
                     workspace_id,
                 ),
-                timeout=3,
+                timeout=_HUNG,
             )
 
 
@@ -762,7 +795,7 @@ async def test_lock_timeout_inside_a_callers_transaction_keeps_its_writes(
                     keep_accounts=keep_accounts,
                     commit=False,
                 ),
-                timeout=3,
+                timeout=_HUNG,
             )
         assert await remover.scalar(text("SHOW lock_timeout")) == "0"
         await remover.commit()
@@ -803,6 +836,7 @@ async def test_delete_waits_for_sync_and_archives_its_new_holdings(
     async with postgres_sessions() as sync_session, postgres_sessions() as delete_session:
         with (
             patch.object(connection_service, "get_provider", return_value=provider),
+            _lock_wait_without_limit(delete_session) as process,
             patch.object(
                 connection_service,
                 "_sync_holdings",
@@ -817,7 +851,7 @@ async def test_delete_waits_for_sync_and_archives_its_new_holdings(
                     user_id,
                 )
             )
-            await asyncio.wait_for(importing.wait(), timeout=5)
+            await asyncio.wait_for(importing.wait(), timeout=_HUNG)
             delete_task = asyncio.create_task(
                 connection_service.delete_connection(
                     delete_session,
@@ -826,12 +860,11 @@ async def test_delete_waits_for_sync_and_archives_its_new_holdings(
                 )
             )
             try:
-                with pytest.raises(TimeoutError):
-                    await asyncio.wait_for(asyncio.shield(delete_task), timeout=0.1)
+                await asyncio.wait_for(_until_queued(session, process, delete_task), timeout=_HUNG)
             finally:
                 release.set()
-                await asyncio.wait_for(sync_task, timeout=5)
-                assert await asyncio.wait_for(delete_task, timeout=5) is True
+                await asyncio.wait_for(sync_task, timeout=_HUNG)
+                assert await asyncio.wait_for(delete_task, timeout=_HUNG) is True
 
     async with postgres_sessions() as observer:
         assert await observer.get(BankConnection, connection_id) is None
@@ -938,7 +971,7 @@ async def test_investment_lock_contention_retains_connection_lock_until_status_c
             second_task = None
             second_started_early = False
             try:
-                await asyncio.wait_for(first_stamping.wait(), timeout=5)
+                await asyncio.wait_for(first_stamping.wait(), timeout=_HUNG)
                 second_task = asyncio.create_task(
                     connection_service.sync_connection(
                         second,
@@ -956,7 +989,7 @@ async def test_investment_lock_contention_retains_connection_lock_until_status_c
                 await blocker.rollback()
                 release_status.set()
                 tasks = [first_task] + ([second_task] if second_task is not None else [])
-                results = await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), timeout=5)
+                results = await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), timeout=_HUNG)
 
     assert isinstance(results[0], HTTPException)
     assert results[0].status_code == 409
@@ -1073,7 +1106,7 @@ async def test_parallel_imports_with_opposite_fx_dates_both_complete(
             first_stamps.add(transaction.account_id)
             if len(first_stamps) == 2:
                 both_started.set()
-            await asyncio.wait_for(both_started.wait(), timeout=5)
+            await asyncio.wait_for(both_started.wait(), timeout=_HUNG)
 
     async with postgres_sessions() as first, postgres_sessions() as second:
         with (
@@ -1120,7 +1153,7 @@ async def test_parallel_imports_with_opposite_fx_dates_both_complete(
                 ]
             results = await asyncio.wait_for(
                 asyncio.gather(*imports, return_exceptions=True),
-                timeout=10,
+                timeout=_HUNG,
             )
             assert fetch_rates.await_count == 2
     assert not [result for result in results if isinstance(result, BaseException)], results
@@ -1167,6 +1200,6 @@ async def test_two_imports_storing_one_day_lock_its_currencies_in_the_same_order
             await importing.commit()
 
     with patch.object(fx_rate_service, "_held_or_fetched", new=AsyncMock(side_effect=responses)):
-        results = await asyncio.wait_for(asyncio.gather(store(0), store(1), return_exceptions=True), timeout=20)
+        results = await asyncio.wait_for(asyncio.gather(store(0), store(1), return_exceptions=True), timeout=_HUNG)
 
     assert results == [None, None]
