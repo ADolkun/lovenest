@@ -3,6 +3,7 @@
 import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from itertools import permutations
 from types import SimpleNamespace
 from typing import Any
 
@@ -48,6 +49,23 @@ def transaction(
         created_at=datetime(2025, 1, day, tzinfo=UTC),
         movement=movement,
     )
+
+
+@pytest.mark.parametrize("out", ["move_out", "fee"])
+def test_transfers_a_buy_and_a_sale_of_one_second_replay_in_that_order(out: str) -> None:
+    held = transaction("buy", "10", "10")
+    ledger = [
+        transaction(out, "5", day=2, movement={"allocations": [{"lot_id": str(held.id), "quantity": "5"}]}),
+        transaction("move_in", "5", day=2, movement={"performance_basis": "150"}),
+        transaction("buy", "5", "20", day=2),
+        transaction("sell", "5", "30", day=2),
+    ]
+    for by_id in permutations(ledger):
+        for number, tx in enumerate(by_id, start=1):
+            tx.id = uuid.UUID(int=number)
+        result = _recompute([held, *by_id])
+        # Half of the 100 paid for what was held leaves. The other 50, 150 that came in and 100 bought average 20.
+        assert (result["units"], result["cost_basis"], result["realized_gain"]) == (10, 200, 50)
 
 
 def test_non_sale_movement_and_fee_conserve_selected_basis_without_realized_gain() -> None:

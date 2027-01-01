@@ -116,12 +116,18 @@ The ledger stores a date, but `TradeData` carries the full instant and
 `_sync_trades` stamps it on `created_at`, which is the tiebreaker `_recompute`
 sorts by.
 
-Without it the tiebreak falls through to insertion order, because rows flushed
-together share a server-side `created_at` to the microsecond. Coinbase lists
-transactions newest-first, so a buy and a sell of one asset on one day would
-replay backwards: the sell finds nothing to sell, gets clamped to zero, and a
-real round-trip books no gain at all. That is a taxable event silently missing
-from `reportable_gain`, and no field in the ledger would show anything wrong.
+Without it the rows of one sync would tie, because rows flushed together share
+a server-side `created_at` to the microsecond, and a tie takes the buy first. A
+sell followed by a buy of the same day would then be booked against units that
+came later, with the wrong gain in `reportable_gain` and no field in the ledger
+to show it.
+
+Coinbase states the instant to the second, so trades can still share it. The
+order the database returns them in must not decide: `_replay_order` takes a buy
+before a sell, and two buys or two sells by their price, quantity and fee.
+Order imports from before v0.28 gave every row of a file the same time, so there
+too a day's buy now counts before its sell, whichever the file lists first. The
+stored rows cannot tell: an edit moves a row, and the order it had is gone.
 
 ## A partial walk is refused, not returned
 

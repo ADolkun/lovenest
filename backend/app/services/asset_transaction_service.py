@@ -121,10 +121,19 @@ def _created(tx: AssetTransaction) -> datetime:
     return created if created.tzinfo else created.replace(tzinfo=timezone.utc)
 
 
-def _replay_order(tx: AssetTransaction) -> tuple[date, int, datetime]:
+def _replay_order(tx: AssetTransaction) -> tuple[date, int, datetime, bool, Decimal, Decimal, Decimal]:
     """Ledger replay order: by date, a split before that day's trades, then
-    in the order the entries were made."""
-    return (tx.date, 0 if tx.kind == "split" else 1, _created(tx))
+    in the order the entries were made.
+
+    Migration 059 wrote a sold holding's buy and sell with the same
+    `created_at`. On such a tie a buy comes before a sell, as a sale can't
+    precede its purchase, so the replay doesn't hang on the order the
+    database returns the rows in.
+    """
+    # Two buys or two sells of one second have no order of their own. Their figures give one that also
+    # survives a new import, which the id does not.
+    figures = (tx.price or Decimal(0), tx.quantity, tx.fee or Decimal(0))
+    return (tx.date, 0 if tx.kind == "split" else 1, _created(tx), tx.kind != "buy", *figures)
 
 
 def _units_after_split(qty: Decimal, tx: AssetTransaction) -> Decimal:
