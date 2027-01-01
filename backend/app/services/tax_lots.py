@@ -157,12 +157,13 @@ def build_lots(transactions: list[AssetTransaction], *, as_of: date, asset_type:
             return _movement_lots(transactions, as_of)
     multiplier = multiplier_for(asset_type)
     allow_short = is_option(asset_type)
-    txs = sorted(transactions, key=_replay_order)
+    # Two buys of one second have no order of their own: the id keeps first-in, first-out on the same one every time.
+    txs = sorted(transactions, key=lambda tx: (_replay_order(tx), str(tx.id)))
     # The ledger owns what a trade gained; this replay only decides which units
     # it took. Both sort on `_replay_order` and split each trade the same
     # way, so the nth closing trade reached here is the nth realised event —
     # asserted below rather than assumed.
-    realised = _recompute(transactions, asset_type=asset_type)["realized_events"]
+    realised = _recompute(txs, asset_type=asset_type)["realized_events"]
     open_lots: list[dict[str, Any]] = []  # {acquired, quantity, unit_price, written}
     sales: list[dict[str, Any]] = []
     position = Decimal("0")

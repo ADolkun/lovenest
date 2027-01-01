@@ -123,6 +123,10 @@ replay backwards: the sell finds nothing to sell, gets clamped to zero, and a
 real round-trip books no gain at all. That is a taxable event silently missing
 from `reportable_gain`, and no field in the ledger would show anything wrong.
 
+Coinbase states the instant to the second, so a buy and a sell can still share
+it. `_replay_order` then takes the buy first, and never the order the database
+returns the rows in.
+
 ## A partial walk is refused, not returned
 
 `CoinbaseProvider._walk` raises when it runs out of pages, unless the caller

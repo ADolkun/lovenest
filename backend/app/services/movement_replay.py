@@ -12,14 +12,16 @@ from app.models.asset_transaction import AssetTransaction
 
 ZERO = Decimal("0")
 KINDS = {"move_in", "move_out", "fee"}
+# Rows of one instant: a movement was reviewed on what was held before it, and a sale can't precede its buy.
+_AT_ONE_INSTANT = {"move_out": 0, "fee": 0, "move_in": 1, "buy": 2, "sell": 3}
 
 
 def ordered(transactions: Iterable[AssetTransaction]) -> list[AssetTransaction]:
-    def key(tx: AssetTransaction) -> tuple[date, datetime, str]:
+    def key(tx: AssetTransaction) -> tuple[date, datetime, int, str]:
         instant = tx.created_at or datetime.min.replace(tzinfo=UTC)
         if instant.tzinfo is None:
             instant = instant.replace(tzinfo=UTC)
-        return tx.date, instant, str(tx.id or "")
+        return tx.date, instant, _AT_ONE_INSTANT.get(tx.kind, 0), str(tx.id or "")
 
     rows = sorted(transactions, key=key)
     indices = {str(tx.id): index for index, tx in enumerate(rows) if tx.id}

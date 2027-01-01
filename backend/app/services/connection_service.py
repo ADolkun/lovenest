@@ -2712,12 +2712,7 @@ async def _sync_trades(
         # The evidence-aware writer owns all proposals from this provider
         # read, including blocked ones. They must not fall through below.
         trades = []
-    # Oldest first. `_recompute` replays by `(date, created_at)`, and rows
-    # flushed together share a server-side `created_at` to the microsecond, so
-    # left alone the tiebreak falls through to insertion order — which for a
-    # provider that lists newest-first would replay a same-day buy and sell
-    # backwards and book no gain at all.
-    for trade in sorted(trades, key=lambda t: t.occurred_at):
+    for trade in trades:
         asset = holdings.get(trade.holding_external_id)
         # No holding means the account allowlist excluded this position, or
         # the provider reported history for one it no longer lists. Either way
