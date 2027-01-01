@@ -115,7 +115,7 @@ async def test_imported_evidence_keeps_the_time_of_the_trade(session: AsyncSessi
     assert await _upgrade(session, rows) == [0] * len(FILE)
 
 
-async def test_a_row_linked_to_evidence_keeps_its_time(session: AsyncSession, test_workspace: Workspace) -> None:
+async def test_a_holding_with_a_linked_sale_keeps_its_times(session: AsyncSession, test_workspace: Workspace) -> None:
     rows = await _import(session, test_workspace)
     observation = InvestmentObservation(workspace_id=test_workspace.id, identity_key="a", fingerprint="a", payload={})
     event = InvestmentEvent(workspace_id=test_workspace.id, event_key="a")
@@ -127,12 +127,13 @@ async def test_a_row_linked_to_evidence_keeps_its_time(session: AsyncSession, te
             event_id=event.id,
             observation_id=observation.id,
             source_leg_key="a",
-            asset_transaction_id=rows[2].id,
+            asset_transaction_id=rows[3].id,
             payload={},
         )
     )
     await session.flush()
-    assert await _upgrade(session, rows) == [0, 1, 0, 3, 4]
+    assert await _upgrade(session, rows) == [0, 0, 2, 0, 4]
+    assert (_gains(rows), _gains(rows, holding=1)) == ({50}, {10})
 
 
 @pytest.mark.parametrize("kind", ["move_in", "move_out", "fee"])

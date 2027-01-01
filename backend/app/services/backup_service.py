@@ -1484,6 +1484,7 @@ def _places_in_order_files(zf: zipfile.ZipFile, rows: list[dict[str, Any]]) -> d
     """
     files = {log["id"] for log in _read_json_file(zf, "import_logs") if log.get("entity") == "asset_orders"}
     evidenced = {leg.get("asset_transaction_id") for leg in _read_json_file(zf, "investment_legs")}
+    linked = {(row.get("asset_id"), row.get("import_id")) for row in rows if row.get("id") in evidenced}
     moved = {row.get("asset_id") for row in rows if row.get("kind") in MOVEMENT_KINDS}
     seen: Counter[tuple[Any, Any]] = Counter()
     places = {}
@@ -1491,7 +1492,7 @@ def _places_in_order_files(zf: zipfile.ZipFile, rows: list[dict[str, Any]]) -> d
         if row.get("import_id") not in files or not row.get("created_at"):
             continue
         entry = (row["import_id"], row["created_at"])
-        if row.get("id") not in evidenced and row.get("asset_id") not in moved:
+        if row["asset_id"] not in moved and (row["asset_id"], row["import_id"]) not in linked:
             places[row.get("id")] = seen[entry]
         seen[entry] += 1
     return places

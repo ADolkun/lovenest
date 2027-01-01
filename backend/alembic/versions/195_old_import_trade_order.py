@@ -8,10 +8,11 @@ would change. So these rows are counted up as well, across the whole file: the
 order of trades in different holdings decides how the portfolio's return on a day
 is split.
 
-Two kinds of row keep their time, because something recorded it: one that evidence
-was linked to, and those of a holding with transfers (a reviewed transfer's
-fingerprint). `_places_in_order_files` in backup_service.py does the same for an
-archive from before this migration.
+Two kinds of holding keep their times, because something may have recorded them:
+one with transfers (a reviewed transfer's fingerprint) and, for the rows of one
+file, one where evidence was linked to any of them. They stay as a whole: a linked
+sale left behind alone would replay before its own buy. `_places_in_order_files`
+in backup_service.py does the same for an archive from before this migration.
 
 The downgrade leaves the times: the older code replays them in the same order.
 
@@ -41,10 +42,14 @@ def upgrade() -> None:
         FROM stored
         WHERE trade.id = stored.id
             AND stored.place > 0
-            AND NOT EXISTS (SELECT 1 FROM investment_legs AS leg WHERE leg.asset_transaction_id = trade.id)
             AND NOT EXISTS (
-                SELECT 1 FROM asset_transactions AS movement
-                WHERE movement.asset_id = trade.asset_id AND movement.kind IN ('move_in', 'move_out', 'fee')
+                SELECT 1 FROM asset_transactions AS kin
+                LEFT JOIN investment_legs AS leg ON leg.asset_transaction_id = kin.id
+                WHERE kin.asset_id = trade.asset_id
+                    AND (
+                        kin.kind IN ('move_in', 'move_out', 'fee')
+                        OR (kin.import_id = trade.import_id AND leg.id IS NOT NULL)
+                    )
             )
     """)
 

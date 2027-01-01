@@ -187,7 +187,7 @@ async def test_every_order_of_the_rows_replays_alike(case: str) -> None:
     assert len(seen) == 1
 
 
-def _old_archive(workspace: Workspace, **more: list[dict[str, Any]]) -> bytes:
+def _old_archive(workspace: Workspace, entity: str = "asset_orders", **more: list[dict[str, Any]]) -> bytes:
     """Build an archive of an order import whose rows share one entry time: all sold before more is bought that day."""
     trades = [
         ("held", "buy", "5", "2024-12-01"),
@@ -212,7 +212,7 @@ def _old_archive(workspace: Workspace, **more: list[dict[str, Any]]) -> bytes:
                 "entity_counts": {"assets": 1, "import_logs": 1, "asset_transactions": 3},
             },
             "assets.json": [{**holding, "valuation_method": "market_price"}],
-            "import_logs.json": [{**log, "entity": "asset_orders"}],
+            "import_logs.json": [{**log, "entity": entity}],
             "asset_transactions.json": rows + more.pop("asset_transactions", []),
             **{f"{name}.json": entries for name, entries in more.items()},
         }
@@ -243,10 +243,14 @@ async def test_an_archive_from_before_migration_195_keeps_the_order_of_its_file(
     ("more", "places"),
     [
         ({}, {"held": 0, "sold": 1, "again": 2}),
-        ({"investment_legs": [{"asset_transaction_id": _archived("sold")}]}, {"held": 0, "again": 2}),
-        ({"asset_transactions": [{"asset_id": _archived("holding"), "kind": "move_out"}]}, {}),
+        ({"entity": "asset_evidence"}, {}),
+        ({"investment_legs": [{"asset_transaction_id": _archived("sold")}]}, {}),
+        *(
+            ({"asset_transactions": [{"asset_id": _archived("holding"), "kind": kind}]}, {})
+            for kind in ("move_in", "move_out", "fee")
+        ),
     ],
-    ids=["orders", "a row linked to evidence", "a holding with transfers"],
+    ids=["orders", "evidence", "a linked sale", "a transfer in", "a transfer out", "a fee"],
 )
 async def test_what_a_restore_leaves_as_it_was(
     test_workspace: Workspace, more: dict[str, Any], places: dict[str, int]
