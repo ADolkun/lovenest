@@ -41,6 +41,7 @@ SYSTEM_TOOLS = (
 FAKE_UV = """\
 #!/bin/sh
 echo "uv $* @${PWD##*/}" >>"$FAKE_LOG"
+echo "uv ${UV_CACHE_DIR-default}" >>"$FAKE_LOG.caches"
 case "$1" in sync | run) ;; *) exit 2 ;; esac
 case " ${FAKE_UV_FAIL:-} " in *" ${PWD##*/} "*) exit 1 ;; esac
 """
@@ -48,9 +49,17 @@ case " ${FAKE_UV_FAIL:-} " in *" ${PWD##*/} "*) exit 1 ;; esac
 FAKE_NPM = """\
 #!/bin/sh
 echo "npm $* @${PWD##*/}" >>"$FAKE_LOG"
+echo "npm ${npm_config_cache-default}" >>"$FAKE_LOG.caches"
 [ "$1" = ci ] || exit 2
 [ -z "${FAKE_NPM_FAIL:-}" ] || exit 1
 mkdir -p node_modules
+"""
+
+# `zsh -c <command>`, as far as the script uses it.
+FAKE_ZSH = """\
+#!/bin/sh
+. "$HOME/.zshenv"
+eval "$2"
 """
 
 GITCONFIG = """\
@@ -371,6 +380,44 @@ def test_stamps_are_per_worktree(sb: Sandbox, expect: Expect) -> None:
     expect("both exist", (Path(main_dir).is_dir(), Path(wt_dir).is_dir()), (True, True))
 
 
+def caches_used(sb: Sandbox, zshenv: str, extra: dict[str, str] | None = None) -> set[str]:
+    """Run the script where zsh reads this ~/.zshenv, and return the caches uv and npm were told to use."""
+    (sb.tmp / ".zshenv").write_text(zshenv)
+    zsh = sb.tmp / "with-zsh"
+    zsh.mkdir()
+    write_executable(zsh / "zsh", FAKE_ZSH)
+    path = f"{zsh}{os.pathsep}{sb.env()['PATH']}"
+    result = sb.run(extra={"PATH": path, **(extra or {})})
+    if result.calls != EVERYTHING or result.code != 0:
+        raise RuntimeError(f"not everything was installed: {result}")
+    return set(Path(f"{sb.log}.caches").read_text().splitlines())
+
+
+def test_without_zsh_the_caches_are_the_defaults(sb: Sandbox, expect: Expect) -> None:
+    sb.run()
+    used = set(Path(f"{sb.log}.caches").read_text().splitlines())
+    expect("caches", used, {"uv default", "npm default"})
+
+
+def test_the_caches_of_zshenv_are_used(sb: Sandbox, expect: Expect) -> None:
+    drive = sb.tmp / "a drive"
+    for name in ("uv", "npm"):
+        (drive / name).mkdir(parents=True)
+    zshenv = f"echo hello\nexport UV_CACHE_DIR='{drive}/uv'\nexport npm_config_cache='{drive}/npm'\n"
+    expect("caches", caches_used(sb, zshenv), {f"uv {drive}/uv", f"npm {drive}/npm"})
+
+
+def test_a_cache_that_is_away_is_not_used(sb: Sandbox, expect: Expect) -> None:
+    zshenv = "export UV_CACHE_DIR=/nowhere/uv\n"
+    expect("caches", caches_used(sb, zshenv), {"uv default", "npm default"})
+
+
+def test_a_cache_the_caller_set_stays(sb: Sandbox, expect: Expect) -> None:
+    zshenv = f"export UV_CACHE_DIR='{sb.tmp}'\n"
+    used = caches_used(sb, zshenv, {"UV_CACHE_DIR": "/the/callers"})
+    expect("caches", used, {"uv /the/callers", "npm default"})
+
+
 TESTS: list[Callable[[Sandbox, Expect], None]] = [
     test_file_checkout_skips,
     test_amend_skips,
@@ -390,6 +437,10 @@ TESTS: list[Callable[[Sandbox, Expect], None]] = [
     test_missing_uv_fails,
     test_missing_uv_and_npm_report_both,
     test_stamps_are_per_worktree,
+    test_without_zsh_the_caches_are_the_defaults,
+    test_the_caches_of_zshenv_are_used,
+    test_a_cache_that_is_away_is_not_used,
+    test_a_cache_the_caller_set_stays,
 ]
 
 
