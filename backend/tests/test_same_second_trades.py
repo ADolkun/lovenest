@@ -1,5 +1,9 @@
 """Trades of one second give one holding, whichever of them the database returns first."""
 
+import io
+import json
+import uuid
+import zipfile
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager, nullcontext
 from datetime import UTC, date, datetime
@@ -9,10 +13,14 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import ColumnElement, Select, event
+from sqlalchemy import ColumnElement, Select, event, select
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import ORMExecuteState, Session
 
 from app.models.asset_transaction import AssetTransaction
+from app.models.user import User
+from app.models.workspace import Workspace
+from app.services import backup_service
 from app.services.asset_transaction_service import _detect_oversell, _recompute
 from app.services.tax_lots import build_lots
 from tests.test_investment_evidence_integration import (
@@ -145,36 +153,105 @@ def _row(kind: str, quantity: int = 0, price: int = 0, *, day: int = 2, **more: 
     )
 
 
-@pytest.mark.parametrize(
-    ("asset_type", "rows", "gain"),
-    [
-        pytest.param("crypto", [_row("buy", 10, 5), _row("buy", 10, 8), _row("sell", 10, 10, day=3)], 35, id="buys"),
-        pytest.param("crypto", [_row("buy", 20, 5, day=1), _row("sell", 10, 10), _row("sell", 5, 12)], 85, id="sells"),
-        pytest.param(
-            "crypto", [_row("buy", 10, 5, day=1), _row("sell", 10, 10), _row("sell", 10, 20)], 50, id="sells past zero"
-        ),
-        pytest.param(
-            "stock",
-            [
-                _row("buy", 10, 10, day=1),
-                _row("split", old_units=1, new_units=2),
-                _row("buy", 5, 6),
-                _row("sell", 5, 7),
-            ],
-            9,
-            id="split",
-        ),
-        pytest.param("option", [_row("sell", 1, 3), _row("buy", 1, 1)], 200, id="option there and back"),
-        pytest.param(
-            "option", [_row("buy", 1, 5, day=1), _row("sell", 1, 10), _row("sell", 1, 20)], 500, id="option past zero"
-        ),
-    ],
-)
-async def test_every_order_of_the_rows_replays_alike(asset_type: str, rows: list[AssetTransaction], gain: int) -> None:
+HELD = _row("buy", 20, 5, day=1)
+TIED: dict[str, tuple[str, list[AssetTransaction], list[tuple[int, int]]]] = {
+    "buys": ("crypto", [_row("buy", 10, 5), _row("buy", 10, 8), _row("sell", 10, 10, day=3)], [(10, 35)]),
+    "buys with a fee": (
+        "crypto",
+        [_row("buy", 10, 5), _row("buy", 10, 5, fee=10), _row("sell", 10, 10, day=3)],
+        [(10, 45)],
+    ),
+    "sells": ("crypto", [HELD, _row("sell", 10, 10), _row("sell", 5, 12)], [(10, 50), (5, 35)]),
+    "sells at a price": ("crypto", [HELD, _row("sell", 10, 10), _row("sell", 5, 10)], [(5, 25), (10, 50)]),
+    "sells past zero": ("crypto", [HELD, _row("sell", 20, 10), _row("sell", 20, 20)], [(20, 100), (0, 0)]),
+    "split": (
+        "stock",
+        [_row("buy", 10, 10, day=1), _row("split", old_units=1, new_units=2), _row("buy", 5, 6), _row("sell", 5, 7)],
+        [(5, 9)],
+    ),
+    "option there and back": ("option", [_row("sell", 1, 3), _row("buy", 1, 1)], [(1, 200)]),
+    "option past zero": ("option", [_row("buy", 1, 5, day=1), _row("sell", 1, 10), _row("sell", 1, 20)], [(1, 500)]),
+}
+
+
+@pytest.mark.parametrize("case", TIED)
+async def test_every_order_of_the_rows_replays_alike(case: str) -> None:
+    asset_type, rows, sold = TIED[case]
     seen = set()
     for order in map(list, permutations(rows)):
         position = _recompute(order, asset_type=asset_type)
         lots = build_lots(order, as_of=date(2026, 2, 1), asset_type=asset_type)
-        assert position["realized_gain"] == lots["realised_short"] == gain
+        assert [(sale["quantity"], sale["gain"]) for sale in lots["sales"]] == sold
+        assert position["realized_gain"] == sum(gain for _, gain in sold)
         seen.add(str((position, lots, _detect_oversell(order, asset_type=asset_type))))
     assert len(seen) == 1
+
+
+def _old_archive(workspace: Workspace, **more: list[dict[str, Any]]) -> bytes:
+    """Build an archive of an order import whose rows share one entry time: all sold before more is bought that day."""
+    trades = [
+        ("held", "buy", "5", "2024-12-01"),
+        ("sold", "sell", "10", "2024-12-02"),
+        ("again", "buy", "8", "2024-12-02"),
+    ]
+    imported = {"asset_id": _archived("holding"), "source": "import", "import_id": _archived("file"), "quantity": "10"}
+    rows = [
+        {"id": _archived(name), "kind": kind, "price": price, "date": day, "fee": "0", **imported}
+        | {"created_at": "2026-08-30T09:15:00.123456+00:00", "movement": None}
+        for name, kind, price, day in trades
+    ]
+    holding = {"id": _archived("holding"), "name": "S", "type": "crypto", "currency": "USD"}
+    log = {"id": _archived("file"), "filename": "o.csv", "format": "csv", "transaction_count": 3}
+    return backup_service.build_backup_archive(
+        {
+            "metadata.json": {
+                "format_version": backup_service.FORMAT_VERSION,
+                "content": "data",
+                "workspace_id": str(workspace.id),
+                "workspace_name": workspace.name,
+                "entity_counts": {"assets": 1, "import_logs": 1, "asset_transactions": 3},
+            },
+            "assets.json": [{**holding, "valuation_method": "market_price"}],
+            "import_logs.json": [{**log, "entity": "asset_orders"}],
+            "asset_transactions.json": rows + more.pop("asset_transactions", []),
+            **{f"{name}.json": entries for name, entries in more.items()},
+        }
+    )
+
+
+def _archived(name: str) -> str:
+    return str(uuid.uuid5(uuid.NAMESPACE_OID, name))
+
+
+async def test_an_archive_from_before_migration_195_keeps_the_order_of_its_file(
+    session: AsyncSession, test_user: User, test_workspace: Workspace
+) -> None:
+    result = await backup_service.restore_backup_bytes(
+        session,
+        data=_old_archive(test_workspace),
+        target_user_id=test_user.id,
+        current_workspace=test_workspace,
+        content=backup_service.BackupContent.data,
+        mode=backup_service.BackupRestoreMode.new_workspace,
+    )
+    restored = select(AssetTransaction).where(AssetTransaction.workspace_id == result.workspace_id)
+    for order in map(list, permutations(await session.scalars(restored))):
+        assert _recompute(order)["realized_gain"] == 50
+
+
+@pytest.mark.parametrize(
+    ("more", "places"),
+    [
+        ({}, {"held": 0, "sold": 1, "again": 2}),
+        ({"investment_legs": [{"asset_transaction_id": _archived("sold")}]}, {"held": 0, "again": 2}),
+        ({"asset_transactions": [{"asset_id": _archived("holding"), "kind": "move_out"}]}, {}),
+    ],
+    ids=["orders", "a row linked to evidence", "a holding with transfers"],
+)
+async def test_what_a_restore_leaves_as_it_was(
+    test_workspace: Workspace, more: dict[str, Any], places: dict[str, int]
+) -> None:
+    with zipfile.ZipFile(io.BytesIO(_old_archive(test_workspace, **more))) as archive:
+        rows = json.loads(archive.read("asset_transactions.json"))
+        found = backup_service._places_in_order_files(archive, rows)  # noqa: SLF001 -- the restore's own helper
+    assert found == {_archived(name): place for name, place in places.items()}

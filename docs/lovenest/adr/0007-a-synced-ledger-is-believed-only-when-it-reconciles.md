@@ -126,7 +126,8 @@ Coinbase states the instant to the second, so trades can still share it. The
 order the database returns them in must not decide: `_replay_order` takes a buy
 before a sell, and two buys or two sells by their price, quantity and fee.
 Order imports from before each row had a time of its own kept the file's order
-only as the order the rows were stored in; migration 195 writes that down.
+only as the order the rows were stored in. Migration 195 writes that down, and
+so does restoring a backup from before it.
 
 ## A partial walk is refused, not returned
 

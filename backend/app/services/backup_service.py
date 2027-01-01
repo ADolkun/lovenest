@@ -7,6 +7,7 @@ import logging
 import re
 import uuid
 import zipfile
+from collections import Counter
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -79,6 +80,7 @@ from app.services.category_defaults import (
     DEFAULT_GROUPS,
 )
 from app.services.group_service import _visible_predicate
+from app.services.movement_replay import KINDS as MOVEMENT_KINDS
 from app.schemas.backup import (
     BackupConfig,
     BackupContent,
@@ -1475,6 +1477,26 @@ def _legacy_account_amount(data: dict[str, Any]) -> tuple[Optional[Decimal], Opt
     return primary, "user"
 
 
+def _places_in_order_files(zf: zipfile.ZipFile, rows: list[dict[str, Any]]) -> dict[Any, int]:
+    """Each trade's place in its order file where the file's rows share one entry time, as migration 195 counts them.
+
+    The archive lists rows as they were stored, which is the file's order.
+    """
+    files = {log["id"] for log in _read_json_file(zf, "import_logs") if log.get("entity") == "asset_orders"}
+    evidenced = {leg.get("asset_transaction_id") for leg in _read_json_file(zf, "investment_legs")}
+    moved = {row.get("asset_id") for row in rows if row.get("kind") in MOVEMENT_KINDS}
+    seen: Counter[tuple[Any, Any]] = Counter()
+    places = {}
+    for row in rows:
+        if row.get("import_id") not in files or not row.get("created_at"):
+            continue
+        entry = (row["import_id"], row["created_at"])
+        if row.get("id") not in evidenced and row.get("asset_id") not in moved:
+            places[row.get("id")] = seen[entry]
+        seen[entry] += 1
+    return places
+
+
 def _normalize_restored_agorot(model: Any, data: dict[str, Any], converted_assets: set[uuid.UUID]) -> None:
     """Apply migration 187 to archived ILA holdings and their own child rows."""
     fields: tuple[str, ...]
@@ -2392,6 +2414,7 @@ async def restore_backup_bytes(
                         _read_json_file(zf, entity)
                         for entity in ("transactions", "transaction_category_lines")
                     ))
+                places = _places_in_order_files(zf, rows) if model is AssetTransaction else {}
                 for row in rows:
                     prepared = _prepare_model_data(
                         model,
@@ -2405,6 +2428,8 @@ async def restore_backup_bytes(
                     )
                     if model in (Asset, AssetValue, AssetTransaction):
                         _normalize_restored_agorot(model, prepared, converted_agorot_assets)
+                    if place := places.get(row.get("id")):
+                        prepared["created_at"] += timedelta(microseconds=place)
                     if model is Budget and legacy_budget_currency:
                         # An older archive carries the stale column default
                         # whatever its owner used, and the limit was read as a
