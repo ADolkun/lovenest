@@ -26,11 +26,14 @@ import tempfile
 import traceback
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parent / "sync-deps.sh"
+ROOT = SCRIPT.parents[2]
+# The test of the git hook is skipped without it.
+LEFTHOOK = shutil.which("lefthook", path=f"{ROOT}/tools/.venv/bin{os.pathsep}{os.environ.get('PATH', '')}")
 
 SYSTEM_TOOLS = (
     "git bash sh env cat mkdir tr rm sed dirname basename uname awk grep sort cut "
@@ -43,6 +46,8 @@ FAKE_UV = """\
 echo "uv $* @${PWD##*/}" >>"$FAKE_LOG"
 echo "uv ${UV_CACHE_DIR-default}" >>"$FAKE_LOG.caches"
 case "$1" in sync | run) ;; *) exit 2 ;; esac
+# `uv run --locked --project tools lefthook <arguments>`
+if [ "$1" = run ] && [ -n "${FAKE_UV_LEFTHOOK:-}" ]; then shift 5 && exec "$FAKE_UV_LEFTHOOK" "$@"; fi
 case " ${FAKE_UV_FAIL:-} " in *" ${PWD##*/} "*) exit 1 ;; esac
 """
 
@@ -134,6 +139,7 @@ class Tools:
 
 
 def write_executable(path: Path, body: str) -> None:
+    path.parent.mkdir(exist_ok=True)
     path.write_text(body)
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
@@ -155,7 +161,8 @@ class Sandbox:
         self.write("frontend/package.json", '{"name": "x"}\n')
         self.write("frontend/package-lock.json", '{"lockfileVersion": 3}\n')
         (self.root / "tools/dev").mkdir(parents=True)
-        shutil.copy2(SCRIPT, self.root / "tools/dev/sync-deps.sh")
+        for name in ("sync-deps.sh", "caches.sh"):
+            shutil.copy2(SCRIPT.with_name(name), self.root / "tools/dev")
         self.git("add", "-A")
         self.git("commit", "-qm", "init")
 
@@ -380,42 +387,98 @@ def test_stamps_are_per_worktree(sb: Sandbox, expect: Expect) -> None:
     expect("both exist", (Path(main_dir).is_dir(), Path(wt_dir).is_dir()), (True, True))
 
 
-def caches_used(sb: Sandbox, zshenv: str, extra: dict[str, str] | None = None) -> set[str]:
-    """Run the script where zsh reads this ~/.zshenv, and return the caches uv and npm were told to use."""
-    (sb.tmp / ".zshenv").write_text(zshenv)
-    zsh = sb.tmp / "with-zsh"
-    zsh.mkdir()
-    write_executable(zsh / "zsh", FAKE_ZSH)
-    path = f"{zsh}{os.pathsep}{sb.env()['PATH']}"
-    result = sb.run(extra={"PATH": path, **(extra or {})})
-    if result.calls != EVERYTHING or result.code != 0:
-        raise RuntimeError(f"not everything was installed: {result}")
+def caches_used(sb: Sandbox) -> set[str]:
+    """The caches that every call of uv and npm in this sandbox was told to use."""
     return set(Path(f"{sb.log}.caches").read_text().splitlines())
+
+
+def with_zsh(sb: Sandbox) -> dict[str, str]:
+    """An environment whose PATH has a zsh, with a ~/.zshenv that names both caches."""
+    write_executable(sb.tmp / "zsh/zsh", FAKE_ZSH)
+    (sb.tmp / ".zshenv").write_text(f"export UV_CACHE_DIR='{sb.tmp}/uv' npm_config_cache='{sb.tmp}/npm'\n")
+    return {"PATH": f"{sb.tmp / 'zsh'}{os.pathsep}{sb.env()['PATH']}"}
 
 
 def test_without_zsh_the_caches_are_the_defaults(sb: Sandbox, expect: Expect) -> None:
     sb.run()
-    used = set(Path(f"{sb.log}.caches").read_text().splitlines())
-    expect("caches", used, {"uv default", "npm default"})
+    expect("caches", caches_used(sb), {"uv default", "npm default"})
 
 
-def test_the_caches_of_zshenv_are_used(sb: Sandbox, expect: Expect) -> None:
-    drive = sb.tmp / "a drive"
-    for name in ("uv", "npm"):
-        (drive / name).mkdir(parents=True)
-    zshenv = f"echo hello\nexport UV_CACHE_DIR='{drive}/uv'\nexport npm_config_cache='{drive}/npm'\n"
-    expect("caches", caches_used(sb, zshenv), {f"uv {drive}/uv", f"npm {drive}/npm"})
+def test_by_hand_the_caches_of_zshenv_are_used(sb: Sandbox, expect: Expect) -> None:
+    result = sb.run(extra=with_zsh(sb))
+    expect("calls", result.calls, EVERYTHING)
+    expect("caches", caches_used(sb), {f"uv {sb.tmp}/uv", f"npm {sb.tmp}/npm"})
 
 
-def test_a_cache_that_is_away_is_not_used(sb: Sandbox, expect: Expect) -> None:
-    zshenv = "export UV_CACHE_DIR=/nowhere/uv\n"
-    expect("caches", caches_used(sb, zshenv), {"uv default", "npm default"})
+def test_a_new_worktree_uses_the_caches_of_zshenv_from_its_first_uv_on(sb: Sandbox, expect: Expect) -> None:
+    if not LEFTHOOK:
+        return
+    shutil.copy2(ROOT / "lefthook.yml", sb.root)
+    sb.git("add", "-A")
+    sb.git("commit", "-qm", "hooks")
+    env = {**sb.env(), **with_zsh(sb), "FAKE_UV_LEFTHOOK": LEFTHOOK}
+    for command in ([LEFTHOOK, "install"], ["git", "worktree", "add", "-q", str(sb.tmp / "wt")]):
+        subprocess.run(command, cwd=sb.root, env=env, capture_output=True, timeout=60, check=True)
+    first, *installs = sb.log.read_text().splitlines()
+    expect("the hook's own uv", first.partition(" post-checkout")[0], "uv run --locked --project tools lefthook run")
+    expect("installs", installs, EVERYTHING)
+    expect("caches", caches_used(sb), {f"uv {sb.tmp}/uv", f"npm {sb.tmp}/npm"})
 
 
-def test_a_cache_the_caller_set_stays(sb: Sandbox, expect: Expect) -> None:
-    zshenv = f"export UV_CACHE_DIR='{sb.tmp}'\n"
-    used = caches_used(sb, zshenv, {"UV_CACHE_DIR": "/the/callers"})
-    expect("caches", used, {"uv /the/callers", "npm default"})
+@dataclass
+class Caches:
+    """What ~/.zshenv says and the caller has set, and the caches that gives. {d} is a folder."""
+
+    case: str
+    zshenv: str
+    uv: str = ""
+    npm: str = ""
+    caller: dict[str, str] = field(default_factory=dict)
+
+
+BOTH = "export UV_CACHE_DIR='{d}/a uv' npm_config_cache='{d}/npm'\n"
+CACHES = [
+    Caches("both, one with a space", BOTH, "{d}/a uv", "{d}/npm"),
+    Caches("one alone", "export UV_CACHE_DIR={d}/uv\n", "{d}/uv"),
+    Caches("none", ""),
+    Caches("empty", "export UV_CACHE_DIR= npm_config_cache=\n"),
+    Caches("it prints", f"echo hello\n{BOTH}printf no-newline\n", "{d}/a uv", "{d}/npm"),
+    Caches("its last command fails", f"{BOTH}false\n", "{d}/a uv", "{d}/npm"),
+    Caches("it ends early", f"exit 0\n{BOTH}"),
+    Caches("the folder is there", "export UV_CACHE_DIR={d}/there\n", "{d}/there"),
+    Caches("the drive is away", "export UV_CACHE_DIR={d}/closed/uv npm_config_cache=/dev/null/npm\n"),
+    Caches("the folder is read-only", "export UV_CACHE_DIR={d}/closed\n"),
+    Caches("a file stands there", "export UV_CACHE_DIR={d}/file\n"),
+    Caches(
+        "the caller set both", BOTH, "/its/uv", "/its/npm", {"UV_CACHE_DIR": "/its/uv", "npm_config_cache": "/its/npm"}
+    ),
+    Caches("the caller set one", BOTH, "{d}/a uv", "/its/npm", {"npm_config_cache": "/its/npm"}),
+    Caches("the caller set an empty one", BOTH, "{d}/a uv", "{d}/npm", {"UV_CACHE_DIR": ""}),
+]
+
+
+def test_each_form_of_zshenv_gives_its_caches(sb: Sandbox, expect: Expect) -> None:
+    env = {**sb.env(), **with_zsh(sb)}
+    (sb.tmp / "there").mkdir()
+    (sb.tmp / "file").touch()
+    (sb.tmp / "closed").mkdir(mode=0o555)
+    script = 'set -u; . "$0"; printf "%s\\n" "${UV_CACHE_DIR-}" "${npm_config_cache-}"'
+    for each in CACHES:
+        # Nothing is read-only for root.
+        if os.geteuid() == 0 and "closed" in each.zshenv:
+            continue
+        (sb.tmp / ".zshenv").write_text(each.zshenv.replace("{d}", str(sb.tmp)))
+        wanted = [path.replace("{d}", str(sb.tmp)) for path in (each.uv, each.npm)]
+        for shell in ("sh", "bash"):
+            done = subprocess.run(
+                [str(sb.tools.system / shell), "-c", script, str(sb.root / "tools/dev/caches.sh")],
+                env={**env, **each.caller},
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            expect(f"{each.case}, {shell}", (done.stdout.splitlines(), done.stderr), (wanted, ""))
 
 
 TESTS: list[Callable[[Sandbox, Expect], None]] = [
@@ -438,9 +501,9 @@ TESTS: list[Callable[[Sandbox, Expect], None]] = [
     test_missing_uv_and_npm_report_both,
     test_stamps_are_per_worktree,
     test_without_zsh_the_caches_are_the_defaults,
-    test_the_caches_of_zshenv_are_used,
-    test_a_cache_that_is_away_is_not_used,
-    test_a_cache_the_caller_set_stays,
+    test_by_hand_the_caches_of_zshenv_are_used,
+    test_a_new_worktree_uses_the_caches_of_zshenv_from_its_first_uv_on,
+    test_each_form_of_zshenv_gives_its_caches,
 ]
 
 

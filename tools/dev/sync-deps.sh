@@ -36,17 +36,8 @@ fail() {
   failures=$((failures + 1))
 }
 
-# An app that runs the hook, as Orca does for a new worktree, has not read ~/.zshenv,
-# where a Mac can send these caches to an external drive. Without zsh, without such a
-# setting or without the drive, uv and npm keep their defaults.
-if command -v zsh >/dev/null 2>&1; then
-  for name in UV_CACHE_DIR npm_config_cache; do
-    [ -z "${!name:-}" ] || continue
-    # The last line, in case ~/.zshenv prints something itself.
-    cache=$(zsh -c "printf '\n%s\n' \"\${$name-}\"" 2>/dev/null </dev/null | tail -n 1)
-    if [ -w "$cache" ]; then export "$name=$cache"; fi
-  done
-fi
+# By hand, no hook has read it yet.
+. tools/dev/caches.sh
 
 if command -v uv >/dev/null 2>&1; then
   for dir in backend extras/tax tools; do
