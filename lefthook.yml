@@ -3,7 +3,8 @@
 #
 #   uv run --locked --project tools lefthook install
 #
-# A clone whose hooks came from a lefthook on PATH runs it once more.
+# It copies `rc` and `lefthook` below into the hooks, so a clone whose hooks are
+# older than those lines runs it once more.
 #
 # Jobs print only when they fail, except doc-impact, which also shows the doc
 # references a commit changes. LEFTHOOK_EXCLUDE=sync-deps skips the installs.
@@ -12,6 +13,8 @@ glob_matcher: doublestar
 # lefthook comes from tools/uv.lock. The test lets a branch with no lefthook.yml
 # (main, an upstream fix) commit from a clone whose hooks are already installed.
 lefthook: test ! -f lefthook.yml || uv run --locked --project tools lefthook
+# Read before that uv, which fills its cache too in a checkout without tools/.venv.
+rc: ./tools/dev/caches.sh
 assert_lefthook_installed: true
 no_auto_install: true
 

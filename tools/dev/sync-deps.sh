@@ -36,6 +36,9 @@ fail() {
   failures=$((failures + 1))
 }
 
+# By hand, no hook has read it yet.
+. tools/dev/caches.sh
+
 if command -v uv >/dev/null 2>&1; then
   for dir in backend extras/tax tools; do
     (cd "$dir" && uv sync --locked) || fail "cd $dir && uv sync --locked"

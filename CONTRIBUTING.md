@@ -132,7 +132,8 @@ error on every pull.
 prek uninstall -t pre-commit -t post-checkout -t post-merge -t post-rewrite  # only if prek's hooks were installed
 tools/dev/sync-deps.sh
 uv run --locked --project tools lefthook install
-# Run it again after `lefthook.yml` gains a hook it did not have, such as commit-msg.
+# Run it again after `lefthook.yml` gains a hook it did not have, such as commit-msg,
+# or its `rc` or `lefthook` line changes.
 ```
 
 `uv run --locked --project tools lefthook run check` runs what the push hook and
