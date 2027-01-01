@@ -51,21 +51,21 @@ def transaction(
     )
 
 
-@pytest.mark.parametrize("by_id", list(permutations(["move_out", "buy", "sell"])))
-def test_a_transfer_a_buy_and_a_sale_of_one_second_replay_in_that_order(by_id: tuple[str, ...]) -> None:
+@pytest.mark.parametrize("out", ["move_out", "fee"])
+def test_transfers_a_buy_and_a_sale_of_one_second_replay_in_that_order(out: str) -> None:
     held = transaction("buy", "10", "10")
-    ledger = {
-        "move_out": transaction(
-            "move_out", "5", day=2, movement={"allocations": [{"lot_id": str(held.id), "quantity": "5"}]}
-        ),
-        "buy": transaction("buy", "5", "20", day=2),
-        "sell": transaction("sell", "5", "30", day=2),
-    }
-    for number, kind in enumerate(by_id, start=1):
-        ledger[kind].id = uuid.UUID(int=number)
-    result = _recompute([held, *ledger.values()])
-    # The transfer takes half the 100 paid for what was held, so the 50 left and 5 bought at 20 average 15.
-    assert (result["units"], result["cost_basis"], result["realized_gain"]) == (5, 75, 75)
+    ledger = [
+        transaction(out, "5", day=2, movement={"allocations": [{"lot_id": str(held.id), "quantity": "5"}]}),
+        transaction("move_in", "5", day=2, movement={"performance_basis": "150"}),
+        transaction("buy", "5", "20", day=2),
+        transaction("sell", "5", "30", day=2),
+    ]
+    for by_id in permutations(ledger):
+        for number, tx in enumerate(by_id, start=1):
+            tx.id = uuid.UUID(int=number)
+        result = _recompute([held, *by_id])
+        # Half of the 100 paid for what was held leaves. The other 50, 150 that came in and 100 bought average 20.
+        assert (result["units"], result["cost_basis"], result["realized_gain"]) == (10, 200, 50)
 
 
 def test_non_sale_movement_and_fee_conserve_selected_basis_without_realized_gain() -> None:

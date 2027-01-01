@@ -1,8 +1,10 @@
 """Trades of one second give one holding, whichever of them the database returns first."""
 
 from collections.abc import Generator, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+from datetime import UTC, date, datetime
 from decimal import Decimal
+from itertools import permutations
 from types import SimpleNamespace
 from typing import Any
 
@@ -11,6 +13,8 @@ from sqlalchemy import ColumnElement, Select, event
 from sqlalchemy.orm import ORMExecuteState, Session
 
 from app.models.asset_transaction import AssetTransaction
+from app.services.asset_transaction_service import _detect_oversell, _recompute
+from app.services.tax_lots import build_lots
 from tests.test_investment_evidence_integration import (
     _api_row,
     _confirm,
@@ -47,9 +51,10 @@ def returned_first(order: ColumnElement[Any]) -> Generator[None]:
         event.remove(Session, "do_orm_execute", settle)
 
 
-@pytest.fixture(params=["buy", "sell"])
+@pytest.fixture(params=["buy", "sell", None])
 def either_first(request: pytest.FixtureRequest) -> Iterator[None]:
-    with returned_first(AssetTransaction.kind != request.param):
+    """Return buys first, sales first, or what the database itself makes of it."""
+    with returned_first(AssetTransaction.kind != request.param) if request.param else nullcontext():
         yield
 
 
@@ -128,5 +133,48 @@ async def test_the_lot_left_of_two_buys_of_one_second(venue: SimpleNamespace) ->
     left = []
     for order in (AssetTransaction.price.asc(), AssetTransaction.price.desc()):
         with returned_first(order):
-            left.append((await _tax_lots(venue, holding))["lots"])
-    assert left[0] == left[1]
+            lots = (await _tax_lots(venue, holding))["lots"]
+            left.append([(lot["quantity"], lot["unit_price"]) for lot in lots])
+    assert left == [[(10, 8)], [(10, 8)]]
+
+
+def _row(kind: str, quantity: int = 0, price: int = 0, *, day: int = 2, **more: int) -> AssetTransaction:
+    when = datetime(2026, 1, day, 12, tzinfo=UTC)
+    return AssetTransaction(
+        kind=kind, quantity=Decimal(quantity), price=Decimal(price), date=when.date(), created_at=when, **more
+    )
+
+
+@pytest.mark.parametrize(
+    ("asset_type", "rows", "gain"),
+    [
+        pytest.param("crypto", [_row("buy", 10, 5), _row("buy", 10, 8), _row("sell", 10, 10, day=3)], 35, id="buys"),
+        pytest.param("crypto", [_row("buy", 20, 5, day=1), _row("sell", 10, 10), _row("sell", 5, 12)], 85, id="sells"),
+        pytest.param(
+            "crypto", [_row("buy", 10, 5, day=1), _row("sell", 10, 10), _row("sell", 10, 20)], 50, id="sells past zero"
+        ),
+        pytest.param(
+            "stock",
+            [
+                _row("buy", 10, 10, day=1),
+                _row("split", old_units=1, new_units=2),
+                _row("buy", 5, 6),
+                _row("sell", 5, 7),
+            ],
+            9,
+            id="split",
+        ),
+        pytest.param("option", [_row("sell", 1, 3), _row("buy", 1, 1)], 200, id="option there and back"),
+        pytest.param(
+            "option", [_row("buy", 1, 5, day=1), _row("sell", 1, 10), _row("sell", 1, 20)], 500, id="option past zero"
+        ),
+    ],
+)
+async def test_every_order_of_the_rows_replays_alike(asset_type: str, rows: list[AssetTransaction], gain: int) -> None:
+    seen = set()
+    for order in map(list, permutations(rows)):
+        position = _recompute(order, asset_type=asset_type)
+        lots = build_lots(order, as_of=date(2026, 2, 1), asset_type=asset_type)
+        assert position["realized_gain"] == lots["realised_short"] == gain
+        seen.add(str((position, lots, _detect_oversell(order, asset_type=asset_type))))
+    assert len(seen) == 1
